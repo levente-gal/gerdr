@@ -50,26 +50,7 @@ fn linked_text(linked: &[PathBuf]) -> Option<String> {
     }
 }
 
-impl Gerdr {
-    /// Build feature `slug`'s code graphs again, its repositories having
-    /// changed: agents would otherwise miss the code of one that joined, and
-    /// be sent to files of one that left. A build running now read the old
-    /// ones, so this one follows it.
-    pub(crate) fn rebuild_feature_graphs(&mut self, project: &str, slug: &str) {
-        if self.busy_with(project, slug, Job::Graph).is_some() {
-            let key = (project.to_owned(), slug.to_owned());
-            self.engine.jobs.graphs_again.insert(key);
-            return;
-        }
-        self.flow_act::<()>(
-            project,
-            slug,
-            crate::flow::Act::RefreshGraphs {
-                only_missing: false,
-            },
-        );
-    }
-}
+impl Gerdr {}
 
 impl crate::flow::engine::Engine {
     /// Build the code graphs of open feature `slug` off the thread, if its

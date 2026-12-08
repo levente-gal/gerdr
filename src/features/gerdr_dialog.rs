@@ -204,7 +204,8 @@ impl Gerdr {
             root,
             names: vec![found.name],
         };
-        self.link_repos(project.to_owned(), slug.to_owned(), vec![add]);
+        let act = crate::flow::Act::LinkRepos { adds: vec![add] };
+        self.flow_act::<()>(project, slug, act);
     }
 
     /// Let agents of feature `slug` read repository `key`'s main checkout:
@@ -522,104 +523,6 @@ impl Gerdr {
         self.flow_act::<Option<String>>(&project, "", act);
     }
 
-    /// Bring `adds` into the folders of open feature `slug` off the thread, shown in the tasks panel meanwhile. A setup or check
-    /// under way has a copy of the feature that wouldn't see them: refused
-    /// meanwhile.
-    fn link_repos(&mut self, project: String, slug: String, adds: Vec<AddSpec>) {
-        let Some(feature) = self.feature(&project, &slug).cloned() else {
-            return self.show_warning("That feature is gone".into());
-        };
-        if self.feature_busy(&project, &slug) {
-            return self.show_warning(format!(
-                "\u{201c}{}\u{201d} is busy; try again once it is done",
-                feature.title
-            ));
-        }
-        let names: Vec<String> = adds.iter().flat_map(|a| a.names.iter().cloned()).collect();
-        // A base the project's settings set isn't asked about, as in the new
-        // feature dialog (see `find_bases`).
-        let set: Vec<std::collections::BTreeMap<String, String>> = (adds.iter())
-            .map(|a| {
-                let of = a.project.as_deref().unwrap_or(&project);
-                self.engine
-                    .projects
-                    .project(of)
-                    .map(|p| p.workflow.base.clone())
-                    .unwrap_or_default()
-            })
-            .collect();
-        let busy = Busy {
-            project: project.clone(),
-            slug: slug.clone(),
-            job: Job::Link,
-            repo: None,
-            what: format!(
-                "Linking {} to \u{201c}{}\u{201d}",
-                names.join(", "),
-                feature.title
-            ),
-        };
-        self.engine.feature_work(Some(busy), move |_| {
-            let mut adds = adds;
-            for (add, set) in adds.iter_mut().zip(&set) {
-                let names = &add.names;
-                (add.root.repos.iter_mut())
-                    .filter(|r| names.contains(&r.name) && !set.contains_key(&r.name))
-                    .for_each(layout::follow_origin);
-            }
-            let result = layout::link_more(&feature, &[], &adds);
-            Done::Linked {
-                project,
-                slug,
-                names,
-                result,
-            }
-        });
-    }
-
-    /// `names` were linked to feature `slug`, or not: kept, and what joined
-    /// set up.
-    pub(super) fn feature_linked(
-        &mut self,
-        project: &str,
-        slug: &str,
-        names: &[String],
-        result: Result<layout::MoreLinked, String>,
-    ) {
-        let (made, repos) = match result {
-            Ok(made) => made,
-            Err(why) => {
-                tracing::warn!("linking repositories to feature {project}/{slug}: {why}");
-                return self.show_error(format!("Couldn't link {}: {why}", names.join(", ")));
-            }
-        };
-        let act = crate::flow::Act::Linked { made, repos };
-        let linked = self.flow_act::<Option<(Vec<String>, Vec<PathBuf>)>>(project, slug, act);
-        let Some((keys, ignores)) = linked else {
-            return;
-        };
-        let Some(feature) = self.feature(project, slug) else {
-            return;
-        };
-        let (root, title) = (feature.root.clone(), feature.title.clone());
-        if let Some(key) = keys.first() {
-            self.ui.overlays.feature_tab.select_repo(
-                &self.engine.view.features,
-                project,
-                slug,
-                key,
-            );
-        }
-        self.show_success(linked_text(&title, names, &root, &ignores));
-        self.probe_feature(project, slug);
-        self.rebuild_feature_graphs(project, slug);
-        self.flow_act::<bool>(
-            project,
-            slug,
-            crate::flow::Act::StartSetup { only: Some(keys) },
-        );
-    }
-
     /// A left click while the new feature dialog is open.
     pub fn new_feature_click(&mut self, pos: Point<f64, Logical>) {
         let Some(layout) = self.new_feature_drawn().cloned() else {
@@ -742,6 +645,96 @@ impl crate::overlay::Popup for NewFeaturePopup {
 }
 
 impl crate::flow::engine::Engine {
+    /// Bring `adds` into the folders of open feature `slug` off the thread, shown in the tasks panel meanwhile. A setup or check
+    /// under way has a copy of the feature that wouldn't see them: refused
+    /// meanwhile.
+    pub(crate) fn link_repos(&mut self, project: String, slug: String, adds: Vec<AddSpec>) {
+        let Some(feature) = self.feature(&project, &slug).cloned() else {
+            return self.show_warning("That feature is gone".into());
+        };
+        if self.feature_busy(&project, &slug) {
+            return self.show_warning(format!(
+                "\u{201c}{}\u{201d} is busy; try again once it is done",
+                feature.title
+            ));
+        }
+        let names: Vec<String> = adds.iter().flat_map(|a| a.names.iter().cloned()).collect();
+        // A base the project's settings set isn't asked about, as in the new
+        // feature dialog (see `find_bases`).
+        let set: Vec<std::collections::BTreeMap<String, String>> = (adds.iter())
+            .map(|a| {
+                let of = a.project.as_deref().unwrap_or(&project);
+                self.projects
+                    .project(of)
+                    .map(|p| p.workflow.base.clone())
+                    .unwrap_or_default()
+            })
+            .collect();
+        let busy = Busy {
+            project: project.clone(),
+            slug: slug.clone(),
+            job: Job::Link,
+            repo: None,
+            what: format!(
+                "Linking {} to \u{201c}{}\u{201d}",
+                names.join(", "),
+                feature.title
+            ),
+        };
+        self.feature_work(Some(busy), move |_| {
+            let mut adds = adds;
+            for (add, set) in adds.iter_mut().zip(&set) {
+                let names = &add.names;
+                (add.root.repos.iter_mut())
+                    .filter(|r| names.contains(&r.name) && !set.contains_key(&r.name))
+                    .for_each(layout::follow_origin);
+            }
+            let result = layout::link_more(&feature, &[], &adds);
+            Done::Linked {
+                project,
+                slug,
+                names,
+                result,
+            }
+        });
+    }
+
+    /// `names` were linked to feature `slug`, or not: kept, and what joined
+    /// set up.
+    pub(crate) fn feature_linked(
+        &mut self,
+        project: &str,
+        slug: &str,
+        names: &[String],
+        result: Result<layout::MoreLinked, String>,
+    ) {
+        let (made, repos) = match result {
+            Ok(made) => made,
+            Err(why) => {
+                tracing::warn!("linking repositories to feature {project}/{slug}: {why}");
+                return self.show_error(format!("Couldn't link {}: {why}", names.join(", ")));
+            }
+        };
+        let Some((keys, ignores)) = self.link_feature(project, slug, made, repos) else {
+            return;
+        };
+        let Some(feature) = self.feature(project, slug) else {
+            return;
+        };
+        let (root, title) = (feature.root.clone(), feature.title.clone());
+        if let Some(key) = keys.first() {
+            self.out.push(crate::flow::engine::Effect::SelectRepo {
+                project: project.to_owned(),
+                slug: slug.to_owned(),
+                key: key.clone(),
+            });
+        }
+        self.show_success(linked_text(&title, names, &root, &ignores));
+        self.probe_feature(project, slug);
+        self.rebuild_feature_graphs(project, slug);
+        self.start_setup_of(project, slug, Some(keys));
+    }
+
     /// The workspace folders of every project but `id`, whose repositories
     /// are theirs.
     pub(crate) fn other_projects_dirs(&self, id: &str) -> Vec<PathBuf> {

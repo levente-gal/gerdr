@@ -1406,6 +1406,7 @@ impl Engine {
             Act::ShipRun { run } => self.ship_run(p, s, *run),
             Act::TabClosed { pane } => self.held_tab_closed(&pane),
             Act::Touch { repo } => self.touch_repo(p, s, repo),
+            Act::LinkRepos { adds } => self.link_repos(p.to_owned(), s.to_owned(), adds),
             Act::UpdatePrHead => self.update_pr_head(p, s),
             Act::StartReview {
                 root,

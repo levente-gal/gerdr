@@ -317,15 +317,6 @@ impl Gerdr {
                     self.show_warning(format!("Cursor agents can't edit feature folders: {why}"));
                 }
             },
-            Done::Linked {
-                project,
-                slug,
-                names,
-                result,
-            } => {
-                self.unbusy(&project, &slug, Job::Link);
-                self.feature_linked(&project, &slug, &names, result);
-            }
             Done::PushAccess {
                 project,
                 slug,
@@ -446,7 +437,8 @@ impl Gerdr {
             | Done::ReviewAdded { .. }
             | Done::PrReview { .. }
             | Done::ReviewPosted { .. }
-            | Done::PrPushed { .. } => tracing::warn!("a flow result came to a desktop"),
+            | Done::PrPushed { .. }
+            | Done::Linked { .. } => tracing::warn!("a flow result came to a desktop"),
             Done::AiStats { scope, result } => self.ai_stats_read(scope, result),
             Done::AiWork(report) => self.ai_work_done(report),
         }
@@ -922,6 +914,16 @@ impl crate::flow::engine::Engine {
                 results,
             } => {
                 self.pr_pushed(&project, &slug, results);
+                Ok(project)
+            }
+            Done::Linked {
+                project,
+                slug,
+                names,
+                result,
+            } => {
+                self.unbusy(&project, &slug, Job::Link);
+                self.feature_linked(&project, &slug, &names, result);
                 Ok(project)
             }
             Done::PrRead { reads } => {

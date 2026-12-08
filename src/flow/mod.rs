@@ -392,6 +392,10 @@ pub enum Act {
     Touch {
         repo: String,
     },
+    /// Bring `adds` into the feature's folders: worktrees made, then kept.
+    LinkRepos {
+        adds: Vec<crate::feature::layout::AddSpec>,
+    },
     /// Move the review's worktrees to the heads GitHub has now.
     UpdatePrHead,
     /// Read the pull requests under review now. Sent with no slug.

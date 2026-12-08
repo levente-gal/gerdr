@@ -473,7 +473,7 @@ pub struct LinkSpec {
 }
 
 /// Repositories to bring into a feature folder that is there already.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct AddSpec {
     /// The linked project's id; `None`: the home project.
     pub project: Option<String>,
