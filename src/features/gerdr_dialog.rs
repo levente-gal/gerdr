@@ -113,7 +113,7 @@ impl Gerdr {
             return;
         };
         let (workspace_dirs, ignore, bases) = root_search(project);
-        let others = self.engine.other_projects_dirs(id);
+        let others = self.engine.projects.other_projects_dirs(id);
         self.engine.feature_work(None, move |_| Done::Found {
             serial,
             from: layout::main_top(&from),
@@ -161,7 +161,12 @@ impl Gerdr {
                 project: source.clone(),
                 name: p.name.clone(),
             });
-            finds.push((source, from, search, self.engine.other_projects_dirs(&p.id)));
+            finds.push((
+                source,
+                from,
+                search,
+                self.engine.projects.other_projects_dirs(&p.id),
+            ));
         }
         if let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut() {
             panel.found_sources(sources);
@@ -321,7 +326,7 @@ impl Gerdr {
             let (dirs, ignore, bases) = root_search(p);
             let root = match dirs.first() {
                 Some(from) => {
-                    let theirs = self.engine.other_projects_dirs(&p.id);
+                    let theirs = self.engine.projects.other_projects_dirs(&p.id);
                     finds.push((
                         p.id.clone(),
                         from.clone(),
@@ -735,15 +740,6 @@ impl crate::flow::engine::Engine {
         self.start_setup_of(project, slug, Some(keys));
     }
 
-    /// The workspace folders of every project but `id`, whose repositories
-    /// are theirs.
-    pub(crate) fn other_projects_dirs(&self, id: &str) -> Vec<PathBuf> {
-        (self.projects.projects.iter())
-            .filter(|p| p.id != id)
-            .flat_map(|p| p.workspaces.iter().map(|w| w.dir.clone()))
-            .collect()
-    }
-
     /// The slug a new feature of `project` titled `title` gets: one no
     /// feature has, here or one another machine has shown here.
     pub(crate) fn new_feature_slug(&self, project: &str, title: &str) -> String {
@@ -940,5 +936,16 @@ impl crate::flow::engine::Engine {
         }
         self.save_feature(project, slug);
         true
+    }
+}
+
+impl crate::projects::Store {
+    /// The workspace folders of every project but `id`, whose repositories
+    /// are theirs.
+    pub(crate) fn other_projects_dirs(&self, id: &str) -> Vec<PathBuf> {
+        (self.projects.iter())
+            .filter(|p| p.id != id)
+            .flat_map(|p| p.workspaces.iter().map(|w| w.dir.clone()))
+            .collect()
     }
 }

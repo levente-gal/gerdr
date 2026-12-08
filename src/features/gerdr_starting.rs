@@ -284,13 +284,6 @@ impl Gerdr {
 }
 
 impl crate::flow::engine::Engine {
-    /// Feature `slug` of `project`, being made, if it is.
-    pub(crate) fn starting(&self, project: &str, slug: &str) -> Option<&Starting> {
-        (self.view.mirror.starting.iter())
-            .find(|((p, s), _)| p == project && s == slug)
-            .map(|(_, s)| s)
-    }
-
     fn starting_mut(&mut self, project: &str, slug: &str) -> Option<&mut Starting> {
         (self.jobs.starting).get_mut(&(project.to_owned(), slug.to_owned()))
     }
@@ -692,5 +685,14 @@ impl crate::flow::engine::Engine {
             }),
             Then::Plain => {}
         }
+    }
+}
+
+impl crate::flow::view::View {
+    /// Feature `slug` of `project`, being made, if it is.
+    pub(crate) fn starting(&self, project: &str, slug: &str) -> Option<&Starting> {
+        (self.mirror.starting.iter())
+            .find(|((p, s), _)| p == project && s == slug)
+            .map(|(_, s)| s)
     }
 }

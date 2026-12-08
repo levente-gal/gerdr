@@ -339,7 +339,7 @@ impl crate::flow::engine::Engine {
         // Its sandbox goes its own way.
         ended.sandbox = None;
         self.close_machine_panes_of(&ended);
-        let retro_due = self.retro_due(project, slug);
+        let retro_due = self.view.retro_due(&self.projects, project, slug);
         let (retro, closes) = after_ship_closes(&feature.ship_plan, retro_due);
         // The other tabs close before the retro's opens: it stays.
         if closes == Some(Closes::Tabs) {

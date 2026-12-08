@@ -1251,7 +1251,7 @@ impl Gerdr {
 
     /// Feature `slug`'s comments changed: saved, and its sheet reads them.
     fn comments_changed(&mut self, project: &str, slug: &str) {
-        self.engine.load_criteria(project, slug);
+        self.engine.view.load_criteria(project, slug);
         self.sync_feature_page();
     }
 
@@ -1278,25 +1278,9 @@ impl Gerdr {
 }
 
 impl crate::flow::engine::Engine {
-    /// Read the criteria of feature `slug` of `project` from its brief
-    /// again, its comments after them: the page and the inbox show them.
-    pub(crate) fn load_criteria(&mut self, project: &str, slug: &str) {
-        let mut criteria = read_criteria(project, slug);
-        let manual = self.feature(project, slug).and_then(|f| f.manual.as_ref());
-        criteria.extend(manual::comment_criteria(manual));
-        let key = (project.to_owned(), slug.to_owned());
-        if criteria.is_empty() {
-            self.view.features.criteria.remove(&key);
-        } else {
-            self.view.features.criteria.insert(key, criteria);
-        }
-    }
-}
-
-impl crate::flow::engine::Engine {
     /// Criterion `id` of feature `slug`, as its brief and comments say now.
     fn criterion(&mut self, project: &str, slug: &str, id: &str) -> Option<Criterion> {
-        self.load_criteria(project, slug);
+        self.view.load_criteria(project, slug);
         (self.view.features.criteria(project, slug).iter())
             .find(|c| c.id == id)
             .cloned()
@@ -1327,7 +1311,7 @@ impl crate::flow::engine::Engine {
         };
         let criteria = match &change {
             ManualChange::Sent { .. } => {
-                self.load_criteria(project, slug);
+                self.view.load_criteria(project, slug);
                 self.view.features.criteria(project, slug).to_vec()
             }
             _ => Vec::new(),
@@ -1409,9 +1393,25 @@ impl crate::flow::engine::Engine {
         };
         self.save_feature(project, slug);
         if comments {
-            self.load_criteria(project, slug);
+            self.view.load_criteria(project, slug);
         }
         out
+    }
+}
+
+impl crate::flow::view::View {
+    /// Read the criteria of feature `slug` of `project` from its brief
+    /// again, its comments after them: the page and the inbox show them.
+    pub(crate) fn load_criteria(&mut self, project: &str, slug: &str) {
+        let mut criteria = read_criteria(project, slug);
+        let manual = self.feature(project, slug).and_then(|f| f.manual.as_ref());
+        criteria.extend(manual::comment_criteria(manual));
+        let key = (project.to_owned(), slug.to_owned());
+        if criteria.is_empty() {
+            self.features.criteria.remove(&key);
+        } else {
+            self.features.criteria.insert(key, criteria);
+        }
     }
 }
 

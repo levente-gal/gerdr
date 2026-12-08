@@ -406,7 +406,7 @@ impl Gerdr {
         let mut tasks = git_tasks(&runner::turns());
         tasks.extend(import_task(crate::panes::profile_import::importing()));
         tasks.extend(kept_tasks(&self.keep.kept));
-        tasks.extend(self.engine.feature_tasks());
+        tasks.extend(self.engine.view.feature_tasks(&self.engine.projects));
         tasks.extend(self.machine_tasks());
         tasks.extend(self.sandbox_left_tasks());
         tasks.extend(self.take_tasks());

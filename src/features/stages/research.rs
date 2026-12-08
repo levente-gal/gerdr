@@ -299,7 +299,7 @@ impl crate::flow::engine::Engine {
         let data = store::dir(None, project, slug);
         let names = self.projects.names(feature);
         let mut values = vars(feature, &names, &data, Stage::Discover);
-        self.sandbox_var(feature, &mut values);
+        self.projects.sandbox_var(feature, &mut values);
         values.insert("research.id".into(), ask.id.to_string());
         values.insert("research.question".into(), ask.question.clone());
         values.insert("research.why".into(), ask.why.clone().unwrap_or_default());

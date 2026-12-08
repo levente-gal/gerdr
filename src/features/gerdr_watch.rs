@@ -153,7 +153,7 @@ impl Gerdr {
     fn feature_watch_tick(&mut self) {
         self.plan_doc_follows();
         for (project, slug) in self.features_shown() {
-            self.engine.load_criteria(&project, &slug);
+            self.engine.view.load_criteria(&project, &slug);
         }
     }
 
@@ -236,7 +236,7 @@ impl Gerdr {
         if self.feature(project, slug).is_none() {
             return;
         }
-        self.engine.load_criteria(project, slug);
+        self.engine.view.load_criteria(project, slug);
         let key = (project.to_owned(), slug.to_owned());
         self.engine.view.features.probes.entry(key).or_default().at = Some(Instant::now());
         let () = self.flow_act(project, slug, crate::flow::Act::Probe { prs, fetch });
@@ -366,7 +366,7 @@ impl crate::flow::engine::Engine {
         };
         // The brief may have changed: its criteria are read again. A finished
         // feature's page shows them too.
-        self.load_criteria(project, slug);
+        self.view.load_criteria(project, slug);
         if feature.status != Status::Open && !feature.ships_more() {
             self.probe_finished(project, slug, &feature);
             return;

@@ -537,7 +537,8 @@ impl Gerdr {
             dirty: (self.feature_reading(&feature.project, &feature.slug))
                 .is_some_and(|r| !r.dirty.is_empty()),
             skills_missing: last.is_some_and(|p| !p.skills.missing.is_empty()),
-            retro_offered: self.engine.retro_setting(feature) != crate::projects::Retro::Off,
+            retro_offered: self.engine.projects.retro_setting(feature)
+                != crate::projects::Retro::Off,
             retro_written: docs.is_some_and(|d| d.retro.is_some()),
             retro_agent: self.engine.retro_agent(feature),
         }

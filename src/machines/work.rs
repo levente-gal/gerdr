@@ -1276,8 +1276,11 @@ impl Gerdr {
                 .to_owned(),
         };
         // Another agent picked takes its place: say which.
-        let next =
-            (self.feature(project, slug)).and_then(|f| self.engine.next_stage_agent(f, stage));
+        let next = (self.feature(project, slug)).and_then(|f| {
+            self.engine
+                .view
+                .next_stage_agent(&self.engine.projects, f, stage)
+        });
         let title = match next {
             Some(next) if !next.eq_ignore_ascii_case(&run.agent) => {
                 format!("Start {next} in {}'s place?", run.agent)
@@ -1332,7 +1335,7 @@ impl Gerdr {
         if self.engine.machines.saved.is_empty() && !picked {
             return None;
         }
-        if self.engine.goes_to_least_busy(feature, stage) {
+        if self.engine.projects.goes_to_least_busy(feature, stage) {
             return Some("Runs on the least busy".to_owned());
         }
         Some(
@@ -1572,7 +1575,7 @@ impl crate::flow::engine::Engine {
     /// Where `stage`'s next agent of `feature` is to run, by its pick or else
     /// the project's file.
     pub(crate) fn placed(&self, feature: &Feature, stage: Stage) -> Placed {
-        if self.goes_to_least_busy(feature, stage) {
+        if self.projects.goes_to_least_busy(feature, stage) {
             return self.least_busy(feature);
         }
         if let Some(id) = feature.stage_machines.get(&stage) {
@@ -1620,14 +1623,6 @@ impl crate::flow::engine::Engine {
         .collect()
     }
 
-    /// Where `stage`'s next agent of feature `slug` runs, as the flow daemon
-    /// last said (`Mirror::places`).
-    pub(crate) fn place_shown(&self, project: &str, slug: &str, stage: Stage) -> Placed {
-        (self.view.mirror.places.iter())
-            .find(|((p, s, st), _)| p == project && s == slug && *st == stage)
-            .map_or(Placed::Here, |(_, placed)| placed.clone())
-    }
-
     /// Run `stage`'s next agent of feature `slug` on the next machine that
     /// is up, then on whichever is least busy, then here again
     /// (`next_place`): the place it now runs at, if it was taken.
@@ -1638,7 +1633,7 @@ impl crate::flow::engine::Engine {
             .map(|work| (self.machines.machine_name(&work.id), work.id.clone()))
             .collect();
         let now = match self.placed(feature, stage) {
-            _ if self.goes_to_least_busy(feature, stage) => LEAST_BUSY.to_owned(),
+            _ if self.projects.goes_to_least_busy(feature, stage) => LEAST_BUSY.to_owned(),
             Placed::Here => HERE.to_owned(),
             Placed::There(id) => id,
             Placed::Away(_) => String::new(),
@@ -2109,13 +2104,6 @@ impl crate::flow::engine::Engine {
             }
         }
     }
-
-    pub(crate) fn run_at_work(&self, project: &str, run: &feature::agents::StageRun) -> bool {
-        matches!(
-            self.stage_run_state(project, run).0,
-            Some(AgentStatus::Working | AgentStatus::Blocked)
-        )
-    }
 }
 
 impl crate::flow::engine::Engine {
@@ -2236,6 +2224,23 @@ impl crate::flow::engine::Engine {
     pub(crate) fn starting_on_machine(&self, project: &str, slug: &str, stage: Stage) -> bool {
         (self.feature(project, slug).and_then(|f| f.runs.get(&stage)))
             .is_some_and(|r| r.starting.is_some())
+    }
+}
+
+impl crate::flow::view::View {
+    /// Where `stage`'s next agent of feature `slug` runs, as the flow daemon
+    /// last said (`Mirror::places`).
+    pub(crate) fn place_shown(&self, project: &str, slug: &str, stage: Stage) -> Placed {
+        (self.mirror.places.iter())
+            .find(|((p, s, st), _)| p == project && s == slug && *st == stage)
+            .map_or(Placed::Here, |(_, placed)| placed.clone())
+    }
+
+    pub(crate) fn run_at_work(&self, project: &str, run: &feature::agents::StageRun) -> bool {
+        matches!(
+            self.stage_run_state(project, run).0,
+            Some(AgentStatus::Working | AgentStatus::Blocked)
+        )
     }
 }
 

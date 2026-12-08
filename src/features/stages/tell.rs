@@ -190,7 +190,11 @@ impl crate::flow::engine::Engine {
             kind,
             SendKind::Compact | SendKind::FixPlan | SendKind::FixGo | SendKind::SendBack
         );
-        if new_work && self.stage_agent_moved(feature, Stage::Build) {
+        if new_work
+            && self
+                .view
+                .stage_agent_moved(&self.projects, feature, Stage::Build)
+        {
             return Err("another agent is picked for the fixes".into());
         }
         self.tell_agent(feature, Stage::Build, kind, line)

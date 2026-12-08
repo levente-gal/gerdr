@@ -475,7 +475,7 @@ impl crate::flow::engine::Engine {
     fn items_to_submit(&mut self, f: &Feature) -> Vec<pr_submit::Item> {
         let data = store::dir(None, &f.project, &f.slug);
         let own = review::load_file(&data.join(COMMENTS));
-        self.load_criteria(&f.project, &f.slug);
+        self.view.load_criteria(&f.project, &f.slug);
         let criteria = self.view.features.criteria(&f.project, &f.slug).to_vec();
         let unsent = manual::unsent(f.manual.as_ref(), &criteria);
         pr_submit::items(f, &own, &unsent)

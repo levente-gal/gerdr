@@ -306,9 +306,13 @@ impl Gerdr {
             ShipAsk::AllRan => self.finish_ship(project, slug, false),
             ShipAsk::Ready(asked) => {
                 let check = probe.and_then(|p| p.ship.as_ref());
-                let running = (self.engine.retro_due(project, slug))
-                    .then(|| self.ending_running(project, slug));
-                let retro_on = self.engine.retro_setting(&feature) != crate::projects::Retro::Off;
+                let running = (self
+                    .engine
+                    .view
+                    .retro_due(&self.engine.projects, project, slug))
+                .then(|| self.ending_running(project, slug));
+                let retro_on =
+                    self.engine.projects.retro_setting(&feature) != crate::projects::Retro::Off;
                 let (steps, squashes) =
                     ship_steps(&feature, &asked, check, running.as_deref(), retro_on);
                 self.ui.overlays.feature_tab.keep_asked(key, asked);

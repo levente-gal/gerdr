@@ -263,7 +263,7 @@ impl crate::flow::engine::Engine {
                 r.names()
             ));
         }
-        if let Err(why) = self.summary_agent(&feature) {
+        if let Err(why) = self.view.summary_agent(&self.projects, &feature) {
             return self.show_warning(format!("Couldn't take the conflicts on: {why}"));
         }
         let bases = (self.view.features.last_probe(project, slug)).map(|p| p.bases.clone());
@@ -370,7 +370,7 @@ impl crate::flow::engine::Engine {
             let what = format!("Merges into {names} started for their conflicts");
             self.set_resolving(project, slug, resolving.clone(), &what);
         }
-        let (agent, base) = match self.summary_agent(&feature) {
+        let (agent, base) = match self.view.summary_agent(&self.projects, &feature) {
             Ok(pick) => pick,
             Err(why) => return self.show_warning(format!("Couldn't take the conflicts on: {why}")),
         };
@@ -394,7 +394,7 @@ impl crate::flow::engine::Engine {
         };
         let names_vars = self.projects.names(&feature);
         let mut values = vars(&feature, &names_vars, &data, Stage::Ship);
-        self.sandbox_var(&feature, &mut values);
+        self.projects.sandbox_var(&feature, &mut values);
         values.insert(
             "conflicts.repos".into(),
             listed(&resolving.repos, &dirs, planning),

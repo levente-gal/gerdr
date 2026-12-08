@@ -1744,7 +1744,11 @@ impl Gerdr {
         let Some(feature) = self.feature(project, slug) else {
             return;
         };
-        if !self.engine.stage_agent_moved(feature, stage) {
+        if !self
+            .engine
+            .view
+            .stage_agent_moved(&self.engine.projects, feature, stage)
+        {
             return;
         }
         match stage {
@@ -2160,29 +2164,6 @@ fn pull_checks(pull: &crate::feature::pr::PullRef) -> String {
 }
 
 impl crate::flow::engine::Engine {
-    /// Set `sandbox.run` in `values` for an agent of `feature`: the path of
-    /// its `sandbox_run::RUN_SCRIPT`, when its projects run commands in a
-    /// sandbox (`workflow.run`).
-    pub(crate) fn sandbox_var(&self, feature: &Feature, values: &mut Vars) {
-        let runs = self.projects.workflows(feature, |w| w.run.clone());
-        let none = |run: &BTreeMap<String, Vec<String>>| run.values().all(Vec::is_empty);
-        if none(&runs.home) && runs.links.values().all(none) {
-            return;
-        }
-        let data = feature::store::dir(None, &feature.project, &feature.slug);
-        if let Err(why) = feature::sandbox_run::write_script(&data, &feature.slug) {
-            // The agent is only not told of it.
-            return tracing::warn!("writing {}: {why}", feature::sandbox_run::RUN_SCRIPT);
-        }
-        let script = data.join(feature::sandbox_run::RUN_SCRIPT);
-        values.insert("sandbox.run".to_owned(), script.display().to_string());
-    }
-
-    /// The folder gerdr keeps the `[skills]` source's skills in, here.
-    pub(crate) fn skills_home(&self) -> PathBuf {
-        feature::skills::home(&crate::projects::data_dir(), &self.view.skills.source)
-    }
-
     /// Note in feature `slug`'s history, once, that run `n` of `stage`'s agent
     /// left its tab: where AI work's stats end the run, not when the next
     /// thing happens.
@@ -2208,23 +2189,6 @@ impl crate::flow::engine::Engine {
         }
     }
 
-    /// Whether `stage`'s agent of `feature` is open, but isn't the one its
-    /// pick starts now: another agent, or another model.
-    pub(crate) fn stage_agent_moved(&self, feature: &Feature, stage: Stage) -> bool {
-        let Some(run) = feature.runs.get(&stage).filter(|r| r.live()) else {
-            return false;
-        };
-        let workflow = self.projects.project(&feature.project).map(|p| &p.workflow);
-        match stage_pick(feature, stage, workflow, &self.view.cli_agents) {
-            Pick::Agent(agent, base) => {
-                run.base != base
-                    || run.asked_model != picked(feature, stage, &agent, &base, PickKind::Model)
-                    || run.asked_effort != picked(feature, stage, &agent, &base, PickKind::Effort)
-            }
-            _ => false,
-        }
-    }
-
     /// The line that tells own agent `n` of `feature` what the feature is,
     /// and `task` if it has one: its prompt written to the feature's data
     /// folder, as stage agents' are.
@@ -2240,7 +2204,7 @@ impl crate::flow::engine::Engine {
         let stage = feature.current().unwrap_or(Stage::Ship);
         let names = self.projects.names(feature);
         let mut values = vars(feature, &names, &data, stage);
-        self.sandbox_var(feature, &mut values);
+        self.projects.sandbox_var(feature, &mut values);
         values.insert("stage".into(), stage.label().to_owned());
         let template = task
             .as_ref()
@@ -2277,40 +2241,6 @@ impl crate::flow::engine::Engine {
         }
     }
 
-    /// The name of the agent `stage`'s next start runs, if one can.
-    pub(crate) fn next_stage_agent(&self, feature: &Feature, stage: Stage) -> Option<String> {
-        let workflow = self.projects.project(&feature.project).map(|p| &p.workflow);
-        match stage_pick(feature, stage, workflow, &self.view.cli_agents) {
-            Pick::Agent(name, _) => Some(name),
-            _ => None,
-        }
-    }
-
-    /// The agent that writes `feature`'s summary and resolves its conflicts:
-    /// the one picked on Ship (else the one fixes go to), its name and
-    /// command with its model; why none can, if so.
-    pub(crate) fn summary_agent(&self, feature: &Feature) -> Result<(String, String), String> {
-        self.picked_cli(feature, Stage::Ship)
-    }
-
-    /// The CLI agent picked on `stage` of `feature` (Build's: the one fixes go
-    /// to), its name and command with its model; why none can, if so.
-    pub(crate) fn picked_cli(
-        &self,
-        feature: &Feature,
-        stage: Stage,
-    ) -> Result<(String, String), String> {
-        let workflow = self.projects.project(&feature.project).map(|p| &p.workflow);
-        match stage_pick(feature, stage, workflow, &self.view.cli_agents) {
-            Pick::Agent(agent, base) => {
-                let base = with_picks(feature, stage, &agent, &base);
-                Ok((agent, base))
-            }
-            Pick::NoCli => Err("No coding agent CLI is installed".into()),
-            Pick::Refused(why) => Err(why),
-        }
-    }
-
     /// The agent Discover of `feature` starts, as its page picked it, with
     /// its picked model: its name and command. Why none, for an agent gerdr
     /// can't hand a prompt as it starts (OpenCode).
@@ -2342,7 +2272,7 @@ impl crate::flow::engine::Engine {
         let data = store::dir(None, project, slug);
         let names = self.projects.names(feature);
         let mut values = vars(feature, &names, &data, stage);
-        self.sandbox_var(feature, &mut values);
+        self.projects.sandbox_var(feature, &mut values);
         values.insert("prompt.path".into(), prompt.display().to_string());
         let line = prompts::render_builtin("start", &values).map_err(|e| e.to_string())?;
         Ok(line.trim().to_owned())
@@ -2394,23 +2324,6 @@ impl crate::flow::engine::Engine {
             "{label} of \u{201c}{title}\u{201d} can't be read: {lack}. Tell its agent, or edit its file"
         ));
     }
-
-    /// Why `stage` of feature `slug` can't be approved now, as
-    /// `approve_stage` says it: asked first, so nothing is asked in vain.
-    pub(crate) fn approve_refusal(
-        &self,
-        project: &str,
-        slug: &str,
-        stage: Stage,
-    ) -> Option<String> {
-        let feature = self.feature(project, slug)?;
-        let data = store::dir(None, project, slug);
-        let path = artifacts::path(&data, stage);
-        let text = path
-            .as_deref()
-            .and_then(|p| std::fs::read_to_string(p).ok());
-        approval(feature, stage, text.as_deref(), &data).err()
-    }
 }
 
 impl crate::flow::engine::Engine {
@@ -2434,40 +2347,6 @@ impl crate::flow::engine::Engine {
         }
     }
 
-    /// Whose turn it is with the agent of the stage `f` is at, while its
-    /// tab is there: what the rail, the sidebar's card and the agent's card
-    /// all say of it. gerdr reading what it wrote is gerdr's work.
-    pub(crate) fn agent_standing_of(&self, f: &Feature) -> Option<Standing> {
-        let stage = f.current().filter(|s| needs(*s).is_some())?;
-        self.stage_standing(f, stage)
-    }
-
-    /// Whose turn it is with `stage`'s agent of `f`, while its tab is there,
-    /// as its card says (see `agent_standing_of`).
-    pub(crate) fn stage_standing(&self, f: &Feature, stage: Stage) -> Option<Standing> {
-        let run = f.runs.get(&stage).filter(|r| r.live())?;
-        let run = as_read(f, stage, run);
-        let key = (f.project.clone(), f.slug.clone(), stage);
-        if gerdr_reads(self.watch_view(&key).as_ref(), &run) {
-            return Some(Standing::Working);
-        }
-        let status = self.stage_run_state(&f.project, &run).0;
-        Some(agent_standing(&run, stage, status, feature::now()))
-    }
-
-    /// Whether the current stage's agent of a feature runs in herdr pane
-    /// `pane` and waits on the user, as its card says. At a milestone stop
-    /// or blocked herdr sees it idle, so the sidebar's row, "Needs you" and
-    /// its tab ask this too. A done stage's old run is not asked.
-    pub(crate) fn stage_turn_at(&self, pane: &str) -> bool {
-        self.view.features.all.values().flatten().any(|f| {
-            f.current()
-                .and_then(|stage| f.runs.get(&stage))
-                .is_some_and(|r| r.pane.as_deref() == Some(pane))
-                && self.agent_standing_of(f) == Some(Standing::Yours)
-        }) || self.retro_turn_at(pane)
-    }
-
     /// What herdr says of `run`'s agent now, unless it is paused or on a
     /// machine out of reach: nothing it shows says anything then, and every
     /// watch waits.
@@ -2476,18 +2355,6 @@ impl crate::flow::engine::Engine {
             (run.pane.as_deref()).is_some_and(|p| self.pane_out_of_reach(p) || self.pane_paused(p));
         let (status, alive) = self.stage_run_state(project, run);
         (!held).then_some(Seen { status, alive })
-    }
-
-    /// What `run`'s agent does, if known, and whether it is still there.
-    pub(crate) fn stage_run_state(
-        &self,
-        project: &str,
-        run: &StageRun,
-    ) -> (Option<AgentStatus>, bool) {
-        match run.agent_key() {
-            Some(key) => self.agent_key_state(project, &key),
-            None => (None, false),
-        }
     }
 }
 
@@ -3217,7 +3084,7 @@ impl crate::flow::engine::Engine {
         let names = self.projects.names(feature);
         let data = store::dir(None, &project, &slug);
         let mut values = vars(feature, &names, &data, stage);
-        self.sandbox_var(feature, &mut values);
+        self.projects.sandbox_var(feature, &mut values);
         values.insert(
             "absent".into(),
             if absent { "yes".into() } else { String::new() },
@@ -3483,7 +3350,7 @@ impl crate::flow::engine::Engine {
         let last = feature.runs.get(&stage);
         let n = feature.next_run(stage);
         let mut values = vars(&feature, &names, &data, stage);
-        self.sandbox_var(&feature, &mut values);
+        self.projects.sandbox_var(&feature, &mut values);
         if stage == Stage::AiReview {
             let heads = self.feature_reading(project, slug).map(|r| &r.heads);
             values.extend(crate::features::stages::review::review_vars(
@@ -3735,7 +3602,7 @@ impl crate::flow::engine::Engine {
                 .and_then(|file| {
                     let names = self.projects.names(&feature);
                     let mut values = vars(&feature, &names, &data, stage);
-                    self.sandbox_var(&feature, &mut values);
+                    self.projects.sandbox_var(&feature, &mut values);
                     values.insert("comments".into(), comments.clone());
                     values.insert("comments.path".into(), file.display().to_string());
                     prompts::render_builtin("send-back", &values).map_err(|e| e.to_string())
@@ -4050,6 +3917,79 @@ impl crate::flow::engine::Engine {
                 self.save_feature(&project, &slug);
             }
         }
+    }
+}
+
+impl crate::flow::view::View {
+    /// The folder gerdr keeps the `[skills]` source's skills in, here.
+    pub(crate) fn skills_home(&self) -> PathBuf {
+        feature::skills::home(&crate::projects::data_dir(), &self.skills.source)
+    }
+
+    /// Whose turn it is with the agent of the stage `f` is at, while its
+    /// tab is there: what the rail, the sidebar's card and the agent's card
+    /// all say of it. gerdr reading what it wrote is gerdr's work.
+    pub(crate) fn agent_standing_of(&self, f: &Feature) -> Option<Standing> {
+        let stage = f.current().filter(|s| needs(*s).is_some())?;
+        self.stage_standing(f, stage)
+    }
+
+    /// Whose turn it is with `stage`'s agent of `f`, while its tab is there,
+    /// as its card says (see `agent_standing_of`).
+    pub(crate) fn stage_standing(&self, f: &Feature, stage: Stage) -> Option<Standing> {
+        let run = f.runs.get(&stage).filter(|r| r.live())?;
+        let run = as_read(f, stage, run);
+        let key = (f.project.clone(), f.slug.clone(), stage);
+        if gerdr_reads(self.watch_view(&key).as_ref(), &run) {
+            return Some(Standing::Working);
+        }
+        let status = self.stage_run_state(&f.project, &run).0;
+        Some(agent_standing(&run, stage, status, feature::now()))
+    }
+
+    /// Whether the current stage's agent of a feature runs in herdr pane
+    /// `pane` and waits on the user, as its card says. At a milestone stop
+    /// or blocked herdr sees it idle, so the sidebar's row, "Needs you" and
+    /// its tab ask this too. A done stage's old run is not asked.
+    pub(crate) fn stage_turn_at(&self, pane: &str) -> bool {
+        self.features.all.values().flatten().any(|f| {
+            f.current()
+                .and_then(|stage| f.runs.get(&stage))
+                .is_some_and(|r| r.pane.as_deref() == Some(pane))
+                && self.agent_standing_of(f) == Some(Standing::Yours)
+        }) || self.retro_turn_at(pane)
+    }
+
+    /// What `run`'s agent does, if known, and whether it is still there.
+    pub(crate) fn stage_run_state(
+        &self,
+        project: &str,
+        run: &StageRun,
+    ) -> (Option<AgentStatus>, bool) {
+        match run.agent_key() {
+            Some(key) => self.agent_key_state(project, &key),
+            None => (None, false),
+        }
+    }
+}
+
+impl crate::projects::Store {
+    /// Set `sandbox.run` in `values` for an agent of `feature`: the path of
+    /// its `sandbox_run::RUN_SCRIPT`, when its projects run commands in a
+    /// sandbox (`workflow.run`).
+    pub(crate) fn sandbox_var(&self, feature: &Feature, values: &mut Vars) {
+        let runs = self.workflows(feature, |w| w.run.clone());
+        let none = |run: &BTreeMap<String, Vec<String>>| run.values().all(Vec::is_empty);
+        if none(&runs.home) && runs.links.values().all(none) {
+            return;
+        }
+        let data = feature::store::dir(None, &feature.project, &feature.slug);
+        if let Err(why) = feature::sandbox_run::write_script(&data, &feature.slug) {
+            // The agent is only not told of it.
+            return tracing::warn!("writing {}: {why}", feature::sandbox_run::RUN_SCRIPT);
+        }
+        let script = data.join(feature::sandbox_run::RUN_SCRIPT);
+        values.insert("sandbox.run".to_owned(), script.display().to_string());
     }
 }
 
@@ -5946,5 +5886,90 @@ mod tests {
             (watch.n, watch.went_on, watch.agent.worked()),
             (3, Some(2), false)
         );
+    }
+}
+
+impl crate::flow::view::View {
+    /// Whether `stage`'s agent of `feature` is open, but isn't the one its
+    /// pick starts now: another agent, or another model.
+    pub(crate) fn stage_agent_moved(
+        &self,
+        projects: &crate::projects::Store,
+        feature: &Feature,
+        stage: Stage,
+    ) -> bool {
+        let Some(run) = feature.runs.get(&stage).filter(|r| r.live()) else {
+            return false;
+        };
+        let workflow = projects.project(&feature.project).map(|p| &p.workflow);
+        match stage_pick(feature, stage, workflow, &self.cli_agents) {
+            Pick::Agent(agent, base) => {
+                run.base != base
+                    || run.asked_model != picked(feature, stage, &agent, &base, PickKind::Model)
+                    || run.asked_effort != picked(feature, stage, &agent, &base, PickKind::Effort)
+            }
+            _ => false,
+        }
+    }
+
+    /// The name of the agent `stage`'s next start runs, if one can.
+    pub(crate) fn next_stage_agent(
+        &self,
+        projects: &crate::projects::Store,
+        feature: &Feature,
+        stage: Stage,
+    ) -> Option<String> {
+        let workflow = projects.project(&feature.project).map(|p| &p.workflow);
+        match stage_pick(feature, stage, workflow, &self.cli_agents) {
+            Pick::Agent(name, _) => Some(name),
+            _ => None,
+        }
+    }
+
+    /// The agent that writes `feature`'s summary and resolves its conflicts:
+    /// the one picked on Ship (else the one fixes go to), its name and
+    /// command with its model; why none can, if so.
+    pub(crate) fn summary_agent(
+        &self,
+        projects: &crate::projects::Store,
+        feature: &Feature,
+    ) -> Result<(String, String), String> {
+        self.picked_cli(projects, feature, Stage::Ship)
+    }
+
+    /// The CLI agent picked on `stage` of `feature` (Build's: the one fixes go
+    /// to), its name and command with its model; why none can, if so.
+    pub(crate) fn picked_cli(
+        &self,
+        projects: &crate::projects::Store,
+        feature: &Feature,
+        stage: Stage,
+    ) -> Result<(String, String), String> {
+        let workflow = projects.project(&feature.project).map(|p| &p.workflow);
+        match stage_pick(feature, stage, workflow, &self.cli_agents) {
+            Pick::Agent(agent, base) => {
+                let base = with_picks(feature, stage, &agent, &base);
+                Ok((agent, base))
+            }
+            Pick::NoCli => Err("No coding agent CLI is installed".into()),
+            Pick::Refused(why) => Err(why),
+        }
+    }
+
+    /// Why `stage` of feature `slug` can't be approved now, as
+    /// `approve_stage` says it: asked first, so nothing is asked in vain.
+    pub(crate) fn approve_refusal(
+        &self,
+        project: &str,
+        slug: &str,
+        stage: Stage,
+    ) -> Option<String> {
+        let feature = self.feature(project, slug)?;
+        let data = store::dir(None, project, slug);
+        let path = artifacts::path(&data, stage);
+        let text = path
+            .as_deref()
+            .and_then(|p| std::fs::read_to_string(p).ok());
+        approval(feature, stage, text.as_deref(), &data).err()
     }
 }

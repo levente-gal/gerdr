@@ -529,7 +529,7 @@ impl Gerdr {
                 return refuse(format!("{name} can't run Discover here"));
             }
         }
-        let others = self.engine.other_projects_dirs(&project);
+        let others = self.engine.projects.other_projects_dirs(&project);
         let work = starting::Work::Named {
             from,
             search,

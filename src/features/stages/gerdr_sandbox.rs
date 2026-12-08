@@ -633,7 +633,11 @@ impl Gerdr {
                 "The sandbox failed before its Prepare steps: no agent can fix that".into(),
             );
         };
-        let (_, command) = match self.engine.picked_cli(&feature, feature::Stage::Build) {
+        let (_, command) = match self.engine.view.picked_cli(
+            &self.engine.projects,
+            &feature,
+            feature::Stage::Build,
+        ) {
             Ok(picked) => picked,
             Err(why) => return self.show_warning(why),
         };

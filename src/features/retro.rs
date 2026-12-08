@@ -231,34 +231,6 @@ impl crate::flow::engine::Engine {
             self.save_feature(&project, &slug);
         }
     }
-
-    /// When `feature`'s retro runs, by its project's `retro`.
-    pub(crate) fn retro_setting(&self, feature: &Feature) -> Retro {
-        self.projects.workflows(feature, |w| w.retro).home
-    }
-
-    /// How `feature`'s retro agent stands, as its watch last judged it
-    /// (`retro_agents_tick`); writing while it wasn't looked at yet.
-    pub(crate) fn retro_agent(&self, feature: &Feature) -> RetroAgent {
-        let Some(own) = live_retro(feature) else {
-            return RetroAgent::None;
-        };
-        let key = (feature.project.clone(), feature.slug.clone(), own.n);
-        (self.view.mirror.retros.iter())
-            .find(|(k, _)| *k == key)
-            .map_or(RetroAgent::Writing, |(_, stands)| *stands)
-    }
-
-    /// Whether shipped feature `slug`'s retro starts as it ships: its
-    /// project asks for that (`Retro::Auto`) and it did ship.
-    pub(super) fn retro_due(&self, project: &str, slug: &str) -> bool {
-        let Some(feature) = self.feature(project, slug) else {
-            return false;
-        };
-        let unshipped = (feature.marks.get(&Stage::Ship))
-            .is_some_and(|m| m.note == super::ship_page::FINISHED_UNSHIPPED);
-        !unshipped && self.retro_setting(feature) == Retro::Auto
-    }
 }
 
 impl crate::flow::engine::Engine {
@@ -268,15 +240,6 @@ impl crate::flow::engine::Engine {
         let own = live_retro(feature)?;
         let pane = own.pane.clone()?;
         (!self.retro_agent(feature).busy()).then_some((own.n, pane))
-    }
-
-    /// Whether `pane` is a retro agent's whose retro waits on the user, as
-    /// its card says: the sidebar's row, "Needs you" and its tab say so too.
-    pub(crate) fn retro_turn_at(&self, pane: &str) -> bool {
-        (self.view.features.all.values().flatten()).any(|f| {
-            live_retro(f).is_some_and(|a| a.pane.as_deref() == Some(pane))
-                && self.retro_agent(f) == RetroAgent::Written
-        })
     }
 }
 
@@ -428,7 +391,10 @@ impl crate::flow::engine::Engine {
         if approved(&feature) {
             return self.show_warning(MADE.into());
         }
-        let (_, command) = match self.picked_cli(&feature, Stage::AiReview) {
+        let (_, command) = match self
+            .view
+            .picked_cli(&self.projects, &feature, Stage::AiReview)
+        {
             Ok(picked) => picked,
             Err(why) => return self.show_warning(why),
         };
@@ -502,7 +468,7 @@ impl crate::flow::engine::Engine {
             return self.show_warning("gerdr has no such project".into());
         };
         let search = texts::root_search(p);
-        let others = self.other_projects_dirs(project);
+        let others = self.projects.other_projects_dirs(project);
         let named = |of: Option<&str>| -> Vec<String> {
             (feature.touched())
                 .filter(|r| r.project.as_deref() == of)
@@ -523,7 +489,7 @@ impl crate::flow::engine::Engine {
             }
             let (search, others) = (
                 texts::root_search(lp),
-                self.other_projects_dirs(&link.project),
+                self.projects.other_projects_dirs(&link.project),
             );
             linked.push((
                 link.project.clone(),
@@ -609,6 +575,36 @@ impl crate::flow::engine::Engine {
             self.save_feature(&project, &slug);
         }
         self.approve_stage(&project, &slug, Stage::Discover);
+    }
+}
+
+impl crate::flow::view::View {
+    /// How `feature`'s retro agent stands, as its watch last judged it
+    /// (`retro_agents_tick`); writing while it wasn't looked at yet.
+    pub(crate) fn retro_agent(&self, feature: &Feature) -> RetroAgent {
+        let Some(own) = live_retro(feature) else {
+            return RetroAgent::None;
+        };
+        let key = (feature.project.clone(), feature.slug.clone(), own.n);
+        (self.mirror.retros.iter())
+            .find(|(k, _)| *k == key)
+            .map_or(RetroAgent::Writing, |(_, stands)| *stands)
+    }
+
+    /// Whether `pane` is a retro agent's whose retro waits on the user, as
+    /// its card says: the sidebar's row, "Needs you" and its tab say so too.
+    pub(crate) fn retro_turn_at(&self, pane: &str) -> bool {
+        (self.features.all.values().flatten()).any(|f| {
+            live_retro(f).is_some_and(|a| a.pane.as_deref() == Some(pane))
+                && self.retro_agent(f) == RetroAgent::Written
+        })
+    }
+}
+
+impl crate::projects::Store {
+    /// When `feature`'s retro runs, by its project's `retro`.
+    pub(crate) fn retro_setting(&self, feature: &Feature) -> Retro {
+        self.workflows(feature, |w| w.retro).home
     }
 }
 
@@ -730,5 +726,23 @@ mod watch_tests {
             judge(&w.look(unknown, at(t0, 606)), true),
             RetroAgent::Written
         );
+    }
+}
+
+impl crate::flow::view::View {
+    /// Whether shipped feature `slug`'s retro starts as it ships: its
+    /// project asks for that (`Retro::Auto`) and it did ship.
+    pub(super) fn retro_due(
+        &self,
+        projects: &crate::projects::Store,
+        project: &str,
+        slug: &str,
+    ) -> bool {
+        let Some(feature) = self.feature(project, slug) else {
+            return false;
+        };
+        let unshipped = (feature.marks.get(&Stage::Ship))
+            .is_some_and(|m| m.note == super::ship_page::FINISHED_UNSHIPPED);
+        !unshipped && projects.retro_setting(feature) == Retro::Auto
     }
 }

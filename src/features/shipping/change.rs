@@ -129,7 +129,7 @@ impl crate::flow::engine::Engine {
         let closes = matches!(change, ShipChange::Removed { abandon: false });
         let criteria = match &change {
             ShipChange::Posted { manual: true, .. } => {
-                self.load_criteria(project, slug);
+                self.view.load_criteria(project, slug);
                 self.view.features.criteria(project, slug).to_vec()
             }
             _ => Vec::new(),

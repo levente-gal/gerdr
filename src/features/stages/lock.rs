@@ -383,7 +383,9 @@ impl crate::flow::engine::Engine {
         !(stage == Stage::Build && dirty)
             && (author || self.stage_locked_by(project, slug, stage).is_some())
     }
+}
 
+impl crate::flow::view::View {
     /// What refusing to change `stage` of feature `slug` says, when it is
     /// locked.
     pub(crate) fn stage_lock_warning(

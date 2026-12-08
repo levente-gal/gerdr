@@ -357,40 +357,6 @@ pub(super) fn judge(feature: &Feature, reading: &Reading) -> Result<(), Refusal>
 }
 
 impl crate::flow::engine::Engine {
-    /// Whether feature `slug` is being set up.
-    pub(crate) fn setting_up(&self, project: &str, slug: &str) -> bool {
-        let key = (project.to_owned(), slug.to_owned());
-        self.view.mirror.setting_up.contains(&key)
-    }
-
-    /// Whether feature `slug`'s checks are being started or run.
-    pub(crate) fn checks_under_way(&self, project: &str, slug: &str) -> bool {
-        let key = (project.to_owned(), slug.to_owned());
-        self.view.mirror.verifying.contains(&key)
-            || (self.feature(project, slug)).is_some_and(checks_running)
-    }
-
-    /// Whether feature `slug`'s checks are being started or run, or wait for
-    /// its setup to end.
-    pub(crate) fn checks_busy(&self, project: &str, slug: &str) -> bool {
-        let key = (project.to_owned(), slug.to_owned());
-        self.view.mirror.pending_verify.contains(&key) || self.checks_under_way(project, slug)
-    }
-
-    /// Why the code of feature `slug` can't be changed now: its checks run on
-    /// it. A key can still ask, with no button showing.
-    pub(crate) fn checks_refusal(&self, project: &str, slug: &str) -> Option<String> {
-        let title = &self.feature(project, slug)?.title;
-        if self.checks_under_way(project, slug) {
-            return Some(format!(
-                "The checks of \u{201c}{title}\u{201d} are running: stop them first"
-            ));
-        }
-        self.checks_busy(project, slug).then(|| {
-            format!("The checks of \u{201c}{title}\u{201d} run once its setup ends: wait for them")
-        })
-    }
-
     /// Why `stage`'s agent of feature `slug` can't be told its prompt now:
     /// `checks_refusal`, except for a fix plan, which reads the code and
     /// changes none (`plan_verify_fixes_early`).
@@ -422,26 +388,6 @@ impl crate::flow::engine::Engine {
             self.show_notice(format!(
                 "\u{201c}{title}\u{201d} changed by its fixes; marking Manual test passed takes it back to Verify"
             ));
-        }
-    }
-}
-
-impl crate::flow::engine::Engine {
-    /// The dot of `feature`'s Build agent while it runs again with Build
-    /// done: just sent work, or seen at work (what was sent isn't known
-    /// after a restart). A line it never acted on stops counting.
-    pub(crate) fn build_agent_fixing(&self, feature: &Feature) -> Option<Dot> {
-        let run = feature.runs.get(&Stage::Build).filter(|r| !r.unsent())?;
-        if !feature.is_done(Stage::Build) || !run.live() {
-            return None;
-        }
-        let key = (feature.project.clone(), feature.slug.clone(), Stage::Build);
-        let sent = self.watch_view(&key).is_some_and(|w| w.fixing);
-        match self.stage_run_state(&feature.project, run).0 {
-            Some(status @ (AgentStatus::Working | AgentStatus::Blocked)) => {
-                Some(Dot::of_status(status))
-            }
-            _ => sent.then_some(Dot::Working),
         }
     }
 }
@@ -1246,6 +1192,60 @@ impl crate::flow::engine::Engine {
             return self.read_review_scope(project, slug, title, reviewed);
         }
         self.launch_reviewer(project, slug, title);
+    }
+}
+
+impl crate::flow::view::View {
+    /// Whether feature `slug` is being set up.
+    pub(crate) fn setting_up(&self, project: &str, slug: &str) -> bool {
+        let key = (project.to_owned(), slug.to_owned());
+        self.mirror.setting_up.contains(&key)
+    }
+
+    /// Whether feature `slug`'s checks are being started or run.
+    pub(crate) fn checks_under_way(&self, project: &str, slug: &str) -> bool {
+        let key = (project.to_owned(), slug.to_owned());
+        self.mirror.verifying.contains(&key)
+            || (self.feature(project, slug)).is_some_and(checks_running)
+    }
+
+    /// Whether feature `slug`'s checks are being started or run, or wait for
+    /// its setup to end.
+    pub(crate) fn checks_busy(&self, project: &str, slug: &str) -> bool {
+        let key = (project.to_owned(), slug.to_owned());
+        self.mirror.pending_verify.contains(&key) || self.checks_under_way(project, slug)
+    }
+
+    /// Why the code of feature `slug` can't be changed now: its checks run on
+    /// it. A key can still ask, with no button showing.
+    pub(crate) fn checks_refusal(&self, project: &str, slug: &str) -> Option<String> {
+        let title = &self.feature(project, slug)?.title;
+        if self.checks_under_way(project, slug) {
+            return Some(format!(
+                "The checks of \u{201c}{title}\u{201d} are running: stop them first"
+            ));
+        }
+        self.checks_busy(project, slug).then(|| {
+            format!("The checks of \u{201c}{title}\u{201d} run once its setup ends: wait for them")
+        })
+    }
+
+    /// The dot of `feature`'s Build agent while it runs again with Build
+    /// done: just sent work, or seen at work (what was sent isn't known
+    /// after a restart). A line it never acted on stops counting.
+    pub(crate) fn build_agent_fixing(&self, feature: &Feature) -> Option<Dot> {
+        let run = feature.runs.get(&Stage::Build).filter(|r| !r.unsent())?;
+        if !feature.is_done(Stage::Build) || !run.live() {
+            return None;
+        }
+        let key = (feature.project.clone(), feature.slug.clone(), Stage::Build);
+        let sent = self.watch_view(&key).is_some_and(|w| w.fixing);
+        match self.stage_run_state(&feature.project, run).0 {
+            Some(status @ (AgentStatus::Working | AgentStatus::Blocked)) => {
+                Some(Dot::of_status(status))
+            }
+            _ => sent.then_some(Dot::Working),
+        }
     }
 }
 

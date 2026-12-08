@@ -81,10 +81,15 @@ impl Gerdr {
         }
         let check = self.last_probe(project, slug).and_then(|p| p.ship.as_ref());
         let bases = bases(&feature, check);
-        let (_, command) = match self.engine.picked_cli(&feature, Stage::Build) {
-            Ok(picked) => picked,
-            Err(why) => return self.show_warning(why),
-        };
+        let (_, command) =
+            match self
+                .engine
+                .view
+                .picked_cli(&self.engine.projects, &feature, Stage::Build)
+            {
+                Ok(picked) => picked,
+                Err(why) => return self.show_warning(why),
+            };
         let plan = if planning { "yes" } else { "" };
         let vars = [
             ("ship.why", problem.why),

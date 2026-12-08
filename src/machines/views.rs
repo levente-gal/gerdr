@@ -730,15 +730,6 @@ impl Gerdr {
 }
 
 impl Engine {
-    /// This project's features other machines write.
-    pub(crate) fn viewed_of(&self, project: &str) -> &[Feature] {
-        self.view
-            .features
-            .viewed
-            .get(project)
-            .map_or(&[], Vec::as_slice)
-    }
-
     /// What a machine told of its features: they replace what it told before.
     pub(crate) fn machine_viewed(&mut self, id: &str, news: ViewNews) {
         let ViewNews {
@@ -901,26 +892,6 @@ impl Engine {
         if changed {
             self.seen_folders_changed();
         }
-    }
-
-    /// Everything reading a feature's files finds those of the ones shown here.
-    pub(crate) fn seen_folders_changed(&self) {
-        let data = crate::projects::data_dir();
-        let own = |project: &str, slug: &str| {
-            (self.view.features.all.get(project).into_iter().flatten()).any(|f| f.slug == slug)
-        };
-        let seen = (self.view.features.viewed.iter())
-            .flat_map(|(project, all)| all.iter().map(move |f| (project, f)))
-            .filter(|(project, f)| !own(project, &f.slug))
-            .filter_map(|(project, f)| {
-                let root = view::root(&data, f.writer.as_deref()?);
-                let dir = store::dir(Some(&root), project, &f.slug);
-                // Just moved away, its copy isn't here yet: its files still are.
-                dir.is_dir()
-                    .then(|| ((project.clone(), f.slug.clone()), dir))
-            })
-            .collect();
-        store::set_seen(seen);
     }
 
     /// Read what's kept of other machines, from before: their features show with
@@ -1207,6 +1178,33 @@ pub(crate) fn own_id() -> Option<String> {
     let raw = std::fs::read_to_string(crate::projects::data_dir().join("machine-id")).ok()?;
     let id = raw.trim().to_owned();
     (!id.is_empty()).then(|| ID.get_or_init(|| id).clone())
+}
+
+impl crate::flow::view::View {
+    /// This project's features other machines write.
+    pub(crate) fn viewed_of(&self, project: &str) -> &[Feature] {
+        self.features.viewed.get(project).map_or(&[], Vec::as_slice)
+    }
+
+    /// Everything reading a feature's files finds those of the ones shown here.
+    pub(crate) fn seen_folders_changed(&self) {
+        let data = crate::projects::data_dir();
+        let own = |project: &str, slug: &str| {
+            (self.features.all.get(project).into_iter().flatten()).any(|f| f.slug == slug)
+        };
+        let seen = (self.features.viewed.iter())
+            .flat_map(|(project, all)| all.iter().map(move |f| (project, f)))
+            .filter(|(project, f)| !own(project, &f.slug))
+            .filter_map(|(project, f)| {
+                let root = view::root(&data, f.writer.as_deref()?);
+                let dir = store::dir(Some(&root), project, &f.slug);
+                // Just moved away, its copy isn't here yet: its files still are.
+                dir.is_dir()
+                    .then(|| ((project.clone(), f.slug.clone()), dir))
+            })
+            .collect();
+        store::set_seen(seen);
+    }
 }
 
 #[cfg(test)]

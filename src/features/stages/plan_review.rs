@@ -858,24 +858,6 @@ impl crate::flow::engine::Engine {
 }
 
 impl crate::flow::engine::Engine {
-    /// The panes of this review's agents still there: the stage's run, and
-    /// the reviewer parked while the final plan is written.
-    fn plan_review_panes(&self, project: &str, slug: &str) -> Vec<String> {
-        let Some(feature) = self.feature(project, slug) else {
-            return Vec::new();
-        };
-        let parked = feature
-            .plan_review
-            .as_ref()
-            .and_then(|r| r.reviewer.as_ref());
-        (feature.runs.get(&STAGE).into_iter().chain(parked))
-            .filter_map(|run| run.pane.clone())
-            .filter(|pane| self.pane_there(project, pane))
-            .collect()
-    }
-}
-
-impl crate::flow::engine::Engine {
     /// Close the reviewer parked while the final plan was written.
     pub(crate) fn close_parked_reviewer(&mut self, project: &str, slug: &str) {
         let parked = self
@@ -1044,7 +1026,7 @@ impl crate::flow::engine::Engine {
         };
         let names = self.projects.names(&feature);
         let mut values = crate::features::stages::agents::vars(&feature, &names, &data, STAGE);
-        self.sandbox_var(&feature, &mut values);
+        self.projects.sandbox_var(&feature, &mut values);
         values.insert("comments.path".into(), file.display().to_string());
         let sent = prompts::render_builtin("plan-review-back", &values)
             .map_err(|e| e.to_string())
@@ -1259,6 +1241,24 @@ impl crate::flow::engine::Engine {
                 serde_json::Value::Null
             }
         }
+    }
+}
+
+impl crate::flow::view::View {
+    /// The panes of this review's agents still there: the stage's run, and
+    /// the reviewer parked while the final plan is written.
+    fn plan_review_panes(&self, project: &str, slug: &str) -> Vec<String> {
+        let Some(feature) = self.feature(project, slug) else {
+            return Vec::new();
+        };
+        let parked = feature
+            .plan_review
+            .as_ref()
+            .and_then(|r| r.reviewer.as_ref());
+        (feature.runs.get(&STAGE).into_iter().chain(parked))
+            .filter_map(|run| run.pane.clone())
+            .filter(|pane| self.pane_there(project, pane))
+            .collect()
     }
 }
 

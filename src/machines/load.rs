@@ -101,16 +101,6 @@ fn choose(here: &Seat, machines: &[Seat]) -> Option<String> {
 impl Gerdr {}
 
 impl crate::flow::engine::Engine {
-    /// Whether `stage`'s place in `feature` says whichever is least busy.
-    pub(crate) fn goes_to_least_busy(&self, feature: &Feature, stage: Stage) -> bool {
-        if let Some(picked) = feature.stage_machines.get(&stage) {
-            return picked == LEAST_BUSY;
-        }
-        (self.projects.project(&feature.project))
-            .and_then(|p| p.workflow.machines.get(&stage))
-            .is_some_and(|name| name == LEAST_BUSY)
-    }
-
     /// What gerdr started lately on machine `id`, `None` for this one.
     fn started_lately(&self, id: Option<&str>) -> u32 {
         let since = now().saturating_sub(RECENT_SECS);
@@ -154,6 +144,18 @@ impl crate::flow::engine::Engine {
             set_up: false,
         };
         choose(&here, &machines).map_or(Placed::Here, Placed::There)
+    }
+}
+
+impl crate::projects::Store {
+    /// Whether `stage`'s place in `feature` says whichever is least busy.
+    pub(crate) fn goes_to_least_busy(&self, feature: &Feature, stage: Stage) -> bool {
+        if let Some(picked) = feature.stage_machines.get(&stage) {
+            return picked == LEAST_BUSY;
+        }
+        (self.project(&feature.project))
+            .and_then(|p| p.workflow.machines.get(&stage))
+            .is_some_and(|name| name == LEAST_BUSY)
     }
 }
 
