@@ -238,10 +238,40 @@ pub enum Effect {
         focus: bool,
     },
     /// Feature `slug`'s start ended: its workspace goes, and the user is
-    /// back on the workspace of record `back` if they were on its page.
+    /// back where they began it if they were on its page.
     EndStarting {
         slug: String,
-        back: Option<String>,
+    },
+    /// The start begun as `old` (an issue's, before its dialog) goes on as
+    /// feature `new`, titled `title`.
+    StartingRekeyed {
+        project: String,
+        old: String,
+        new: String,
+        title: String,
+    },
+    /// Feature `slug` is made and kept: its Starting page turns into its
+    /// own, and `text` says so.
+    StartingMade {
+        project: String,
+        slug: String,
+        text: String,
+    },
+    /// Feature `slug`, made from a seeded dialog, goes on to Discover with
+    /// what it was seeded with.
+    SeededMade {
+        project: String,
+        slug: String,
+        seed: crate::features::Seed,
+    },
+    /// The issue of feature `slug`'s start was read and taken: the new
+    /// feature dialog opens seeded with it, titled `title`.
+    IssueRead {
+        project: String,
+        slug: String,
+        from: Option<std::path::PathBuf>,
+        title: String,
+        seed: crate::features::Seed,
     },
     /// Feature `slug` being made is called `title` now.
     StartingRenamed {
@@ -295,7 +325,15 @@ pub enum Effect {
 impl Effect {
     /// Whether every desktop does it, not only the one running the flow.
     pub fn to_every_desktop(&self) -> bool {
-        matches!(self, Self::LeftHere { .. } | Self::TakeEnded { .. })
+        matches!(
+            self,
+            Self::LeftHere { .. }
+                | Self::TakeEnded { .. }
+                | Self::EndStarting { .. }
+                | Self::StartingRekeyed { .. }
+                | Self::StartingRenamed { .. }
+                | Self::StartingMade { .. }
+        )
     }
 }
 
@@ -622,6 +660,7 @@ impl Engine {
             .cloned()
             .chain(run.setting_up)
             .collect();
+        m.starting = base.starting.iter().cloned().chain(run.starting).collect();
     }
 
     /// The run state part of the mirror: the work running off the thread,
@@ -650,6 +689,9 @@ impl Engine {
             verifying: jobs.build.verifying.iter().cloned().collect(),
             pending_verify: jobs.build.pending_verify.iter().cloned().collect(),
             setting_up: jobs.build.setting_up.iter().cloned().collect(),
+            starting: (jobs.starting.iter())
+                .map(|(k, s)| (k.clone(), s.clone()))
+                .collect(),
             ..Default::default()
         }
     }
@@ -1308,6 +1350,16 @@ impl Engine {
                 return json!(self.start_own_agent(p, s, &command, task.map(|t| *t)));
             }
             Act::Create { new } => return json!(self.create_feature(p, s, *new)),
+            Act::MakeFeature {
+                title,
+                then,
+                focus,
+                work,
+                was,
+            } => return json!(self.make_feature(p, &title, (then, focus), *work, was.as_deref())),
+            Act::StartFromIssue { from, issue } => self.start_from_issue(p.to_owned(), from, issue),
+            Act::Starting { act } => self.starting_act(p, s, act),
+            Act::RetroFeature => self.retro_feature(p, s),
             Act::Linked { made, repos } => return json!(self.link_feature(p, s, made, repos)),
             Act::AddContext { repo } => return json!(self.add_context_repo(p, s, repo)),
             Act::DropContext { key } => return json!(self.drop_context_repo(p, s, &key)),
@@ -1893,6 +1945,50 @@ mod tests {
         assert!(engine.feature("p", "a").unwrap().stage_machines.is_empty());
         // Here, with none connected: nowhere to go.
         assert_eq!(engine.next_place("p", "a", Stage::Build), None);
+    }
+
+    #[test]
+    fn a_start_is_the_daemons_and_a_desktop_reads_it_over_the_wire() {
+        use crate::features::starting::{Act as StartAct, Then, Work};
+        let (mut engine, _) = engine(&root("starts"));
+        let work = Work::Dialog {
+            root: crate::feature::layout::Root {
+                path: "/nowhere".into(),
+                multi: false,
+                repos: Vec::new(),
+                home: None,
+            },
+            touched: Vec::new(),
+            links: Vec::new(),
+        };
+        let then = (Then::Plain, true);
+        let slug = engine.make_feature("p", "New thing", then.clone(), work.clone(), None);
+        let slug = slug.expect("begun");
+        // The desktop has only what the daemon sent, as JSON.
+        let sent = serde_json::to_value(engine.mirror(&engine.view.mirror)).unwrap();
+        let mut desktop = Engine::new(Box::new(Fake::default()));
+        desktop.view.mirror = serde_json::from_value(sent).unwrap();
+        let shown = desktop.starting("p", &slug).expect("shown");
+        assert_eq!(shown.title, "New thing");
+        assert_eq!(shown.work.as_ref(), Some(&work));
+        // One of that title is being made: no second.
+        engine.out.clear();
+        assert_eq!(
+            engine.make_feature("p", "New thing", then, work, None),
+            None
+        );
+        assert!(
+            matches!(&engine.out[..], [Effect::Say { .. }]),
+            "{:?}",
+            engine.out
+        );
+        // Stopped with nothing running, it ends at once.
+        engine.out.clear();
+        engine.starting_act("p", &slug, StartAct::Stop);
+        assert!(engine.starting("p", &slug).is_none());
+        assert!(
+            (engine.out.iter()).any(|e| matches!(e, Effect::EndStarting { slug: s } if *s == slug))
+        );
     }
 
     #[test]

@@ -120,7 +120,9 @@ impl Gerdr {
     /// Make `origin`'s proposals a feature, each kind its own way.
     fn make_feature(&mut self, origin: &Origin) {
         match origin {
-            Origin::Retro { project, slug, .. } => self.engine.retro_feature(project, slug),
+            Origin::Retro { project, slug, .. } => {
+                self.flow_act::<()>(project, slug, crate::flow::Act::RetroFeature)
+            }
             Origin::Run { id, .. } => self.run_feature(*id),
         }
     }

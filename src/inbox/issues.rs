@@ -44,14 +44,14 @@ fn board_problem(slug: &str, err: &str) -> String {
 }
 
 /// Where an issue comes from.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum IssueSource {
     GitHub,
     Linear,
 }
 
 /// An open issue assigned to the user.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Issue {
     pub source: IssueSource,
     /// Stable across reads: `<host>/<slug>#<n>` for GitHub, the issue's

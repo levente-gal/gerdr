@@ -530,82 +530,27 @@ impl Gerdr {
             }
         }
         let others = self.engine.other_projects_dirs(&project);
-        let slug = self.engine.new_feature_slug(&project, &title);
-        if self.engine.starting(&project, &slug).is_some() {
-            return refuse(format!("\u{201c}{title}\u{201d} is being made already"));
-        }
-        let then = starting::Then::Phone { idea, agent };
-        let busy = Busy {
-            project: project.clone(),
-            slug: slug.clone(),
-            job: Job::Create,
-            repo: None,
-            what: format!("Creating \u{201c}{title}\u{201d}"),
+        let work = starting::Work::Named {
+            from,
+            search,
+            others,
+            named,
+            links: Vec::new(),
         };
-        let shown = title.clone();
-        let (p, s) = (project.clone(), slug.clone());
-        let work = std::sync::Arc::new(move || {
-            let (root, result) = match phone_root(&from, &search, &others, &named) {
-                Ok((root, touched)) => {
-                    let result = layout::create_spanning(&root, &slug, &touched, &[]);
-                    (root, result)
-                }
-                Err(why) => {
-                    let root = layout::Root {
-                        path: from.clone(),
-                        multi: false,
-                        repos: Vec::new(),
-                        home: None,
-                    };
-                    (root, Err(why))
-                }
-            };
-            Done::Created {
-                project: project.clone(),
-                title: title.clone(),
-                slug: slug.clone(),
-                root,
-                result,
-            }
-        });
         // Its Starting page opens behind on the desktop; the phone has its
         // answer at once, to show the start's steps itself.
-        self.engine.start_making(busy, &shown, then, false, work);
+        let act = crate::flow::Act::MakeFeature {
+            title: title.clone(),
+            then: starting::Then::Phone { idea, agent },
+            focus: false,
+            work: Box::new(work),
+            was: None,
+        };
+        let Some(slug) = self.flow_act::<Option<String>>(&project, "", act) else {
+            return refuse(format!("\u{201c}{title}\u{201d} wasn't begun"));
+        };
         // The phone may have given up on it.
-        let _ = answer.send(begun(&p, &s));
-    }
-
-    /// The worktrees of a feature the phone asked for were made: keep it as
-    /// the dialog's are, and start its Discover agent on what the phone
-    /// gave. The phone was answered as it began (`phone_create`).
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn phone_created(
-        &mut self,
-        idea: String,
-        agent: Option<String>,
-        project: String,
-        title: String,
-        slug: String,
-        root: layout::Root,
-        result: Result<(layout::Created, Vec<(feature::Link, layout::Created)>), String>,
-    ) {
-        let (p, s) = (project.clone(), slug.clone());
-        self.feature_created(project, title, slug, root, result, Default::default());
-        if self.feature(&p, &s).is_none() {
-            return;
-        }
-        let idea = idea.trim();
-        if !idea.is_empty() {
-            let path = store::dir(None, &p, &s).join(feature::artifacts::IDEA);
-            if let Err(err) = std::fs::write(&path, format!("{idea}\n")) {
-                tracing::warn!("writing {}: {err}", path.display());
-                self.show_error(format!("Couldn't keep what it is for: {err}"));
-            }
-        }
-        if let Some(name) = agent {
-            self.pick_stage_agent(&p, &s, Stage::Discover, &name);
-        }
-        self.start_stage_agent(&p, &s, Stage::Discover, false);
+        let _ = answer.send(begun(&project, &slug));
     }
 
     /// The page of `stage` (by its place in `Stage::ALL`; none: the one

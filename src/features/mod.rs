@@ -266,6 +266,9 @@ pub struct Desktop {
     /// What was pressed on one the flow daemon takes over now, for when it
     /// has it (`Effect::TakeEnded`).
     pub(crate) take_presses: BTreeMap<(String, String), Option<PanelOutcome>>,
+    /// The workspace record each start shown here began from, by slug:
+    /// Stop goes back there.
+    pub(crate) starting_back: BTreeMap<String, String>,
 }
 
 impl Desktop {
@@ -418,6 +421,9 @@ pub struct Mirror {
     /// slug and stage, where that is not here (`Engine::placed`).
     #[serde(default)]
     pub(crate) places: Vec<((String, String, Stage), crate::machines::work::Placed)>,
+    /// The features being made (Starting), by project and slug.
+    #[serde(default)]
+    pub(crate) starting: Vec<((String, String), starting::Starting)>,
 }
 
 /// What herdr says of the panes of a project's session (see `Mirror::panes`).
@@ -1157,7 +1163,7 @@ pub struct NewFeatureDialog {
 
 /// What the new feature dialog was opened with: an issue of the team's
 /// tracker or a todo to start a feature from.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Seed {
     /// Where it came from, said in the heading: `#12`, a todo.
     pub from: String,

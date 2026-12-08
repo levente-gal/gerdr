@@ -451,7 +451,10 @@ impl Gerdr {
             // An issue's start ends with its dialog: the issue goes back.
             DialogOutcome::Cancel => {
                 if let Some(slug) = dialog.starting {
-                    self.engine.stop_starting(&dialog.project, &slug);
+                    let act = crate::flow::Act::Starting {
+                        act: starting::Act::Stop,
+                    };
+                    self.flow_act::<()>(&dialog.project, &slug, act);
                 }
                 return;
             }
@@ -482,78 +485,22 @@ impl Gerdr {
             }
         };
         let project = dialog.project;
-        let slug = self.engine.new_feature_slug(&project, &title);
-        if let Some(old) = &dialog.starting {
-            self.rekey_starting(&project, old, &slug, &title);
-        }
         let then = match dialog.seed {
             Some(seed) => starting::Then::Seeded(seed),
             None => starting::Then::Plain,
         };
-        let busy = Busy {
-            project: project.clone(),
-            slug: slug.clone(),
-            job: Job::Create,
-            repo: None,
-            what: format!("Creating \u{201c}{title}\u{201d}"),
+        let act = crate::flow::Act::MakeFeature {
+            title,
+            then,
+            focus: true,
+            work: Box::new(starting::Work::Dialog {
+                root,
+                touched,
+                links,
+            }),
+            was: dialog.starting,
         };
-        let work = gerdr_starting::dialog_work(project, title.clone(), slug, root, touched, links);
-        self.engine.start_making(busy, &title, then, true, work);
-    }
-
-    /// A feature's worktrees were made, or not: keep it, show it, and say
-    /// what was changed outside its folder.
-    pub(super) fn feature_created(
-        &mut self,
-        project: String,
-        title: String,
-        slug: String,
-        root: Root,
-        result: Result<(Created, Vec<(feature::Link, Created)>), String>,
-        seeded: Seeded,
-    ) {
-        let (created, linked) = match result {
-            Ok(made) => made,
-            Err(why) => {
-                tracing::warn!("creating feature {project}/{slug}: {why}");
-                return self.show_error(format!("Couldn't create \u{201c}{title}\u{201d}: {why}"));
-            }
-        };
-        // A slug used before: this folder has no link yet.
-        self.engine.view.features.docs_linked.remove(&created.dir);
-        let mut ignores = created.ignores.clone();
-        ignores.extend(linked.iter().flat_map(|(_, c)| c.ignores.iter().cloned()));
-        let text = created_text(&title, &root.path, &ignores);
-        let new = NewFeature {
-            title: title.clone(),
-            root: root.path,
-            multi: root.multi,
-            created,
-            linked,
-            seeded,
-        };
-        let act = crate::flow::Act::Create { new: Box::new(new) };
-        if !self.flow_act::<bool>(&project, &slug, act) {
-            return;
-        }
-        // Its Starting page turns into its own where it shows; else it waits
-        // there, a toast's Go away.
-        if self.starting_made(&project, &slug) {
-            self.show_success(text);
-        } else {
-            let go = MenuAction::OpenFeature(project.clone(), slug.clone());
-            self.toast_with(
-                text,
-                crate::ui::toast::Level::Success,
-                Some(("Go".into(), go)),
-            );
-        }
-        self.flow_act::<bool>(&project, &slug, crate::flow::Act::StartSetup { only: None });
-        self.flow_act::<()>(
-            &project,
-            &slug,
-            crate::flow::Act::RefreshGraphs { only_missing: true },
-        );
+        self.flow_act::<Option<String>>(&project, "", act);
     }
 
     /// Bring `adds` into the folders of open feature `slug` off the thread, shown in the tasks panel meanwhile. A setup or check

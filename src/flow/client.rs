@@ -490,6 +490,7 @@ impl Gerdr {
                 self.engine.jobs.pushed = (*mirror).clone();
                 self.engine.view.mirror = *mirror;
                 self.engine.publish();
+                self.starts_came();
             }
             Push::Probed {
                 project,
@@ -619,9 +620,30 @@ impl Gerdr {
                     title,
                     focus,
                 } => self.open_starting(&project, &slug, &title, focus),
-                super::engine::Effect::EndStarting { slug, back } => {
-                    self.starting_ended(&slug, back.as_deref());
-                }
+                super::engine::Effect::EndStarting { slug } => self.starting_ended(&slug),
+                super::engine::Effect::StartingRekeyed {
+                    project: _,
+                    old,
+                    new,
+                    title,
+                } => self.rekey_starting(&old, &new, &title),
+                super::engine::Effect::StartingMade {
+                    project,
+                    slug,
+                    text,
+                } => self.feature_started(&project, &slug, text),
+                super::engine::Effect::SeededMade {
+                    project,
+                    slug,
+                    seed,
+                } => self.seeded_made(seed, project, slug),
+                super::engine::Effect::IssueRead {
+                    project,
+                    slug,
+                    from,
+                    title,
+                    seed,
+                } => self.issue_read(project, slug, from, &title, seed),
                 super::engine::Effect::StartingRenamed { slug, title } => {
                     if let Some(w) = self.starting_workspace(&slug) {
                         self.workspaces[w].name = title;

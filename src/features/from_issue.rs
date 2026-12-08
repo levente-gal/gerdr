@@ -45,86 +45,40 @@ impl Gerdr {
         }
         self.close_inbox();
         // Its page shows at once, reading it.
-        self.engine.start_from_issue(project, from, issue);
+        let act = crate::flow::Act::StartFromIssue { from, issue };
+        self.flow_act::<()>(&project, "", act);
     }
 
-    /// Issue `issue`'s text was read and the issue taken, or not, for the
-    /// Starting page of `slug`: the new feature dialog opens seeded with
-    /// it, or the page says why not.
-    pub(super) fn issue_taken(
+    /// The issue of feature `slug`'s start was read (`Effect::IssueRead`):
+    /// the new feature dialog opens seeded with it, in its project only.
+    pub(crate) fn issue_read(
         &mut self,
         project: String,
         slug: String,
         from: Option<PathBuf>,
-        issue: Issue,
-        result: Result<(Text, Option<crate::inbox::tracker::Before>), String>,
+        title: &str,
+        seed: Seed,
     ) {
-        let (text, before) = match result {
-            Ok(read) => read,
-            Err(why) => {
-                tracing::warn!("reading {}: {why}", issue.key);
-                self.engine
-                    .starting_read(&project, &slug, &issue.key, None, Some(why));
-                return;
-            }
-        };
-        let claimed = (before.zip(from.clone())).map(|(before, home)| starting::Claimed {
-            home,
-            issue: issue.clone(),
-            before,
-        });
-        if !self
-            .engine
-            .starting_read(&project, &slug, &text.title, claimed, None)
-        {
-            return;
-        }
         if self.project.as_deref() != Some(project.as_str()) {
-            self.engine.stop_starting(&project, &slug);
+            let act = crate::flow::Act::Starting {
+                act: starting::Act::Stop,
+            };
+            self.flow_act::<()>(&project, &slug, act);
             return self.show_warning(format!(
                 "{} was read for another project: start it from there",
-                issue.key
+                seed.from
             ));
         }
-        let seed = Seed {
-            from: issue.key.clone(),
-            idea: idea(&issue.key, &text),
-            issue: Some(feature::IssueRef {
-                key: issue.key.clone(),
-                url: text.url.clone(),
-                closes: closes(&issue),
-            }),
-            brief: None,
-            run: None,
-        };
-        self.open_seeded(from, &text.title, seed);
+        self.open_seeded(from, title, seed);
         if let Some(dialog) = self.ui.overlays.new_feature.as_mut() {
             dialog.starting = Some(slug);
         }
     }
 
-    /// A feature from a seeded dialog was made, or not: kept as any new
-    /// feature is, the issue it came from with it, and its Discover agent
-    /// started on what it is for.
-    pub(super) fn seeded_created(
-        &mut self,
-        seed: Seed,
-        project: String,
-        title: String,
-        slug: String,
-        root: layout::Root,
-        result: Result<(layout::Created, Vec<(feature::Link, layout::Created)>), String>,
-    ) {
-        // A run's proposal brings the skills it was written by.
-        let skills = (seed.run.and_then(|(id, _)| super::project_run::load(id)))
-            .map(|run| run.kind.kept())
-            .unwrap_or_default();
-        let seeded = super::gerdr_dialog::Seeded {
-            from: Some(seed.from.clone()),
-            issue: seed.issue.clone(),
-            skills,
-        };
-        self.feature_created(project.clone(), title, slug.clone(), root, result, seeded);
+    /// A feature from a seeded dialog was made and kept, the issue it came
+    /// from with it (`Effect::StartingMade`): its Discover agent starts on
+    /// what it is for.
+    pub(crate) fn seeded_made(&mut self, seed: Seed, project: String, slug: String) {
         if self.feature(&project, &slug).is_none() {
             return;
         }
@@ -176,6 +130,55 @@ impl Gerdr {
         if !self.ask_skills(&wanted, "Discover stage", without) {
             self.start_stage_agent(&project, &slug, Stage::Discover, false);
         }
+    }
+}
+
+impl crate::flow::engine::Engine {
+    /// Issue `issue`'s text was read and the issue taken, or not, for the
+    /// Starting page of `slug`: a desktop opens the new feature dialog
+    /// seeded with it, or the page says why not.
+    pub(super) fn issue_taken(
+        &mut self,
+        project: &str,
+        slug: &str,
+        from: Option<PathBuf>,
+        issue: Issue,
+        result: Result<(Text, Option<crate::inbox::tracker::Before>), String>,
+    ) {
+        let (text, before) = match result {
+            Ok(read) => read,
+            Err(why) => {
+                tracing::warn!("reading {}: {why}", issue.key);
+                self.starting_read(project, slug, &issue.key, None, Some(why));
+                return;
+            }
+        };
+        let claimed = (before.zip(from.clone())).map(|(before, home)| starting::Claimed {
+            home,
+            issue: issue.clone(),
+            before,
+        });
+        if !self.starting_read(project, slug, &text.title, claimed, None) {
+            return;
+        }
+        let seed = Seed {
+            from: issue.key.clone(),
+            idea: idea(&issue.key, &text),
+            issue: Some(feature::IssueRef {
+                key: issue.key.clone(),
+                url: text.url.clone(),
+                closes: closes(&issue),
+            }),
+            brief: None,
+            run: None,
+        };
+        self.out.push(crate::flow::engine::Effect::IssueRead {
+            project: project.to_owned(),
+            slug: slug.to_owned(),
+            from,
+            title: text.title,
+            seed,
+        });
     }
 }
 

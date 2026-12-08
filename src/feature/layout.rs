@@ -18,7 +18,7 @@ pub const CURSOR_DENY: &str = ".cursorignore";
 pub const CURSOR_INDEX: &str = ".cursorindexingignore";
 
 /// Where a project's repositories are, as a new feature would use them.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Root {
     /// The repository's top folder for a single one, else the folder
     /// holding several.
@@ -34,7 +34,7 @@ pub struct Root {
 }
 
 /// A repository found under a root.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Found {
     /// Its folder's name.
     pub name: String,
@@ -461,7 +461,7 @@ fn chosen<'a>(root: &'a Root, touched: &[String], project: Option<&str>) -> Vec<
 }
 
 /// A linked project to make a feature's folder in.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct LinkSpec {
     /// The project's id.
     pub project: String,

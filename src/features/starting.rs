@@ -6,8 +6,10 @@
 //! What this file decides is plain data: the steps, their marks and times,
 //! what the page and the sidebar row say, and which buttons it offers.
 
-use std::sync::Arc;
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
+
+use serde::{Deserialize, Serialize};
 
 use serde_json::{Value, json};
 
@@ -16,12 +18,13 @@ use crate::chrome::{
     ButtonStyle, CardTone, CheckLine, CheckTone, FeatureCard, NodeMark, PageButton, PageSection,
     StagePage,
 };
-use crate::feature::Stage;
+use crate::feature::{Stage, layout};
 
 /// A step of a start, in the order they run. Only those a start runs are
 /// listed: a sidebar start reads no issue, and waits for git only when
 /// another's command holds a repository.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub(crate) enum Step {
     ReadIssue,
     WaitGit,
@@ -39,16 +42,21 @@ impl Step {
 }
 
 /// A step with when it began and ended.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct StepRun {
     pub(crate) step: Step,
+    #[serde(with = "at_ms::opt")]
     pub(crate) began: Option<Instant>,
+    #[serde(with = "at_ms::opt")]
     pub(crate) ended: Option<Instant>,
 }
 
 /// What follows once the worktrees are made.
-pub(crate) enum Then {
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Then {
     /// Kept and set up, as the new feature dialog's are.
+    #[default]
     Plain,
     /// Started from a seeded dialog: an issue, a todo, a run's proposal.
     Seeded(Seed),
@@ -58,13 +66,110 @@ pub(crate) enum Then {
     Phone { idea: String, agent: Option<String> },
 }
 
-/// The work making its worktrees, run again by Retry.
-pub(crate) type Work = Arc<dyn Fn() -> Done + Send + Sync>;
+/// Where a new feature's repositories are looked for, as `texts::root_search`
+/// gives it: the folders, the names left out, and the bases set.
+pub(crate) type Search = (Vec<PathBuf>, Vec<String>, Vec<(String, String)>);
 
-/// A feature being made.
+/// The work making its worktrees, run again by Retry: plain data, so the
+/// flow daemon runs it whoever asked.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Work {
+    /// As the new feature dialog sends it.
+    Dialog {
+        root: layout::Root,
+        touched: Vec<String>,
+        links: Vec<layout::LinkSpec>,
+    },
+    /// Its repositories found by name under `from`, as a phone's or a
+    /// retro's start finds them, with linked projects' (`links`).
+    Named {
+        from: PathBuf,
+        search: Search,
+        others: Vec<PathBuf>,
+        named: Vec<String>,
+        links: Vec<NamedLink>,
+    },
+}
+
+/// A linked project of a `Work::Named`: its id and name, its root, and
+/// its repositories found by name as the home project's are.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NamedLink {
+    pub(crate) project: String,
+    pub(crate) name: String,
+    pub(crate) root: PathBuf,
+    pub(crate) search: Search,
+    pub(crate) others: Vec<PathBuf>,
+    pub(crate) named: Vec<String>,
+}
+
+impl Work {
+    /// Make feature `slug`'s worktrees, off the thread.
+    pub(crate) fn run(&self, project: &str, title: &str, slug: &str) -> Done {
+        let (root, result) = match self {
+            Work::Dialog {
+                root,
+                touched,
+                links,
+            } => {
+                let result = layout::create_spanning(root, slug, touched, links);
+                (root.clone(), result)
+            }
+            Work::Named {
+                from,
+                search,
+                others,
+                named,
+                links,
+            } => {
+                let links = (links.iter()).map(|l| {
+                    let (root, touched) =
+                        super::phone_page::link_root(&l.root, &l.search, &l.others, &l.named)
+                            .map_err(|why| format!("{}: {why}", l.name))?;
+                    Ok(layout::LinkSpec {
+                        project: l.project.clone(),
+                        name: l.name.clone(),
+                        root,
+                        touched,
+                    })
+                });
+                let links: Result<Vec<_>, String> = links.collect();
+                let made = super::phone_page::phone_root(from, search, others, named)
+                    .and_then(|(root, touched)| Ok((root, touched, links?)));
+                match made {
+                    Ok((root, touched, links)) => {
+                        let result = layout::create_spanning(&root, slug, &touched, &links);
+                        (root, result)
+                    }
+                    Err(why) => {
+                        let root = layout::Root {
+                            path: from.clone(),
+                            multi: false,
+                            repos: Vec::new(),
+                            home: None,
+                        };
+                        (root, Err(why))
+                    }
+                }
+            }
+        };
+        Done::Created {
+            project: project.to_owned(),
+            title: title.to_owned(),
+            slug: slug.to_owned(),
+            root,
+            result,
+        }
+    }
+}
+
+/// A feature being made, as the flow daemon has it and sends it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Starting {
     /// Its title; an issue's key until the issue is read.
     pub(crate) title: String,
+    #[serde(with = "at_ms")]
     pub(crate) began: Instant,
     pub(crate) steps: Vec<StepRun>,
     /// The repositories whose worktrees were begun, in order: `true` once
@@ -80,8 +185,6 @@ pub(crate) struct Starting {
     /// Makes its worktrees; none until the dialog of an issue's start is
     /// sent.
     pub(crate) work: Option<Work>,
-    /// The workspace's record it was started from: Stop goes back there.
-    pub(crate) back: Option<String>,
     /// The issue taken for it, given back on Stop or Discard.
     pub(crate) claimed: Option<Claimed>,
     /// An issue's start: the issue, read again by Retry while unread.
@@ -92,16 +195,64 @@ pub(crate) struct Starting {
 
 /// An issue taken for a start, to give back: where its team's settings are,
 /// and how it stood before.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Claimed {
     pub(crate) home: std::path::PathBuf,
     pub(crate) issue: crate::inbox::issues::Issue,
     pub(crate) before: crate::inbox::tracker::Before,
 }
 
+/// An `Instant` over the wire: the Unix millisecond it was.
+mod at_ms {
+    use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    fn unix_ms() -> u64 {
+        (SystemTime::now().duration_since(UNIX_EPOCH)).map_or(0, |d| d.as_millis() as u64)
+    }
+
+    fn to_ms(at: Instant) -> u64 {
+        unix_ms().saturating_sub(at.elapsed().as_millis() as u64)
+    }
+
+    fn from_ms(ms: u64) -> Instant {
+        let ago = Duration::from_millis(unix_ms().saturating_sub(ms));
+        Instant::now().checked_sub(ago).unwrap_or_else(Instant::now)
+    }
+
+    pub(super) fn serialize<S: Serializer>(at: &Instant, s: S) -> Result<S::Ok, S::Error> {
+        to_ms(*at).serialize(s)
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Instant, D::Error> {
+        Ok(from_ms(u64::deserialize(d)?))
+    }
+
+    pub(super) mod opt {
+        use std::time::Instant;
+
+        use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+        pub(crate) fn serialize<S: Serializer>(
+            at: &Option<Instant>,
+            s: S,
+        ) -> Result<S::Ok, S::Error> {
+            at.map(super::to_ms).serialize(s)
+        }
+
+        pub(crate) fn deserialize<'de, D: Deserializer<'de>>(
+            d: D,
+        ) -> Result<Option<Instant>, D::Error> {
+            Ok(Option::<u64>::deserialize(d)?.map(super::from_ms))
+        }
+    }
+}
+
 /// What the Starting page's buttons do.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Act {
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Act {
     Stop,
     Retry,
     Discard,
@@ -154,7 +305,6 @@ impl Starting {
             stopping: false,
             then,
             work: None,
-            back: None,
             claimed: None,
             issue: None,
             from: None,

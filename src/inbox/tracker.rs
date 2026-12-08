@@ -45,7 +45,7 @@ pub struct Text {
 }
 
 /// How an issue stood before `claim` took it.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, Deserialize)]
 pub struct Before {
     /// It was mine already: it stays mine.
     pub mine: bool,

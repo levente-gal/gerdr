@@ -536,64 +536,31 @@ impl crate::flow::engine::Engine {
         }
         let title = retro_title(&feature.title);
         let new = self.new_feature_slug(project, &title);
-        if self.starting(project, &new).is_some() {
+        if self.jobs.starting.contains_key(&(project.to_owned(), new)) {
             return self.show_warning(format!("\u{201c}{title}\u{201d} is being made already"));
         }
         self.doc_done(project, slug, DocFile::Retro);
-        let busy = Busy {
-            project: project.to_owned(),
-            slug: new.clone(),
-            job: Job::Create,
-            repo: None,
-            what: format!("Creating \u{201c}{title}\u{201d}"),
-        };
-        let then = starting::Then::Retro(slug.to_owned());
-        let (from, project) = (feature.root.clone(), project.to_owned());
-        let shown = title.clone();
-        let work =
-            std::sync::Arc::new(move || {
-                let (from, project, title, new) =
-                    (from.clone(), project.clone(), title.clone(), new.clone());
-                let links = linked.clone().into_iter().map(
-                    |(project, name, root, search, others, named)| {
-                        let (root, touched) =
-                            phone_page::link_root(&root, &search, &others, &named)
-                                .map_err(|why| format!("{name}: {why}"))?;
-                        Ok(layout::LinkSpec {
-                            project,
-                            name,
-                            root,
-                            touched,
-                        })
-                    },
-                );
-                let links: Result<Vec<_>, String> = links.collect();
-                let made = phone_page::phone_root(&from, &search, &others, &home)
-                    .and_then(|(root, touched)| Ok((root, touched, links?)));
-                let (root, result) = match made {
-                    Ok((root, touched, links)) => {
-                        let result = layout::create_spanning(&root, &new, &touched, &links);
-                        (root, result)
-                    }
-                    Err(why) => {
-                        let root = layout::Root {
-                            path: from,
-                            multi: false,
-                            repos: Vec::new(),
-                            home: None,
-                        };
-                        (root, Err(why))
-                    }
-                };
-                Done::Created {
+        let links = (linked.into_iter())
+            .map(
+                |(project, name, root, search, others, named)| starting::NamedLink {
                     project,
-                    title,
-                    slug: new,
+                    name,
                     root,
-                    result,
-                }
-            });
-        self.start_making(busy, &shown, then, true, work);
+                    search,
+                    others,
+                    named,
+                },
+            )
+            .collect();
+        let work = starting::Work::Named {
+            from: feature.root.clone(),
+            search,
+            others,
+            named: home,
+            links,
+        };
+        let then = (starting::Then::Retro(slug.to_owned()), true);
+        self.make_feature(project, &title, then, work, None);
     }
 
     /// The worktrees of the feature feature `from`'s retro becomes were

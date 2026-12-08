@@ -145,18 +145,6 @@ impl Gerdr {
         match done {
             Done::RunReady { result } => self.run_ready(result),
             Done::ProposalsFiled { origin, went } => self.proposals_filed(origin, went),
-            Done::IssueTaken {
-                project,
-                slug,
-                from,
-                issue,
-                result,
-            } => {
-                self.unbusy(&project, &slug, Job::Create);
-                self.issue_taken(project, slug, from, *issue, result)
-            }
-            Done::GivenBack { key, result } => self.engine.given_back(&key, result),
-            Done::Undone => {}
             Done::Sandbox {
                 project,
                 slug,
@@ -414,46 +402,6 @@ impl Gerdr {
                 self.unbusy(&project, &slug, Job::Create);
                 self.pr_review_made(project, slug, numbers, result);
             }
-            Done::Created {
-                project,
-                title,
-                slug,
-                root,
-                result,
-            } => {
-                self.unbusy(&project, &slug, Job::Create);
-                // Failed or stopped, its Starting page says so and nothing
-                // follows.
-                let Some(then) = self.engine.starting_created(&project, &slug, &result) else {
-                    return;
-                };
-                match then {
-                    starting::Then::Phone { idea, agent } => {
-                        self.phone_created(idea, agent, project, title, slug, root, result)
-                    }
-                    starting::Then::Retro(from) => {
-                        let (p, t, s) = (project.clone(), title.clone(), slug.clone());
-                        self.feature_created(
-                            project,
-                            title,
-                            slug,
-                            root,
-                            result,
-                            Default::default(),
-                        );
-                        if self.feature(&p, &s).is_some() {
-                            let act = crate::flow::Act::RetroCreated { from, title: t };
-                            self.flow_act::<()>(&p, &s, act);
-                        }
-                    }
-                    starting::Then::Seeded(seed) => {
-                        self.seeded_created(seed, project, title, slug, root, result)
-                    }
-                    starting::Then::Plain => {
-                        self.feature_created(project, title, slug, root, result, Default::default())
-                    }
-                }
-            }
             Done::Touched {
                 project,
                 slug,
@@ -663,7 +611,11 @@ impl Gerdr {
             | Done::Checked { .. }
             | Done::ReviewScope { .. }
             | Done::PlanReviewBaseline { .. }
-            | Done::BasesPushed { .. } => tracing::warn!("a flow result came to a desktop"),
+            | Done::BasesPushed { .. }
+            | Done::Created { .. }
+            | Done::IssueTaken { .. }
+            | Done::GivenBack { .. }
+            | Done::Undone => tracing::warn!("a flow result came to a desktop"),
             Done::AiStats { scope, result } => self.ai_stats_read(scope, result),
             Done::AiWork(report) => self.ai_work_done(report),
         }
@@ -1026,6 +978,33 @@ impl crate::flow::engine::Engine {
                 self.feature_probed(&project, &slug, *probe);
                 Ok(project)
             }
+            Done::Created {
+                project,
+                title,
+                slug,
+                root,
+                result,
+            } => {
+                self.unbusy(&project, &slug, Job::Create);
+                self.feature_made(project.clone(), title, slug, root, result);
+                Ok(project)
+            }
+            Done::IssueTaken {
+                project,
+                slug,
+                from,
+                issue,
+                result,
+            } => {
+                self.unbusy(&project, &slug, Job::Create);
+                self.issue_taken(&project, &slug, from, *issue, result);
+                Ok(project)
+            }
+            Done::GivenBack { key, result } => {
+                self.given_back(&key, result);
+                Ok(String::new())
+            }
+            Done::Undone => Ok(String::new()),
             Done::Graphed {
                 project,
                 slug,

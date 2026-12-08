@@ -321,6 +321,30 @@ pub enum Act {
         stage: Stage,
         sent: Vec<crate::feature::fix_round::Asked>,
     },
+    /// Make a new feature of the project titled `title` with `work`, its
+    /// Starting page shown (`focus`) or behind; `was`: the start of an
+    /// issue begun before its dialog. Answers its slug, or none. Sent with
+    /// no slug.
+    MakeFeature {
+        title: String,
+        then: crate::features::starting::Then,
+        focus: bool,
+        work: Box<crate::features::starting::Work>,
+        was: Option<String>,
+    },
+    /// Start a feature from `issue`: its Starting page opens at once, and
+    /// the issue is read and taken; `from`, where its team's settings are.
+    /// Sent with no slug.
+    StartFromIssue {
+        from: Option<std::path::PathBuf>,
+        issue: crate::inbox::issues::Issue,
+    },
+    /// Retry, stop or discard the start of the feature, asked already.
+    Starting {
+        act: crate::features::starting::Act,
+    },
+    /// Make the feature's approved retro a new feature.
+    RetroFeature,
     /// Keep a new feature's record, its worktrees made: answers whether
     /// it was kept. The one act for a slug not held yet.
     Create {
@@ -1266,7 +1290,14 @@ impl Daemon {
     /// Do `act` to feature `slug` of `project`, for the desktop that asked:
     /// what the flow says, but a save, goes back to it.
     fn command(&mut self, project: &str, slug: &str, act: Act) -> Reply {
-        let new = matches!(act, Act::Create { .. } | Act::CreateReview { .. });
+        let new = matches!(
+            act,
+            Act::Create { .. }
+                | Act::CreateReview { .. }
+                | Act::MakeFeature { .. }
+                | Act::StartFromIssue { .. }
+                | Act::Starting { .. }
+        );
         // One written on another machine isn't held here: it is viewed.
         let viewed = matches!(
             act,
