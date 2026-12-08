@@ -739,14 +739,16 @@ fn signal(herdr: &mut Herdr, pane_id: &str, phase: Phase, group: i32) {
             Err(err) => tracing::warn!("pressing Ctrl+C in pane {pane_id}: {err}"),
         }
     }
+    use crate::sys::process::{Pid, Signal};
     let signal = match phase {
-        Phase::Interrupt => libc::SIGINT,
-        Phase::Terminate => libc::SIGTERM,
-        Phase::Kill => libc::SIGKILL,
+        Phase::Interrupt => Signal::Interrupt,
+        Phase::Terminate => Signal::End,
+        Phase::Kill => Signal::Kill,
     };
-    // `seen` only gives a group that isn't the pane's shell's; `kill_group`
-    // refuses gerdr's and init's.
-    crate::sys::process::kill_group(group, signal);
+    // `seen` only gives a group that isn't the pane's shell's;
+    // `signal_group` refuses gerdr's and init's, and a negative id (past
+    // `i32::MAX` as a `u32`).
+    let _ = crate::sys::process::signal_group(Pid(group as u32), signal);
 }
 
 impl Gerdr {

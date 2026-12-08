@@ -36,14 +36,7 @@ src/machines/mod.rs                         # wave 1: C
 src/machines/remote_sandbox.rs              # wave 1: C
 src/main.rs                                 # wave 1: F
 src/nav/switcher.rs                         # wave 1: F
-src/panes/control.rs                        # wave 1: B
-src/panes/desktop.rs                        # wave 1: B
-src/panes/herdr.rs                          # wave 1: B; then by design: herdr is told XDG_CONFIG_HOME, its own interface on every OS
-src/panes/keep.rs                           # wave 1: B
-src/panes/launch.rs                         # wave 1: B
-src/panes/prepare.rs                        # wave 1: B
-src/panes/profile_import.rs                 # wave 1: B
-src/panes/web_control.rs                    # wave 1: B
+src/panes/herdr.rs                          # by design: herdr is told XDG_CONFIG_HOME, its own interface on every OS; its event sockets give the event loop their AsFd (ADR 0017)
 src/panes/x11.rs                            # frontend: the X11 bridge
 src/phone/control.rs                        # wave 1: C
 src/phone/devices.rs                        # wave 1: C

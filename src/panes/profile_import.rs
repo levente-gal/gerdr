@@ -9,16 +9,18 @@
 
 use std::{
     ffi::OsString,
-    os::unix::{ffi::OsStringExt, process::CommandExt},
     path::{Path, PathBuf},
     process::Stdio,
     sync::atomic::{AtomicBool, Ordering},
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 
 use smithay::reexports::calloop::channel;
 
-use crate::{Gerdr, home_dir, panes::desktop, panes::launch, sys::paths::tilde, ui::toast::Level};
+use crate::{
+    Gerdr, home_dir, panes::desktop, panes::launch, sys::paths::tilde, sys::process,
+    ui::toast::Level,
+};
 
 /// The kinds of apps gerdr keeps a profile of.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -300,7 +302,7 @@ pub(crate) fn running(dir: &Path) -> bool {
         || std::fs::read_dir(dir).is_ok_and(|entries| {
             entries.flatten().any(|entry| {
                 entry.file_name().to_string_lossy().ends_with(".sock")
-                    && std::os::unix::net::UnixStream::connect(entry.path()).is_ok()
+                    && crate::sys::ipc::Stream::connect(&entry.path()).is_ok()
             })
         })
 }
@@ -315,27 +317,9 @@ fn lock_holder(dir: &Path) -> Option<u32> {
             let lock = dir.join(name);
             let pid = lock_pid(&lock)?;
             let made = std::fs::symlink_metadata(&lock).ok()?.modified().ok()?;
-            (started(pid)? <= made + Duration::from_secs(5)).then_some(pid)
+            let started = process::started_at(process::Pid(pid))?;
+            (started <= made + Duration::from_secs(5)).then_some(pid)
         })
-}
-
-/// When process `pid` started, from `/proc`.
-fn started(pid: u32) -> Option<SystemTime> {
-    // In clock ticks since boot.
-    let ticks = crate::sys::process::start_time(pid)?;
-    let booted: u64 = std::fs::read_to_string("/proc/stat")
-        .ok()?
-        .lines()
-        .find_map(|line| line.strip_prefix("btime "))?
-        .trim()
-        .parse()
-        .ok()?;
-    // SAFETY: `sysconf` reads a constant of the system.
-    let per_second = u64::try_from(unsafe { libc::sysconf(libc::_SC_CLK_TCK) })
-        .ok()
-        .filter(|&hz| hz > 0)?;
-    let since_boot = Duration::from_millis(ticks * 1000 / per_second);
-    Some(UNIX_EPOCH + Duration::from_secs(booted) + since_boot)
 }
 
 /// An app closed for an import, to start again as it was: its command
@@ -355,17 +339,10 @@ const QUIT_WAIT: Duration = Duration::from_secs(30);
 /// a browser saves its session, an editor its unsaved files), and wait
 /// for it to be gone: how to start it again.
 fn close(pid: u32, name: &str) -> Result<Closed, String> {
-    let read = |what: &str| std::fs::read(format!("/proc/{pid}/{what}")).unwrap_or_default();
-    let fields = |bytes: Vec<u8>| -> Vec<OsString> {
-        bytes
-            .split(|&b| b == 0)
-            .filter(|field| !field.is_empty())
-            .map(|field| OsString::from_vec(field.to_vec()))
-            .collect()
-    };
+    let pid = process::Pid(pid);
     // A browser or Electron app writes its process title over its
     // arguments: one string of them all, split again (see `cmdline_args`).
-    let argv: Vec<OsString> = launch::cmdline_args(&read("cmdline"))
+    let argv: Vec<OsString> = launch::cmdline_args(&process::cmdline(pid).unwrap_or_default())
         .into_iter()
         .filter(|arg| !arg.is_empty())
         .map(OsString::from)
@@ -375,29 +352,17 @@ fn close(pid: u32, name: &str) -> Result<Closed, String> {
             "Couldn't tell how {name} was started: quit it first"
         ));
     }
-    let env: Vec<(OsString, OsString)> = fields(read("environ"))
-        .into_iter()
-        .filter_map(|pair| {
-            let bytes = pair.into_vec();
-            let eq = bytes.iter().position(|&b| b == b'=')?;
-            Some((
-                OsString::from_vec(bytes[..eq].to_vec()),
-                OsString::from_vec(bytes[eq + 1..].to_vec()),
-            ))
-        })
-        .collect();
+    let env = process::env(pid).unwrap_or_default();
     // Writing its title, a browser blanks its environment too. Started
     // with none, it would find no session bus, so no keyring: its logins
     // wouldn't open, and it drops them. gerdr's own is the session's.
     let env = env.iter().any(|(key, _)| key == "HOME").then_some(env);
-    let cwd = std::fs::read_link(format!("/proc/{pid}/cwd")).ok();
-    // SAFETY: `kill` only sends a signal.
-    if unsafe { libc::kill(pid as i32, libc::SIGTERM) } != 0 {
-        let err = std::io::Error::last_os_error();
+    let cwd = process::cwd(pid);
+    if let Err(err) = process::signal(pid, process::Signal::End) {
         return Err(format!("Couldn't close {name}: {err}"));
     }
     let deadline = Instant::now() + QUIT_WAIT;
-    while alive(pid) {
+    while alive(pid.0) {
         if Instant::now() > deadline {
             return Err(format!("{name} didn't quit: quit it first"));
         }
@@ -409,10 +374,7 @@ fn close(pid: u32, name: &str) -> Result<Closed, String> {
 /// Whether process `pid` runs: not gone, nor ended and only waiting to
 /// be reaped.
 fn alive(pid: u32) -> bool {
-    std::fs::read_to_string(format!("/proc/{pid}/stat"))
-        .ok()
-        .and_then(|stat| stat.rsplit_once(')')?.1.trim_start().chars().next())
-        .is_some_and(|state| state != 'Z')
+    process::stat(process::Pid(pid)).is_some_and(|stat| !stat.zombie())
 }
 
 impl Closed {
@@ -427,8 +389,8 @@ impl Closed {
         command
             .stdin(Stdio::null())
             .stdout(log(launch::log_file(key)))
-            .stderr(log(launch::log_file(key)))
-            .process_group(0);
+            .stderr(log(launch::log_file(key)));
+        process::new_group(&mut command);
         if let Some(cwd) = self.cwd.filter(|cwd| cwd.is_dir()) {
             command.current_dir(cwd);
         }
@@ -594,24 +556,12 @@ fn suffixed(path: &Path, suffix: &str) -> PathBuf {
 
 /// The local time now, `20261029-1532`, to tell profiles moved aside by.
 fn stamp() -> String {
-    // SAFETY: `localtime_r` writes only to the `tm` it is given, and an
-    // all-zero `tm` is a valid one.
-    let tm = unsafe {
-        let now = libc::time(std::ptr::null_mut());
-        let mut tm: libc::tm = std::mem::zeroed();
-        if libc::localtime_r(&now, &mut tm).is_null() {
-            return crate::sys::clock::now_secs().to_string();
-        }
-        tm
+    let Some(tm) = crate::sys::clock::Local::now() else {
+        return crate::sys::clock::now_secs().to_string();
     };
     format!(
         "{}{:02}{:02}-{:02}{:02}{:02}",
-        tm.tm_year + 1900,
-        tm.tm_mon + 1,
-        tm.tm_mday,
-        tm.tm_hour,
-        tm.tm_min,
-        tm.tm_sec
+        tm.year, tm.month, tm.day, tm.hour, tm.minute, tm.second
     )
 }
 
@@ -697,6 +647,7 @@ impl Gerdr {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::ffi::OsStringExt;
 
     /// A fresh folder for a test.
     fn scratch(name: &str) -> PathBuf {
