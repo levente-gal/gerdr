@@ -1543,8 +1543,14 @@ pub fn link_docs(dir: &Path, multi: bool, data: &Path) -> Result<Option<PathBuf>
         // A link to nothing makes the tools that list files complain.
         std::fs::create_dir_all(data)
             .map_err(|err| format!("couldn't make {}: {err}", shown(data)))?;
-        std::os::unix::fs::symlink(data, &link)
-            .map_err(|err| format!("couldn't link {}: {err}", shown(&link)))?;
+        match std::os::unix::fs::symlink(data, &link) {
+            Ok(()) => {}
+            // Made meanwhile by another desktop, to the same place.
+            Err(err)
+                if err.kind() == std::io::ErrorKind::AlreadyExists
+                    && std::fs::read_link(&link).ok().as_deref() == Some(data) => {}
+            Err(err) => return Err(format!("couldn't link {}: {err}", shown(&link))),
+        }
     }
     Ok(exclude)
 }
