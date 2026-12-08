@@ -57,9 +57,8 @@ use std::{
     collections::BTreeMap,
     fs::File,
     io::Write,
-    os::unix::ffi::OsStrExt,
     path::{Component, Path, PathBuf},
-    process::{Command, Stdio},
+    process::Stdio,
     sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
 };
@@ -760,14 +759,17 @@ fn venv_files(venv: &Path) -> std::io::Result<Vec<PathBuf>> {
 /// names `main`. Text only: a binary would break with a path of another
 /// length. A link goes on being a link, to the same place in `worktree`.
 fn repoint(venv: &Path, main: &Path, worktree: &Path) -> std::io::Result<()> {
-    let (from, to) = (main.as_os_str().as_bytes(), worktree.as_os_str().as_bytes());
+    let (from, to) = (
+        main.as_os_str().as_encoded_bytes(),
+        worktree.as_os_str().as_encoded_bytes(),
+    );
     for file in venv_files(venv)? {
         let meta = std::fs::symlink_metadata(&file)?;
         if meta.is_symlink() {
             let target = std::fs::read_link(&file)?;
             if let Ok(rest) = target.strip_prefix(main) {
                 std::fs::remove_file(&file)?;
-                std::os::unix::fs::symlink(worktree.join(rest), &file)?;
+                crate::sys::fs::link(&worktree.join(rest), &file)?;
             }
         } else if meta.is_file() {
             let text = std::fs::read(&file)?;
@@ -1214,18 +1216,16 @@ pub(super) fn shell_until(
     timeout: Duration,
     stop: &AtomicBool,
 ) -> Exit {
-    use std::os::unix::process::{CommandExt, ExitStatusExt};
-    let mut cmd = Command::new("sh");
-    cmd.arg("-c")
-        .arg(command)
-        .current_dir(dir)
+    use crate::sys::process::{self, Pid, Signal};
+    let mut cmd = crate::sys::shell::line(command);
+    cmd.current_dir(dir)
         .stdin(Stdio::null())
         .stdout(stdout)
         .stderr(stderr)
         .env("GERDR_FEATURE", slug)
         // What it prints reaches its log as it prints it.
-        .env("PYTHONUNBUFFERED", "1")
-        .process_group(0);
+        .env("PYTHONUNBUFFERED", "1");
+    process::new_group(&mut cmd);
     let child = cmd.spawn();
     // Our copies of the output's ends go, so a reader sees its end once
     // the command's do.
@@ -1234,7 +1234,7 @@ pub(super) fn shell_until(
         Ok(child) => child,
         Err(err) => return Exit::Failed(err.to_string()),
     };
-    let group = crate::sys::process::group_of(&child);
+    let group = Pid(child.id());
     let started = Instant::now();
     let status = loop {
         match child.try_wait() {
@@ -1245,12 +1245,12 @@ pub(super) fn shell_until(
         }
     };
     let Some(status) = status else {
-        crate::sys::process::stop_group(&mut child, Duration::from_secs(2));
+        process::stop_group(&mut child, Duration::from_secs(2));
         return Exit::TimedOut(timeout);
     };
     // What it left behind in the background.
-    crate::sys::process::kill_group(group, libc::SIGKILL);
-    match (status.code(), status.signal()) {
+    let _ = process::signal_group(group, Signal::Kill);
+    match (status.code(), process::exit_signal(&status)) {
         (Some(code), _) => Exit::Code(code),
         (None, Some(signal)) => Exit::Code(128 + signal),
         (None, None) => Exit::Code(-1),
@@ -1272,6 +1272,7 @@ pub fn cleanup_log_path(data: &Path) -> PathBuf {
 mod tests {
     use super::*;
     use crate::feature::tests::{Temp, feature_over, link_over};
+    use std::process::Command;
 
     fn step_there(repo: &str, dir: &Path, line: &str) -> StepThere {
         StepThere {
