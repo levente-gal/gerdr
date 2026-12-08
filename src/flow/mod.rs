@@ -16,6 +16,7 @@
 
 pub mod client;
 pub mod engine;
+mod lines;
 pub mod view;
 
 use std::{
@@ -995,7 +996,17 @@ fn serve(path: &Path) -> std::io::Result<()> {
         pusher: None,
         kept_read: BTreeSet::new(),
         idle_since: None,
+        lines: None,
     }));
+    let typed = state.clone();
+    let lines = lines::start(move |went| {
+        if let Ok(mut daemon) = typed.lock() {
+            daemon.line_went(went);
+        }
+    })?;
+    if let Ok(mut daemon) = state.lock() {
+        daemon.lines = Some(lines);
+    }
     let polled = state.clone();
     std::thread::Builder::new()
         .name("flow poll".into())
@@ -1044,6 +1055,8 @@ struct Daemon {
     kept_read: BTreeSet<String>,
     /// Since when it has had nothing to do (`idle`).
     idle_since: Option<std::time::Instant>,
+    /// What it types to agents while no desktop runs their flow.
+    lines: Option<lines::Lines>,
 }
 
 /// How long the daemon runs with nothing to do before it ends.
@@ -1136,13 +1149,14 @@ impl Daemon {
         }
         let mut facts = self.engine.own_facts(project)?;
         facts.machines = machines;
-        // A line waiting for a desktop isn't taken yet.
+        // A line waiting for a desktop, or typed here, isn't taken yet.
         let waiting = self.state.waiting.get(project).into_iter().flatten();
         facts.lines_watched = waiting
             .filter_map(|e| match e {
                 engine::Effect::Drive { pane, .. } => Some(pane.clone()),
                 _ => None,
             })
+            .chain(self.lines.iter().flat_map(lines::Lines::watched))
             .collect();
         Some(facts)
     }
@@ -1458,13 +1472,17 @@ impl Daemon {
                         }
                     }
                 }
-                // What only a desktop types or closes waits for one, and
+                // With no desktop, the daemon types and closes itself.
+                (None, engine::Effect::ClosePane(pane)) => self.close_pane(project, pane),
+                (None, engine::Effect::Drive { pane, act, then }) if self.lines.is_some() => {
+                    self.type_here(project, pane, act.clone(), then.clone());
+                }
+                // A line waits for a desktop when the daemon can't type, and
                 // what it tells the user, who wasn't there; the rest is for
                 // eyes on it now.
                 (
                     None,
                     engine::Effect::Drive { .. }
-                    | engine::Effect::ClosePane(_)
                     | engine::Effect::Say { .. }
                     | engine::Effect::RemoveAfterShip { .. }
                     | engine::Effect::FeatureRemoved { .. },
@@ -1476,6 +1494,93 @@ impl Daemon {
                 (None, _) => tracing::info!("flow: no desktop runs {project}: {effect:?} dropped"),
             }
         }
+    }
+}
+
+impl Daemon {
+    /// Close pane `pane` of project `project`'s session, with no desktop
+    /// to close it.
+    fn close_pane(&mut self, project: &str, pane: &str) {
+        let Some(session) = self.engine.session(project) else {
+            return;
+        };
+        if let Err(why) = self.engine.herdr.close(&session, pane) {
+            tracing::warn!("flow: closing pane {pane}: {why}");
+        }
+    }
+
+    /// Type to the agent in pane `pane` of project `project`, with no
+    /// desktop to type it: on the lines thread (see `line_went`).
+    fn type_here(
+        &mut self,
+        project: &str,
+        pane: &str,
+        act: crate::chat::drive::Act,
+        then: crate::chat::LineFor,
+    ) {
+        let Some(session) = self.engine.session(project) else {
+            return;
+        };
+        let job = lines::Job {
+            socket: crate::panes::herdr::socket_path(&session),
+            pane: pane.to_owned(),
+            act,
+            then,
+        };
+        if let Some(lines) = &self.lines
+            && lines.tx.send(job).is_err()
+        {
+            tracing::warn!("flow: the lines thread stopped: nothing more is typed to agents");
+        }
+    }
+
+    /// What came of a line the daemon typed: logged with its feature, or
+    /// kept as not told with its AI work, as a desktop does.
+    fn line_went(&mut self, went: lines::Went) {
+        use crate::chat::LineFor;
+        use crate::features::record_change::RecordChange;
+        let lines::Went::Acted {
+            pane, then, sent, ..
+        } = went
+        else {
+            if let lines::Went::Ignored(pane) = went {
+                tracing::warn!("flow: pane {pane} never took the line typed to it");
+            }
+            return;
+        };
+        self.sync();
+        let (project, slug, line) = match (then, sent) {
+            (
+                LineFor::Said {
+                    log: Some((p, s)),
+                    done,
+                    ..
+                },
+                Ok(()),
+            ) => (p, s, done),
+            (
+                LineFor::Said {
+                    log: Some((p, s)),
+                    failed,
+                    ..
+                },
+                Err(why),
+            ) => (p, s, format!("{failed}: {why}")),
+            (LineFor::Told(told), Err(why)) => {
+                tracing::warn!("flow: a line to the agent in pane {pane}: {why}");
+                return self
+                    .engine
+                    .told_failed(&told, crate::ai_work::Via::Pane, &why);
+            }
+            (_, Err(why)) => {
+                return tracing::warn!("flow: a line to the agent in pane {pane}: {why}");
+            }
+            (_, Ok(())) => return,
+        };
+        self.engine
+            .change_record(&project, &slug, RecordChange::Log { line });
+        self.said(&project);
+        self.mirror();
     }
 }
 
@@ -1755,6 +1860,7 @@ mod tests {
             pusher: None,
             kept_read: BTreeSet::new(),
             idle_since: None,
+            lines: None,
         };
         let (a, a_read) = UnixStream::pair().unwrap();
         daemon.state.subscribe(1, &a, vec!["p".into()]);
@@ -1806,6 +1912,7 @@ mod tests {
             pusher: None,
             kept_read: BTreeSet::new(),
             idle_since: None,
+            lines: None,
         };
         let mut f = feature("p", "a");
         f.fresh_fixes = false;
@@ -1894,6 +2001,7 @@ mod tests {
             pusher: None,
             kept_read: BTreeSet::new(),
             idle_since: None,
+            lines: None,
         };
         let Reply::Accepted { version } = daemon.state.put(feature("p", "a"), None) else {
             panic!("new feature refused");
@@ -1922,6 +2030,7 @@ mod tests {
             pusher: None,
             kept_read: BTreeSet::new(),
             idle_since: None,
+            lines: None,
         };
         let retro = Feature {
             retro_into: Some("b".into()),
@@ -2002,6 +2111,67 @@ mod tests {
     }
 
     #[test]
+    fn with_no_desktop_the_daemon_closes_panes_and_logs_the_lines_it_typed() {
+        let herdr = engine::Fake::default();
+        let sessions = herdr.sessions.clone();
+        let mut daemon = Daemon {
+            state: State::new(Some(root()), 1),
+            engine: engine::Engine::new(Box::new(herdr)),
+            synced: None,
+            settings_at: settings_changed(),
+            listed: None,
+            notifier: None,
+            pusher: None,
+            kept_read: BTreeSet::new(),
+            idle_since: None,
+            lines: None,
+        };
+        daemon
+            .engine
+            .projects
+            .projects
+            .push(crate::projects::Project {
+                id: "p".into(),
+                name: "P".into(),
+                session: "gerdr-p".into(),
+                created: 0,
+                last_used: 0,
+                state: crate::projects::RunState::Kept,
+                workspaces: Vec::new(),
+                before_start: String::new(),
+                after_stop: String::new(),
+                tickets: Vec::new(),
+                workflow: Default::default(),
+                shared_base: None,
+            });
+        let Reply::Accepted { .. } = daemon.state.put(feature("p", "a"), None) else {
+            panic!("new feature refused");
+        };
+        let mut seen = engine::Seen::default();
+        seen.panes.insert("p9".into());
+        sessions.lock().unwrap().insert("gerdr-p".into(), seen);
+        daemon.engine.out = vec![engine::Effect::ClosePane("p9".into())];
+        daemon.said("p");
+        assert!(sessions.lock().unwrap()["gerdr-p"].panes.is_empty());
+        assert!(!daemon.state.waiting.contains_key("p"));
+        // A line it typed is logged with its feature, as a desktop logs it.
+        daemon.line_went(lines::Went::Acted {
+            pane: "p1".into(),
+            then: crate::chat::LineFor::Said {
+                log: Some(("p".into(), "a".into())),
+                done: "Comments sent".into(),
+                failed: "Comments not sent".into(),
+                success: None,
+                doc: None,
+            },
+            sent: Err("no agent there".into()),
+        });
+        let held = daemon.state.feature("p", "a").unwrap();
+        let last = held.history.last().map(|e| e.what.as_str());
+        assert_eq!(last, Some("Comments not sent: no agent there"));
+    }
+
+    #[test]
     fn what_a_desktop_must_do_waits_for_one_while_none_shows_the_project() {
         let herdr = engine::Fake::default();
         let sessions = herdr.sessions.clone();
@@ -2016,6 +2186,7 @@ mod tests {
             pusher: None,
             kept_read: BTreeSet::new(),
             idle_since: None,
+            lines: None,
         };
         daemon
             .engine
