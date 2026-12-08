@@ -655,11 +655,6 @@ impl Gerdr {
                     self.ui.overlays.feature_tab.forget_just_closed();
                     self.ship_failed(&project, &slug, text);
                 }
-                super::engine::Effect::WriteSummary {
-                    project,
-                    slug,
-                    asked,
-                } => self.write_ship_summary(&project, &slug, asked),
                 super::engine::Effect::AskShip {
                     project,
                     slug,

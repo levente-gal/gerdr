@@ -1778,13 +1778,6 @@ impl Gerdr {
         stage_slot(feature, stage, workflow, &self.launcher.cli_agents, kind)
     }
 
-    /// Name the tab holding herdr pane `pane` `name`, as a rename would.
-    pub(crate) fn name_pane_tab(&mut self, pane: &str, name: String) {
-        if let Some((w, t)) = self.herdr_pane_place(pane) {
-            self.rename_tab(w, t, name);
-        }
-    }
-
     /// Open the picker of `stage`'s model (its card's button, Alt+Shift+A).
     /// An agent gerdr can't tell a model is said so: the key does nothing
     /// else there.

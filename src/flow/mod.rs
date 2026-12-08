@@ -214,6 +214,8 @@ pub enum Act {
     /// Answers the file the comments were kept in, if any.
     KeepComments,
     WriteFinalPlan,
+    /// Ask an agent to write the feature's Ship summary again.
+    WriteSummary,
     ChangeDecisions,
     SkipPlanReview,
     AskReviewer,

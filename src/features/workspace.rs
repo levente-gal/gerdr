@@ -499,21 +499,6 @@ impl Gerdr {
             .flatten()
     }
 
-    /// Open a tab running `command` in feature `slug` of `project`'s
-    /// workspace, as `open_feature_tab` does, and leave what shows as it is.
-    pub(crate) fn open_feature_tab_behind(
-        &mut self,
-        project: &str,
-        slug: &str,
-        cd: &Path,
-        command: String,
-    ) -> Option<String> {
-        self.in_feature_workspace(project, slug, |gerdr, w| {
-            gerdr.new_tab_pane_behind(w, cd, command)
-        })
-        .flatten()
-    }
-
     /// Bring feature `slug` of `project`'s stage page to the front of its
     /// workspace, on the stage it is at. Only there does it take the screen:
     /// in another workspace it shows once the user comes back.

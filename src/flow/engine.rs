@@ -279,13 +279,6 @@ pub enum Effect {
         slug: String,
         text: String,
     },
-    /// Ask an agent to write feature `slug`'s summary; `asked`: the user
-    /// pressed for it.
-    WriteSummary {
-        project: String,
-        slug: String,
-        asked: bool,
-    },
     /// Ask the user to ship feature `slug`, `waited` for its check.
     AskShip {
         project: String,
@@ -1002,15 +995,6 @@ impl Engine {
         });
     }
 
-    pub(crate) fn write_ship_summary(&mut self, project: &str, slug: &str, asked: bool) {
-        let (project, slug) = (project.to_owned(), slug.to_owned());
-        self.out.push(Effect::WriteSummary {
-            project,
-            slug,
-            asked,
-        });
-    }
-
     pub(crate) fn ask_ship_checked(&mut self, project: &str, slug: &str, waited: bool) {
         let (project, slug) = (project.to_owned(), slug.to_owned());
         self.out.push(Effect::AskShip {
@@ -1272,6 +1256,7 @@ impl Engine {
             Act::AskFixPlan => self.ask_fix_plan(p, s),
             Act::KeepComments => return json!(self.keep_comments(p, s)),
             Act::WriteFinalPlan => self.write_final_plan(p, s),
+            Act::WriteSummary => self.write_ship_summary(p, s, true),
             Act::ChangeDecisions => self.change_decisions_now(p, s),
             Act::SkipPlanReview => self.skip_plan_review_now(p, s),
             Act::AskReviewer => self.ask_reviewer(p, s),

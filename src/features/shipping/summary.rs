@@ -43,7 +43,7 @@ pub fn wants_summary(feature: &Feature, data: &Path) -> bool {
         && !data.join(SUMMARY_FILE).exists()
 }
 
-impl Gerdr {
+impl crate::flow::engine::Engine {
     /// Ask an agent to write feature `slug`'s summary, in a tab of its
     /// workspace behind what shows. `asked`: the user pressed for it, so
     /// what stops it says so.
@@ -51,10 +51,10 @@ impl Gerdr {
         let Some(feature) = self.feature(project, slug).cloned() else {
             return;
         };
-        let say = |gerdr: &mut Self, why: String| {
+        let say = |engine: &mut Self, why: String| {
             tracing::warn!("writing the summary of {project}/{slug}: {why}");
             if asked {
-                gerdr.show_warning(format!(
+                engine.show_warning(format!(
                     "Couldn't write the summary of \u{201c}{}\u{201d}: {why}",
                     feature.title
                 ));
@@ -91,27 +91,26 @@ impl Gerdr {
         let line = command_line(&base, &prompt, &feature.agent_dirs_for(&base, &data));
         let start = format!("Read {} and follow it.", prompt.display());
         let command = with_prompt(&line, &start);
-        let Some(pane) = self.open_feature_tab_behind(project, slug, &feature.dir, command) else {
-            // Opening the tab said why.
-            return;
+        let tab = crate::features::stages::agents::summary_tab_label(&agent);
+        let pane = match self.open_feature_tab(&feature, &tab, &feature.dir, &command) {
+            Ok(pane) => pane,
+            Err(why) => return say(self, format!("its tab didn't open: {why}")),
         };
-        self.name_pane_tab(
-            &pane,
-            crate::features::stages::agents::summary_tab_label(&agent),
-        );
         let change = ShipChange::SummaryAsked {
             agent: agent.clone(),
             pane,
             n,
         };
-        if !self.ship_change::<bool>(project, slug, change) {
+        if self.change_ship(project, slug, change) != serde_json::Value::Bool(true) {
             return;
         }
         if asked {
             self.show_success(format!("{agent} is writing the summary"));
         }
     }
+}
 
+impl Gerdr {
     /// Open feature `slug`'s summary to edit, written or not yet.
     pub(crate) fn edit_ship_summary(&mut self, project: &str, slug: &str) {
         // A pull request's review has its own words over its comments.
