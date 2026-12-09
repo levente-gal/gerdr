@@ -1449,8 +1449,11 @@ pub enum DocCommentChange {
     },
     /// Comment `at` goes, if it still says `was`.
     Delete { at: usize, was: String },
+    /// A comment on the whole file, on no line.
+    OnFile { text: String },
     /// A desktop's Add: `comment` as its review wrote it (removed lines
-    /// quoted, the pane it was made in).
+    /// quoted, the pane it was made in); in Code review, a browser's too,
+    /// quoting the diff's lines as `DiffOf` gave them.
     Insert { comment: review::Comment },
     /// The file is done with (approved, sent back): its comments all go.
     Clear,
@@ -1510,11 +1513,30 @@ fn comment_place(file: DocFile, dir: &Path) -> Option<(PathBuf, String)> {
 /// `review` changed by `change`, `file` of feature dir `dir` read for the
 /// lines a new comment quotes; why not, if not.
 pub(crate) fn changed_doc_comments(
-    mut review: Review,
+    review: Review,
     file: DocFile,
     dir: &Path,
     change: DocCommentChange,
 ) -> Result<Review, String> {
+    changed_comments(review, Some((file, dir)), change)
+}
+
+/// `review` changed by `change`: of `doc` (a file and its feature dir), read
+/// for the lines a new comment quotes; of none, Code review's, where only a
+/// comment quoting its lines (`Insert`) is added. Why not, if not.
+pub(crate) fn changed_comments(
+    mut review: Review,
+    doc: Option<(DocFile, &Path)>,
+    change: DocCommentChange,
+) -> Result<Review, String> {
+    // Before the findings, as a desktop's review puts them.
+    let before_flags = |review: &Review| {
+        (review.comments.iter().position(|c| c.flag.is_some())).unwrap_or(review.comments.len())
+    };
+    let place = || {
+        let (file, dir) = doc.ok_or("Comment on the diff's lines")?;
+        comment_place(file, dir).ok_or("It has no file to comment on")
+    };
     let same = |review: &Review, at: usize, was: &str| {
         (review.comments.get(at)).is_some_and(|c| c.flag.is_none() && c.text == was)
     };
@@ -1524,12 +1546,23 @@ pub(crate) fn changed_doc_comments(
             if comment.text.trim().is_empty() {
                 return Err("Write the comment first".into());
             }
-            let at = (review.comments.iter().position(|c| c.flag.is_some()))
-                .unwrap_or(review.comments.len());
-            review.comments.insert(at, comment);
+            review.comments.insert(before_flags(&review), comment);
+        }
+        DocCommentChange::OnFile { text } => {
+            let (root, name) = place()?;
+            if text.trim().is_empty() {
+                return Err("Write the comment first".into());
+            }
+            let comment = review::Comment {
+                root,
+                path: name,
+                text: text.trim_end().to_owned(),
+                ..review::Comment::default()
+            };
+            review.comments.insert(before_flags(&review), comment);
         }
         DocCommentChange::Add { first, last, text } => {
-            let (root, name) = comment_place(file, dir).ok_or("It has no file to comment on")?;
+            let (root, name) = place()?;
             if text.trim().is_empty() {
                 return Err("Write the comment first".into());
             }
@@ -1545,9 +1578,6 @@ pub(crate) fn changed_doc_comments(
                     text: diff::expand(lines[n - 1]),
                 })
                 .collect();
-            // Before the findings, as a desktop's review puts them.
-            let at = (review.comments.iter().position(|c| c.flag.is_some()))
-                .unwrap_or(review.comments.len());
             let comment = review::Comment {
                 root,
                 path: name,
@@ -1555,7 +1585,7 @@ pub(crate) fn changed_doc_comments(
                 text: text.trim_end().to_owned(),
                 ..review::Comment::default()
             };
-            review.comments.insert(at, comment);
+            review.comments.insert(before_flags(&review), comment);
         }
         DocCommentChange::Edit { at, was, text } => {
             if !same(&review, at, &was) {

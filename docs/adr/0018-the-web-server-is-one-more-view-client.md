@@ -12,11 +12,11 @@ The engine's effects still carried gerdr's UI pieces: a toast's button and the t
 
 The web server (`gerdr --web`, today's `gerdr --phone` grown up) is one more flow view client of the flow daemon, beside the desktops.
 
-- It forwards to the daemon only `Load`, `Subscribe` and `Command` (and a `DiffOf` to come). It never sends `Quit`, `Lease`, `View`, `Facts` or `RetryMachine`: those are a desktop's or another daemon's.
+- It forwards to the daemon only `Load`, `Subscribe`, `Command` and `DiffOf` (ADR 0020). It never sends `Quit`, `Lease`, `View`, `Facts` or `RetryMachine`: those are a desktop's or another daemon's.
 - It listens on localhost only, and is reached from other devices through `tailscale serve`. It has no login of its own: it can start agents, which run commands on this machine, so reaching it is remote code execution, and the tailnet is the only gate.
 - An effect's buttons are **flow buttons** (`flow::button::Button`): have the flow do a command, open a target (a feature, a file to review, a setup or sandbox log, where its checks are set), pause the agents, or pick the fix round's agent. Each client does them its own way: a desktop maps each to the menu action or confirm its own toasts have, so it still saves the open review or asks first; a browser sends the command or opens its page.
 - Stopping research is a command (`Act::StopResearch`): the daemon closes the research agent's tab, and its watch takes the research as stopped. No client closes the pane itself.
-- Code review drafts and the viewed files of a review will be owned by the daemon (a later slice), so both clients see and send the same ones.
+- Code review's comments and viewed files are the daemon's (ADR 0020), so both clients see and send the same ones.
 
 ## Why
 

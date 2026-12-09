@@ -154,6 +154,12 @@ pub enum Effect {
         back: Vec<crate::git::repos::review::Comment>,
         own: usize,
     },
+    /// Feature `slug`'s Code review comments changed (`Act::CodeComment`):
+    /// every desktop's open review of it takes them in.
+    CodeComments {
+        project: String,
+        slug: String,
+    },
     /// Feature `slug`'s `file` is done with (`done`: its comments go and
     /// its tab gives way), or is new on disk: its tab, if it shows, reads it.
     Doc {
@@ -411,6 +417,7 @@ impl Effect {
                 | Self::RefreshGit
                 | Self::ReviewRetitled { .. }
                 | Self::Doc { done: false, .. }
+                | Self::CodeComments { .. }
         )
     }
 }
@@ -1178,6 +1185,10 @@ impl Engine {
             Act::StopResearch { id } => return json!(self.stop_research(p, s, id)),
             Act::DocComment { file, change } => {
                 return json!(self.change_doc_comments(p, s, file, change));
+            }
+            Act::CodeComment { change } => return json!(self.change_code_comments(p, s, change)),
+            Act::CodeReviewFixes { unplanned } => {
+                return json!(self.code_review_fixes(p, s, unplanned));
             }
             Act::Record { change } => return self.change_record(p, s, change),
             Act::Pr { change } => return self.change_pr(p, s, *change),

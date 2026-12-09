@@ -3712,17 +3712,20 @@ fn a_phone_press_is_the_command_a_desktop_sends() {
     }
     assert_eq!(PanelOutcome::ShowAgent(Stage::Build).plain_act(), None);
     // A fix round's agent picked on a toast starts it again by a command,
-    // but Code review's, whose comments a desktop holds.
+    // Code review's too: the daemon holds its comments (ADR 0020).
     use crate::features::stages::fix::FixStart;
     assert_eq!(
         FixStart::ManualTest { unplanned: true }.act(),
-        Some(crate::flow::Act::ManualFixesGo { unplanned: true })
+        crate::flow::Act::ManualFixesGo { unplanned: true }
     );
     let review = FixStart::CodeReview {
         text: String::new(),
         unplanned: false,
     };
-    assert_eq!(review.act(), None);
+    assert_eq!(
+        review.act(),
+        crate::flow::Act::CodeReviewFixes { unplanned: false }
+    );
 }
 
 #[test]
@@ -3773,4 +3776,109 @@ fn the_web_says_what_the_desktop_says_after_a_suggestion_is_decided() {
     let (text, button) = web.suggestions_said("acme", "p", &before).unwrap();
     assert_eq!(text, format!("Suggestion {} reopened", ids[1]));
     assert!(button.is_none());
+}
+
+/// A brief waiting for review has its review tab's actions on its web page,
+/// in the tab's words: Approve asks what the stage page's Approve asks, and
+/// a file not waiting takes none.
+#[test]
+fn a_file_waiting_for_review_has_its_tabs_actions_on_the_web() {
+    use crate::features::WebPress;
+    use crate::flow::view::View;
+    let mut f = feature("b", vec![repo("api", true)], 0);
+    f.runs.insert(Stage::Discover, agent_run(None, Some(1_500)));
+    let mut web = View::default();
+    web.features.all.insert("acme".into(), vec![f]);
+    let projects = crate::projects::Store::default();
+    let brief = crate::feature::artifacts::name(Stage::Discover).expect("brief");
+    let review = web
+        .web_doc_review("acme", "b", brief)
+        .expect("it takes comments");
+    let w = &review["words"];
+    let words: Vec<&str> = ["approve", "sendBack", "file", "clear", "field"]
+        .iter()
+        .map(|k| w[*k].as_str().unwrap_or_default())
+        .collect();
+    assert_eq!(
+        words,
+        [
+            "Approve",
+            "Send back",
+            "Comment on file",
+            "Clear review",
+            "Your comment"
+        ]
+    );
+    assert_eq!(w["clearAsk"], "Delete the review's 0 comments for good?");
+    let approve = web.web_doc_approve(&projects, "acme", "b", brief);
+    let page = web.web_press(
+        &projects,
+        "acme",
+        "b",
+        &PanelOutcome::ApproveDoc(Stage::Discover),
+        "",
+    );
+    assert_eq!(approve, page);
+    assert!(web.web_doc_review("acme", "b", "plan.md").is_none());
+    assert!(matches!(
+        web.web_doc_approve(&projects, "acme", "b", "plan.md"),
+        WebPress::Refused(_)
+    ));
+}
+
+/// A comment on the change as a whole, written on Code review's page in a
+/// browser, is the daemon's command, as one in the diff is: no desktop.
+#[test]
+fn a_code_review_comment_from_a_browser_is_a_command() {
+    use crate::features::WebPress;
+    use crate::features::stages::doc_review::DocCommentChange;
+    use crate::flow::{Act, view::View};
+    let at = Stage::ALL
+        .iter()
+        .position(|s| *s == Stage::CodeReview)
+        .expect("stage");
+    let f = feature("b", vec![repo("api", true)], at);
+    let root = f.touched().next().expect("touched").worktree.clone();
+    let mut web = View::default();
+    web.features.all.insert("acme".into(), vec![f]);
+    let projects = crate::projects::Store::default();
+    match web.web_press(
+        &projects,
+        "acme",
+        "b",
+        &PanelOutcome::AddComment,
+        " Split it ",
+    ) {
+        WebPress::Acts(acts) => match &acts[..] {
+            [
+                Act::CodeComment {
+                    change: DocCommentChange::Insert { comment },
+                },
+            ] => {
+                assert_eq!((&comment.root, comment.text.as_str()), (&root, "Split it"));
+                assert!(comment.path.is_empty() && comment.lines.is_empty());
+            }
+            other => panic!("{other:?}"),
+        },
+        other => panic!("{other:?}"),
+    }
+    // One on lines of the diff, as the page sends it.
+    let args = serde_json::json!({
+        "op": "add", "repo": "api", "path": "src/a.rs", "text": "Name it",
+        "lines": [{ "kind": "added", "number": 3, "text": "let x = 1;" }],
+    });
+    match web.web_code_comment("acme", "b", &args) {
+        Ok(Act::CodeComment {
+            change: DocCommentChange::Insert { comment },
+        }) => {
+            assert_eq!(
+                (comment.path.as_str(), comment.lines.len()),
+                ("src/a.rs", 1)
+            );
+            assert_eq!(comment.lines[0].kind, crate::git::diff::LineKind::Added);
+        }
+        other => panic!("{other:?}"),
+    }
+    let elsewhere = serde_json::json!({ "op": "add", "repo": "web", "text": "x" });
+    assert!(web.web_code_comment("acme", "b", &elsewhere).is_err());
 }

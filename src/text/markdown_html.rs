@@ -25,17 +25,8 @@ pub fn render_doc<F>(text: &str, image: F) -> String
 where
     F: Fn(&str) -> String + Send + Sync + std::panic::RefUnwindSafe,
 {
-    let mut options = comrak::Options::default();
+    let mut options = options();
     options.extension.image_url_rewriter = Some(std::sync::Arc::new(image));
-    let ext = &mut options.extension;
-    ext.table = true;
-    ext.strikethrough = true;
-    ext.tasklist = true;
-    ext.autolink = true;
-    ext.footnotes = true;
-    ext.header_id_prefix = Some(String::new());
-    options.render.sourcepos = true;
-    options.render.github_pre_lang = true;
     let arena = comrak::Arena::new();
     let root = comrak::parse_document(&arena, text, &options);
     crate::text::markdown::hard_item_breaks(root);
@@ -45,6 +36,46 @@ where
     // Writing to a String can't fail.
     let _ = comrak::format_html_with_plugins(root, &options, &mut html, &plugins);
     html
+}
+
+/// What `render` marks the blocks with that hold line `line` of `text`
+/// (their `data-sourcepos`), the innermost first: a comment on that line
+/// shows under the first a page has. A table or code block is one block,
+/// its rows and lines not apart.
+pub fn blocks_at(text: &str, line: usize) -> Vec<String> {
+    use comrak::nodes::NodeValue;
+    let options = options();
+    let arena = comrak::Arena::new();
+    let root = comrak::parse_document(&arena, text, &options);
+    let whole = |v: &NodeValue| matches!(v, NodeValue::Table(_) | NodeValue::CodeBlock(_));
+    let mut out: Vec<String> = (root.descendants())
+        .filter(|n| {
+            let data = n.data.borrow();
+            let at = data.sourcepos;
+            data.value.block()
+                && !matches!(data.value, NodeValue::Document)
+                && (at.start.line..=at.end.line).contains(&line)
+                && !n.ancestors().skip(1).any(|a| whole(&a.data.borrow().value))
+        })
+        .map(|n| n.data.borrow().sourcepos.to_string())
+        .collect();
+    out.reverse();
+    out
+}
+
+/// How gerdr renders markdown as GitHub does.
+fn options<'c>() -> comrak::Options<'c> {
+    let mut options = comrak::Options::default();
+    let ext = &mut options.extension;
+    ext.table = true;
+    ext.strikethrough = true;
+    ext.tasklist = true;
+    ext.autolink = true;
+    ext.footnotes = true;
+    ext.header_id_prefix = Some(String::new());
+    options.render.sourcepos = true;
+    options.render.github_pre_lang = true;
+    options
 }
 
 /// `code`, the lines of `lang_or_path` (a fence's language, a file's path)
@@ -64,25 +95,48 @@ pub fn code_html(lang_or_path: &str, code: &str, first: usize) -> String {
             "<span class=\"line\" data-line=\"{}\">",
             first + i
         ));
-        let chars: Vec<char> = line.chars().collect();
-        let mut at = 0;
-        let text = |from: usize, to: usize, out: &mut String| {
-            let run: String = chars[from.min(chars.len())..to.min(chars.len())]
-                .iter()
-                .collect();
-            escape_into(&run, out);
-        };
-        for (range, kind) in spans.get(i).map(Vec::as_slice).unwrap_or_default() {
-            text(at, range.start, &mut out);
-            out.push_str(&format!("<span class=\"c-{}\">", kind_word(*kind)));
-            text(range.start, range.end, &mut out);
-            out.push_str("</span>");
-            at = range.end;
-        }
-        text(at, chars.len(), &mut out);
+        spans_into(
+            line,
+            spans.get(i).map(Vec::as_slice).unwrap_or_default(),
+            &mut out,
+        );
         out.push_str("</span>\n");
     }
     out
+}
+
+/// `line` as HTML, each run of `spans` (by char index) a class `c-<kind>`
+/// the page's theme colours: a diff line, coloured as the desktop has it.
+pub fn spans_html(
+    line: &str,
+    spans: &[(std::ops::Range<usize>, crate::text::syntax::Kind)],
+) -> String {
+    let mut out = String::new();
+    spans_into(line, spans, &mut out);
+    out
+}
+
+fn spans_into(
+    line: &str,
+    spans: &[(std::ops::Range<usize>, crate::text::syntax::Kind)],
+    out: &mut String,
+) {
+    let chars: Vec<char> = line.chars().collect();
+    let mut at = 0;
+    let text = |from: usize, to: usize, out: &mut String| {
+        let run: String = chars[from.min(chars.len())..to.min(chars.len())]
+            .iter()
+            .collect();
+        escape_into(&run, out);
+    };
+    for (range, kind) in spans {
+        text(at, range.start, out);
+        out.push_str(&format!("<span class=\"c-{}\">", kind_word(*kind)));
+        text(range.start, range.end, out);
+        out.push_str("</span>");
+        at = range.end;
+    }
+    text(at, chars.len(), out);
 }
 
 /// What a kind of code is called in the page's classes and theme.
@@ -225,6 +279,25 @@ mod tests {
         assert!(!html.contains("onclick"), "{html}");
         // An image of no route has no address.
         assert!(render("![x](http://t.example/x.png)").contains("src=\"\""));
+    }
+
+    #[test]
+    fn a_comment_on_a_list_items_line_goes_under_that_item() {
+        let text = "# T\n\n- one\n- two\n- three\n\n| a |\n|---|\n| b |\n";
+        let html = render(text);
+        let at = blocks_at(text, 4);
+        // The innermost first, the list's last.
+        assert_eq!(at.last().map(String::as_str), Some("3:1-5:7"), "{at:?}");
+        // The first the page has is that item: a tight list's item has no
+        // paragraph of its own.
+        let shown = at
+            .iter()
+            .find(|p| html.contains(&format!("data-sourcepos=\"{p}\"")));
+        assert_eq!(shown.map(String::as_str), Some("4:1-4:5"), "{html}");
+        assert!(html.contains("<li data-sourcepos=\"4:1-4:5\">"), "{html}");
+        // A table's row is the table's.
+        assert_eq!(blocks_at(text, 9), ["7:1-9:5"]);
+        assert!(blocks_at(text, 99).is_empty());
     }
 
     #[test]

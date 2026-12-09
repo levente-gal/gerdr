@@ -8,8 +8,8 @@
 //! counts as asking while it is open (`keep`), and a minute with none
 //! drops it, so an idle server doesn't keep the daemon up.
 //!
-//! It forwards only `Load`, `Subscribe` and `Command` (after its `Hello`):
-//! `forwarded` is the one place that says so.
+//! It forwards only `Load`, `Subscribe`, `Command` and `DiffOf` (after its
+//! `Hello`): `forwarded` is the one place that says so.
 
 use std::{
     io::BufRead,
@@ -45,6 +45,7 @@ pub(crate) fn forwarded(request: &Request) -> bool {
             | Request::Load { .. }
             | Request::Subscribe { .. }
             | Request::Command { .. }
+            | Request::DiffOf { .. }
     )
 }
 
@@ -339,12 +340,40 @@ pub(crate) fn command(project: &str, slug: &str, act: Act) -> Result<Reply, Stri
     Ok(reply)
 }
 
+/// Feature `slug`'s diff as the flow daemon reads it now
+/// (`Request::DiffOf`): of `repo`'s `file`, its hunks too.
+pub(crate) fn diff_of(
+    project: &str,
+    slug: &str,
+    repo: Option<&str>,
+    file: Option<&str>,
+) -> Result<serde_json::Value, String> {
+    let link = link()?;
+    let request = Request::DiffOf {
+        project: project.to_owned(),
+        slug: slug.to_owned(),
+        repo: repo.map(str::to_owned),
+        file: file.map(str::to_owned),
+    };
+    let reply =
+        (link.conn.lock().unwrap_or_else(PoisonError::into_inner)).call(&request, COMMAND_TIME);
+    match reply {
+        Ok(Reply::Diff { diff }) => Ok(diff),
+        Ok(Reply::Error { why }) => Err(why),
+        Ok(other) => Err(format!("The flow daemon answered {other:?}")),
+        Err(why) => {
+            link.lost.store(true, Ordering::Relaxed);
+            Err(format!("The flow daemon didn't answer: {why}"))
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn only_load_subscribe_and_command_are_forwarded() {
+    fn only_load_subscribe_command_and_diff_of_are_forwarded() {
         let hello = Request::Hello {
             protocol: crate::flow::PROTOCOL,
             display: None,
@@ -361,6 +390,12 @@ mod tests {
             project: "p".into(),
             slug: "s".into(),
             act: Act::RunVerify,
+        }));
+        assert!(forwarded(&Request::DiffOf {
+            project: "p".into(),
+            slug: "s".into(),
+            repo: None,
+            file: None,
         }));
         let never = [
             Request::Quit,

@@ -307,6 +307,23 @@ impl Then {
     }
 }
 
+/// What making the fixes with `count` comments on the fix plan unsent asks:
+/// its title and body; `back`, Send back is there to send them.
+pub(crate) fn make_fixes_unsent_words(count: usize, back: bool) -> (String, String) {
+    let title = match count {
+        1 => "Make the fixes with 1 comment unsent?".to_owned(),
+        n => format!("Make the fixes with {n} comments unsent?"),
+    };
+    let mut body = format!(
+        "The comments on {} are deleted, not sent to its agent.",
+        crate::feature::fix_round::FILE
+    );
+    if back {
+        body.push_str(" Send back sends them.");
+    }
+    (title, body)
+}
+
 /// What approving `name` asks while `count` comments on it are unsent: its
 /// title and body.
 pub(crate) fn approve_unsent_words(name: &str, count: usize) -> (String, String) {
@@ -820,17 +837,7 @@ impl Gerdr {
         count: usize,
         back: bool,
     ) {
-        let title = match count {
-            1 => "Make the fixes with 1 comment unsent?".to_owned(),
-            n => format!("Make the fixes with {n} comments unsent?"),
-        };
-        let mut body = format!(
-            "The comments on {} are deleted, not sent to its agent.",
-            crate::feature::fix_round::FILE
-        );
-        if back {
-            body.push_str(" Send back sends them.");
-        }
+        let (title, body) = make_fixes_unsent_words(count, back);
         self.ask(title, body, "Make fixes", Then::MakeFixes { project, slug });
     }
 

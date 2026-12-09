@@ -1186,18 +1186,22 @@ impl WorktreeDiff {
         at.is_some_and(|at| self.with_diff(env, |diff, ctx| diff.show_comment(at, ctx)))
     }
 
-    /// The comments saved on the feature's file under review in place of
-    /// the user's shown, when they differ and none is being changed here:
-    /// a browser's, through the flow daemon. Flagged items (suggestions)
-    /// stay, after them.
+    /// The comments saved on the feature's file under review, or on its
+    /// code in Code review, in place of the user's shown, when they differ
+    /// and none is being changed here: a browser's, through the flow daemon.
+    /// Flagged items (suggestions, findings) stay, after them.
     pub fn take_saved_review(&mut self) {
-        let Some(doc) = self.doc().filter(|d| !d.slug.is_empty()) else {
-            return;
+        let path = match (self.doc(), self.feature()) {
+            (Some(doc), _) if !doc.slug.is_empty() => doc.comments.clone(),
+            (_, Some(fe)) if fe.span.is_none() => fe.comments.clone(),
+            _ => return,
         };
         if self.diff.review_dirty || self.diff.editing.as_ref().is_some_and(|e| e.at.is_some()) {
             return;
         }
-        let saved = crate::git::repos::review::load_file(&doc.comments).comments;
+        let saved = crate::git::repos::review::load_file(&path)
+            .without_findings()
+            .comments;
         self.saved.clone_from(&saved);
         let review = &mut self.diff.review;
         let own = review.comments.iter().filter(|c| c.flag.is_none());

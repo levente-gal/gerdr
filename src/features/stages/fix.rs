@@ -52,19 +52,18 @@ pub enum FixStart {
 }
 
 impl FixStart {
-    /// The command that starts it again, alike on every client: none for
-    /// Code review's, whose comments a desktop holds.
-    pub(crate) fn act(&self) -> Option<crate::flow::Act> {
+    /// The command that starts it again, alike on every client.
+    pub(crate) fn act(&self) -> crate::flow::Act {
         use crate::{features::shipping::run::ShipRun, flow::Act};
         let ship = |run| Act::ShipRun { run: Box::new(run) };
-        Some(match *self {
+        match *self {
             Self::Findings { unplanned } => Act::FindingsGo { unplanned },
             Self::Verify { unplanned } => Act::VerifyFixesGo { unplanned },
             Self::ManualTest { unplanned } => Act::ManualFixesGo { unplanned },
             Self::ShipCi { planning } => ship(ShipRun::FixCi { planning }),
             Self::ShipProblem { planning } => ship(ShipRun::FixProblem { planning }),
-            Self::CodeReview { .. } => return None,
-        })
+            Self::CodeReview { unplanned, .. } => Act::CodeReviewFixes { unplanned },
+        }
     }
 }
 
@@ -78,9 +77,7 @@ impl Gerdr {
                 if let FixStart::Findings { .. } = start {
                     self.feature_save_review();
                 }
-                if let Some(act) = start.act() {
-                    self.flow_act::<()>(project, slug, act);
-                }
+                self.flow_act::<()>(project, slug, start.act());
             }
         }
     }

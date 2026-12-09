@@ -408,22 +408,93 @@ impl crate::flow::view::View {
     pub(crate) fn web_doc_review(&self, project: &str, slug: &str, name: &str) -> Option<Value> {
         let file = commented_file(self.feature(project, slug)?, name)?;
         let review = doc_comments(project, slug, file);
+        let dir = crate::feature::store::dir(None, project, slug);
+        let text = (file.path(&dir)).and_then(|p| std::fs::read_to_string(p).ok());
         let comments: Vec<Value> = (review.comments.iter().enumerate())
             .filter(|(_, c)| c.flag.is_none())
             .map(|(at, c)| {
+                let last = c.lines.last().map(|q| q.number);
+                // The blocks it goes under, innermost first: its own line's.
+                let under = (text.as_deref().zip(last))
+                    .map(|(text, n)| crate::text::markdown_html::blocks_at(text, n))
+                    .unwrap_or_default();
                 json!({
                     "at": at,
                     "first": c.lines.first().map(|q| q.number),
-                    "last": c.lines.last().map(|q| q.number),
+                    "last": last,
+                    "under": under,
                     "quote": c.lines.first().map(|q| q.text.trim()),
                     "text": c.text,
                 })
             })
             .collect();
-        let words: serde_json::Map<String, Value> = (LINE_COMMENT_WORDS.iter())
+        let mut words: serde_json::Map<String, Value> = (LINE_COMMENT_WORDS.iter())
             .map(|(k, v)| ((*k).to_owned(), (*v).into()))
             .collect();
-        Some(json!({ "comments": comments, "words": words }))
+        // The file's own actions, in its review tab's words.
+        let own = review.own();
+        for (k, v) in [
+            ("approve", "Approve".to_owned()),
+            ("sendBack", "Send back".to_owned()),
+            ("sendBackField", "What should change".to_owned()),
+            ("file", "Comment on file".to_owned()),
+            ("clear", "Clear review".to_owned()),
+            ("clearAsk", clear_ask(own)),
+        ] {
+            words.insert(k.to_owned(), v.into());
+        }
+        Some(json!({ "comments": comments, "words": words, "own": own }))
+    }
+
+    /// What a browser's Approve on file `name` of feature `slug` (waiting
+    /// for review) sends, asked first as the desktop's review asks: a stage's
+    /// file approved, the fix plan's fixes made.
+    pub(crate) fn web_doc_approve(
+        &self,
+        projects: &crate::projects::Store,
+        project: &str,
+        slug: &str,
+        name: &str,
+    ) -> WebPress {
+        let Some(feature) = self.feature(project, slug) else {
+            return WebPress::Refused("gerdr has no such feature".into());
+        };
+        let Some(file) = commented_file(feature, name) else {
+            return WebPress::Refused(format!("{name} doesn't wait for your review now"));
+        };
+        let stage = match file {
+            DocFile::Stage(stage) => stage,
+            DocFile::FixPlan => {
+                if let Some(why) = self.fixes_refusal(project, slug) {
+                    return WebPress::Refused(why);
+                }
+                let clear = crate::flow::Act::DocComment {
+                    file,
+                    change: crate::features::stages::doc_review::DocCommentChange::Clear,
+                };
+                let acts = vec![crate::flow::Act::MakeFixes, clear];
+                let count = doc_comments(project, slug, file).comments.len();
+                if count == 0 {
+                    return WebPress::Acts(acts);
+                }
+                let (title, body) = crate::ui::confirm::make_fixes_unsent_words(count, true);
+                return WebPress::Asks {
+                    title,
+                    body,
+                    go: "Make fixes".into(),
+                    acts,
+                    first: Vec::new(),
+                };
+            }
+            _ => return WebPress::Refused(format!("Approve {name} on the desktop")),
+        };
+        self.web_press(
+            projects,
+            project,
+            slug,
+            &PanelOutcome::ApproveDoc(stage),
+            "",
+        )
     }
 
     /// The command for a browser's `change` to the line comments on file
@@ -1308,9 +1379,21 @@ impl crate::flow::view::View {
                         patch: String::new(),
                     });
                 }
-                // shortcut: a Code review comment joins the desk's diff
-                // review: through a desktop until W4 moves its drafts.
-                Some(Stage::CodeReview) => return WebPress::Desk,
+                // A comment on the change as a whole, the flow daemon's to
+                // keep with the others (ADR 0020).
+                Some(Stage::CodeReview) => {
+                    let Some(root) = feature.touched().next().map(|r| r.worktree.clone()) else {
+                        return WebPress::Refused("Nothing was changed yet to comment on".into());
+                    };
+                    let comment = crate::git::repos::review::Comment {
+                        root,
+                        text: text.trim().to_owned(),
+                        ..Default::default()
+                    };
+                    let change =
+                        crate::features::stages::doc_review::DocCommentChange::Insert { comment };
+                    vec![Act::CodeComment { change }]
+                }
                 _ => vec![review(ReviewChange::Add {
                     text: text.to_owned(),
                 })],
@@ -1424,6 +1507,11 @@ impl crate::flow::view::View {
     }
 }
 
+/// What Clear review asks before it deletes `n` comments, as the desktop's.
+pub(crate) fn clear_ask(n: usize) -> String {
+    format!("Delete the review's {} for good?", plural(n, "comment"))
+}
+
 /// The line comments saved on feature `slug`'s `file` to review.
 fn doc_comments(project: &str, slug: &str, file: DocFile) -> crate::git::repos::review::Review {
     let dir = crate::feature::store::dir(None, project, slug);
@@ -1451,7 +1539,7 @@ impl Gerdr {
         }
         let (project, slug) = (project.to_owned(), slug.to_owned());
         match act {
-            PhoneAct::Press { stage, id, text } => {
+            PhoneAct::Press { stage, id, .. } => {
                 let Some(page) = self.desk_phone_page(&project, &slug, stage) else {
                     return json!({ "error": "gerdr has no such feature" });
                 };
@@ -1461,17 +1549,13 @@ impl Gerdr {
                 else {
                     return json!({ "error": "That button isn't on its page any more" });
                 };
-                let shown = page.shown;
-                match (button.asks, text) {
-                    (None, _) => self.phone_said(confirm, move |g| {
+                // What asks for words, a web client sends as commands
+                // (`View::web_press`): none comes here.
+                match button.asks {
+                    None => self.phone_said(confirm, move |g| {
                         g.apply_feature_outcome(project, slug, button.outcome);
                     }),
-                    (Some(_), Some(text)) if !text.trim().is_empty() => {
-                        self.phone_said(confirm, move |g| {
-                            g.phone_wrote(&project, &slug, shown, button.outcome, text.trim());
-                        })
-                    }
-                    (Some(_), _) => json!({ "error": "Write what it asks for first" }),
+                    Some(_) => json!({ "error": "The web view sends that as a command" }),
                 }
             }
         }
@@ -1492,24 +1576,6 @@ impl Gerdr {
         };
         let client = self.client_page(&panel, feature);
         (self.view).phone_page(&self.projects, project, slug, stage, client)
-    }
-
-    /// Do what the field `outcome` opens on the desktop does once `text` is
-    /// written in it, on page `shown` of feature `slug`.
-    // shortcut: only a Code review comment comes here (a web client does the
-    // rest by commands, `View::web_press`); W4 moves it.
-    fn phone_wrote(
-        &mut self,
-        project: &str,
-        slug: &str,
-        shown: Stage,
-        outcome: PanelOutcome,
-        text: &str,
-    ) {
-        match outcome {
-            PanelOutcome::AddComment => self.add_finding_comment(project, slug, text),
-            other => tracing::warn!("the phone wrote for {other:?} on {}", shown.label()),
-        }
     }
 
     /// Run `act`, and say what gerdr said while it did: its toasts, and

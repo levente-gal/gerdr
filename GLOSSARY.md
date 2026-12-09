@@ -78,7 +78,7 @@ _Avoid_: root repository, parent repository.
 **Flow view**: what a client holds of the flow: the records, the mirror and the flow settings, as the flow daemon sends them (`flow::View`). A client reads it and changes it only by commands; the daemon's engine holds one too and keeps it current. See ADR 0016.
 _Avoid_: cache, snapshot, client engine.
 
-**Web view**: `gerdr --web` (`--phone` the same), the page a phone or a browser reaches over the tailnet. A flow view client of kind web: it says so in its hello, forwards only `Load`, `Subscribe` and `Command`, and is never asked to do what the flow says; what its commands ask of herdr or a desktop is done by the desktop running the project's flow or the daemon. Linked to the daemon only while a page asks. See ADR 0018.
+**Web view**: `gerdr --web` (`--phone` the same), the page a phone or a browser reaches over the tailnet. A flow view client of kind web: it says so in its hello, forwards only `Load`, `Subscribe`, `Command` and `DiffOf`, and is never asked to do what the flow says; what its commands ask of herdr or a desktop is done by the desktop running the project's flow or the daemon. Linked to the daemon only while a page asks. See ADR 0018.
 _Avoid_: phone server.
 
 **Flow button**: what a button the flow puts on a toast or an ask does, in words every client reads (`flow::button::Button`): a command, a target to open, pausing the agents, or picking the fix round's agent. A desktop does it through its own menu action or confirm; a browser sends the command or opens its page. See ADR 0018.
@@ -160,6 +160,11 @@ _Avoid_: doc page, doc mode (the code says "file's tab").
 _Avoid_: doc owner.
 
 **Line comment**: a comment on lines of a feature's file under review (the brief, a plan, the fix plan), made in its review tab or in the web view, sent with Send back and deleted once the file is approved or sent back. Kept in the feature's folder (`<stage>-comments.json`) and written only by the flow daemon (`Act::DocComment`). See ADR 0019.
+**Code review comment**: a comment of the user's on the code in Code review: on lines of the diff, on a file, or on the change as a whole (a general comment). Kept in the feature's folder (`code-review-comments.json`), written only by the flow daemon (`Act::CodeComment`), and sent to fix with Plan fixes or Make fixes (`Act::CodeReviewFixes`). See ADR 0020.
+_Avoid_: draft (it is no draft once written).
+
+**DiffOf**: what the flow daemon answers of a feature's diff for a browser (`Request::DiffOf`): its files with their viewed ticks and the gate Approve asks, and one file's hunks. See ADR 0020.
+
 **Page card**: a review comment drawn under its block on a file's page, with the review's own rows and buttons. In Preview every comment gets one; in Split only those written on the page do, and the review's own show as dots.
 _Avoid_: comment bubble, inline comment.
 

@@ -37,7 +37,7 @@ use crate::sys::ipc::{Listener, Stream};
 
 /// What a desktop and the daemon must both speak; a daemon of another is
 /// told to quit.
-pub const PROTOCOL: u32 = 7;
+pub const PROTOCOL: u32 = 8;
 
 /// The command line option that runs the daemon.
 pub const COMMAND: &str = "--flow";
@@ -85,6 +85,18 @@ pub enum Request {
         project: String,
         slug: String,
         act: Act,
+    },
+    /// Feature `slug`'s diff, read now, for a browser's Code review: its
+    /// files and the gate Approve asks; of repository `repo`'s `file`, its
+    /// hunks with the comments and findings on them
+    /// (`code_review_flow::diff_of`). Answered `Diff`.
+    DiffOf {
+        project: String,
+        slug: String,
+        #[serde(default)]
+        repo: Option<String>,
+        #[serde(default)]
+        file: Option<String>,
     },
     /// What this desktop knows of the panes of the project it shows, sent
     /// on its subscription: the daemon runs that project's flow with them,
@@ -467,6 +479,18 @@ pub enum Act {
         file: crate::features::stages::doc_review::DocFile,
         change: crate::features::stages::doc_review::DocCommentChange,
     },
+    /// Change Code review's comments (see `DocCommentChange`; there a
+    /// comment is added only as `Insert`, quoting the diff's lines): the
+    /// daemon writes them (ADR 0020). Answers why not, if not.
+    CodeComment {
+        change: crate::features::stages::doc_review::DocCommentChange,
+    },
+    /// Send Code review's comments to the Build agent: to plan their fixes,
+    /// or, `unplanned`, to make them from a plan gerdr writes of them. Once
+    /// sent they are deleted. Answers why not, if not.
+    CodeReviewFixes {
+        unplanned: bool,
+    },
     /// Stop research `id`'s agent: its tab closes, and the watch takes it
     /// as stopped. Answers why not, if not.
     StopResearch {
@@ -545,6 +569,10 @@ pub enum Reply {
         moved: usize,
     },
     Subscribed,
+    /// A feature's diff, as a browser shows it (`Request::DiffOf`).
+    Diff {
+        diff: serde_json::Value,
+    },
     Accepted {
         version: Version,
     },
@@ -1782,6 +1810,32 @@ fn connection(id: u64, stream: Stream, state: &Mutex<Daemon>, path: &Path) {
                 let _ = writeln!(out, "{}", json(&Reply::Subscribed));
                 std::process::exit(0);
             }
+            // Read off the lock: git may take a while.
+            Ok(Request::DiffOf {
+                project,
+                slug,
+                repo,
+                file,
+            }) => {
+                let held = state.lock().ok().and_then(|mut daemon| {
+                    let held = engine::Engine::commanded(&mut daemon.state, &project, &slug, false);
+                    held.ok()?;
+                    daemon.engine.feature(&project, &slug).cloned()
+                });
+                match held {
+                    Some(feature) => Reply::Diff {
+                        diff: crate::features::stages::code_review_flow::diff_of(
+                            &feature,
+                            &crate::projects::Store::load().0,
+                            repo.as_deref(),
+                            file.as_deref(),
+                        ),
+                    },
+                    None => Reply::Error {
+                        why: format!("No feature {slug} in {project}"),
+                    },
+                }
+            }
             Ok(request) => {
                 let Ok(mut daemon) = state.lock() else { break };
                 match request {
@@ -1842,7 +1896,7 @@ fn connection(id: u64, stream: Stream, state: &Mutex<Daemon>, path: &Path) {
                         }
                         continue;
                     }
-                    Request::Quit => unreachable!(),
+                    Request::Quit | Request::DiffOf { .. } => unreachable!(),
                 }
             }
         };

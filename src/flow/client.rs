@@ -779,11 +779,11 @@ impl Gerdr {
                     self.ask_or(title, body, other, leak(go), then)
                 }
                 super::engine::Effect::CommentsBack {
-                    project,
-                    slug,
-                    back,
-                    own,
-                } => self.code_review_comments_back(&project, &slug, back, own),
+                    project, slug, own, ..
+                } => self.code_review_comments_back(&project, &slug, own),
+                super::engine::Effect::CodeComments { project, slug } => {
+                    self.code_comments_saved(&project, &slug);
+                }
             }
         }
     }

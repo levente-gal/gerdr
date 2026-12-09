@@ -457,15 +457,17 @@ impl Gerdr {
             self.feature_save_review();
             (done, own)
         } else {
+            // The flow daemon writes them, change by change.
             let path = store::dir(None, project, slug).join(COMMENTS);
-            let mut review = review::load_file(&path);
-            let done = change(&mut review.comments)?;
-            if let Err(err) = review::save_file(&path, &review) {
-                tracing::warn!("saving {}: {err}", path.display());
-                self.show_error(format!("Couldn't save your comments: {err}"));
-                return None;
+            let was = review::load_file(&path).comments;
+            let mut now = was.clone();
+            let done = change(&mut now)?;
+            for change in crate::features::stages::doc_review::comment_changes(&was, &now) {
+                if !self.code_comment_act(project, slug, change) {
+                    return None;
+                }
             }
-            (done, review.comments)
+            (done, now)
         };
         self.notes_are(project, slug, own);
         self.reselect_review_card(selected);

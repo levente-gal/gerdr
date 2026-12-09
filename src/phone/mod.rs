@@ -458,6 +458,7 @@ fn answer(target: &str, icons: &Icons, from: &str) -> Reply {
         "/api/new" => new_offer(),
         "/api/feature" => feature_page(arg("p"), arg("s"), arg("stage").parse().ok()),
         "/api/doc" => doc(arg("p"), arg("s"), arg("f")),
+        "/api/diff" => diff(arg("p"), arg("s"), arg("repo"), arg("file")),
         "/api/image" => image(arg("p"), arg("s"), arg("f")),
         "/api/pane" => pane(arg("p"), arg("s"), arg("pane"), arg("lines")),
         "/api/commands" => commands(arg("p"), arg("s"), arg("pane")),
@@ -593,6 +594,12 @@ fn act(target: &str, body: &[u8], host: &str, from: &str) -> Reply {
         }
         "/api/send-back" => return send_back(&project, &slug, &text("text")),
         "/api/doc-comment" => return doc_comment(&project, &slug, &Value::Object(args)),
+        "/api/doc-approve" => {
+            let name = text("f");
+            let confirm = args.get("confirm").and_then(Value::as_bool) == Some(true);
+            return doc_approve(&project, &slug, &name, confirm);
+        }
+        "/api/code-review" => return code_review(&project, &slug, &Value::Object(args)),
         "/api/answer" => "answer",
         "/api/agent" => {
             let (pane, line, key) = (text("pane"), text("text"), text("key"));
@@ -728,7 +735,11 @@ fn run_acts(project: &str, slug: &str, acts: Vec<crate::flow::Act>, confirm: Opt
         // These answer why not, if not.
         let answers_why = matches!(
             act,
-            Act::Research { .. } | Act::StopResearch { .. } | Act::DocComment { .. }
+            Act::Research { .. }
+                | Act::StopResearch { .. }
+                | Act::DocComment { .. }
+                | Act::CodeComment { .. }
+                | Act::CodeReviewFixes { .. }
         );
         let (said, value) = match flow_link::command(project, slug, act) {
             Ok(Flow::Done { said, value, .. }) => (said, value),
@@ -819,14 +830,7 @@ fn do_button(button: crate::flow::button::Button) -> Went {
             fresh,
             again,
         } => {
-            // shortcut: Code review's comments are the desk's diff review's
-            // until W4 moves them: its fixes start there.
-            let Some(go) = again.act() else {
-                return Went {
-                    error: Some("Start these fixes on the desktop".into()),
-                    ..Went::default()
-                };
-            };
+            let go = again.act();
             let picked = Act::FreshFixes {
                 fresh,
                 picked: true,
@@ -929,11 +933,23 @@ fn press(project: &str, slug: &str, args: &Value) -> Reply {
             }
         }
         Ok(Pressed::Asks(_, acts, _)) => {
+            if let Some(why) = acts
+                .iter()
+                .find_map(|a| code_review_refusal(project, slug, a))
+            {
+                return Reply::json(&json!({ "error": why }));
+            }
             let mut went = run_acts(project, slug, acts, None);
             said_after(project, slug, &store, &before, pick, &mut went);
             said_reply(went)
         }
         Ok(Pressed::Acts(acts)) => {
+            if let Some(why) = acts
+                .iter()
+                .find_map(|a| code_review_refusal(project, slug, a))
+            {
+                return Reply::json(&json!({ "error": why }));
+            }
             let mut went = run_acts(project, slug, acts, confirm.then_some(other));
             said_after(project, slug, &store, &before, pick, &mut went);
             said_reply(went)
@@ -946,6 +962,144 @@ fn press(project: &str, slug: &str, args: &Value) -> Reply {
             desk(project, &request)
         }
     }
+}
+
+/// Why `act` can't approve feature `slug`'s Code review now, as a desktop's
+/// Approve asks it (`FeatureOf::gate`) of the diff the daemon reads now;
+/// none for another act.
+fn code_review_refusal(project: &str, slug: &str, act: &crate::flow::Act) -> Option<String> {
+    use crate::flow::Act;
+    let (Act::ReadAndTick { stage } | Act::Approve { stage }) = act else {
+        return None;
+    };
+    if *stage != Stage::CodeReview {
+        return None;
+    }
+    match flow_link::diff_of(project, slug, None, None) {
+        Ok(diff) => diff["refusal"].as_str().map(str::to_owned),
+        Err(why) => Some(why),
+    }
+}
+
+/// Feature `slug`'s diff for its Code review page (`Request::DiffOf`): of
+/// `repo`'s `file`, its hunks too.
+fn diff(project: &str, slug: &str, repo: &str, file: &str) -> Reply {
+    let only = |s: &str| (!s.is_empty()).then(|| s.to_owned());
+    let (repo, file) = (only(repo), only(file));
+    match flow_link::diff_of(project, slug, repo.as_deref(), file.as_deref()) {
+        Ok(mut diff) => {
+            let n = diff["counts"]["comments"].as_u64().unwrap_or(0) as usize;
+            diff["words"] = json!({
+                "clear": "Clear review",
+                "clearAsk": crate::features::clear_ask(n),
+                "add": "Comment",
+                "edit": "Edit comment",
+                "delete": "Delete",
+                "deleteAsk": "Delete this comment?",
+                "field": "Your comment",
+                "general": "Add comment",
+                "generalField": "What should change?",
+                "file": "Comment on file",
+            });
+            Reply::json(&diff)
+        }
+        Err(why) => Reply::error(502, &why),
+    }
+}
+
+/// A press on a feature's Code review page (`args`: `op` and what it
+/// takes): a comment added, edited or deleted, the review cleared (asked
+/// first on the page), a file ticked viewed, Approve (refused as a
+/// desktop's is, by the gate), the comments sent to fix, or where fixes go.
+fn code_review(project: &str, slug: &str, args: &Value) -> Reply {
+    use crate::flow::Act;
+    let writer = flow_link::with_view(|v| v.feature(project, slug).map(|f| f.writer.clone()));
+    match writer {
+        Err(why) => return Reply::error(502, &why),
+        Ok(None) => return Reply::error(404, "No such feature"),
+        Ok(Some(Some(machine))) => {
+            let why = format!("{machine} writes it: act there, or take it over on the desktop");
+            return Reply::json(&json!({ "error": why }));
+        }
+        Ok(Some(None)) => {}
+    }
+    let acts = match args["op"].as_str().unwrap_or_default() {
+        "viewed" => {
+            let file = (
+                args["key"].as_str().unwrap_or_default().to_owned(),
+                args["blob"].as_str().map(str::to_owned),
+                args["dirty"].as_bool().unwrap_or(false),
+            );
+            if file.0.is_empty() {
+                return Reply::error(400, "Bad request");
+            }
+            vec![Act::Viewed {
+                files: vec![file],
+                one: true,
+            }]
+        }
+        "approve" => {
+            let act = Act::ReadAndTick {
+                stage: Stage::CodeReview,
+            };
+            if let Some(why) = code_review_refusal(project, slug, &act) {
+                return Reply::json(&json!({ "error": why }));
+            }
+            vec![act]
+        }
+        "fixes" => vec![Act::CodeReviewFixes {
+            unplanned: args["unplanned"].as_bool().unwrap_or(false),
+        }],
+        "agent" => vec![Act::FreshFixes {
+            fresh: args["fresh"].as_bool().unwrap_or(false),
+            picked: true,
+        }],
+        _ => match flow_link::with_view(|v| v.web_code_comment(project, slug, args)) {
+            Err(why) => return Reply::error(502, &why),
+            Ok(Err(why)) => return Reply::json(&json!({ "error": why })),
+            Ok(Ok(act)) => vec![act],
+        },
+    };
+    let confirm = args["confirm"].as_bool() == Some(true);
+    said_reply(run_acts(
+        project,
+        slug,
+        acts,
+        confirm.then_some(args["other"].as_bool() == Some(true)),
+    ))
+}
+
+/// Approve feature `slug`'s file `name` waiting for review, from its page:
+/// asked first as the desktop's review asks (`confirm`: the user said Go).
+fn doc_approve(project: &str, slug: &str, name: &str, confirm: bool) -> Reply {
+    use crate::features::WebPress;
+    let store = projects::Store::load().0;
+    let pressed = flow_link::with_view(|v| v.web_doc_approve(&store, project, slug, name));
+    let acts = match pressed {
+        Err(why) => return Reply::error(502, &why),
+        Ok(WebPress::Refused(why)) => return Reply::json(&json!({ "error": why })),
+        Ok(WebPress::Desk) => return Reply::json(&json!({ "error": "Approve it on the desktop" })),
+        Ok(WebPress::Acts(acts)) => acts,
+        Ok(WebPress::Asks {
+            title,
+            body,
+            go,
+            acts,
+            first,
+        }) => {
+            if confirm {
+                acts
+            } else {
+                let went = run_acts(project, slug, first, None);
+                let asks = json!({ "title": title, "body": body, "go": go, "other": null });
+                return match went.error {
+                    Some(why) => Reply::json(&json!({ "error": why })),
+                    None => Reply::json(&json!({ "said": went.said, "asks": asks })),
+                };
+            }
+        }
+    };
+    said_reply(run_acts(project, slug, acts, None))
 }
 
 /// What the desktop says after a press that `went` well, the flow said
@@ -1730,9 +1884,10 @@ fn feature_page(project: &str, slug: &str, stage: Option<usize>) -> Reply {
         let status = |pane: &str| pane_status(view, &project.id, pane);
         let mut page = summary(&project, f, &status);
         add_cards(view, &store, std::slice::from_mut(&mut page));
-        Ok((page, offer, fix_plan_waits(f), f.history.clone()))
+        let touched = f.touched().next().is_some();
+        Ok((page, offer, fix_plan_waits(f), f.history.clone(), touched))
     });
-    let (mut page, mut offer, waits, history) = match built {
+    let (mut page, mut offer, waits, history, touched) = match built {
         Err(why) => return Reply::error(502, &why),
         Ok(Err(offer)) => {
             return match starting_of(offer, &project.name) {
@@ -1747,6 +1902,9 @@ fn feature_page(project: &str, slug: &str, stage: Option<usize>) -> Reply {
         .collect();
     page["history"] = history.into();
     let mut shown = offer["page"].take();
+    // Code review's page opens its code (`#/review`), once there is some.
+    let stage = (shown["stage"].as_u64()).and_then(|i| Stage::ALL.get(i as usize).copied());
+    shown["review_code"] = (touched && stage == Some(Stage::CodeReview)).into();
     add_files(
         &mut shown,
         &store::dir(None, &project.id, slug),
@@ -1998,6 +2156,8 @@ fn doc_comment(project: &str, slug: &str, args: &Value) -> Reply {
             text: t("text"),
         },
         (Some("delete"), _, _, Some(at)) => Change::Delete { at, was: t("was") },
+        (Some("file"), ..) => Change::OnFile { text: t("text") },
+        (Some("clear"), ..) => Change::Clear,
         _ => return Reply::error(400, "Bad request"),
     };
     let name = t("f");
