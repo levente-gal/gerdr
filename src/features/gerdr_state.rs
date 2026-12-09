@@ -103,11 +103,7 @@ impl Gerdr {
 
     /// The slugs of the features the panel lists for `project`.
     pub(super) fn listed_slugs(&self, project: &str) -> Vec<String> {
-        let own = self.view.features.all.get(project).map(|all| listed(all));
-        let viewed = listed(self.viewed_of(project));
-        (own.unwrap_or_default().into_iter().chain(viewed))
-            .map(|f| f.slug.clone())
-            .collect()
+        self.view.listed_slugs(project)
     }
 
     /// Where the threads send what they came to; set up the first time.
@@ -352,13 +348,6 @@ impl Gerdr {
                 slug,
                 results,
             } => self.push_access_read(&project, &slug, results),
-            Done::CiRerun {
-                project,
-                slug,
-                number,
-                ran,
-                failed,
-            } => self.ci_rerun(&project, &slug, number, ran, failed),
             Done::ReopenChecked {
                 project,
                 slug,
@@ -440,6 +429,7 @@ impl Gerdr {
             | Done::ShippedLosses { .. }
             | Done::Removed { .. }
             | Done::BaseUpdated { .. }
+            | Done::CiRerun { .. }
             | Done::BasePulled { .. }
             | Done::ShipUndone { .. }
             | Done::ConflictsBegun { .. }
@@ -484,72 +474,28 @@ impl Gerdr {
         self.view.features.feature_docs(project, slug)
     }
 
-    /// The checks `feature`'s Verify page lists (see `verify::plan_cards`).
+    /// See `page_state::planned_checks`.
     pub(super) fn planned_checks(&self, feature: &Feature) -> Vec<PlannedCheck> {
-        let config = self.projects.workflows(feature, |w| w.verify.clone());
-        feature::verify::plan_cards(feature, &config)
+        super::page_state::planned_checks(&self.projects, feature)
     }
 
-    /// What the panel's rows need of `feature` besides it.
+    /// What the panel's rows need of `feature` besides it (see
+    /// `View::row_ctx`): the comments of its open diff, and whether this
+    /// desktop opened its sandbox to the network.
     pub(crate) fn row_ctx(&self, feature: &Feature) -> RowCtx {
-        let config = self.projects.workflows(feature, |w| w.verify.clone());
-        let checks = !feature::verify::checks(feature, &config).is_empty();
-        let all_skipped = !checks && !feature::verify::skipped(feature, &config).is_empty();
-        let criteria = self.criteria(&feature.project, &feature.slug).len();
-        let manual = self.manual_counts(feature).unwrap_or_default();
         let key = (feature.project.clone(), feature.slug.clone());
-        let last = (self.view.features.probes.get(&key)).and_then(|p| p.last.as_ref());
-        let docs = last.map(|p| &p.docs);
-        let written = Stage::ALL.map(|stage| docs.is_some_and(|d| d.written.contains(&stage)));
-        let away = Stage::ALL.map(|stage| {
-            (feature.runs.get(&stage).and_then(|r| r.pane.as_deref()))
-                .is_some_and(|pane| self.pane_out_of_reach(pane))
-        });
         // The open diff's may not be saved yet. Its count means nothing once
         // it is closed: the file says, and a press looks again (`findings_go`).
         let open = (self.diff_open_of(&feature.project, &feature.slug))
             .then(|| self.code_reviews.get(&key))
             .flatten();
-        let comments = (docs.map_or(0, |d| d.comments)).max(open.map_or(0, |c| c.comments));
-        RowCtx {
-            checks,
-            criteria,
-            manual,
-            written,
-            away,
-            fixing: self.view.build_agent_fixing(feature),
-            sandbox_busy: (self.view.mirror.sandbox_stops)
-                .contains(&(feature.project.clone(), feature.slug.clone()))
-                || (feature.writer.is_some()
-                    && (feature.sandbox.as_ref()).is_some_and(|run| {
-                        run.finished.is_none() && run.failed.is_none() && !run.stopped
-                    })),
-            all_skipped,
-            ship_nothing: ship_planned(feature, last).is_some_and(|planned| planned.nothing),
-            ship_left: ship_planned(feature, last).map_or(0, |planned| planned.steps()),
-            ship_read: last
-                .and_then(|p| p.ship.as_ref())
-                .is_some_and(|c| !c.unread),
-            // Anything holding it up, an agent's work on its conflicts too:
-            // then the card's way out is the one primary.
-            ship_blocked: ship_planned(feature, last).is_some_and(|p| !p.blockers.is_empty())
-                || feature.shipping.resolving.is_some()
-                || last.is_some_and(|p| p.bases.values().any(|b| !b.conflicts.is_empty())),
-            checks_busy: self.view.checks_busy(&feature.project, &feature.slug),
-            setting_up: self.view.setting_up(&feature.project, &feature.slug),
-            feature_busy: self.feature_busy(&feature.project, &feature.slug),
-            comments,
-            lan_open: (self.desktop.sandbox_lan)
-                .contains_key(&(feature.project.clone(), feature.slug.clone())),
-            on_head: on_head(feature, last.map(|p| &p.reading)),
-            decisions: docs.map_or(0, |d| d.decisions),
-            dirty: (self.feature_reading(&feature.project, &feature.slug))
-                .is_some_and(|r| !r.dirty.is_empty()),
-            skills_missing: last.is_some_and(|p| !p.skills.missing.is_empty()),
-            retro_offered: self.projects.retro_setting(feature) != crate::projects::Retro::Off,
-            retro_written: docs.is_some_and(|d| d.retro.is_some()),
-            retro_agent: self.view.retro_agent(feature),
-        }
+        let lan_open = self.desktop.sandbox_lan.contains_key(&key);
+        (self.view).row_ctx(
+            &self.projects,
+            feature,
+            open.map_or(0, |c| c.comments),
+            lan_open,
+        )
     }
 }
 
@@ -1202,6 +1148,16 @@ impl crate::flow::engine::Engine {
             Done::AiWork(crate::ai_work::Report::Failed { at, what, why }) => {
                 tracing::warn!("ai-work: {at}: {what}: {why}");
                 Ok(String::new())
+            }
+            Done::CiRerun {
+                project,
+                slug,
+                number,
+                ran,
+                failed,
+            } => {
+                self.ci_rerun(&project, &slug, number, ran, failed);
+                Ok(project)
             }
             other => Err(Box::new(other)),
         }

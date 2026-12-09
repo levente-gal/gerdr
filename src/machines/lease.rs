@@ -1793,14 +1793,6 @@ impl Gerdr {
             })
             .collect()
     }
-
-    /// What the page of a feature being taken over says of that.
-    pub(crate) fn take_note(&self, f: &Feature) -> Option<(String, bool)> {
-        let (_, from, step) =
-            (self.takes().iter()).find(|((p, s), _, _)| *p == f.project && *s == f.slug)?;
-        let name = self.machines.machine_name(from);
-        Some((format!("Taking it over from {name}: {step}"), false))
-    }
 }
 
 /// Something at work that keeps a feature from moving.

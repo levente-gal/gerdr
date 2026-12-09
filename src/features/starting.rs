@@ -62,8 +62,22 @@ pub enum Then {
     Seeded(Seed),
     /// Made from the approved retro of the feature of that slug.
     Retro(String),
-    /// Asked for by the phone: what it is for, and the agent for Discover.
-    Phone { idea: String, agent: Option<String> },
+    /// Asked for by a web client: what it is for, the agent for Discover,
+    /// and the issue it was started from, kept with the feature.
+    Phone {
+        idea: String,
+        agent: Option<String>,
+        #[serde(default)]
+        issue: Option<crate::feature::IssueRef>,
+    },
+}
+
+/// How a web client's start from an issue goes on once the issue is read,
+/// with no dialog to ask: the worktrees it makes, and Discover's agent.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WebIssue {
+    pub work: Work,
+    pub agent: Option<String>,
 }
 
 /// Where a new feature's repositories are looked for, as `texts::root_search`
@@ -191,6 +205,9 @@ pub(crate) struct Starting {
     pub(crate) issue: Option<crate::inbox::issues::Issue>,
     /// An issue's start: the folder its team's settings are read from.
     pub(crate) from: Option<std::path::PathBuf>,
+    /// A web client's start from an issue: how it goes on once read.
+    #[serde(default)]
+    pub(crate) web: Option<Box<WebIssue>>,
 }
 
 /// An issue taken for a start, to give back: where its team's settings are,
@@ -283,6 +300,28 @@ pub(crate) fn clock(d: Duration) -> String {
 }
 
 impl Starting {
+    /// What the user is asked before `act`, if it is asked: the title, the
+    /// words and the button that goes on. Ending it is; a retry isn't.
+    pub(crate) fn asks(&self, act: Act) -> Option<(String, String, &'static str)> {
+        let title = &self.title;
+        match act {
+            Act::Retry => None,
+            Act::Stop => Some((
+                format!("Stop making \u{201c}{title}\u{201d}?"),
+                "What was made of it so far is taken down again.".into(),
+                "Stop",
+            )),
+            Act::Discard => Some((
+                format!("Discard \u{201c}{title}\u{201d}?"),
+                match self.claimed.is_some() {
+                    true => "Its page goes, and the issue taken for it goes back.".into(),
+                    false => "Its page goes.".into(),
+                },
+                "Discard",
+            )),
+        }
+    }
+
     /// A start named `title` running `steps`, the first begun `now`.
     pub(crate) fn new(title: String, steps: &[Step], then: Then, now: Instant) -> Self {
         let mut steps: Vec<StepRun> = (steps.iter())
@@ -308,6 +347,7 @@ impl Starting {
             claimed: None,
             issue: None,
             from: None,
+            web: None,
         }
     }
 

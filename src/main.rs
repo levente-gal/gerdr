@@ -1067,11 +1067,11 @@ fn usage() -> String {
     format!(
         "\
 usage: gerdr [--project <name>] [--attach] [--] [folder…]
-       gerdr --phone [port]
+       gerdr --web [port]
        gerdr --flow
   --project <name>  show this project (created if new)
   --attach          join a project even if another gerdr has it open
-  --phone [port]    serve the phone view on localhost (default 8390)
+  --web [port]      serve the web view on localhost (default 8390); --phone too
   --flow            run the flow daemon, which saves the features (gerdr starts it)
   -h, --help        show this help
   -V, --version     show the version
@@ -7310,9 +7310,9 @@ fn command_line() -> Option<Args> {
         }
         return None;
     }
-    // The phone view, served on its own: no window, no compositor.
+    // The web view, served on its own: no window, no compositor.
     let mut args = std::env::args().skip(1);
-    if args.next().as_deref() == Some(phone::COMMAND) {
+    if matches!(args.next().as_deref(), Some(phone::COMMAND | phone::ALIAS)) {
         phone::run(args.next().as_deref());
         return None;
     }
@@ -7946,7 +7946,6 @@ fn start(
     state.watch_tasks();
     state.watch_machines(saved_machines);
     state.watch_web_control();
-    state.watch_phone();
     state.notices.idle = sys::host_idle::HostIdle::new(state.backend.window());
     state.watch_web_pages();
     state.watch_ci();

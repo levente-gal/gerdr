@@ -101,9 +101,10 @@ impl PanelOutcome {
         use feature::pr_submit::Event;
         match self {
             O::Tick => phone("mark done", CONFIRM),
-            O::Ship => desk("ship\u{2026}"),
-            O::Finish => desk("finish\u{2026}"),
-            O::ShipRoute(..) | O::ShipTick(..) | O::ShipAfter(_) => desk(""),
+            // The web view asks with its own Ship sheet (`web_press`).
+            O::Ship => phone("ship\u{2026}", QUICK),
+            O::Finish => phone("finish\u{2026}", QUICK),
+            O::ShipRoute(..) | O::ShipTick(..) | O::ShipAfter(_) => phone("", QUICK),
 
             // Agents.
             O::StartAgent(..) => phone("start agent", CONFIRM),
@@ -155,16 +156,17 @@ impl PanelOutcome {
             O::SetupLog => desk("show setup log").during(),
 
             // The sandbox.
-            O::StartSandbox => desk("start sandbox\u{2026}"),
+            // Those that ask, the web view asks itself (`web_press`).
+            O::StartSandbox => phone("start sandbox\u{2026}", QUICK),
             O::OpenSandbox => desk("open app"),
             O::OpenSandboxPage(_) | O::NextSandboxPage => desk("open page"),
             O::SandboxLan => desk("network"),
             O::ShowSandbox => desk("show terminals"),
             O::SandboxShell => desk("shell in sandbox"),
-            O::RestartSandbox => desk("restart sandbox"),
-            O::ResetSandbox => desk("reset data\u{2026}"),
-            O::StopSandbox => desk("stop sandbox\u{2026}"),
-            O::RemoveSandbox => desk("remove sandbox\u{2026}"),
+            O::RestartSandbox => phone("restart sandbox", CONFIRM),
+            O::ResetSandbox => phone("reset data\u{2026}", QUICK),
+            O::StopSandbox => phone("stop sandbox\u{2026}", QUICK),
+            O::RemoveSandbox => phone("remove sandbox\u{2026}", QUICK),
             O::FixSandbox => phone("fix with agent", CONFIRM),
             O::SandboxLog => desk("show log"),
 
@@ -210,7 +212,7 @@ impl PanelOutcome {
                 Manual::SendFailures => phone("plan fixes", CONFIRM),
                 Manual::MakeFixes => phone("make fixes", CONFIRM),
                 Manual::DeleteComment(_) => phone("", CONFIRM),
-                Manual::EditComment(_) => desk(""),
+                Manual::EditComment(_) => phone("", asks("What should change")),
             },
             O::FoldCriterion(..)
             | O::ShowShot(..)
@@ -240,26 +242,29 @@ impl PanelOutcome {
             // Discover's research.
             O::OpenResearch(_) => desk(""),
             O::RerunResearch(_) => phone("", CONFIRM),
+            // The web view asks itself, in words of its own (`web_press`).
+            O::StopResearch(_) => phone("", QUICK),
 
             // A pull request's review.
             O::OpenPr(_) => desk("open on GitHub"),
             O::OpenRepos(_) => desk(""),
-            O::UpdatePrHead => desk("update to new head"),
-            O::FinishReview => desk("finish\u{2026}"),
-            O::SubmitReview(Event::Comment) => desk("comment\u{2026}"),
-            O::SubmitReview(Event::Approve) => desk("approve\u{2026}"),
-            O::SubmitReview(Event::RequestChanges) => desk("request changes\u{2026}"),
-            O::PushPr(_) => desk("push\u{2026}"),
+            O::UpdatePrHead => phone("update to new head", CONFIRM),
+            // A desktop does these, asking first (the web view forwards them).
+            O::FinishReview => phone("finish\u{2026}", QUICK),
+            O::SubmitReview(Event::Comment) => phone("comment\u{2026}", QUICK),
+            O::SubmitReview(Event::Approve) => phone("approve\u{2026}", QUICK),
+            O::SubmitReview(Event::RequestChanges) => phone("request changes\u{2026}", QUICK),
+            O::PushPr(_) => phone("push\u{2026}", QUICK),
             O::FixHere => desk("fix here or comment"),
             O::EditPulls => desk("change pull requests"),
 
             // Ship.
-            O::WriteSummary => desk("write the summary again"),
+            O::WriteSummary => phone("write the summary again", CONFIRM),
             O::CheckShip => desk("check again"),
             O::UndoShip(..) => desk("undo\u{2026}"),
             O::UndoAfter(step) => desk(super::ship_page::after_undo_words(*step)),
             O::UpdateBase(..) => desk("update from the base\u{2026}"),
-            O::PullBase(_) => desk("pull the base"),
+            O::PullBase(_) => phone("pull the base", CONFIRM),
             O::CloseShipped => desk("close the workspace"),
             O::ResolveConflicts(_, true) => phone("plan the resolution", CONFIRM),
             O::ResolveConflicts(_, false) => phone("resolve with an agent", CONFIRM),
@@ -268,13 +273,13 @@ impl PanelOutcome {
             O::UpdateAllBases => phone("merge the base into all\u{2026}", CONFIRM),
             O::ReviewConflictPlan(_) => desk("review the plan"),
             O::StopResolving(_) => phone("stop\u{2026}", CONFIRM),
-            O::FixCi(..) | O::RerunShipCi(_) | O::PushBase(_) | O::FixShipProblem(_) => {
-                phone("", CONFIRM)
-            }
+            O::FixCi(..) | O::RerunShipCi(_) | O::FixShipProblem(_) => phone("", CONFIRM),
+            // It asks what to ship next, in the Ship sheet (the web view's own).
+            O::PushBase(_) => phone("", QUICK),
             O::EditSummary => desk("edit the summary"),
 
             // Stages.
-            O::Untick(_) => desk("reopen"),
+            O::Untick(_) => phone("reopen", QUICK),
             O::GoToCurrent => desk("go to the current stage").during(),
             O::StartOver(_) => phone("start over\u{2026}", QUICK),
             O::NotYet(_) => phone("", CONFIRM),

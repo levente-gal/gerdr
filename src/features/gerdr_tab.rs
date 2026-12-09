@@ -1,7 +1,6 @@
 //! `Gerdr`'s side of the feature tab: pointer, menus, scrolling, its view and sidebar rows.
 
 use super::*;
-use crate::features::stages::agents::PickKind;
 
 impl Gerdr {
     /// The feature tab as the last frame drew it, while it shows: its
@@ -432,24 +431,7 @@ impl Gerdr {
         stage: Stage,
         ctx: RowCtx,
     ) -> Vec<(PageButton, PanelOutcome)> {
-        let plan = self.planned_checks(feature);
-        let rows = self.criterion_rows(feature);
-        let key = (feature.project.clone(), feature.slug.clone());
-        let probe = (self.view.features.probes.get(&key)).and_then(|p| p.last.as_ref());
-        let notes = notes_of(probe);
-        let mut actions = stage_actions(feature, stage, ctx, &plan, &rows, notes);
-        actions.retain(|(_, o)| !undoes_merged(o, probe));
-        actions.extend(round_plan_actions(feature, stage, probe));
-        let place = self.place_label(feature, stage);
-        let fix_place = self.place_label(feature, Stage::Build);
-        actions.extend(agent_card_actions(
-            feature,
-            stage,
-            ctx,
-            place.as_deref(),
-            fix_place.as_deref(),
-        ));
-        with_pull_actions(&mut actions, feature, stage, ctx, probe);
+        let mut actions = (self.view).page_buttons(&self.projects, feature, stage, ctx);
         let writing = (self.ui.overlays.feature_tab.panel.as_ref())
             .is_some_and(|p| p.note.is_some() && !p.keys);
         actions.extend(editing_actions(writing));
@@ -623,133 +605,8 @@ impl Gerdr {
         let Some(feature) = self.feature(&panel.project, &panel.slug) else {
             return self.starting_view(&panel.project, &panel.slug);
         };
-        let slugs = self.listed_slugs(&panel.project);
-        let mine = || {
-            (self.view.all_busy()).filter(|b| b.project == panel.project && b.slug == panel.slug)
-        };
-        let busy: Vec<&str> = mine().filter_map(|b| b.repo.as_deref()).collect();
-        let shipping = mine().any(|b| b.job == Job::Ship);
-        let doing = |job: Job| mine().find(|b| b.job == job).map(|b| b.what.as_str());
-        let key = (panel.project.clone(), panel.slug.clone());
-        let probe = self
-            .view
-            .features
-            .probes
-            .get(&key)
-            .and_then(|p| p.last.as_ref());
-        let now = feature::now();
-        let current = feature.current().filter(|s| needs(*s).is_some());
-        let run = current.and_then(|stage| Some((stage, feature.runs.get(&stage)?)));
-        let agent_status =
-            run.and_then(|(_, run)| self.view.stage_run_state(&feature.project, run).0);
-        let mut agent_read = false;
-        let agent = run.map(|(stage, run)| {
-            let watch_key = (panel.project.clone(), panel.slug.clone(), stage);
-            let watch = self.view.watch_view(&watch_key);
-            let run = crate::features::stages::agents::as_read(feature, stage, run);
-            agent_read = crate::features::stages::agents::gerdr_reads(watch.as_ref(), &run);
-            crate::features::stages::agents::agent_line(
-                &run,
-                stage,
-                agent_status,
-                watch.as_ref(),
-                now,
-            )
-        });
-        let manual_counts = self.manual_counts(feature);
-        let pane = run.and_then(|(_, run)| run.pane.as_deref());
-        let tail = (self.desktop.tail.as_ref())
-            .filter(|t| Some(t.pane.as_str()) == pane)
-            .map_or(&[][..], |t| t.lines.as_slice());
-        let state = PanelState {
-            busy: &busy,
-            names: self.projects.names(feature),
-            probe,
-            fixes: self.settings.fixes,
-            shipping,
-            agent,
-            agent_status,
-            agent_standing: self.view.agent_standing_of(feature),
-            own_status: (feature.own_agents.iter())
-                .filter_map(|a| {
-                    let key = crate::agents::AgentKey::Herdr(a.pane.clone()?);
-                    Some((a.n, self.view.agent_key_state(&feature.project, &key).0))
-                })
-                .collect(),
-            research_status: (feature.research.iter())
-                .filter_map(|r| {
-                    let key = crate::agents::AgentKey::Herdr(r.pane.clone()?);
-                    Some((r.id, self.view.agent_key_state(&feature.project, &key).0))
-                })
-                .collect(),
-            resolving_status: (feature.shipping.resolving.as_ref())
-                .and_then(|r| r.pane.clone())
-                .map_or((None, false), |pane| {
-                    self.view
-                        .agent_key_state(&feature.project, &crate::agents::AgentKey::Herdr(pane))
-                }),
-            agent_read,
-            tail,
-            ctx: self.row_ctx(feature),
-            setup: doing(Job::Setup),
-            sandbox: doing(Job::Sandbox),
-            verify: doing(Job::Verify),
-            plan: self.planned_checks(feature),
-            check_tails: Some(&self.desktop.check_tails),
-            code_review: self.code_review_line(&panel.project, &panel.slug),
-            code_counts: self
-                .code_reviews
-                .get(&(panel.project.clone(), panel.slug.clone()))
-                .copied(),
-            picks: self.chips_of(&panel.project, &panel.slug, panel.page_stage(feature)),
-            model: self
-                .slot_of(
-                    &panel.project,
-                    &panel.slug,
-                    panel.page_stage(feature),
-                    PickKind::Model,
-                )
-                .map(|slot| model_label(slot.picked.as_deref())),
-            fix_picks: match keys::fix_page(feature, panel.page_stage(feature)) {
-                true => self.chips_of(&panel.project, &panel.slug, Stage::Build),
-                false => Vec::new(),
-            },
-            fix_model: (self.slot_of(&panel.project, &panel.slug, Stage::Build, PickKind::Model))
-                .filter(|_| keys::fix_page(feature, panel.page_stage(feature)))
-                .map(|slot| model_label(slot.picked.as_deref())),
-            effort: self
-                .slot_of(
-                    &panel.project,
-                    &panel.slug,
-                    panel.page_stage(feature),
-                    PickKind::Effort,
-                )
-                .map(|slot| effort_label(slot.picked.as_deref())),
-            fix_effort: (self.slot_of(&panel.project, &panel.slug, Stage::Build, PickKind::Effort))
-                .filter(|_| keys::fix_page(feature, panel.page_stage(feature)))
-                .map(|slot| effort_label(slot.picked.as_deref())),
-            place: self.place_label(feature, panel.page_stage(feature)),
-            machine_line: self.machine_line(feature, panel.page_stage(feature)),
-            fix_place: self.place_label(feature, Stage::Build),
-            fix_machine_line: self.machine_line(feature, Stage::Build),
-            seen_note: self.seen_note(feature),
-            setup_on: (feature.setup.as_ref())
-                .and_then(|s| s.machine.as_deref())
-                .map(|id| self.machine_name(id)),
-            sandbox_seen: self.sandbox_seen(feature),
-            sandbox_lan: self.sandbox_lan(&feature.project, &feature.slug),
-            manual: manual_counts.map(crate::features::stages::manual_test::counts_text),
-            criteria: self.criterion_rows(feature),
-            manual_gate: manual_counts.map(manual_gate),
-            rounds_open: panel.rounds_open.clone(),
-            fix_rounds_flipped: panel.fix_rounds_flipped.clone(),
-        };
-        let mut view = tab_view(panel, feature, &slugs, &state, now);
-        let (running, more) = self
-            .view
-            .running_of(&panel.project, &panel.slug, &feature.title);
-        view.running = running.into_iter().map(|(row, _)| row).collect();
-        view.running_more = more;
+        let client = self.client_page(panel, feature);
+        let mut view = (self.view).tab_view_of(&self.projects, panel, client, feature::now())?;
         // Under a dialog or a panel the page takes no keys: its footer
         // offers none.
         if self.grabbing_overlay().is_some() {
@@ -770,6 +627,35 @@ impl Gerdr {
         Some(view)
     }
 
+    /// What this desktop alone has of `feature`'s page shown on `panel`.
+    pub(crate) fn client_page<'a>(
+        &'a self,
+        panel: &FeaturePanel,
+        feature: &Feature,
+    ) -> super::page_state::ClientPage<'a> {
+        let key = (panel.project.clone(), panel.slug.clone());
+        let pane = (feature.current().filter(|s| needs(*s).is_some()))
+            .and_then(|stage| feature.runs.get(&stage)?.pane.as_deref());
+        let tail = (self.desktop.tail.as_ref())
+            .filter(|t| Some(t.pane.as_str()) == pane)
+            .map_or(&[][..], |t| t.lines.as_slice());
+        // The open diff's may not be saved yet (see `row_ctx`).
+        let open = (self.diff_open_of(&panel.project, &panel.slug))
+            .then(|| self.code_reviews.get(&key))
+            .flatten();
+        super::page_state::ClientPage {
+            tail,
+            check_tails: Some(&self.desktop.check_tails),
+            code_review: self.code_review_line(&panel.project, &panel.slug),
+            code_counts: self.code_reviews.get(&key).copied(),
+            open_comments: open.map_or(0, |c| c.comments),
+            rounds_open: panel.rounds_open.clone(),
+            fix_rounds_flipped: panel.fix_rounds_flipped.clone(),
+            sandbox_ports: self.sandbox_ports(feature),
+            sandbox_lan: self.sandbox_lan(&panel.project, &panel.slug),
+        }
+    }
+
     /// The sidebar's rows for the shown project's open features.
     pub fn feature_rows(&self) -> Vec<chrome::FeatureRowView> {
         self.sidebar_listed()
@@ -783,51 +669,9 @@ impl Gerdr {
 
     /// What `f`'s card says, on its row or its workspace's header.
     pub(crate) fn feature_card(&self, f: &Feature) -> chrome::FeatureCard {
-        let mine = || {
-            let busy = self.view.all_busy();
-            busy.filter(|b| b.project == f.project && b.slug == f.slug)
-        };
-        let doing = |job: Job| mine().find(|b| b.job == job).map(|b| b.what.as_str());
         let key = (f.project.clone(), f.slug.clone());
-        let manual = self.manual_counts(f).map(manual_gate);
-        let ctx = self.row_ctx(f);
-        let machine = f.current().and_then(|stage| self.machine_line(f, stage));
-        let line = LineState {
-            machine,
-            probe: (self.view.features.probes.get(&key)).and_then(|p| p.last.as_ref()),
-            shipping: mine().any(|b| b.job == Job::Ship),
-            checks: ctx.checks,
-            setup: doing(Job::Setup),
-            verify: doing(Job::Verify),
-            manual_gate: manual,
-            code_counts: self.code_reviews.get(&key).copied(),
-            agent: self.view.agent_standing_of(f),
-        };
-        let gate = crate::features::stages::agents::gate_of(f, |_| manual).is_some();
-        let busy = mine().next().is_some();
-        let hold = CardHold { gate, busy };
-        let back = rework(f, ctx);
-        let (stage, text, tone) = card_status(f, &line, hold, back, feature::now());
-        // What another machine writes says which, first as the end may not fit.
-        let text = match f.writer.as_deref() {
-            Some(id) => format!("{}: {text}", self.machine_name(id)),
-            None => text,
-        };
-        // A review's CI is its Verify: its failing says so first.
-        let text = match crate::features::status_lines::pr_ci_failed(f) {
-            true => format!("CI failed \u{b7} {text}"),
-            false => text,
-        };
-        chrome::FeatureCard {
-            marks: (Stage::ALL.iter())
-                .map(|s| node_mark(f, *s, ctx, &line))
-                .collect(),
-            stage,
-            line: text,
-            tone,
-            gate,
-            repos: f.repos.len(),
-        }
+        let counts = self.code_reviews.get(&key).copied();
+        self.view.feature_card(f, self.row_ctx(f), counts)
     }
 
     /// A sidebar row's title for `f`: another project's feature (one

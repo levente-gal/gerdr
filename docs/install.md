@@ -41,14 +41,14 @@ gerdr runs without these, and loses only what the second column says.
 | `pw-play` (PipeWire) or `paplay` (PulseAudio), and the freedesktop sound theme | A sound when an agent needs you or finishes. |
 | A notification daemon | Desktop notifications. GNOME and KDE have one; on niri or Sway, use mako, dunst or swaync. |
 | xdg-open (xdg-utils) | Opening links in your browser. |
-| A systemd user session | Capping the herdr server's memory. Without it, herdr runs uncapped. Also starting and stopping the phone view's service. |
+| A systemd user session | Capping the herdr server's memory. Without it, herdr runs uncapped. Also starting and stopping the web view's service. |
 
 ### For single features
 
 | Tool | Feature |
 | --- | --- |
 | [GitHub CLI](https://cli.github.com) (`gh`) | Pull requests, CI runs and GitHub tickets in the inbox, and the pull request Ship opens. Sign in with `gh auth login`. |
-| curl | Linear tickets in the inbox, and the phone view's notifications. |
+| curl | Linear tickets in the inbox, and the web view's notifications. |
 | Chromium or Brave, not a Flatpak | Web panes gerdr steers: back, forward, reload, copy the URL. gerdr adds its extension to a browser profile of its own. Google Chrome doesn't load it since Chrome 137. |
 | [wprs](https://github.com/wayland-transpositor/wprs) (`wprsd`, `wprsc`) | Kept apps (`[keep]` in the settings), which run on across gerdr restarts. |
 | [xwayland-satellite](https://github.com/Supreeeme/xwayland-satellite) | Apps that speak only X11, such as FreeCAD. |
@@ -56,7 +56,7 @@ gerdr runs without these, and loses only what the second column says.
 | ssh and rsync | Worker machines (`[machines]` in the settings), where agents, checks and sandboxes run on another computer. That machine needs an SSH server, herdr 0.9 or newer, git, rsync and the agent CLIs. For a sandbox it needs bash and the sandbox's tools below too. |
 | Podman with podman-compose, or Docker with its Compose plugin | Manual test's sandbox: a private copy of the project's containers. |
 | pasta (from passt), and unshare and nsenter (from util-linux) | The sandbox's own network. |
-| [Tailscale](https://tailscale.com) | The phone view (see [phone.md](phone.md)). |
+| [Tailscale](https://tailscale.com) | The web view (see [phone.md](phone.md)). |
 | mise, fnm or nvm; poetry or pipenv | A new terminal's Node version and Python venv, as the repository pins them. gerdr uses the ones you already have. |
 
 

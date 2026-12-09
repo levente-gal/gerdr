@@ -30,20 +30,25 @@ pub(crate) struct Submitted {
     pub from: Vec<From>,
 }
 
-impl Gerdr {
+impl crate::flow::view::View {
     /// What a review of `f` would post now: its findings to comment, its
     /// comments of Code review as their file has them, and Manual test's
     /// failures and comments not sent.
     fn submit_items(&self, f: &Feature) -> Vec<pr_submit::Item> {
         let data = store::dir(None, &f.project, &f.slug);
         let own = review::load_file(&data.join(COMMENTS));
-        let criteria = self.view.features.criteria(&f.project, &f.slug).to_vec();
+        let criteria = self.features.criteria(&f.project, &f.slug).to_vec();
         let unsent = manual::unsent(f.manual.as_ref(), &criteria);
         pr_submit::items(f, &own, &unsent)
     }
 
     /// Why review `slug` can't be submitted as `event` now, if it can't.
-    fn submit_refusal(&self, f: &Feature, event: Event) -> Option<String> {
+    fn submit_refusal(
+        &self,
+        projects: &crate::projects::Store,
+        f: &Feature,
+        event: Event,
+    ) -> Option<String> {
         let pull = f.pull()?;
         if f.status != Status::Open || f.writer.is_some() {
             return Some(format!("\u{201c}{}\u{201d} isn't open here", f.title));
@@ -64,7 +69,7 @@ impl Gerdr {
                     .into(),
             );
         }
-        if !self.row_ctx(f).on_head {
+        if !self.row_ctx(projects, f, 0, false).on_head {
             return Some(match pull.works_here() {
                 true => "The code here isn't on GitHub yet: push it first".into(),
                 false => format!(
@@ -76,23 +81,30 @@ impl Gerdr {
         None
     }
 
-    /// Ask before submitting review `slug` as `event`: what goes, and that
-    /// it goes out as the user.
-    pub(crate) fn ask_submit_review(&mut self, project: &str, slug: &str, event: Event) {
-        let Some(f) = self.feature(project, slug) else {
-            return;
+    /// What is asked before submitting review `slug` as `event`, by a
+    /// desktop and a web client alike: its title and words (what goes, and
+    /// that it goes out as the user); why not, if it can't go.
+    pub(crate) fn submit_ask(
+        &self,
+        projects: &crate::projects::Store,
+        project: &str,
+        slug: &str,
+        event: Event,
+    ) -> Result<(String, String), String> {
+        let Some(f) = self
+            .feature(project, slug)
+            .filter(|f| !f.pulls().is_empty())
+        else {
+            return Err("It has no pull request to review".into());
         };
-        if f.pulls().is_empty() {
-            return;
-        }
-        if let Some(why) = self.submit_refusal(f, event) {
-            return self.show_warning(why);
+        if let Some(why) = self.submit_refusal(projects, f, event) {
+            return Err(why);
         }
         let items = self.submit_items(f);
         let data = store::dir(None, project, slug);
         let own = std::fs::read_to_string(data.join(BODY_FILE)).unwrap_or_default();
         if items.is_empty() && own.trim().is_empty() && event != Event::Approve {
-            return self.show_warning(
+            return Err(
                 "Nothing to post: comment on a finding or the code, or write the review's text (Ctrl+E)"
                     .into(),
             );
@@ -116,31 +128,30 @@ impl Gerdr {
         }
         let verb = event.label().trim_end_matches('\u{2026}');
         let numbers: Vec<String> = f.pulls().iter().map(|p| format!("#{}", p.number)).collect();
-        let title = format!("{verb} on {}?", numbers.join(" and "));
-        let then = Then::SubmitReview {
-            project: project.to_owned(),
-            slug: slug.to_owned(),
-            event,
-        };
-        self.ask(title, body, "Submit", then);
+        Ok((format!("{verb} on {}?", numbers.join(" and ")), body))
     }
 
-    /// Ask before pushing the commits of the user's own pull request
-    /// review `slug` to its branches on GitHub: only repository `only`'s,
-    /// when given.
-    pub(crate) fn ask_push_pr(&mut self, project: &str, slug: &str, only: Option<&str>) {
+    /// What is asked before pushing the commits of the user's own pull
+    /// request review `slug` to its branches on GitHub (only repository
+    /// `only`'s, when given): its title and words; why not, if nothing goes.
+    pub(crate) fn push_ask(
+        &self,
+        project: &str,
+        slug: &str,
+        only: Option<&str>,
+    ) -> Result<(String, String), String> {
         let Some(f) = self.feature(project, slug) else {
-            return;
+            return Err("gerdr has no such feature".into());
         };
         if self.feature_busy(project, slug) {
-            return self.show_warning(format!(
+            return Err(format!(
                 "\u{201c}{}\u{201d} has work running: wait for it",
                 f.title
             ));
         }
         let pushes = self.to_push(f, only);
         if pushes.is_empty() {
-            return self.show_warning("Nothing fixed here to push".into());
+            return Err("Nothing fixed here to push".into());
         }
         let lines: Vec<String> = (pushes.iter())
             .map(|(_, p)| {
@@ -153,16 +164,11 @@ impl Gerdr {
             })
             .collect();
         let body = format!("Its fixes go to GitHub:\n{}", lines.join("\n"));
-        let then = Then::PushPr {
-            project: project.to_owned(),
-            slug: slug.to_owned(),
-            only: only.map(str::to_owned),
-        };
         let to = match pushes.as_slice() {
             [(_, one)] => one.head_ref.clone(),
             many => format!("{} branches", many.len()),
         };
-        self.ask(format!("Push to {to}?"), body, "Push", then);
+        Ok((format!("Push to {to}?"), body))
     }
 
     /// The pull requests of `f` with commits to push (`Feature::unpushed`),
@@ -173,11 +179,45 @@ impl Gerdr {
         f: &Feature,
         only: Option<&str>,
     ) -> Vec<(feature::Repo, feature::pr::PullRef)> {
-        let reading = (self.last_probe(&f.project, &f.slug)).and_then(|p| p.reading.as_ref().ok());
+        let reading =
+            (self.features.last_probe(&f.project, &f.slug)).and_then(|p| p.reading.as_ref().ok());
         (f.unpushed(reading).into_iter())
             .filter(|p| only.is_none_or(|key| p.repo == key))
             .filter_map(|p| Some((f.repo(&p.repo).or(f.repos.first())?.clone(), p.clone())))
             .collect()
+    }
+}
+
+impl Gerdr {
+    /// Ask before submitting review `slug` as `event` (`View::submit_ask`).
+    pub(crate) fn ask_submit_review(&mut self, project: &str, slug: &str, event: Event) {
+        match self.view.submit_ask(&self.projects, project, slug, event) {
+            Err(why) => self.show_warning(why),
+            Ok((title, body)) => {
+                let then = Then::SubmitReview {
+                    project: project.to_owned(),
+                    slug: slug.to_owned(),
+                    event,
+                };
+                self.ask(title, body, "Submit", then);
+            }
+        }
+    }
+
+    /// Ask before pushing the fixes of the user's own pull request review
+    /// `slug` (`View::push_ask`).
+    pub(crate) fn ask_push_pr(&mut self, project: &str, slug: &str, only: Option<&str>) {
+        match self.view.push_ask(project, slug, only) {
+            Err(why) => self.show_warning(why),
+            Ok((title, body)) => {
+                let then = Then::PushPr {
+                    project: project.to_owned(),
+                    slug: slug.to_owned(),
+                    only: only.map(str::to_owned),
+                };
+                self.ask(title, body, "Push", then);
+            }
+        }
     }
 }
 

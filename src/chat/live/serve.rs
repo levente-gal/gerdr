@@ -166,7 +166,7 @@ impl Gerdr {
                 // Its screen shows, where its TUI doesn't ask beside the
                 // wait: the TUI asks, at once.
                 if let Some(held) = self.chats.live.asks.ask(held, &running, screen) {
-                    return live_pass(held);
+                    return super::pass(held);
                 }
                 self.live_look();
                 // The sidebar and the tab say it waits too (X1).
@@ -177,7 +177,7 @@ impl Gerdr {
             What::AskGone { ask } => drop(self.chats.live.asks.take(&ask)),
             what => {
                 for held in self.chats.live.asks.hear(&pane, &what) {
-                    live_pass(held);
+                    super::pass(held);
                 }
                 if let Some(chat) = chat_mut(&mut self.workspaces, &pane)
                     && chat.live.hear(&what, event.at_ms)
@@ -246,7 +246,7 @@ impl Gerdr {
         let mut asks = std::mem::take(&mut self.chats.live.asks);
         let due = asks.due(std::time::Instant::now(), |pane| self.screen_in_sight(pane));
         self.chats.live.asks = asks;
-        due.into_iter().for_each(live_pass);
+        due.into_iter().for_each(super::pass);
     }
 
     /// Look for the asks due every `ASK_LOOK`, till none waits.
@@ -267,12 +267,6 @@ impl Gerdr {
             self.chats.live.looking = false;
             tracing::warn!("agent live: {err}");
         }
-    }
-
-    /// The phone shows agent pane `pane` now: the ask waiting on it, if any,
-    /// for its card.
-    pub(crate) fn phone_ask(&self, pane: &str) -> Option<PendingAsk> {
-        self.chats.live.asks.shown(pane).cloned()
     }
 
     /// The phone answered ask `ask` of agent pane `pane` with `reply`, and
@@ -360,20 +354,6 @@ impl Gerdr {
             ),
         }
     }
-}
-
-/// Give ask `held` back to its TUI: it asks as it always does.
-fn live_pass(mut held: HeldAsk) {
-    let ask = held.asked.ask.clone();
-    super::answer(
-        &mut held.stream,
-        &Answer {
-            ask,
-            reply: AskReply::Pass,
-            answers: None,
-            message: None,
-        },
-    );
 }
 
 /// The session heard live for `agent`'s pane, `heard`, if it is that

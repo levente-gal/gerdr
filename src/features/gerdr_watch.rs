@@ -260,12 +260,6 @@ impl Gerdr {
         }
     }
 
-    /// Read feature `slug`'s pull requests on GitHub again now, with the
-    /// rest of its probe, not after the minute a probe waits for them.
-    pub(crate) fn read_prs_now(&mut self, project: &str, slug: &str) {
-        self.probe_feature_now(project, slug, true, false);
-    }
-
     /// Read Ship's check of feature `slug` of `project` again now, as its
     /// Check again button asks: fetching origin and asking for its pull
     /// requests too, which a probe does only every few minutes.

@@ -737,8 +737,7 @@ impl SandboxView {
                 Err(err) => {
                     if !self.taken.contains_key(&port) {
                         tracing::warn!("port {port} for the sandbox here: {err}");
-                        let text =
-                            taken_text(&self.title, port, net::holder_of(port).as_ref());
+                        let text = taken_text(&self.title, port, net::holder_of(port).as_ref());
                         self.taken.insert(port, text.clone());
                         newly.push((port, text));
                     }
@@ -911,8 +910,10 @@ impl Gerdr {
         self.machines.report_left_there();
     }
 
-    pub(crate) fn sandbox_seen(&self, feature: &Feature) -> Option<SandboxSeen> {
-        self.machines.sandbox_seen(feature)
+    /// The ports of `feature`'s sandbox on another machine relayed here, and
+    /// those that can't be had here (see `ClientPage::sandbox_ports`).
+    pub(crate) fn sandbox_ports(&self, feature: &Feature) -> (Vec<u16>, Vec<u16>) {
+        (self.machines.sandbox_seen(feature)).map_or_else(Default::default, |s| (s.here, s.taken))
     }
 
     /// The machine `feature`'s sandbox runs on, if that's another and it runs.

@@ -17,7 +17,6 @@ use crate::{
     feature::{self, Status, layout, pr},
     features::{Busy, Done, Job, pr::change::PrChange},
     ui::confirm::Then,
-    ui::menu::MenuAction,
     ui::toast::Level,
 };
 
@@ -47,7 +46,7 @@ impl crate::features::Features {
     }
 }
 
-impl Gerdr {
+impl crate::flow::engine::Engine {
     /// Run the failed jobs of `runs` again on GitHub, off the thread: each
     /// what ran them as the toast names it ("#12", "main"), its `--repo`, a
     /// folder of its repository, and its runs' ids.
@@ -115,16 +114,51 @@ impl Gerdr {
             self.show_success(format!(
                 "{number}: {ran} failed {runs} going again on GitHub"
             ));
-            self.flow_act::<()>(project, "", crate::flow::Act::ReadPrReviews);
+            self.refresh_pr_reviews();
             // A shipped feature's pull requests: read again at once too.
-            self.read_prs_now(project, slug);
+            let key = (project.to_owned(), slug.to_owned());
+            self.view.features.due_now(&key, true, false);
+            self.probe_feature(project, slug);
+        }
+    }
+}
+
+impl Gerdr {
+    /// Ask before finishing review `slug`, whose pull request ended
+    /// (`View::finish_review_ask`).
+    pub(crate) fn ask_finish_pr_review(&mut self, project: &str, slug: &str) {
+        let ending = self.ending_said(project, slug);
+        match self.view.finish_review_ask(project, slug, ending) {
+            Err(why) => self.show_warning(why),
+            Ok((title, body)) => {
+                let then = Then::FinishPrReview {
+                    project: project.to_owned(),
+                    slug: slug.to_owned(),
+                };
+                self.ask(title, body, "Finish", then);
+            }
         }
     }
 
-    /// Ask before finishing review `slug`, whose pull request ended.
-    pub(crate) fn ask_finish_pr_review(&mut self, project: &str, slug: &str) {
+    /// Finish review `slug`, its pull request ended: done, its workspace
+    /// closed unless its Ship page keeps it.
+    pub(crate) fn finish_pr_review(&mut self, project: &str, slug: &str) {
+        self.flow_act::<()>(project, slug, crate::flow::Act::FinishReview);
+    }
+}
+
+impl crate::flow::view::View {
+    /// What is asked before finishing review `slug`, whose pull request
+    /// ended, by a desktop and a web client alike: its title and words,
+    /// `ending` saying what closes with it; why not, while it is open.
+    pub(crate) fn finish_review_ask(
+        &self,
+        project: &str,
+        slug: &str,
+        ending: Option<String>,
+    ) -> Result<(String, String), String> {
         let Some(f) = self.feature(project, slug) else {
-            return;
+            return Err("gerdr has no such feature".into());
         };
         let submitted = (f.shipping.reviews.last()).map(|r| r.event.done());
         let ended = f.pr_ended();
@@ -138,37 +172,17 @@ impl Gerdr {
             }
             (None, None) if own_at_ship => "The pull request stays open on GitHub".to_owned(),
             (None, None) => {
-                return self.show_warning(format!(
-                    "“{}” is still open on GitHub: submit its review first",
+                return Err(format!(
+                    "\u{201c}{}\u{201d} is still open on GitHub: submit its review first",
                     f.title
                 ));
             }
         };
-        let title = f.title.clone();
-        let body = match self.ending_said(project, slug) {
+        let body = match ending {
             Some(then) => format!("{how}\n{then}; its worktree stays"),
             None => format!("{how}\nIts workspace and worktree stay"),
         };
-        let then = Then::FinishPrReview {
-            project: project.to_owned(),
-            slug: slug.to_owned(),
-        };
-        self.ask(format!("Finish “{title}”?"), body, "Finish", then);
-    }
-
-    /// Finish review `slug`, its pull request ended: done, its workspace
-    /// closed unless its Ship page keeps it.
-    pub(crate) fn finish_pr_review(&mut self, project: &str, slug: &str) {
-        let finished: Option<String> = self.pr_change(project, slug, PrChange::Finish);
-        let Some(text) = finished else {
-            return;
-        };
-        let run = crate::features::shipping::run::ShipRun::Finished { text };
-        self.flow_act::<()>(
-            project,
-            slug,
-            crate::flow::Act::ShipRun { run: Box::new(run) },
-        );
+        Ok((format!("Finish \u{201c}{}\u{201d}?", f.title), body))
     }
 }
 
@@ -252,9 +266,16 @@ impl crate::flow::engine::Engine {
             let change = PrChange::Read { key, read };
             let told: Option<(String, bool)> = self.pr_changed(&project, &slug, change);
             let Some((text, moved)) = told else { continue };
+            use crate::flow::button::{Button, Target};
             let button = match moved {
-                true => ("Update".to_owned(), MenuAction::UpdatePrHead(project, slug)),
-                false => ("Open".to_owned(), MenuAction::OpenFeature(project, slug)),
+                true => {
+                    let act = Button::act(&project, &slug, crate::flow::Act::UpdatePrHead);
+                    ("Update".to_owned(), act)
+                }
+                false => (
+                    "Open".to_owned(),
+                    Button::Open(Target::Feature { project, slug }),
+                ),
             };
             self.toast_with(text, Level::Warning, Some(button));
         }

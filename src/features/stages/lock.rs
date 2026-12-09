@@ -159,16 +159,13 @@ impl Gerdr {
         let Some(next) = running else {
             return self.reopen_stage_now(project, slug, stage);
         };
-        let body = format!(
-            "{}'s agent is running and stops; it has written nothing yet.",
-            next.label()
-        );
+        let (title, body) = reopen_words(stage, next);
         let then = Then::ReopenStage {
             project: project.to_owned(),
             slug: slug.to_owned(),
             stage,
         };
-        self.ask(format!("Reopen {}?", stage.label()), body, "Reopen", then);
+        self.ask(title, body, "Reopen", then);
     }
 
     /// Reopen done `stage` of feature `slug`, the next stage's agent
@@ -177,29 +174,19 @@ impl Gerdr {
         self.flow_act::<()>(project, slug, crate::flow::Act::Reopen { stage });
     }
 
-    /// Why current `stage` of feature `slug` can't start over now.
-    fn start_over_refused(&self, project: &str, slug: &str, stage: Stage) -> Option<String> {
-        let busy = || self.feature_busy(project, slug);
-        start_over_refused(self.feature(project, slug), stage, busy)
-    }
-
     /// Ask before starting current `stage` of feature `slug` over.
     pub(crate) fn ask_start_over(&mut self, project: &str, slug: &str, stage: Stage) {
-        if let Some(why) = self.start_over_refused(project, slug, stage) {
-            return self.show_warning(why);
-        }
         let live = self.live_stage_pane(project, slug, stage).is_some();
+        let (title, body) = match self.view.start_over_ask(project, slug, stage, live) {
+            Ok(asked) => asked,
+            Err(why) => return self.show_warning(why),
+        };
         let then = Then::StartOverStage {
             project: project.to_owned(),
             slug: slug.to_owned(),
             stage,
         };
-        self.ask(
-            format!("Start {} over?", stage.label()),
-            start_over_body(stage, live),
-            "Start over",
-            then,
-        );
+        self.ask(title, body, "Start over", then);
     }
 
     /// Start current `stage` of feature `slug` over: what it wrote moved
@@ -230,6 +217,7 @@ impl Gerdr {
             if wd.doc().is_some_and(is_it) {
                 wd.diff.review = Review::default();
                 wd.diff.review_dirty = false;
+                wd.saved.clear();
             }
         }
         let Some(ws) = self.workspace() else {
@@ -293,14 +281,11 @@ impl crate::flow::engine::Engine {
         }
         artifacts::forget_approved(&store::dir(None, project, slug), stage);
         self.save_feature(project, slug);
-        // Nothing was lost, so it didn't ask: Undo marks it done again.
-        let undo = crate::ui::menu::MenuAction::Redone {
-            project: project.to_owned(),
-            slug: slug.to_owned(),
-            stage,
-        };
+        // shortcut: no Undo (marking it done again picks its act from the
+        // feature, `Gerdr::tick_current`); give it a `Button` once an act
+        // does that pick in the daemon.
         let text = format!("{} reopened", stage.label());
-        self.toast_with(text, Level::Success, Some(("Undo".to_owned(), undo)));
+        self.toast_with(text, Level::Success, None);
         self.probe_feature(project, slug);
         self.feature_cursor_to_current_of(project, slug);
     }
@@ -384,6 +369,25 @@ impl crate::flow::engine::Engine {
 }
 
 impl crate::flow::view::View {
+    /// What starting current `stage` of feature `slug` over asks first, its
+    /// agent's tab there (`live`): its title and body; why not, if refused.
+    pub(crate) fn start_over_ask(
+        &self,
+        project: &str,
+        slug: &str,
+        stage: Stage,
+        live: bool,
+    ) -> Result<(String, String), String> {
+        let busy = || self.feature_busy(project, slug);
+        if let Some(why) = start_over_refused(self.feature(project, slug), stage, busy) {
+            return Err(why);
+        }
+        Ok((
+            format!("Start {} over?", stage.label()),
+            start_over_body(stage, live),
+        ))
+    }
+
     /// What refusing to change `stage` of feature `slug` says, when it is
     /// locked.
     pub(crate) fn stage_lock_warning(
@@ -407,6 +411,18 @@ impl crate::flow::view::View {
         let outputs = artifacts::outputs(&store::dir(None, project, slug));
         feature.locked_by(stage, |s| outputs.contains(&s))
     }
+}
+
+/// What reopening done `stage` asks while `next`'s agent runs: its question
+/// and body.
+pub(crate) fn reopen_words(stage: Stage, next: Stage) -> (String, String) {
+    (
+        format!("Reopen {}?", stage.label()),
+        format!(
+            "{}'s agent is running and stops; it has written nothing yet.",
+            next.label()
+        ),
+    )
 }
 
 #[cfg(test)]

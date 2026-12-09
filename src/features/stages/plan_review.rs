@@ -852,7 +852,11 @@ impl crate::flow::engine::Engine {
         self.jobs.agents.remove(&key);
         self.feature_cursor_to_current_of(project, slug);
         // Done by one press, with nothing asked: Undo reopens it, as Reopen does.
-        let undo = MenuAction::ReopenStage(project.to_owned(), slug.to_owned(), STAGE);
+        let undo = crate::flow::button::Button::act(
+            project,
+            slug,
+            crate::flow::Act::Reopen { stage: STAGE },
+        );
         self.toast_with(toast, Level::Success, Some(("Undo".to_owned(), undo)));
     }
 }
@@ -1259,6 +1263,139 @@ impl crate::flow::view::View {
             .filter_map(|run| run.pane.clone())
             .filter(|pane| self.pane_there(project, pane))
             .collect()
+    }
+
+    /// Each suggestion of feature `slug` and how it stands: read before a
+    /// web client's press, for `suggestions_said` after it.
+    pub(crate) fn suggestion_states(&self, project: &str, slug: &str) -> Vec<(String, State)> {
+        (self.feature(project, slug))
+            .and_then(|f| f.plan_review.as_ref())
+            .map_or_else(Vec::new, |r| {
+                (r.suggestions.iter())
+                    .map(|s| (s.id.clone(), s.state))
+                    .collect()
+            })
+    }
+
+    /// What the desktop's toast says once feature `slug`'s suggestions
+    /// stood as `before` and stand as now, with its button: one decided
+    /// (Undo, or what comes next once none is left), or all accepted.
+    pub(crate) fn suggestions_said(
+        &self,
+        project: &str,
+        slug: &str,
+        before: &[(String, State)],
+    ) -> Option<(String, Option<(String, crate::flow::button::Button)>)> {
+        use crate::flow::{Act, button::Button};
+        let review = self.feature(project, slug)?.plan_review.as_ref()?;
+        let changed: Vec<(&str, State, State)> = (before.iter())
+            .filter_map(|(id, was)| {
+                let now = review.suggestion(id)?.state;
+                (now != *was).then_some((id.as_str(), *was, now))
+            })
+            .collect();
+        let button = |label: &str, act| Some((label.to_owned(), Button::act(project, slug, act)));
+        match changed.as_slice() {
+            [] => None,
+            [(id, was, now)] => {
+                let decides = *was == State::Open;
+                if decides && review.open() == 0 {
+                    let label = match review.any_accepted() {
+                        true => "Write final plan",
+                        false => "Use the plan as it is",
+                    };
+                    return Some((all_decided_text(review), button(label, Act::WriteFinalPlan)));
+                }
+                let decision = match now {
+                    State::Accepted => Decision::Accept,
+                    State::Rejected => Decision::Reject(String::new()),
+                    State::Open => Decision::Clear,
+                };
+                let undo = decides.then(|| {
+                    let change = PlanChange::Decide {
+                        id: (*id).to_owned(),
+                        decision: Decision::Clear,
+                        logged: decided_text(id, *now, &Decision::Clear),
+                    };
+                    button("Undo", Act::PlanReview { change })
+                });
+                Some((decided_text(id, *was, &decision), undo.flatten()))
+            }
+            many if many.iter().all(|(_, _, now)| *now == State::Accepted) => {
+                let ids: Vec<String> = many.iter().map(|(id, ..)| (*id).to_owned()).collect();
+                let mut text = format!("{} accepted", plural(ids.len(), "suggestion"));
+                if let waiting @ 1.. = review.waiting_answer() {
+                    text = format!("{text}; {}", waiting_text(waiting));
+                }
+                let change = PlanChange::ReopenAll { ids };
+                Some((text, button("Undo", Act::PlanReview { change })))
+            }
+            _ => None,
+        }
+    }
+
+    /// The commands a client with no desk of its own sends for `act` on
+    /// suggestion `id` of feature `slug`, `text` written for it (a reason,
+    /// a comment, an answer), as the page's card does them; why not.
+    pub(crate) fn suggestion_acts(
+        &self,
+        project: &str,
+        slug: &str,
+        id: &str,
+        act: ItemAct,
+        text: &str,
+    ) -> Result<Vec<crate::flow::Act>, String> {
+        let s = (self.feature(project, slug))
+            .and_then(|f| f.plan_review.as_ref()?.suggestion(id))
+            .ok_or_else(|| format!("There's no suggestion {id}"))?;
+        let change = |change| crate::flow::Act::PlanReview { change };
+        let note = |note: &str| {
+            change(PlanChange::Note {
+                id: id.to_owned(),
+                note: note.to_owned(),
+            })
+        };
+        let decide = |decision: Decision| {
+            let done = decided_text(id, s.state, &decision);
+            let logged = match &decision {
+                Decision::Reject(why) => format!("{done}: {}", why.trim()),
+                _ => done,
+            };
+            change(PlanChange::Decide {
+                id: id.to_owned(),
+                decision,
+                logged,
+            })
+        };
+        // A question is accepted by answering it.
+        let question = s.kind == plan_review::Kind::Question && s.state == State::Open;
+        Ok(match act {
+            ItemAct::Decide(decision) => match Decision::from_item(decision) {
+                Decision::Accept if s.unanswered() && text.is_empty() => {
+                    return Err(format!("Answer {id} first: it is a question"));
+                }
+                Decision::Accept if s.unanswered() => vec![note(text), decide(Decision::Accept)],
+                decision => vec![decide(decision)],
+            },
+            ItemAct::AskRefuse => vec![decide(Decision::Reject(text.to_owned()))],
+            ItemAct::Comment if question && !text.is_empty() => {
+                vec![note(text), decide(Decision::Accept)]
+            }
+            ItemAct::Comment => vec![note(text)],
+            ItemAct::Answer => vec![note(text), decide(Decision::Accept)],
+            ItemAct::DeleteComment
+                if s.kind == plan_review::Kind::Question && s.state == State::Accepted =>
+            {
+                return Err(
+                    "An accepted question keeps its answer: take the decision back first".into(),
+                );
+            }
+            ItemAct::DeleteComment => vec![note("")],
+            ItemAct::DeleteOwn => vec![change(PlanChange::DeleteOwn { id: id.to_owned() })],
+            ItemAct::Edit | ItemAct::Show | ItemAct::OpenCode => {
+                return Err("Not from the web view".into());
+            }
+        })
     }
 }
 

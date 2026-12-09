@@ -92,6 +92,9 @@ pub struct WorktreeDiff {
     /// A feature's code review's list of its files, beside the diff when
     /// there is room for it (`Env::tree_share`).
     pub tree: Option<FileTree>,
+    /// A feature's file's: the user's comments on it as the flow daemon
+    /// last had them, what a change here is sent against.
+    pub saved: Vec<crate::git::repos::review::Comment>,
 }
 
 /// What a diff shows: each kind says once what its keys and clicks may do
@@ -885,6 +888,7 @@ impl WorktreeDiff {
     /// from when it was shown last. Its text is shown once `set_doc` has
     /// it.
     pub fn of_doc(doc: DocOf, workspace: usize, review: Review) -> Self {
+        let saved = review.without_findings().comments;
         let mut diff = DiffView::default();
         diff.review = review;
         // Changes show as changes; a file under review reads as a page.
@@ -896,6 +900,7 @@ impl WorktreeDiff {
             workspace,
             diff,
             kind: Kind::Doc(doc),
+            saved,
             ..WorktreeDiff::default()
         }
     }
@@ -1179,6 +1184,47 @@ impl WorktreeDiff {
         let sections = sections(&self.root, &self.label, branch, &self.since, feature);
         self.diff.rebuild(&sections);
         at.is_some_and(|at| self.with_diff(env, |diff, ctx| diff.show_comment(at, ctx)))
+    }
+
+    /// The comments saved on the feature's file under review, or on its
+    /// code in Code review, in place of the user's shown, when they differ
+    /// and none is being changed here: a browser's, through the flow daemon.
+    /// Flagged items (suggestions, findings) stay, after them.
+    pub fn take_saved_review(&mut self) {
+        self.take_saved_keeping(Vec::new());
+    }
+
+    /// `take_saved_review`, with `kept` after the saved ones: the user's
+    /// comments the flow daemon refused, still to send (`review_dirty`).
+    pub fn take_saved_keeping(&mut self, kept: Vec<crate::git::repos::review::Comment>) {
+        let path = match (self.doc(), self.feature()) {
+            (Some(doc), _) if !doc.slug.is_empty() => doc.comments.clone(),
+            (_, Some(fe)) if fe.span.is_none() => fe.comments.clone(),
+            _ => return,
+        };
+        if self.diff.review_dirty || self.diff.editing.as_ref().is_some_and(|e| e.at.is_some()) {
+            return;
+        }
+        let saved = crate::git::repos::review::load_file(&path)
+            .without_findings()
+            .comments;
+        self.saved.clone_from(&saved);
+        self.diff.review_dirty = !kept.is_empty();
+        let review = &mut self.diff.review;
+        let own = review.comments.iter().filter(|c| c.flag.is_none());
+        if own.eq(saved.iter().chain(&kept)) {
+            return;
+        }
+        let flagged: Vec<_> = review
+            .comments
+            .drain(..)
+            .filter(|c| c.flag.is_some())
+            .collect();
+        review.comments = saved.into_iter().chain(kept).chain(flagged).collect();
+        let branch = self.branch.as_deref();
+        let feature = self.kind.feature();
+        let sections = sections(&self.root, &self.label, branch, &self.since, feature);
+        self.diff.rebuild(&sections);
     }
 
     /// The file under review as the diff has it, if read.
@@ -3808,6 +3854,22 @@ pub(crate) mod tests {
         let mut wd = WorktreeDiff::of_doc(doc, 2, Review::default());
         wd.set_doc(Ok("# Brief\nUsers log in.\nWith a password.\n".into()), ENV);
         wd
+    }
+
+    #[test]
+    fn refused_words_stay_in_the_tab_over_the_saved_comments() {
+        let mut wd = doc();
+        let mine = crate::git::repos::review::Comment {
+            text: "Mine".into(),
+            ..Default::default()
+        };
+        // None saved (no file there): the words refused stay, to send.
+        wd.take_saved_keeping(vec![mine.clone()]);
+        assert_eq!(wd.diff.review.comments, std::slice::from_ref(&mine));
+        assert!(wd.diff.review_dirty && wd.saved.is_empty());
+        // Unsent, nothing saved takes their place.
+        wd.take_saved_review();
+        assert_eq!(wd.diff.review.comments, [mine]);
     }
 
     #[test]

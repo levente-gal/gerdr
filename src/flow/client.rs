@@ -48,6 +48,15 @@ const MIRRORED_PROBLEMS: [&str; 4] = [
     crate::features::stages::gerdr_sandbox::RUN_PROBLEMS,
 ];
 
+/// Why a command to the flow wasn't done (`Gerdr::flow_try`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Unsent {
+    /// The flow answered no.
+    Refused,
+    /// It never got done: the daemon down, failing, or answering oddly.
+    Failed,
+}
+
 /// A connection to the daemon, asked one thing at a time.
 pub(crate) struct Conn {
     read: BufReader<Stream>,
@@ -58,6 +67,14 @@ impl Conn {
     /// Connect, and say whether the daemon is this gerdr's own (`Ok`), or
     /// why not: another protocol, another build.
     fn open(display: Option<&Display>) -> std::io::Result<(Self, Result<(), String>)> {
+        Self::open_as(display, super::ClientKind::Desktop)
+    }
+
+    /// `open`, saying hello as a client of `kind`.
+    pub(crate) fn open_as(
+        display: Option<&Display>,
+        kind: super::ClientKind,
+    ) -> std::io::Result<(Self, Result<(), String>)> {
         let path = super::socket().ok_or_else(|| std::io::Error::other("no runtime folder"))?;
         let write = Stream::connect(&path)?;
         let read = BufReader::new(write.try_clone()?);
@@ -65,6 +82,7 @@ impl Conn {
         let hello = Request::Hello {
             protocol: PROTOCOL,
             display: display.cloned(),
+            kind,
         };
         match conn.call(&hello, PUT_TIME)? {
             Reply::Hello { protocol, .. } if protocol != PROTOCOL => {
@@ -87,9 +105,15 @@ impl Conn {
         let hello = Request::Hello {
             protocol: PROTOCOL,
             display: None,
+            kind: super::ClientKind::Desktop,
         };
         let reply = conn.call(&hello, PUT_TIME)?;
         Ok((conn, reply))
+    }
+
+    /// Its reading and writing sides, for a subscription read on a thread.
+    pub(crate) fn into_parts(self) -> (BufReader<Stream>, Stream) {
+        (self.read, self.write)
     }
 
     /// A connection on `stream`, as tests make one.
@@ -171,7 +195,7 @@ impl Client {
         if self.conn.is_some() || self.connect_or_spawn()? {
             return Ok(());
         }
-        self.conn = Some(started(self.display.as_ref())?);
+        self.conn = Some(started(self.display.as_ref(), super::ClientKind::Desktop)?);
         Ok(())
     }
 
@@ -234,11 +258,11 @@ fn toast_level(level: super::Level) -> Level {
     }
 }
 
-/// Connect to a daemon just started, once it listens.
-fn started(display: Option<&Display>) -> Result<Conn, String> {
+/// Connect to a daemon just started, once it listens, as a client of `kind`.
+pub(crate) fn started(display: Option<&Display>, kind: super::ClientKind) -> Result<Conn, String> {
     let until = Instant::now() + START_TIME;
     loop {
-        let why = match Conn::open(display) {
+        let why = match Conn::open_as(display, kind) {
             Ok((conn, Ok(()))) => return Ok(conn),
             // The old one may not have gone yet.
             Ok((_, Err(why))) => why,
@@ -252,7 +276,7 @@ fn started(display: Option<&Display>) -> Result<Conn, String> {
 }
 
 /// Start a daemon, on its own: it outlives this gerdr.
-fn spawn() -> Result<(), String> {
+pub(crate) fn spawn() -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let log = super::log_path().ok_or("no runtime folder")?;
     if let Some(dir) = log.parent() {
@@ -522,6 +546,39 @@ impl Gerdr {
         }
     }
 
+    /// Do `op`, sent by a web client, to the agent in pane `pane`, as this
+    /// desktop's chat does: its asks and replies held are this desktop's.
+    /// A reply held that can't go comes back to this desktop's chat.
+    fn web_chat(&mut self, pane: &str, op: super::ChatOp) {
+        use super::ChatOp;
+        match op {
+            ChatOp::Drive(act) => {
+                let facts = self.chat_facts(pane);
+                if let Err(why) = self.drive(pane, facts, act, crate::chat::LineFor::Chat) {
+                    self.show_error(format!("Couldn't type to the agent: {why}"));
+                }
+            }
+            ChatOp::Answer {
+                ask,
+                reply,
+                answers,
+            } => {
+                if !self.phone_answer(pane, &ask, reply, answers) {
+                    tracing::info!("a web client's answer to {ask}: it was answered already");
+                }
+            }
+            ChatOp::CompactSend { text } => {
+                let held =
+                    crate::chat::compact_send::Held::new(text.clone(), text, Vec::new(), false);
+                if let Err(why) = self.compact_and_send(pane, held) {
+                    tracing::warn!("a web client's compact and send to pane {pane}: {why}");
+                    self.show_error(format!("Couldn't compact: {why}"));
+                }
+            }
+            ChatOp::TakeBack => drop(self.held_take_back(pane, false)),
+        }
+    }
+
     /// Do what the flow daemon asked of this desktop (`Desktop::said`).
     pub(crate) fn engine_said(&mut self) {
         for effect in std::mem::take(&mut self.desktop.said) {
@@ -530,7 +587,10 @@ impl Gerdr {
                     text,
                     level,
                     button,
-                } => self.toast_with(text, level, button),
+                } => {
+                    let button = button.and_then(|(label, b)| Some((label, menu_action(b)?)));
+                    self.toast_with(text, level, button)
+                }
                 super::engine::Effect::Focus(key) => self.focus_agent(&key),
                 // Only the daemon saves records.
                 super::engine::Effect::Save { project, slug } => {
@@ -554,12 +614,17 @@ impl Gerdr {
                     summary,
                 } => self.notify_feature(&project, &slug, pane, &summary),
                 super::engine::Effect::Drive { pane, act, then } => {
-                    let facts = crate::chat::drive::Facts::default();
+                    // A web client's chat: guarded as this desktop's chat is.
+                    let facts = match then {
+                        crate::chat::LineFor::Chat => self.chat_facts(&pane),
+                        _ => crate::chat::drive::Facts::default(),
+                    };
                     if let Err(why) = self.drive(&pane, facts, act, then) {
                         tracing::warn!("typing to {pane}: {why}");
                         self.show_error(format!("Couldn't type to the agent: {why}"));
                     }
                 }
+                super::engine::Effect::Chat { pane, op } => self.web_chat(&pane, op),
                 super::engine::Effect::ClosePane(pane) => self.close_herdr_pane(&pane),
                 super::engine::Effect::CloseDoneDocs {
                     project,
@@ -701,8 +766,10 @@ impl Gerdr {
                     slug,
                     comments,
                 } => self.findings_sent(&project, &slug, comments),
-                super::engine::Effect::DropToasts(action) => {
-                    self.drop_toast_actions(|a| *a == action)
+                super::engine::Effect::DropToasts(button) => {
+                    if let Some(action) = menu_action(button) {
+                        self.drop_toast_actions(|a| *a == action)
+                    }
                 }
                 super::engine::Effect::CursorToCurrent { project, slug } => {
                     self.feature_cursor_to_current_of(&project, &slug)
@@ -754,14 +821,16 @@ impl Gerdr {
                         go,
                         then,
                     } = *ask;
-                    self.ask_or(title, body, other, go, then)
+                    let Some(then) = ask_then(then) else { continue };
+                    let other = other.and_then(|(label, b)| Some((leak(label), ask_then(b)?)));
+                    self.ask_or(title, body, other, leak(go), then)
                 }
                 super::engine::Effect::CommentsBack {
-                    project,
-                    slug,
-                    back,
-                    own,
-                } => self.code_review_comments_back(&project, &slug, back, own),
+                    project, slug, own, ..
+                } => self.code_review_comments_back(&project, &slug, own),
+                super::engine::Effect::CodeComments { project, slug } => {
+                    self.code_comments_saved(&project, &slug);
+                }
             }
         }
     }
@@ -782,6 +851,18 @@ impl Gerdr {
         slug: &str,
         act: Act,
     ) -> T {
+        self.flow_try(project, slug, act).unwrap_or_default()
+    }
+
+    /// `flow_act`, but what kept it from being done comes back: refused,
+    /// or not done at all (the daemon down, failing or confused). The user
+    /// is told why either way.
+    pub(crate) fn flow_try<T: serde::de::DeserializeOwned + Default>(
+        &mut self,
+        project: &str,
+        slug: &str,
+        act: Act,
+    ) -> Result<T, Unsent> {
         let request = Request::Command {
             project: project.to_owned(),
             slug: slug.to_owned(),
@@ -798,26 +879,26 @@ impl Gerdr {
                     self.flow_take(held, None);
                 }
                 self.desktop.said.extend(said);
-                serde_json::from_value(value).unwrap_or_default()
+                Ok(serde_json::from_value(value).unwrap_or_default())
             }
             Ok(Reply::Refused { why, level }) => {
                 tracing::debug!("flow: refused {request:?}: {why}");
                 self.toast_with(why, toast_level(level), None);
-                T::default()
+                Err(Unsent::Refused)
             }
             Ok(Reply::Error { why }) => {
                 self.show_error(why);
-                T::default()
+                Err(Unsent::Failed)
             }
             Ok(other) => {
                 unexpected(&other);
                 self.show_error("The flow daemon answered something unexpected".into());
-                T::default()
+                Err(Unsent::Failed)
             }
             Err(err) => {
                 tracing::warn!("flow: {project}/{slug}: {err}");
                 self.flow_down();
-                T::default()
+                Err(Unsent::Failed)
             }
         }
     }
@@ -990,7 +1071,7 @@ impl Gerdr {
         self.show_notice(STARTING.into());
         let display = self.flow.display.clone();
         std::thread::spawn(move || {
-            let _ = tx.send(started(display.as_ref()));
+            let _ = tx.send(started(display.as_ref(), super::ClientKind::Desktop));
         });
     }
 
@@ -1022,4 +1103,81 @@ impl Gerdr {
             self.show_success("Flow running again".into());
         }
     }
+}
+
+/// What a flow button does on this desktop: the menu action its own
+/// toasts have for it, which does what the desktop does first (saving the
+/// open review, asking before stopping an agent). None for one no toast
+/// here has.
+fn menu_action(button: super::button::Button) -> Option<MenuAction> {
+    use super::button::{Button, Target};
+    Some(match button {
+        Button::Act { project, slug, act } => match act {
+            Act::FindingsGo { unplanned: false } => MenuAction::PlanFixes(project, slug),
+            Act::FindingsGo { unplanned: true } => MenuAction::MakeFindingFixes(project, slug),
+            Act::WriteFinalPlan => MenuAction::WriteFinalPlan(project, slug),
+            Act::RerunFailedChecks => MenuAction::RunFailedChecks { project, slug },
+            Act::UpdatePrHead => MenuAction::UpdatePrHead(project, slug),
+            Act::Reopen { stage } => MenuAction::ReopenStage(project, slug, stage),
+            Act::Record {
+                change: crate::features::record_change::RecordChange::SetBase { repo, to },
+            } => MenuAction::SetFeatureBase {
+                project,
+                slug,
+                repo,
+                to,
+                undoing: false,
+            },
+            act => {
+                tracing::warn!("flow: no toast button here does {act:?}");
+                return None;
+            }
+        },
+        Button::Open(Target::Doc {
+            project,
+            slug,
+            file,
+        }) => MenuAction::ReviewDoc(project, slug, file),
+        Button::Open(Target::SetupLog { project, slug }) => MenuAction::SetupLog(project, slug),
+        Button::Open(Target::SandboxLog { project, slug }) => MenuAction::SandboxLog(project, slug),
+        Button::Open(Target::Feature { project, slug }) => MenuAction::OpenFeature(project, slug),
+        Button::Open(Target::Checks { project, slug }) => MenuAction::EditCommands {
+            project,
+            slug: Some(slug),
+            tab: crate::chrome::CommandsTab::Checks,
+        },
+        Button::PauseAgents => MenuAction::ToggleAgentsPaused,
+        Button::FixAgent { .. } => {
+            tracing::warn!("flow: picking the fix agent is an ask's, not a toast's");
+            return None;
+        }
+    })
+}
+
+/// What a flow ask's button does on this desktop: none but the fix
+/// agent's pick is asked.
+fn ask_then(button: super::button::Button) -> Option<crate::ui::confirm::Then> {
+    match button {
+        super::button::Button::FixAgent {
+            project,
+            slug,
+            fresh,
+            again,
+        } => Some(crate::ui::confirm::Then::FixAgent {
+            project,
+            slug,
+            fresh,
+            again,
+        }),
+        other => {
+            tracing::warn!("flow: asking {other:?} isn't done here");
+            None
+        }
+    }
+}
+
+/// shortcut: a flow ask's label is leaked, a few bytes an ask; make the
+/// confirm dialog's labels `String` if asks ever come often.
+fn leak(label: String) -> &'static str {
+    Box::leak(label.into_boxed_str())
 }

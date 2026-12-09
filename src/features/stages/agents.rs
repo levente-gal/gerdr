@@ -1719,20 +1719,11 @@ impl Gerdr {
     /// start on (`picked_now`). The one it gets anyway (`unpicked`) needs no
     /// pick, so the project's file and the builder stay what it follows.
     pub(crate) fn pick_stage_agent(&mut self, project: &str, slug: &str, stage: Stage, name: &str) {
-        let chips = self.chips_of(project, slug, stage);
-        if !chips.iter().any(|c| c.name == name && !c.off && !c.lit) {
-            return;
-        }
-        let workflow = self.projects.project(project).map(|p| &p.workflow);
-        let Some(feature) = self.feature(project, slug) else {
+        let Some(act) = (self.view).pick_agent_act(&self.projects, project, slug, stage, name)
+        else {
             return;
         };
-        let by_default = matches!(
-            unpicked(feature, stage, workflow, &self.launcher.cli_agents),
-            Pick::Agent(agent, _) if agent.eq_ignore_ascii_case(name)
-        );
-        let name = (!by_default).then(|| name.to_owned());
-        self.flow_act::<()>(project, slug, crate::flow::Act::PickAgent { stage, name });
+        self.flow_act::<()>(project, slug, act);
         self.picked_now(project, slug, stage);
     }
 
@@ -1744,23 +1735,15 @@ impl Gerdr {
         let Some(feature) = self.feature(project, slug) else {
             return;
         };
-        if !self.view.stage_agent_moved(&self.projects, feature, stage) {
-            return;
+        let restarts = stage == Stage::AiReview && !feature.is_done(stage);
+        if restarts && self.view.stage_agent_moved(&self.projects, feature, stage) {
+            return self.start_stage_agent(project, slug, stage, true);
         }
-        match stage {
-            Stage::AiReview if !feature.is_done(stage) => {
-                self.start_stage_agent(project, slug, stage, true);
-            }
-            Stage::AiReview => self.show_notice(
-                "AI review is done: the picked agent reviews when it runs again".to_owned(),
-            ),
-            Stage::Build if feature.is_done(stage) => self.show_notice(
-                "The next fixes start the picked agent: the open one keeps its tab".to_owned(),
-            ),
-            _ => self.show_notice(format!(
-                "The {} agent already open goes on: restart it to use the pick",
-                stage.label()
-            )),
+        if let Some(text) = self
+            .view
+            .picked_notice(&self.projects, project, slug, stage)
+        {
+            self.show_notice(text);
         }
     }
 
@@ -2720,11 +2703,11 @@ impl crate::flow::engine::Engine {
         self.notify_feature(project, slug, pane, &summary);
         // The user's turn: yellow, as the rail and the card say it; its
         // button opens the file to review.
-        let review = crate::ui::menu::MenuAction::ReviewDoc(
-            project.to_owned(),
-            slug.to_owned(),
-            crate::features::stages::doc_review::DocFile::Stage(stage),
-        );
+        let review = crate::flow::button::Button::Open(crate::flow::button::Target::Doc {
+            project: project.to_owned(),
+            slug: slug.to_owned(),
+            file: crate::features::stages::doc_review::DocFile::Stage(stage),
+        });
         let button = Some(("Review".into(), review));
         self.toast_with(summary, crate::ui::toast::Level::Warning, button);
     }
@@ -2788,6 +2771,7 @@ impl crate::flow::engine::Engine {
             .remove(&(project.to_owned(), slug.to_owned(), stage));
         self.feature_cursor_to_current_of(project, slug);
         self.close_done_docs(project, slug, stage);
+        self.drop_doc_comments(project, slug, stage);
         self.show_success(done);
         true
     }
@@ -3572,6 +3556,7 @@ impl crate::flow::engine::Engine {
             return self.show_warning(format!("{} isn't waiting for review", stage.label()));
         }
         let Some(run) = feature.runs.get(&stage).cloned() else {
+            self.drop_doc_comments(project, slug, stage);
             self.launch_stage_agent(project, slug, stage, &[("comments", comments)]);
             return;
         };
@@ -3617,6 +3602,7 @@ impl crate::flow::engine::Engine {
         let what = doc_word(stage).to_lowercase();
         f.log(now, format!("{} sent back ({back})", doc_word(stage)));
         self.save_feature(project, slug);
+        self.drop_doc_comments(project, slug, stage);
         let key = (project.to_owned(), slug.to_owned(), stage);
         match sent {
             Ok(()) => {
@@ -4043,6 +4029,187 @@ impl crate::flow::view::View {
             Pick::NoCli => Err("No coding agent CLI is installed".into()),
             Pick::Refused(why) => Err(why),
         }
+    }
+
+    /// The command that runs `stage` of feature `slug` with agent `name`
+    /// from its next start on, if its chips offer it: the one it gets anyway
+    /// needs no pick, so the project's file and the builder stay what it
+    /// follows.
+    pub(crate) fn pick_agent_act(
+        &self,
+        projects: &crate::projects::Store,
+        project: &str,
+        slug: &str,
+        stage: Stage,
+        name: &str,
+    ) -> Option<crate::flow::Act> {
+        let feature = self.feature(project, slug)?;
+        let workflow = projects.project(project).map(|p| &p.workflow);
+        let chips = stage_chips(feature, stage, workflow, &self.cli_agents);
+        if !chips.iter().any(|c| c.name == name && !c.off && !c.lit) {
+            return None;
+        }
+        let by_default = matches!(
+            unpicked(feature, stage, workflow, &self.cli_agents),
+            Pick::Agent(agent, _) if agent.eq_ignore_ascii_case(name)
+        );
+        let name = (!by_default).then(|| name.to_owned());
+        Some(crate::flow::Act::PickAgent { stage, name })
+    }
+
+    /// The command that starts `stage`'s agent of feature `slug` on `text`
+    /// of `kind` (empty: its own default); why not, in words.
+    pub(crate) fn stage_pick_act(
+        &self,
+        projects: &crate::projects::Store,
+        project: &str,
+        slug: &str,
+        stage: Stage,
+        kind: PickKind,
+        text: &str,
+    ) -> Result<crate::flow::Act, String> {
+        let feature = self
+            .feature(project, slug)
+            .ok_or("gerdr has no such feature")?;
+        let workflow = projects.project(project).map(|p| &p.workflow);
+        let slot = |kind| stage_slot(feature, stage, workflow, &self.cli_agents, kind);
+        let what = match kind {
+            PickKind::Model => "a model",
+            PickKind::Effort => "an effort",
+        };
+        let Some(s) = slot(kind) else {
+            return Err(format!(
+                "gerdr can't start {}'s agent on {what}",
+                stage.label()
+            ));
+        };
+        let value = match kind {
+            PickKind::Model => text.to_owned(),
+            PickKind::Effort => {
+                let model = slot(PickKind::Model).and_then(|m| m.picked);
+                let levels = by_command(&s.base).efforts(model.as_deref());
+                let effort = text.to_lowercase();
+                if !effort.is_empty() && !levels.contains(&effort.as_str()) {
+                    return Err(format!(
+                        "{} takes none of that: {}",
+                        s.agent,
+                        levels.join(", ")
+                    ));
+                }
+                effort
+            }
+        };
+        Ok(crate::flow::Act::StagePick {
+            stage,
+            agent: s.agent,
+            kind,
+            value: (!value.is_empty()).then_some(value),
+        })
+    }
+
+    /// What a pick (`act`, a `PickAgent` or `StagePick`) does to the agent of
+    /// `stage` open on feature `slug`, sent after it: AI review's reviews
+    /// again with the pick. Any other goes on.
+    pub(crate) fn after_pick(
+        &self,
+        projects: &crate::projects::Store,
+        project: &str,
+        slug: &str,
+        act: &crate::flow::Act,
+    ) -> Option<crate::flow::Act> {
+        use crate::flow::Act;
+        let mut feature = self.feature(project, slug)?.clone();
+        let stage = match act {
+            Act::PickAgent { stage, name } => {
+                match name {
+                    Some(name) => feature.stage_agents.insert(*stage, name.clone()),
+                    None => feature.stage_agents.remove(stage),
+                };
+                *stage
+            }
+            Act::StagePick {
+                stage,
+                agent,
+                kind,
+                value,
+            } => {
+                put_pick(&mut feature, *stage, agent, *kind, value.clone());
+                *stage
+            }
+            _ => return None,
+        };
+        let restarts = stage == Stage::AiReview
+            && !feature.is_done(stage)
+            && self.stage_agent_moved(projects, &feature, stage);
+        restarts.then_some(Act::Start { stage, fresh: true })
+    }
+
+    /// What a desktop says after a pick of `stage`'s agent, model or effort
+    /// of feature `slug` that the open agent doesn't take: it goes on, or
+    /// the pick waits for its next start. None when nothing is open to go
+    /// on, or when AI review reviews again with it (`after_pick`).
+    pub(crate) fn picked_notice(
+        &self,
+        projects: &crate::projects::Store,
+        project: &str,
+        slug: &str,
+        stage: Stage,
+    ) -> Option<String> {
+        let feature = self.feature(project, slug)?;
+        if !self.stage_agent_moved(projects, feature, stage) {
+            return None;
+        }
+        Some(match stage {
+            Stage::AiReview if !feature.is_done(stage) => return None,
+            Stage::AiReview => {
+                "AI review is done: the picked agent reviews when it runs again".to_owned()
+            }
+            Stage::Build if feature.is_done(stage) => {
+                "The next fixes start the picked agent: the open one keeps its tab".to_owned()
+            }
+            _ => format!(
+                "The {} agent already open goes on: restart it to use the pick",
+                stage.label()
+            ),
+        })
+    }
+
+    /// What a fresh start of `stage`'s agent of feature `slug` asks first,
+    /// when it would end an agent at work (`live`: its tab is there): its
+    /// title and body.
+    pub(crate) fn fresh_ask(
+        &self,
+        projects: &crate::projects::Store,
+        project: &str,
+        slug: &str,
+        stage: Stage,
+        live: bool,
+    ) -> Option<(String, String)> {
+        let feature = self.feature(project, slug)?;
+        let run = feature.runs.get(&stage)?;
+        // Only one at work is lost by it: an idle chat's tab just goes. At
+        // work as its card says, herdr not seeing it yet just after its start.
+        let card = self.stage_standing(feature, stage);
+        let asks = self.stage_run_state(project, run).0 == Some(AgentStatus::Blocked);
+        if !live || !(asks || card == Some(Standing::Working)) {
+            return None;
+        }
+        let body = match run.machine.as_deref() {
+            Some(id) => format!(
+                "The one on {} is working: the new one takes its place and it stops",
+                self.machine_name(id)
+            ),
+            None => "The one working now stops and its tab closes: the new one takes its place"
+                .to_owned(),
+        };
+        // Another agent picked takes its place: say which.
+        let title = match self.next_stage_agent(projects, feature, stage) {
+            Some(next) if !next.eq_ignore_ascii_case(&run.agent) => {
+                format!("Start {next} in {}'s place?", run.agent)
+            }
+            _ => format!("Start {} afresh?", run.agent),
+        };
+        Some((title, body))
     }
 
     /// Why `stage` of feature `slug` can't be approved now, as

@@ -330,6 +330,19 @@ impl crate::flow::engine::Engine {
         }
         None
     }
+
+    /// Stop the agent of research `id` of feature `slug` by closing its
+    /// tab: `research_watch` then takes it as stopped. Why not, if refused.
+    pub(crate) fn stop_research(&mut self, project: &str, slug: &str, id: u32) -> Option<String> {
+        let pane = (self.feature(project, slug))
+            .and_then(|f| f.research.iter().find(|r| r.id == id && r.running()))
+            .and_then(|r| r.pane.clone());
+        let Some(pane) = pane else {
+            return Some(format!("Research R{id} isn't running"));
+        };
+        self.close_herdr_pane(&pane);
+        None
+    }
 }
 
 impl Gerdr {

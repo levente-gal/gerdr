@@ -331,6 +331,22 @@ impl CommandsBefore {
 
 /// Make `skips` say whether the check `command` of `repo` is skipped. A
 /// repository with none left has no entry.
+/// The change that skips the check `command` `feature` borrows for
+/// `repo`, or stops skipping it, from its next run.
+pub(crate) fn skip_change(
+    feature: &crate::feature::Feature,
+    repo: &str,
+    command: &str,
+    skip: bool,
+) -> RecordChange {
+    let mut now = feature.skip_checks.clone();
+    set_skipped(&mut now, repo, command, skip);
+    RecordChange::Checks {
+        checks: feature.checks.clone(),
+        skip: now,
+    }
+}
+
 fn set_skipped(skips: &mut BTreeMap<String, Vec<String>>, repo: &str, command: &str, skip: bool) {
     let of = skips.entry(repo.to_owned()).or_default();
     of.retain(|c| c.trim() != command);
@@ -1456,12 +1472,7 @@ impl Gerdr {
             return self.show_error("That feature is gone".into());
         };
         let (checks, was) = (feature.checks.clone(), feature.skip_checks.clone());
-        let mut now = was.clone();
-        set_skipped(&mut now, repo, command, skip);
-        let change = RecordChange::Checks {
-            checks: checks.clone(),
-            skip: now,
-        };
+        let change = skip_change(feature, repo, command, skip);
         // Not written: the flow said why.
         if !self.record_change::<bool>(project, slug, change) {
             return;
