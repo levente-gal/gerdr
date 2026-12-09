@@ -21,32 +21,6 @@ pub(crate) fn own_group() -> i32 {
     unsafe { libc::getpgrp() }
 }
 
-/// Send `signal` to every process of process group `group`. Groups 0 and 1
-/// (the caller's and init's, as `kill` reads them) and bad ids (-1 from a
-/// failed `getpgid`) are refused, and so is gerdr's own group. Whether it
-/// was sent.
-pub(crate) fn kill_group(group: i32, signal: i32) -> bool {
-    if group <= 1 || group == own_group() {
-        return false;
-    }
-    // Safety: kill takes no pointers; a group already gone is ESRCH.
-    unsafe { libc::kill(-group, signal) == 0 }
-}
-
-/// Send `signal` to process `pid` alone. Pids that `kill` would read as a
-/// group (0, and those past `i32::MAX`), init's and gerdr's own are refused.
-/// Whether it was sent.
-pub(crate) fn kill_pid(pid: u32, signal: i32) -> bool {
-    let Ok(pid) = i32::try_from(pid) else {
-        return false;
-    };
-    if pid <= 1 || pid as u32 == std::process::id() {
-        return false;
-    }
-    // Safety: kill takes no pointers; a pid already gone is ESRCH.
-    unsafe { libc::kill(pid, signal) == 0 }
-}
-
 fn refused() -> std::io::Error {
     std::io::Error::new(
         std::io::ErrorKind::InvalidInput,

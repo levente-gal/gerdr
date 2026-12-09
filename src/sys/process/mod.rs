@@ -100,35 +100,11 @@ pub fn start_time(pid: u32) -> Option<u64> {
     imp::start_time(pid)
 }
 
-/// Send `signal` to every process of process group `group`. Groups 0 and 1
-/// (the caller's and init's, as `kill` reads them) and bad ids (-1 from a
-/// failed `getpgid`) are refused, and so is gerdr's own group. Whether it
-/// was sent.
-///
-/// Old form: callers move to `signal_group` in wave 1 of the OS seams.
-pub fn kill_group(group: i32, signal: i32) -> bool {
-    imp::kill_group(group, signal)
-}
-
-/// Send `signal` to process `pid` alone. Pids that `kill` would read as a
-/// group (0, and those past `i32::MAX`), init's and gerdr's own are refused.
-/// Whether it was sent.
-///
-/// Old form: callers move to `signal` in wave 1 of the OS seams.
-pub fn kill_pid(pid: u32, signal: i32) -> bool {
-    imp::kill_pid(pid, signal)
-}
-
-/// The process group `child` leads, started with `process_group(0)`.
-pub fn group_of(child: &Child) -> i32 {
-    i32::try_from(child.id()).unwrap_or(0)
-}
-
 /// Stop the process group `child` leads: SIGTERM, then SIGKILL once it
 /// ended or after `wait`, so helpers it left go too. Reaps `child`.
 pub fn stop_group(child: &mut Child, wait: Duration) {
-    let group = group_of(child);
-    imp::kill_group(group, imp::number(Signal::End));
+    let group = Pid(child.id());
+    let _ = imp::signal_group(group, Signal::End);
     let start = Instant::now();
     while start.elapsed() < wait {
         if matches!(child.try_wait(), Ok(Some(_))) {
@@ -136,7 +112,7 @@ pub fn stop_group(child: &mut Child, wait: Duration) {
         }
         std::thread::sleep(Duration::from_millis(50));
     }
-    imp::kill_group(group, imp::number(Signal::Kill));
+    let _ = imp::signal_group(group, Signal::Kill);
     // Only reaping: it is gone either way.
     let _ = child.wait();
 }
@@ -413,24 +389,11 @@ mod tests {
     }
 
     #[test]
-    fn kill_group_refuses_init_and_its_own() {
-        // Signal 0 sends nothing, even when it is let through.
-        assert!(!kill_group(0, 0));
-        assert!(!kill_group(1, 0));
-        assert!(!kill_group(-1, 0));
-        assert!(!kill_group(imp::own_group(), 0));
-    }
-
-    #[test]
-    fn kill_pid_refuses_groups_init_and_itself() {
-        assert!(!kill_pid(0, 0));
-        assert!(!kill_pid(1, 0));
-        assert!(!kill_pid(u32::MAX, 0));
-        assert!(!kill_pid(std::process::id(), 0));
+    fn signal_ends_a_child_of_its_own() {
         let mut child = new_group(Command::new("sleep").arg("30"))
             .spawn()
             .expect("sleep runs");
-        assert!(kill_pid(child.id(), imp::number(Signal::Kill)));
+        assert!(signal(Pid(child.id()), Signal::Kill).is_ok());
         let _ = child.wait();
     }
 
@@ -443,6 +406,9 @@ mod tests {
         assert!(signal(Pid(std::process::id()), Signal::Pause).is_err());
         assert!(signal_group(Pid(0), Signal::Pause).is_err());
         assert!(signal_group(Pid(1), Signal::Pause).is_err());
+        assert!(signal_group(Pid(u32::MAX), Signal::Pause).is_err());
+        let own = u32::try_from(imp::own_group()).expect("a group id");
+        assert!(signal_group(Pid(own), Signal::Pause).is_err());
     }
 
     #[test]
