@@ -45,7 +45,7 @@ use crate::{
         viewed::{self, Tick, Viewed},
     },
     features::plural,
-    features::stages::doc_review::{COMMENT_CHANGED, DocCommentChange, DocFile, comment_changes},
+    features::stages::doc_review::{DocCommentChange, DocFile},
     git::diff::FileDiff,
     git::diff_read::{self, Arrived, Got, Seen, Target, Ticket},
     git::diff_view::Section,
@@ -53,7 +53,6 @@ use crate::{
     git::repos::review::{self, Comment, Flag, Quoted, Review},
     git::runner::Since,
     git::worktrees::diff::{DRAFT_OPEN, Env, Kind, WorktreeDiff},
-    ui::toast::Level,
 };
 
 /// The file a feature's code review comments are kept in, in its data
@@ -2184,17 +2183,9 @@ impl Gerdr {
         else {
             return;
         };
-        let own = wd.diff.review.without_findings().comments;
-        let changes = comment_changes(&wd.saved, &own);
-        for change in changes {
-            if !self.code_comment_act(&project, &slug, change) {
-                break;
-            }
-        }
-        if let Some(wd) = self.wd_mut() {
-            wd.saved = own;
-            wd.take_saved_review();
-        }
+        self.send_comment_changes(&project, &slug, |change| crate::flow::Act::CodeComment {
+            change,
+        });
         self.code_review_counted();
     }
 
@@ -2207,14 +2198,7 @@ impl Gerdr {
         change: DocCommentChange,
     ) -> bool {
         let act = crate::flow::Act::CodeComment { change };
-        let Some(why) = self.flow_act::<Option<String>>(project, slug, act) else {
-            return true;
-        };
-        match why == COMMENT_CHANGED {
-            true => self.show_warning(why),
-            false => self.toast(why, Level::Error),
-        }
-        false
+        self.comment_act(project, slug, act).is_ok()
     }
 
     /// Feature `slug`'s Code review comments changed at the flow daemon (a

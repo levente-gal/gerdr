@@ -23,7 +23,7 @@ The flow daemon is the one writer of a feature file's line comments, as it is of
 
 ## Consequences
 
-- A desktop's edit or delete of a comment a browser changed or deleted first is refused ("That comment changed since"), and its tab shows the daemon's comments again: the desktop's words for it are lost, the browser's change kept.
+- A desktop's edit or delete of a comment a browser changed or deleted first is refused ("That comment changed since"), and its tab shows the daemon's comments again, the browser's change kept: the desktop's words for an edit stay in the tab as a comment of their own, sent at its next save. With the daemon out of reach, the tab keeps its comments as they are and sends them at its next save.
 - `PROTOCOL` went to 7 (`Put` gone, `Insert` and `Clear` new).
 - Line comments on a file take a socket round trip per change on the desktop.
 - Code review's comments took the same way later (ADR 0020).

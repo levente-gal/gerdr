@@ -73,7 +73,7 @@ On a computer, the page takes a few keys, never while you type in a field:
 - `j` or `↓`: the next feature (`↓` from a feature's card; elsewhere it scrolls)
 - `k` or `↑`: the previous feature
 - `Enter`: open the feature
-- `←` and `→`: the stage before or after, on a feature's rail
+- `←` and `→`: the stage before or after, on a feature's rail; from a block that scrolls sideways (code, a diff, a table), last pressed or in focus, they scroll it instead
 - `Esc`: close the sheet or the ⋯ menu
 - `?`: list these keys (also the Keys button at the top, on a wide screen)
 
@@ -85,7 +85,7 @@ The page hears from the server when the flow changes (`/api/events`, a server-se
 
 ## Phone connections in gerdr
 
-While the web view runs, gerdr's footer shows a phone chip. The chip says "Web view" with a grey dot when no phone is connected, and the phone's name with a green dot when one is ("Phone: pixel-8"); with several, how many ("2 phones"). A phone counts as connected for 15 s after its last request. A page that shows keeps its event stream open, which the server checks every 10 s, so a phone with gerdr open counts as connected, and one in a pocket doesn't.
+While the web view runs, gerdr's footer shows a phone chip. The chip says "Web view" with a grey dot when no device is connected, and the phone's name with a green dot when one is ("Phone: pixel-8"); with several, how many ("2 phones"). A phone counts as connected for 15 s after its last request. A page that shows keeps its event stream open, which the server checks every 10 s, so a phone with gerdr open counts as connected, and one in a pocket doesn't.
 
 Click the chip, or pick Phone connections in the launcher, to open the Phone connections dialog:
 

@@ -1191,6 +1191,12 @@ impl WorktreeDiff {
     /// and none is being changed here: a browser's, through the flow daemon.
     /// Flagged items (suggestions, findings) stay, after them.
     pub fn take_saved_review(&mut self) {
+        self.take_saved_keeping(Vec::new());
+    }
+
+    /// `take_saved_review`, with `kept` after the saved ones: the user's
+    /// comments the flow daemon refused, still to send (`review_dirty`).
+    pub fn take_saved_keeping(&mut self, kept: Vec<crate::git::repos::review::Comment>) {
         let path = match (self.doc(), self.feature()) {
             (Some(doc), _) if !doc.slug.is_empty() => doc.comments.clone(),
             (_, Some(fe)) if fe.span.is_none() => fe.comments.clone(),
@@ -1203,9 +1209,10 @@ impl WorktreeDiff {
             .without_findings()
             .comments;
         self.saved.clone_from(&saved);
+        self.diff.review_dirty = !kept.is_empty();
         let review = &mut self.diff.review;
         let own = review.comments.iter().filter(|c| c.flag.is_none());
-        if own.eq(saved.iter()) {
+        if own.eq(saved.iter().chain(&kept)) {
             return;
         }
         let flagged: Vec<_> = review
@@ -1213,7 +1220,7 @@ impl WorktreeDiff {
             .drain(..)
             .filter(|c| c.flag.is_some())
             .collect();
-        review.comments = saved.into_iter().chain(flagged).collect();
+        review.comments = saved.into_iter().chain(kept).chain(flagged).collect();
         let branch = self.branch.as_deref();
         let feature = self.kind.feature();
         let sections = sections(&self.root, &self.label, branch, &self.since, feature);
@@ -3847,6 +3854,22 @@ pub(crate) mod tests {
         let mut wd = WorktreeDiff::of_doc(doc, 2, Review::default());
         wd.set_doc(Ok("# Brief\nUsers log in.\nWith a password.\n".into()), ENV);
         wd
+    }
+
+    #[test]
+    fn refused_words_stay_in_the_tab_over_the_saved_comments() {
+        let mut wd = doc();
+        let mine = crate::git::repos::review::Comment {
+            text: "Mine".into(),
+            ..Default::default()
+        };
+        // None saved (no file there): the words refused stay, to send.
+        wd.take_saved_keeping(vec![mine.clone()]);
+        assert_eq!(wd.diff.review.comments, std::slice::from_ref(&mine));
+        assert!(wd.diff.review_dirty && wd.saved.is_empty());
+        // Unsent, nothing saved takes their place.
+        wd.take_saved_review();
+        assert_eq!(wd.diff.review.comments, [mine]);
     }
 
     #[test]

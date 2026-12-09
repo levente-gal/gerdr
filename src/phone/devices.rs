@@ -294,7 +294,7 @@ impl Seen {
         let server = self.server.as_ref()?;
         let names: Vec<&str> = self.connected(now).map(|d| d.name.as_str()).collect();
         let (chip, said) = match names.as_slice() {
-            [] => ("Web view".to_owned(), "no phone connected".to_owned()),
+            [] => ("Web view".to_owned(), "no device connected".to_owned()),
             [one] => (format!("Phone: {one}"), format!("{one} connected")),
             many => (
                 format!("{} phones", many.len()),

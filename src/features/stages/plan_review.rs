@@ -1393,7 +1393,7 @@ impl crate::flow::view::View {
             ItemAct::DeleteComment => vec![note("")],
             ItemAct::DeleteOwn => vec![change(PlanChange::DeleteOwn { id: id.to_owned() })],
             ItemAct::Edit | ItemAct::Show | ItemAct::OpenCode => {
-                return Err("Not from the phone".into());
+                return Err("Not from the web view".into());
             }
         })
     }

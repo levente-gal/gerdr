@@ -48,6 +48,15 @@ const MIRRORED_PROBLEMS: [&str; 4] = [
     crate::features::stages::gerdr_sandbox::RUN_PROBLEMS,
 ];
 
+/// Why a command to the flow wasn't done (`Gerdr::flow_try`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Unsent {
+    /// The flow answered no.
+    Refused,
+    /// It never got done: the daemon down, failing, or answering oddly.
+    Failed,
+}
+
 /// A connection to the daemon, asked one thing at a time.
 pub(crate) struct Conn {
     read: BufReader<Stream>,
@@ -842,6 +851,18 @@ impl Gerdr {
         slug: &str,
         act: Act,
     ) -> T {
+        self.flow_try(project, slug, act).unwrap_or_default()
+    }
+
+    /// `flow_act`, but what kept it from being done comes back: refused,
+    /// or not done at all (the daemon down, failing or confused). The user
+    /// is told why either way.
+    pub(crate) fn flow_try<T: serde::de::DeserializeOwned + Default>(
+        &mut self,
+        project: &str,
+        slug: &str,
+        act: Act,
+    ) -> Result<T, Unsent> {
         let request = Request::Command {
             project: project.to_owned(),
             slug: slug.to_owned(),
@@ -858,26 +879,26 @@ impl Gerdr {
                     self.flow_take(held, None);
                 }
                 self.desktop.said.extend(said);
-                serde_json::from_value(value).unwrap_or_default()
+                Ok(serde_json::from_value(value).unwrap_or_default())
             }
             Ok(Reply::Refused { why, level }) => {
                 tracing::debug!("flow: refused {request:?}: {why}");
                 self.toast_with(why, toast_level(level), None);
-                T::default()
+                Err(Unsent::Refused)
             }
             Ok(Reply::Error { why }) => {
                 self.show_error(why);
-                T::default()
+                Err(Unsent::Failed)
             }
             Ok(other) => {
                 unexpected(&other);
                 self.show_error("The flow daemon answered something unexpected".into());
-                T::default()
+                Err(Unsent::Failed)
             }
             Err(err) => {
                 tracing::warn!("flow: {project}/{slug}: {err}");
                 self.flow_down();
-                T::default()
+                Err(Unsent::Failed)
             }
         }
     }

@@ -40,6 +40,7 @@ use crate::{
         verify::EVIDENCE,
     },
     features::{Job, lock_why},
+    flow::client::Unsent,
     git::diff::{self, FileDiff, Hunk, Line, LineKind},
     git::repos::review::{self, Review},
     git::worktrees::diff::{ChatPlanOf, DocOf, EVIDENCE_READ_ONLY, FileOwner},
@@ -1108,37 +1109,57 @@ impl Gerdr {
             let review = wd.diff.review.clone();
             return self.doc_write_review(&doc.comments, &review);
         }
-        let own = wd.diff.review.without_findings().comments;
-        let changes = comment_changes(&wd.saved, &own);
-        for change in changes {
-            if !self.doc_comment_act(&doc.project, &doc.slug, doc.file, change) {
-                break;
-            }
-        }
-        if let Some(wd) = self.wd_mut() {
-            wd.saved = own;
-            wd.take_saved_review();
-        }
+        let file = doc.file;
+        self.send_comment_changes(&doc.project, &doc.slug, |change| {
+            crate::flow::Act::DocComment { file, change }
+        });
     }
 
-    /// Have the flow daemon make `change` to the comments on `file` of
-    /// feature `slug`; whether it did, why not said.
-    fn doc_comment_act(
+    /// Send the user's changes to the comments in the open review, each as
+    /// the command `act` makes of it, then show the flow daemon's comments.
+    /// A change refused keeps its words in the tab, as a comment still to
+    /// send; one never done (the daemon down) keeps all the tab's comments,
+    /// to send at the next save.
+    pub(crate) fn send_comment_changes(
         &mut self,
         project: &str,
         slug: &str,
-        file: DocFile,
-        change: DocCommentChange,
-    ) -> bool {
-        let act = crate::flow::Act::DocComment { file, change };
-        let Some(why) = self.flow_act::<Option<String>>(project, slug, act) else {
-            return true;
+        act: impl Fn(DocCommentChange) -> crate::flow::Act,
+    ) {
+        let Some(wd) = self.wd_mut() else {
+            return;
+        };
+        let (own, saved) = (wd.diff.review.without_findings().comments, wd.saved.clone());
+        let sent = send_changes(saved, &own, |change| {
+            self.comment_act(project, slug, act(change))
+        });
+        let Some(wd) = self.wd_mut() else {
+            return;
+        };
+        if sent.failed {
+            wd.saved = sent.saved;
+            wd.diff.review_dirty = true;
+        } else {
+            wd.take_saved_keeping(sent.kept);
+        }
+    }
+
+    /// Have the flow daemon make a change to a feature's comments by `act`:
+    /// done, or why not, said.
+    pub(crate) fn comment_act(
+        &mut self,
+        project: &str,
+        slug: &str,
+        act: crate::flow::Act,
+    ) -> Result<(), Unsent> {
+        let Some(why) = self.flow_try::<Option<String>>(project, slug, act)? else {
+            return Ok(());
         };
         match why == COMMENT_CHANGED {
             true => self.show_warning(why),
             false => self.toast(why, Level::Error),
         }
-        false
+        Err(Unsent::Refused)
     }
 
     /// Keep `review` as the comments at `path` (an empty one deletes it),
@@ -1387,7 +1408,12 @@ impl Gerdr {
     pub(crate) fn doc_done(&mut self, project: &str, slug: &str, file: DocFile) {
         let dir = store::dir(None, project, slug);
         if is_feature_file(slug, file) {
-            self.doc_comment_act(project, slug, file, DocCommentChange::Clear);
+            let act = crate::flow::Act::DocComment {
+                file,
+                change: DocCommentChange::Clear,
+            };
+            // Why not is said; the comments then stay, to look at again.
+            self.comment_act(project, slug, act).ok();
         } else {
             self.doc_write_review(&file.comments(&dir), &Review::default());
         }
@@ -1487,6 +1513,63 @@ pub(crate) fn comment_changes(
     let added = now[j..].iter().cloned();
     changes.extend(added.map(|comment| DocCommentChange::Insert { comment }));
     changes
+}
+
+/// What became of the user's comment changes sent one by one
+/// (`send_changes`).
+#[derive(Debug, Default, PartialEq)]
+pub(crate) struct Sent {
+    /// The comments as the flow daemon has them after what was done.
+    pub(crate) saved: Vec<review::Comment>,
+    /// The user's words in a change refused, still to send.
+    pub(crate) kept: Vec<review::Comment>,
+    /// One never got done (the daemon down): none after it was sent.
+    pub(crate) failed: bool,
+}
+
+/// Send the changes from `saved` to `own` in turn by `send`: what came of
+/// them. A refused one goes on to the next, its words kept; one not done
+/// stops there.
+pub(crate) fn send_changes(
+    mut saved: Vec<review::Comment>,
+    own: &[review::Comment],
+    mut send: impl FnMut(DocCommentChange) -> Result<(), Unsent>,
+) -> Sent {
+    let mut kept = Vec::new();
+    for change in comment_changes(&saved, own) {
+        let mine = match &change {
+            DocCommentChange::Insert { comment } => Some(comment.clone()),
+            DocCommentChange::Edit { at, text, .. } => saved.get(*at).map(|c| review::Comment {
+                text: text.clone(),
+                ..c.clone()
+            }),
+            _ => None,
+        };
+        match send(change.clone()) {
+            Ok(()) => {
+                let was = Review {
+                    comments: std::mem::take(&mut saved),
+                    ..Review::default()
+                };
+                saved = changed_comments(was.clone(), None, change)
+                    .unwrap_or(was)
+                    .comments;
+            }
+            Err(Unsent::Refused) => kept.extend(mine),
+            Err(Unsent::Failed) => {
+                return Sent {
+                    saved,
+                    kept,
+                    failed: true,
+                };
+            }
+        }
+    }
+    Sent {
+        saved,
+        kept,
+        failed: false,
+    }
 }
 
 /// Whether `file` of feature `slug` is a feature's, its comments the flow
@@ -1822,6 +1905,44 @@ mod tests {
             [del(0, "a"), del(0, "b"), del(0, "x")]
         );
         assert_eq!(comment_changes(&abx, &abx), []);
+    }
+
+    #[test]
+    fn comment_changes_not_done_keep_the_users_words() {
+        let c = |text: &str| review::Comment {
+            text: text.into(),
+            ..review::Comment::default()
+        };
+        let saved = vec![c("a"), c("b")];
+        let own = [c("a, edited"), c("b"), c("new")];
+        // The daemon out of reach: nothing after the first is sent, the
+        // tab keeps its own, and its next save sends all again.
+        let mut asked = 0;
+        let sent = send_changes(saved.clone(), &own, |_| {
+            asked += 1;
+            Err(Unsent::Failed)
+        });
+        assert_eq!(asked, 1);
+        assert!(sent.failed);
+        assert_eq!(sent.saved, saved);
+        assert_eq!(comment_changes(&sent.saved, &own).len(), 2);
+        // The edit refused (changed since): its words are kept, still to
+        // send, and the rest goes on.
+        let sent = send_changes(saved.clone(), &own, |change| match change {
+            DocCommentChange::Edit { .. } => Err(Unsent::Refused),
+            _ => Ok(()),
+        });
+        assert!(!sent.failed);
+        assert_eq!(sent.kept, [c("a, edited")]);
+        assert_eq!(sent.saved, [c("a"), c("b"), c("new")]);
+        // A new one refused is kept too; all done, nothing is.
+        let sent = send_changes(saved.clone(), &own, |change| match change {
+            DocCommentChange::Insert { .. } => Err(Unsent::Refused),
+            _ => Ok(()),
+        });
+        assert_eq!(sent.kept, [c("new")]);
+        let sent = send_changes(saved, &own, |_| Ok(()));
+        assert_eq!((sent.saved, sent.kept), (own.to_vec(), vec![]));
     }
 
     #[test]

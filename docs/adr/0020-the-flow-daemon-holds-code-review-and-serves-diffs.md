@@ -24,7 +24,7 @@ The flow daemon is the one writer of Code review's comments, as it is of a file'
 ## Consequences
 
 - Each change of a comment on the desktop takes a socket round trip.
-- A desktop's edit of a comment a browser changed first is refused, and its review shows the daemon's comments again.
+- A desktop's edit of a comment a browser changed first is refused, and its review shows the daemon's comments again, the desktop's words kept as a comment of their own (as ADR 0019's).
 - The text a browser's fixes send marks no comment outdated (a desktop's marks those whose lines are gone from the diff it shows).
 - A big diff is read whole for each `DiffOf`, a file's hunks only sent.
 - `PROTOCOL` went to 8 (`CodeComment`, `CodeReviewFixes`, `CodeComments`, `DiffOf`).

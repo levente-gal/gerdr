@@ -14,9 +14,8 @@ pub(crate) struct ClientPage<'a> {
     pub(crate) tail: &'a [String],
     /// The same of Verify's running checks.
     pub(crate) check_tails: Option<&'a HashMap<String, AgentTail>>,
-    /// Code review's line and figures, from the diff this client has open.
-    /// shortcut: desktop only, the web leaves them None until the daemon owns
-    /// review drafts (ADR 0018).
+    /// Code review's line and figures: of the diff a desktop has open, of
+    /// the flow daemon's read of it (`DiffOf`) on the web.
     pub(crate) code_review: Option<String>,
     pub(crate) code_counts: Option<crate::features::stages::code_review::Counts>,
     /// The comments of the diff this client has open, maybe not saved yet.

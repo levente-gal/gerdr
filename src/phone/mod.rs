@@ -590,9 +590,12 @@ fn act(target: &str, body: &[u8], host: &str, from: &str) -> Reply {
         "/api/new" => create(&project, Value::Object(args)),
         "/api/review" => review(&project, Value::Object(args)),
         "/api/press" => press(&project, &slug, &Value::Object(args)),
-        "/api/button" => match serde_json::from_value(args.remove("button").unwrap_or_default()) {
-            Ok(button) => said_reply(do_button(button)),
-            Err(_) => Reply::error(400, "Bad request"),
+        "/api/button" => match args.get("button").and_then(Value::as_u64) {
+            Some(id) => match handed_back(id) {
+                Some(button) => said_reply(do_button(button)),
+                None => Reply::json(&json!({ "error": "That button is gone: look again" })),
+            },
+            None => Reply::error(400, "Bad request"),
         },
         "/api/send-back" => send_back(&project, &slug, &text("text")),
         "/api/doc-comment" => doc_comment(&project, &slug, &Value::Object(args)),
@@ -695,7 +698,9 @@ fn button_json(label: &str, button: &crate::flow::button::Button) -> Option<Valu
         format!("#/{}", parts.join("/"))
     };
     Some(match button {
-        Button::Act { .. } | Button::FixAgent { .. } => json!({ "label": label, "flow": button }),
+        Button::Act { .. } | Button::FixAgent { .. } => {
+            json!({ "label": label, "flow": hand_out(button.clone()) })
+        }
         Button::Open(Target::Doc {
             project,
             slug,
@@ -716,6 +721,39 @@ fn button_json(label: &str, button: &crate::flow::button::Button) -> Option<Valu
         }
         Button::PauseAgents => return None,
     })
+}
+
+/// How long a toast's button handed to the page can be pressed.
+const HANDED_FOR: std::time::Duration = std::time::Duration::from_secs(600);
+
+/// The flow buttons handed to pages, by the id the page sends back: a page
+/// presses only what it was offered, never a command of its own making.
+static HANDED: LazyLock<Mutex<Handing>> = LazyLock::new(Mutex::default);
+
+#[derive(Default)]
+struct Handing {
+    next: u64,
+    out: HashMap<u64, (std::time::Instant, crate::flow::button::Button)>,
+}
+
+/// Keep `button` for a page to press: its id.
+fn hand_out(button: crate::flow::button::Button) -> u64 {
+    let mut handed = HANDED.lock().unwrap_or_else(PoisonError::into_inner);
+    let now = std::time::Instant::now();
+    handed
+        .out
+        .retain(|_, (at, _)| now.duration_since(*at) < HANDED_FOR);
+    handed.next += 1;
+    let id = handed.next;
+    handed.out.insert(id, (now, button));
+    id
+}
+
+/// The button handed out as `id`, taken: none once pressed or too old.
+fn handed_back(id: u64) -> Option<crate::flow::button::Button> {
+    let mut handed = HANDED.lock().unwrap_or_else(PoisonError::into_inner);
+    let (at, button) = handed.out.remove(&id)?;
+    (at.elapsed() < HANDED_FOR).then_some(button)
 }
 
 /// `text` with what a link's part can't hold escaped.
@@ -845,7 +883,7 @@ fn do_button(button: crate::flow::button::Button) -> Went {
             run_acts(&project, &slug, vec![picked, go], None)
         }
         Button::Open(_) | Button::PauseAgents => Went {
-            error: Some("Not from the phone".into()),
+            error: Some("Not from the web view".into()),
             ..Went::default()
         },
     }
@@ -2018,6 +2056,32 @@ fn starting_of(mut offer: Value, project_name: &str) -> Option<Value> {
         .then(|| json!({ "starting": starting, "projectName": project_name }))
 }
 
+/// Feature `slug`'s Code review figures as the flow daemon reads its diff
+/// (`Request::DiffOf`), the desktop's open review's: only while it is at
+/// Code review or that page is asked (`stage`), as the read is whole.
+fn code_counts(
+    project: &str,
+    slug: &str,
+    stage: Option<usize>,
+) -> Option<crate::features::stages::code_review::Counts> {
+    let at = |s: Option<Stage>| s == Some(Stage::CodeReview);
+    let asked = stage.and_then(|i| Stage::ALL.get(i).copied());
+    let now = flow_link::with_view(|v| v.feature(project, slug).and_then(Feature::current));
+    if !at(asked) && !(asked.is_none() && at(now.ok().flatten())) {
+        return None;
+    }
+    let diff = flow_link::diff_of(project, slug, None, None)
+        .inspect_err(|why| tracing::warn!("web: {project}/{slug}: Code review's figures: {why}"))
+        .ok()?;
+    let n = |k: &str| diff["counts"][k].as_u64().unwrap_or(0) as usize;
+    Some(crate::features::stages::code_review::Counts {
+        files: n("files"),
+        viewed: n("viewed"),
+        changed: n("changed"),
+        comments: n("comments"),
+    })
+}
+
 /// A feature's page: what the list shows, its history, and the page of
 /// its `stage` (by its place in `Stage::ALL`, else the one it is at) as
 /// gerdr's feature tab says it, with that stage's files. A feature being
@@ -2030,7 +2094,14 @@ fn feature_page(project: &str, slug: &str, stage: Option<usize>) -> Reply {
     let store = projects::Store::load().0;
     // shortcut: no tail of the stage agent's pane on its card (a desktop
     // shows one only for the feature its tab shows); read it here if missed.
-    let client = crate::features::page_state::ClientPage::default;
+    let code_counts = code_counts(&project.id, slug, stage);
+    let client = || crate::features::page_state::ClientPage {
+        code_review: code_counts
+            .as_ref()
+            .and_then(crate::features::stages::code_review::line),
+        code_counts,
+        ..Default::default()
+    };
     let built = flow_link::with_view(|view| {
         let offer = view.phone_offer(&store, &project.id, slug, stage, client());
         let Some(f) = view.feature(&project.id, slug) else {
@@ -2171,8 +2242,9 @@ fn add_files(page: &mut Value, dir: &Path, waits: bool, (project, slug): (&str, 
     }
     let read_into = |s: &mut Value, name: &str| {
         let text = (doc_name_ok(name))
-            .then(|| std::fs::read_to_string(dir.join(name)).ok())
-            .flatten();
+            .then(|| inside(dir, name))
+            .flatten()
+            .and_then(|path| std::fs::read_to_string(path).ok());
         match text {
             Some(text) => s["html"] = doc_html(project, slug, &text).into(),
             None => s["error"] = format!("Couldn't read {name}").into(),
@@ -2336,14 +2408,24 @@ fn doc(project: &str, slug: &str, name: &str) -> Reply {
         Ok(found) => found,
         Err(reply) => return reply,
     };
-    match std::fs::read_to_string(store::dir(None, &project.id, slug).join(name)) {
+    // Not through a link out of the folder, as an image isn't.
+    let Some(path) = inside(&store::dir(None, &project.id, slug), name) else {
+        return Reply::error(404, &format!("Couldn't read {name}: no such file"));
+    };
+    match std::fs::read_to_string(path) {
         Ok(text) if name == setup::LOG => {
             Reply::json(&json!({ "html": markdown_html::render(&log_block(&text)) }))
         }
         Ok(text) => {
-            let review = flow_link::with_view(|v| v.web_doc_review(&project.id, slug, name));
             let html = doc_html(&project.id, slug, &text);
-            Reply::json(&json!({ "html": html, "review": review.ok().flatten() }))
+            match flow_link::with_view(|v| v.web_doc_review(&project.id, slug, name)) {
+                Ok(review) => Reply::json(&json!({ "html": html, "review": review })),
+                Err(why) => {
+                    let why =
+                        format!("Can't reach the flow daemon, so its review isn't shown: {why}");
+                    Reply::json(&json!({ "html": html, "reviewError": why }))
+                }
+            }
         }
         Err(err) => Reply::error(404, &format!("Couldn't read {name}: {err}")),
     }
@@ -2897,6 +2979,50 @@ mod tests {
         assert_eq!(page["files"][0]["name"], "fix-plan.md");
         assert_eq!(page["files"][0]["open"], false);
         std::fs::remove_dir_all(&dir).expect("clean");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_doc_linked_out_of_the_feature_folder_is_not_read() {
+        let root = std::env::temp_dir().join(format!("gerdr-web-doclink-{}", std::process::id()));
+        let dir = root.join("feature");
+        std::fs::create_dir_all(&dir).expect("dir");
+        std::fs::write(root.join("secret.md"), "SECRET").expect("file");
+        std::os::unix::fs::symlink(root.join("secret.md"), dir.join("brief.md")).expect("link");
+        // `/api/doc` reads through `inside` too.
+        assert_eq!(inside(&dir, "brief.md"), None);
+        let mut page = json!({ "stage": 0, "sections": [{ "kind": "doc", "name": "brief.md" }] });
+        add_files(&mut page, &dir, false, ("p", "s"));
+        assert!(!page.to_string().contains("SECRET"), "{page}");
+        std::fs::remove_dir_all(&root).expect("clean");
+    }
+
+    #[test]
+    fn a_toast_button_is_pressed_only_as_handed_out() {
+        use crate::flow::{Act, button::Button};
+        let button = Button::Act {
+            project: "p".into(),
+            slug: "s".into(),
+            act: Act::Approve {
+                stage: crate::feature::Stage::CodeReview,
+            },
+        };
+        let handed = button_json("Approve", &button).expect("offered");
+        let id = handed["flow"].as_u64().expect("an id, not the command");
+        assert_eq!(handed_back(id), Some(button));
+        // Once pressed it is gone, and one never handed out isn't there.
+        assert_eq!(handed_back(id), None);
+        assert_eq!(handed_back(id + 1000), None);
+        // A crafted command in its place is a bad request.
+        let crafted = json!({ "button": { "Act": { "project": "p", "slug": "s",
+            "act": { "Approve": { "stage": "CodeReview" } } } } });
+        let reply = act(
+            "/api/button",
+            crafted.to_string().as_bytes(),
+            "localhost",
+            "127.0.0.1",
+        );
+        assert_eq!(reply.status, 400);
     }
 
     #[test]

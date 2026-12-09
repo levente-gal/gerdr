@@ -978,15 +978,17 @@ async function doc(p, s, name) {
       <button data-docact="back">${esc(w.sendBack)}…</button>
       <button data-docact="file">${esc(w.file)}…</button>
       ${d.review.own ? `<button data-docact="clear" data-ask="${esc(w.clearAsk)}">${esc(w.clear)}…</button>` : ""}</div>` : "";
-  return { title: name, back: href("f", p, s), html: acts + docArticle({ ...d, name }), keep: true };
+  const down = d.reviewError ? `<p class="error small">${esc(d.reviewError)}</p>` : "";
+  return { title: name, back: href("f", p, s), html: down + acts + docArticle({ ...d, name }), keep: true };
 }
 document.addEventListener("click", async (e) => {
   const b = e.target.closest?.("button[data-docact]");
   if (!b) return;
   const [, p, s] = here();
   const f = b.closest("[data-doc]").dataset.doc;
-  const w = (await get(`/api/doc?${q({ p, s, f })}`)).review?.words;
-  if (!w) { say([{ text: `${f} doesn't wait for your review now` }], true); return render(false, true); }
+  const d = await get(`/api/doc?${q({ p, s, f })}`);
+  const w = d.review?.words;
+  if (!w) { say([{ text: d.reviewError || `${f} doesn't wait for your review now` }], true); return render(false, true); }
   b.disabled = true;
   try {
     switch (b.dataset.docact) {
@@ -2345,16 +2347,17 @@ const KEYS_HELP = [
   ["?", "Show these keys"],
 ];
 // What a key does, from plain facts: a move, or nothing. ↑ and ↓ move only
-// from a feature's card, so they still scroll the page.
-function keyMove({ key, mods, typing, onCard }) {
+// from a feature's card, so they still scroll the page; ← and → don't move
+// from a block that scrolls sideways (code, a diff, a table): it scrolls.
+function keyMove({ key, mods, typing, onCard, inWide }) {
   if (mods || typing) return null;
   switch (key) {
     case "j": return "next";
     case "k": return "prev";
     case "ArrowDown": return onCard ? "next" : null;
     case "ArrowUp": return onCard ? "prev" : null;
-    case "ArrowLeft": return "stage-before";
-    case "ArrowRight": return "stage-after";
+    case "ArrowLeft": return inWide ? null : "stage-before";
+    case "ArrowRight": return inWide ? null : "stage-after";
     case "Escape": return "close";
     case "?": return "help";
     default: return null;
@@ -2368,6 +2371,16 @@ function keysSheet() {
   sheet.showModal();
 }
 document.getElementById("keysBtn").addEventListener("click", keysSheet);
+// The browser scrolls with the arrows what was pressed last, focused or not.
+let lastPressed = null;
+document.addEventListener("pointerdown", (e) => { lastPressed = e.target; }, true);
+function inSideScroll(el) {
+  for (; el && el !== document.body; el = el.parentElement) {
+    const x = getComputedStyle(el).overflowX;
+    if ((x === "auto" || x === "scroll") && el.scrollWidth > el.clientWidth) return true;
+  }
+  return false;
+}
 document.addEventListener("keydown", (e) => {
   if (sheet.open || e.defaultPrevented) return;
   const move = keyMove({
@@ -2375,6 +2388,7 @@ document.addEventListener("keydown", (e) => {
     mods: e.ctrlKey || e.metaKey || e.altKey,
     typing: !!e.target.closest?.("input:not([type=checkbox]):not([type=radio]), textarea, select, [contenteditable]"),
     onCard: !!e.target.closest?.(".card[data-key]"),
+    inWide: inSideScroll(e.target === document.body ? lastPressed : e.target),
   });
   if (!move) return;
   if (move === "help") { e.preventDefault(); return keysSheet(); }
