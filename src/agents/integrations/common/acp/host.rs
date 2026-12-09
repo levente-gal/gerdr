@@ -40,6 +40,7 @@ use crate::{
     chat::live::{
         self, Answer, Answers, AskReply, Choice, LiveEvent, Question, QuestionOption, What,
     },
+    sys::tty,
 };
 
 /// The source gerdr's host reports to herdr as.
@@ -252,15 +253,9 @@ impl Host {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        // SAFETY: prctl only sets a flag of the child; it may run between
-        // fork and exec. The server ends with the host, however it ends
-        // (herdr closing the pane, a kill).
-        unsafe {
-            std::os::unix::process::CommandExt::pre_exec(&mut command, || {
-                libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
-                Ok(())
-            });
-        }
+        // The server ends with the host, however it ends (herdr closing
+        // the pane, a kill).
+        crate::sys::process::die_with_parent(&mut command);
         let mut child = command
             .spawn()
             .map_err(|err| format!("couldn't run `{program}`: {err}"))?;
@@ -1647,7 +1642,8 @@ fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
 
 /// The pane: the chat scrolls above a status row and an input row.
 struct Screen {
-    saved: Option<libc::termios>,
+    /// The terminal's settings before, put back when dropped.
+    saved: Option<tty::Raw>,
     rows: u16,
     cols: u16,
     status: String,
@@ -1658,8 +1654,8 @@ struct Screen {
 
 impl Screen {
     fn open() -> Self {
-        let saved = raw_mode();
-        let (rows, cols) = size();
+        let saved = tty::Raw::stdin();
+        let (rows, cols) = tty::size();
         let mut screen = Self {
             saved,
             rows,
@@ -1681,7 +1677,7 @@ impl Screen {
     }
 
     fn resized(&mut self) {
-        let now = size();
+        let now = tty::size();
         if now != (self.rows, self.cols) {
             // The status and input rows where they were go: the chat's
             // rows can't be drawn again, so its text stays as it is. A
@@ -1741,10 +1737,7 @@ impl Screen {
 
     fn close(&mut self) {
         self.write(&format!("\x1b[r\x1b[?2004l\x1b[{};1H\r\n", self.rows));
-        if let Some(saved) = self.saved.take() {
-            // SAFETY: restores the terminal settings read at `raw_mode`.
-            unsafe { libc::tcsetattr(0, libc::TCSANOW, &saved) };
-        }
+        self.saved = None;
     }
 }
 
@@ -1768,35 +1761,6 @@ fn fit_status(status: &str, width: usize) -> String {
         *model = model.chars().take(keep).chain(['…']).collect();
     }
     parts.join(" · ").chars().take(width).collect()
-}
-
-/// The pane's terminal set to give each key as it comes, unechoed, Ctrl+C
-/// as a key: its settings before, to put back. None when it isn't one.
-fn raw_mode() -> Option<libc::termios> {
-    // SAFETY: tcgetattr fills the struct; it is read only when that worked.
-    let mut term: libc::termios = unsafe { std::mem::zeroed() };
-    if unsafe { libc::tcgetattr(0, &mut term) } != 0 {
-        return None;
-    }
-    let saved = term;
-    term.c_lflag &= !(libc::ICANON | libc::ECHO | libc::ISIG | libc::IEXTEN);
-    term.c_iflag &= !(libc::IXON | libc::ICRNL);
-    term.c_cc[libc::VMIN] = 1;
-    term.c_cc[libc::VTIME] = 0;
-    // SAFETY: sets settings read from the same terminal, changed above.
-    unsafe { libc::tcsetattr(0, libc::TCSANOW, &term) };
-    Some(saved)
-}
-
-/// The pane's rows and columns.
-fn size() -> (u16, u16) {
-    // SAFETY: TIOCGWINSZ fills a winsize; it is read only when that worked.
-    let mut ws: libc::winsize = unsafe { std::mem::zeroed() };
-    let ok = unsafe { libc::ioctl(1, libc::TIOCGWINSZ, &mut ws) } == 0;
-    match ok && ws.ws_row > 0 {
-        true => (ws.ws_row, ws.ws_col),
-        false => (24, 80),
-    }
 }
 
 #[cfg(test)]
