@@ -7278,6 +7278,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // Once all an event did is done: a tab shown on the way to
         // another isn't a visit.
         state.engine_said();
+        state.flow_put_settings();
         state.note_visit();
         let _ = state.display_handle.flush_clients();
     })?;

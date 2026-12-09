@@ -21,6 +21,7 @@ pub(crate) mod reload;
 pub(crate) mod rename;
 pub(crate) mod restart;
 pub(crate) mod services;
+pub(crate) mod settings;
 pub(crate) mod shared;
 pub(crate) mod shared_clone;
 mod shared_open;
@@ -205,6 +206,12 @@ struct Books {
     /// What `state.json` held then: the base another gerdr's changes to it
     /// are merged against (see `merge3`).
     state_base: Value,
+    /// Per project id, the stamp of its settings as the flow daemon last
+    /// had them (`settings::ProjectSettings::stamp`).
+    settings: BTreeMap<String, String>,
+    /// The projects whose settings changed here since: the desktop sends
+    /// them to the daemon, the one writer of their file (`settings`).
+    settings_out: BTreeSet<String>,
 }
 
 /// Bookkeeping, not part of what a store holds.
@@ -746,12 +753,13 @@ impl Store {
     /// if even that failed, never saved over.
     fn load_project(&mut self, id: &str, path: &Path) {
         match read_project(id, path) {
-            Ok((project, written)) => {
+            Ok((mut project, written)) => {
                 let disk = Disk {
                     written: Some(written),
                     ..Disk::default()
                 };
                 self.books.files.insert(project.id.clone(), disk);
+                self.own_settings(&mut project, None);
                 self.projects.push(project);
             }
             Err(err) => {
@@ -869,6 +877,8 @@ impl Store {
                     // Readable again: fixed.
                     store.books.frozen.remove(&project.id);
                     store.books.files.insert(project.id.clone(), disk);
+                    let mut project = project;
+                    store.own_settings(&mut project, self.project(&id));
                     store.projects.push(project);
                 }
                 Err(err) => {
@@ -993,6 +1003,10 @@ impl Store {
                     continue;
                 }
             };
+            let stamp = settings::ProjectSettings::of(project).stamp();
+            if self.books.settings.get(id) != Some(&stamp) {
+                self.books.settings_out.insert(id.clone());
+            }
             let disk = self.books.files.entry(id.clone()).or_default();
             let written = digest(&json);
             if disk.written == Some(written) {
@@ -1040,9 +1054,75 @@ impl Store {
                 }
                 _ => {}
             }
+            // Its settings go with it, lest a project of its id take them.
+            let own = settings::path(&root, id);
+            if let Err(err) = std::fs::remove_file(&own)
+                && err.kind() != ErrorKind::NotFound
+            {
+                tracing::warn!("removing {}: {err}", own.display());
+            }
             false
         });
         all
+    }
+
+    /// Project `project`, just read from its file: the settings in its
+    /// settings file over the file's (`settings`). But where the file's
+    /// were edited since this store had the project (`was`), they stay,
+    /// to be sent to the flow daemon: a hand edit of the file still works.
+    fn own_settings(&mut self, project: &mut Project, was: Option<&Project>) {
+        let id = project.id.clone();
+        let own = settings::read(&self.books.root(), &id).unwrap_or_else(|err| {
+            tracing::warn!("reading project {id}'s settings: {err}");
+            None
+        });
+        let file = settings::ProjectSettings::of(project);
+        let edited = was.is_some_and(|was| settings::ProjectSettings::of(was) != file);
+        let base = own.as_ref().unwrap_or(&file).stamp();
+        self.books.settings.insert(id.clone(), base);
+        if edited {
+            self.books.settings_out.insert(id);
+        } else if let Some(own) = own {
+            own.apply(project);
+        }
+    }
+
+    /// The projects whose settings changed here since the flow daemon had
+    /// them: each id, its settings now, and the stamp of the daemon's last.
+    pub fn settings_to_send(&mut self) -> Vec<(String, settings::ProjectSettings, Option<String>)> {
+        let out = std::mem::take(&mut self.books.settings_out);
+        (out.into_iter())
+            .filter_map(|id| {
+                let now = settings::ProjectSettings::of(self.project(&id)?);
+                let base = self.books.settings.get(&id).cloned();
+                (base.as_deref() != Some(&now.stamp())).then_some((id, now, base))
+            })
+            .collect()
+    }
+
+    /// Have `settings_to_send` look at every project's settings.
+    pub fn settings_all_out(&mut self) {
+        let ids = self.projects.iter().map(|p| p.id.clone());
+        self.books.settings_out.extend(ids);
+    }
+
+    /// The flow daemon holds project `id`'s settings, of stamp `stamp`.
+    pub fn settings_sent(&mut self, id: &str, stamp: String) {
+        self.books.settings.insert(id.to_owned(), stamp);
+    }
+
+    /// The flow daemon's settings of project `id` are `now`: here too, from
+    /// now on. Whether they changed anything.
+    pub fn settings_came(&mut self, id: &str, now: settings::ProjectSettings) -> bool {
+        self.books.settings.insert(id.to_owned(), now.stamp());
+        let Some(project) = self.project_mut(id) else {
+            return false;
+        };
+        if settings::ProjectSettings::of(project) == now {
+            return false;
+        }
+        now.apply(project);
+        true
     }
 
     /// Write `state.json` if it changed here. If another gerdr wrote it
@@ -1345,6 +1425,9 @@ fn project_files(dir: &Path) -> std::io::Result<Vec<(String, PathBuf)>> {
             continue;
         };
         if name.starts_with('.') {
+            continue;
+        }
+        if name.ends_with(settings::SUFFIX) {
             continue;
         }
         if let Some(id) = name.strip_suffix(".json") {
@@ -2838,6 +2921,53 @@ mod tests {
             },
             ..store
         }
+    }
+
+    #[test]
+    fn settings_come_from_their_file_and_a_change_is_to_send() {
+        let root = scratch("settings");
+        at(&root, two()).save();
+        let mut own = settings::ProjectSettings::of(&two().projects[1]);
+        own.before_start = "make up".into();
+        settings::write(&root, "web", &own).unwrap();
+        let (mut store, _) = Store::load_from(&root, || None);
+        assert_eq!(store.project("web").unwrap().before_start, "make up");
+        // Settings files aren't projects.
+        assert_eq!(store.projects.len(), 2);
+        store.save();
+        assert!(store.settings_to_send().is_empty());
+
+        store
+            .project_mut("web")
+            .unwrap()
+            .workflow
+            .allow_same_reviewer = true;
+        store.save();
+        let out = store.settings_to_send();
+        assert_eq!(out.len(), 1);
+        let (id, now, base) = &out[0];
+        assert_eq!((id.as_str(), base), ("web", &Some(own.stamp())));
+        assert!(now.workflow.allow_same_reviewer);
+        store.settings_sent("web", now.stamp());
+
+        // An edit of the project file by hand stays, to be sent on a reload.
+        let path = root.join("projects/web.json");
+        let mut file: Project = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        file.after_stop = "make down".into();
+        std::fs::write(&path, serde_json::to_vec_pretty(&file).unwrap()).unwrap();
+        let Reread {
+            store: mut reread, ..
+        } = store.reread();
+        assert_eq!(reread.project("web").unwrap().after_stop, "make down");
+        let out = reread.settings_to_send();
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].2, Some(own.stamp()));
+
+        // A project gone takes its settings file along.
+        reread.projects.retain(|p| p.id != "web");
+        reread.save();
+        assert!(!settings::path(&root, "web").exists());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// `sample` with a second project.

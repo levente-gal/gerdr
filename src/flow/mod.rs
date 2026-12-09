@@ -39,7 +39,7 @@ use crate::sys::ipc::{Listener, Stream};
 
 /// What a desktop and the daemon must both speak; a daemon of another is
 /// told to quit.
-pub const PROTOCOL: u32 = 10;
+pub const PROTOCOL: u32 = 11;
 
 /// The command line option that runs the daemon.
 pub const COMMAND: &str = "--flow";
@@ -132,6 +132,21 @@ pub enum Request {
         project: String,
         slug: String,
         ask: crate::feature::lease::LeaseAsk,
+    },
+    /// Project `project`'s settings (`projects::settings`), moved out of
+    /// its project file first if they weren't yet. Answered `Settings`.
+    Settings {
+        project: String,
+    },
+    /// Make project `project`'s settings `settings`, unless those held
+    /// aren't of stamp `base` any more (none: whatever they are). Answered
+    /// `SettingsSaved`, else `Settings` with those held. Every client
+    /// showing the project is sent `Settings` (ADR 0021).
+    SetSettings {
+        project: String,
+        settings: Box<crate::projects::settings::ProjectSettings>,
+        #[serde(default)]
+        base: Option<String>,
     },
     Quit,
 }
@@ -688,6 +703,18 @@ pub enum Reply {
     /// What was asked (`Request::Lease`) was done, or why not.
     Leased {
         refused: Option<String>,
+    },
+    /// Project `project`'s settings as the daemon holds them: asked, sent
+    /// to every client showing it as they change, or answering a change
+    /// refused as made on others (`Request::SetSettings`).
+    Settings {
+        project: String,
+        settings: Box<crate::projects::settings::ProjectSettings>,
+        stamp: String,
+    },
+    /// The settings asked were saved, of stamp `stamp`.
+    SettingsSaved {
+        stamp: String,
     },
     /// What a probe of a feature read, to the desktops showing its project.
     Probed {
@@ -1404,7 +1431,14 @@ impl Daemon {
             return;
         }
         self.listed = Some(std::time::Instant::now());
+        let root = crate::projects::data_dir();
         for project in crate::projects::Store::load().0.projects {
+            // Its settings moved to a file of their own, the first time.
+            if !crate::projects::settings::path(&root, &project.id).exists()
+                && let Err(why) = crate::projects::settings::held(&root, &project.id)
+            {
+                tracing::warn!("flow: {why}");
+            }
             if !self.state.held.contains_key(&project.id)
                 && let Err(why) = self.state.load(&project.id)
             {
@@ -1412,6 +1446,64 @@ impl Daemon {
                 tracing::debug!("flow: reading {}: {why}", project.id);
             }
         }
+    }
+
+    /// Where the projects' files are: the data folder, or a test's.
+    fn data_root(&self) -> PathBuf {
+        (self.state.root.clone()).unwrap_or_else(crate::projects::data_dir)
+    }
+
+    /// Project `project`'s settings, as `Request::Settings` asks.
+    fn settings(&mut self, project: &str) -> Reply {
+        match crate::projects::settings::held(&self.data_root(), project) {
+            Ok(settings) => Reply::Settings {
+                project: project.to_owned(),
+                stamp: settings.stamp(),
+                settings: Box::new(settings),
+            },
+            Err(why) => Reply::Error { why },
+        }
+    }
+
+    /// Make project `project`'s settings `settings`, as
+    /// `Request::SetSettings` asks.
+    fn set_settings(
+        &mut self,
+        project: &str,
+        settings: crate::projects::settings::ProjectSettings,
+        base: Option<String>,
+    ) -> Reply {
+        use crate::projects::settings;
+        let root = self.data_root();
+        let now = match settings::held(&root, project) {
+            Ok(now) => now,
+            Err(why) => return Reply::Error { why },
+        };
+        if now == settings {
+            return Reply::SettingsSaved { stamp: now.stamp() };
+        }
+        if base.is_some_and(|base| base != now.stamp()) {
+            return Reply::Settings {
+                project: project.to_owned(),
+                stamp: now.stamp(),
+                settings: Box::new(now),
+            };
+        }
+        if let Err(why) = settings::write(&root, project, &settings) {
+            return Reply::Error { why };
+        }
+        let stamp = settings.stamp();
+        // The flow runs by them at once, not at its next read of the projects.
+        if let Some(held) = self.engine.projects.project_mut(project) {
+            settings.clone().apply(held);
+        }
+        let changed = || Reply::Settings {
+            project: project.to_owned(),
+            settings: Box::new(settings),
+            stamp: stamp.clone(),
+        };
+        self.state.tell(project, changed);
+        Reply::SettingsSaved { stamp }
     }
 
     /// Tell the user `summary` of feature `slug` of `project` with no
@@ -2148,6 +2240,12 @@ fn connection(id: u64, stream: Stream, state: &Mutex<Daemon>, path: &Path) {
                         Reply::Subscribed
                     }
                     Request::Lease { project, slug, ask } => daemon.lease(&project, &slug, ask),
+                    Request::Settings { project } => daemon.settings(&project),
+                    Request::SetSettings {
+                        project,
+                        settings,
+                        base,
+                    } => daemon.set_settings(&project, *settings, base),
                     Request::Facts { facts } => {
                         if let Some(s) = daemon.state.subscribers.iter_mut().find(|s| s.id == id) {
                             s.facts = Some(*facts);
@@ -2430,6 +2528,61 @@ mod tests {
             daemon.command("p", "nope", act, ClientKind::Desktop),
             Reply::Refused { .. }
         ));
+    }
+
+    #[test]
+    fn settings_are_saved_on_the_stamp_held_and_one_made_on_others_is_refused() {
+        use crate::projects::settings::{self, ProjectSettings};
+        let root = root();
+        std::fs::create_dir_all(root.join("projects")).unwrap();
+        let project = serde_json::json!({
+            "id": "p", "name": "p", "session": "p", "created": 0, "last_used": 0,
+            "before_start": "make up",
+        });
+        std::fs::write(root.join("projects/p.json"), project.to_string()).unwrap();
+        let mut daemon = Daemon {
+            state: State::new(Some(root.clone()), 1),
+            engine: engine::Engine::new(Box::new(engine::Fake::default())),
+            synced: None,
+            settings_at: settings_changed(),
+            listed: None,
+            notifier: None,
+            pusher: None,
+            kept_read: BTreeSet::new(),
+            idle_since: None,
+            lines: None,
+            live: Default::default(),
+        };
+        // Asked first: moved out of the project file.
+        let Reply::Settings {
+            settings: was,
+            stamp: base,
+            ..
+        } = daemon.settings("p")
+        else {
+            panic!("settings not answered");
+        };
+        assert_eq!(was.before_start, "make up");
+        let mut mine = (*was).clone();
+        mine.workflow.allow_same_reviewer = true;
+        let Reply::SettingsSaved { stamp } =
+            daemon.set_settings("p", mine.clone(), Some(base.clone()))
+        else {
+            panic!("a change on the stamp held refused");
+        };
+        assert_eq!(stamp, mine.stamp());
+        assert_eq!(settings::read(&root, "p").unwrap(), Some(mine.clone()));
+        // Another client's change, made on what it had before: refused.
+        let theirs = ProjectSettings {
+            after_stop: "make down".into(),
+            ..(*was).clone()
+        };
+        let Reply::Settings { settings: now, .. } = daemon.set_settings("p", theirs, Some(base))
+        else {
+            panic!("a change on another stamp taken");
+        };
+        assert_eq!(*now, mine);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

@@ -27,7 +27,7 @@ The web server (`gerdr --web`, today's `gerdr --phone` grown up) is one more flo
 
 ## Consequences
 
-- This replaces ADR 0016's "the engine's effects still carry gerdr's UI pieces"; gerdr still writes the project file.
+- This replaces ADR 0016's "the engine's effects still carry gerdr's UI pieces"; gerdr still writes the project file, but for its settings: the flow daemon writes those (ADR 0021).
 - A flow button no client here has a menu action for is dropped on the desktop with a warning; the web client must handle every one.
 - A stage reopened by a flow button still gets the desktop's checks first (its pull requests' CI read off the thread, and the ask while the next stage's agent runs); a browser gets only the daemon's own (the stage's lock, and whether it is done).
 - The toast after reopening a stage has no Undo: marking it done again picks its command from the feature on the desktop.

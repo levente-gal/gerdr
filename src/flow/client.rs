@@ -169,6 +169,11 @@ pub enum Push {
         slug: String,
         probe: Box<crate::feature::ship::Probe>,
     },
+    /// Project `project`'s settings, as changed by any client.
+    Settings {
+        project: String,
+        settings: Box<crate::projects::settings::ProjectSettings>,
+    },
     /// The daemon went away from subscription `.0`.
     Lost(u64),
 }
@@ -395,6 +400,13 @@ fn subscribe(
                                 return;
                             }
                         }
+                        Ok(Reply::Settings {
+                            project, settings, ..
+                        }) => {
+                            if tx.send(Push::Settings { project, settings }).is_err() {
+                                return;
+                            }
+                        }
                         Ok(_) => {}
                         Err(err) => tracing::warn!("flow: a change unread: {err}"),
                     },
@@ -520,6 +532,52 @@ impl Gerdr {
                 slug,
                 probe,
             } => self.probe_came(project, slug, *probe),
+            Push::Settings { project, settings } => {
+                self.projects.settings_came(&project, *settings);
+            }
+        }
+    }
+
+    /// Send the flow daemon the project settings changed here: it alone
+    /// writes them (`projects::settings`). Run once all an event did is
+    /// done, as any save may have changed them.
+    pub(crate) fn flow_put_settings(&mut self) {
+        for (project, settings, base) in self.projects.settings_to_send() {
+            let request = Request::SetSettings {
+                project: project.clone(),
+                settings: Box::new(settings),
+                base,
+            };
+            match self.flow.call(&request, PUT_TIME) {
+                Ok(Reply::SettingsSaved { stamp }) => self.projects.settings_sent(&project, stamp),
+                Ok(Reply::Settings { settings, .. }) => {
+                    self.projects.settings_came(&project, *settings);
+                    self.toast(
+                        "The project's settings were changed elsewhere: your change wasn't saved"
+                            .into(),
+                        Level::Warning,
+                    );
+                }
+                Ok(Reply::Error { why }) => {
+                    tracing::warn!("flow: saving {project}'s settings: {why}");
+                    self.toast(
+                        format!("Couldn't save the project's settings: {why}"),
+                        Level::Error,
+                    );
+                }
+                Ok(other) => {
+                    let why = unexpected(&other);
+                    self.toast(
+                        format!("Couldn't save the project's settings: {why}"),
+                        Level::Error,
+                    );
+                }
+                Err(err) => {
+                    // Sent again once it runs (`flow_restarted`).
+                    tracing::warn!("flow: saving {project}'s settings: {err}");
+                    self.flow_down();
+                }
+            }
         }
     }
 
@@ -1103,6 +1161,9 @@ impl Gerdr {
             }
         }
         self.flow_subscribe();
+        // What changed while it didn't run.
+        self.projects.settings_all_out();
+        self.flow_put_settings();
         if !self.flow.told {
             crate::problems::clear(PROBLEM);
             self.show_success("Flow running again".into());
