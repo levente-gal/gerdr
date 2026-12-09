@@ -74,15 +74,20 @@ pub const SANDBOX_VAR: &str = "GERDR_SANDBOX";
 pub const RUN_SCRIPT: &str = "sandbox-run";
 
 /// The text of `RUN_SCRIPT` for feature `slug`.
-pub fn script_text(slug: &str) -> String {
-    include_str!("../../assets/sandbox-run.sh").replacen("__SLUG__", &shell_quote(slug), 1)
+pub fn script_text(project: &str, slug: &str) -> String {
+    // No gerdr here to ask: the script says so when asked to start.
+    let gerdr = crate::agents::integrations::common::install::own_exe().unwrap_or_default();
+    include_str!("../../assets/sandbox-run.sh")
+        .replacen("__SLUG__", &shell_quote(slug), 1)
+        .replacen("__PROJECT__", &shell_quote(project), 1)
+        .replacen("__GERDR__", &shell_quote(&gerdr), 1)
 }
 
 /// Write `RUN_SCRIPT` into feature folder `feature_dir` on this machine, as
 /// a program, unless it is there as it should be.
-pub fn write_script(feature_dir: &Path, slug: &str) -> Result<(), String> {
+pub fn write_script(feature_dir: &Path, project: &str, slug: &str) -> Result<(), String> {
     let path = feature_dir.join(RUN_SCRIPT);
-    let text = script_text(slug);
+    let text = script_text(project, slug);
     let runnable = fs::metadata(&path).is_ok_and(|m| fs_seam::owner_can_run(&m));
     if runnable && fs::read_to_string(&path).is_ok_and(|had| had == text) {
         return Ok(());
@@ -1273,8 +1278,9 @@ fn start_into(
     job.host.write(&holder_file(job.dir), &text)?;
     let feature_dir = job.dir.parent().unwrap_or(job.dir);
     let script = feature_dir.join(RUN_SCRIPT);
-    (job.host.write_script(&script, &script_text(job.slug)))
-        .map_err(|why| format!("Couldn't write {RUN_SCRIPT}: {why}"))?;
+    (job.host
+        .write_script(&script, &script_text(job.project, job.slug)))
+    .map_err(|why| format!("Couldn't write {RUN_SCRIPT}: {why}"))?;
     Ok(())
 }
 
@@ -2369,7 +2375,7 @@ mod tests {
     fn script_folder(name: &str, holder: Option<&Proc>) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("gerdr-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        write_script(&dir, "my-f").unwrap();
+        write_script(&dir, "p", "my-f").unwrap();
         if let Some(holder) = holder {
             let run = SandboxRun {
                 started: 1_700_000_000,
@@ -2436,6 +2442,32 @@ mod tests {
         };
         let dir = script_folder("script-gone", Some(&gone));
         assert_eq!(run_script(&dir, None, &["echo", "outside"]).0, 1);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn start_and_restart_are_asked_of_gerdr() {
+        let dir = script_folder("script-ask", None);
+        // The gerdr it asks, here one that says what it was asked.
+        let fake = dir.join("fake-gerdr");
+        Host::Here
+            .write_script(&fake, "#!/bin/sh\necho \"asked: $*\"\n")
+            .unwrap();
+        let script = dir.join(RUN_SCRIPT);
+        let text = fs::read_to_string(&script).unwrap();
+        let baked = (text.lines()).find(|l| l.starts_with("gerdr=")).unwrap();
+        let ours = format!("gerdr={}", shell_quote(&fake.display().to_string()));
+        let text = text.replacen(baked, &ours, 1);
+        Host::Here.write_script(&script, &text).unwrap();
+        let (code, out, _) = run_script(&dir, None, &["restart"]);
+        assert_eq!((code, out.trim()), (0, "asked: sandbox-ask restart p my-f"));
+        // After `--` it is a command for inside, which needs it running.
+        assert_eq!(run_script(&dir, None, &["--", "start"]).0, 1);
+        // No gerdr here to ask.
+        fs::remove_file(&fake).unwrap();
+        let (code, _, said) = run_script(&dir, None, &["start"]);
+        assert_eq!(code, 1);
+        assert!(said.contains("no gerdr on this machine"), "{said}");
         fs::remove_dir_all(&dir).unwrap();
     }
 

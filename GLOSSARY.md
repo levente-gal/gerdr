@@ -50,7 +50,7 @@ _Avoid_: monitor, poll (it is told what herdr says; it reads nothing itself).
 **Fix round**: one pass of fixes: an agent plans them (the fix plan, which the user approves; Make fixes skips it), the agent makes them and ticks each one, and the feature goes back through Verify. Verify's failures, AI review's findings, code review comments, Manual test's failures and Ship's all go through it.
 _Avoid_: rework, iteration.
 
-**Sandbox**: the project run from a feature's worktrees for Manual test, on a private copy of its containers and data, in a network namespace of its own, while main keeps running.
+**Sandbox**: the project run from a feature's worktrees, from Build on, for its agents and Manual test, on a private copy of its containers and data, in a network namespace of its own, while main keeps running.
 _Avoid_: preview, staging, test environment.
 
 **Proposal**: one `## Proposal N: <title>` section of a retro or a project run, with Outcome, In scope, Out of scope, Acceptance criteria and Evidence. Approved, it becomes an issue or a feature.

@@ -70,8 +70,26 @@ pub enum SandboxAct {
 impl Gerdr {
     /// Have the flow daemon do `act` to feature `slug`'s sandbox.
     pub(crate) fn sandbox_act(&mut self, project: &str, slug: &str, act: SandboxAct) {
-        self.flow_act::<()>(project, slug, crate::flow::Act::SandboxRun { run: act });
+        self.flow_act::<()>(
+            project,
+            slug,
+            crate::flow::Act::SandboxRun {
+                run: act,
+                by_agent: false,
+            },
+        );
     }
+}
+
+/// What came of a stage agent's ask of its sandbox (`agent_sandbox`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Asked {
+    /// It runs already: nothing was done.
+    Running,
+    /// It starts, or restarts: the record's run started at `since` or
+    /// later says how that went.
+    Started { since: u64 },
 }
 
 /// What stopping a sandbox is for.
@@ -1044,25 +1062,25 @@ fn out_of_reach_problem(title: &str, found: &[String]) -> String {
 }
 
 impl crate::flow::engine::Engine {
-    /// Whether `feature`'s sandbox can start now; if not, the user hears why.
-    fn may_start_sandbox(&mut self, feature: &Feature) -> bool {
+    /// Why `feature`'s sandbox can't start now, if it can't.
+    fn start_refusal(&self, feature: &Feature) -> Option<String> {
         let key = (feature.project.clone(), feature.slug.clone());
         let stopping = self.jobs.build.sandbox_stops.contains_key(&key);
         let runs = self.projects.workflows(feature, |w| w.run.clone());
         let title = &feature.title;
-        match sandbox_start_refusal(feature, stopping, has_commands(&runs)) {
-            None => return true,
-            Some(StartRefusal::Busy) => self.show_warning(format!(
-                "The sandbox of \u{201c}{title}\u{201d} is being started or stopped"
-            )),
-            Some(StartRefusal::Running) => self.show_warning(format!(
-                "The sandbox of \u{201c}{title}\u{201d} is already running"
-            )),
-            Some(StartRefusal::NoCommands) => {
-                self.show_warning("Say what the sandbox runs: Edit commands on its page".into())
-            }
-        }
-        false
+        Some(
+            match sandbox_start_refusal(feature, stopping, has_commands(&runs))? {
+                StartRefusal::Busy => {
+                    format!("The sandbox of \u{201c}{title}\u{201d} is being started or stopped")
+                }
+                StartRefusal::Running => {
+                    format!("The sandbox of \u{201c}{title}\u{201d} is already running")
+                }
+                StartRefusal::NoCommands => {
+                    "Say what the sandbox runs: Edit commands on its page".into()
+                }
+            },
+        )
     }
 
     /// `feature`'s sandbox stopped or starts again: what it couldn't reach
@@ -1103,19 +1121,23 @@ impl crate::flow::engine::Engine {
     /// Start feature `slug`'s sandbox, off the thread, with the commands its
     /// record says.
     pub(crate) fn start_sandbox(&mut self, project: &str, slug: &str) {
-        let Some(feature) = self.feature(project, slug).cloned() else {
-            return;
-        };
-        if !self.may_start_sandbox(&feature) {
-            return;
+        // Why not was told the user.
+        let _ = self.begin_sandbox(project, slug);
+    }
+
+    /// `start_sandbox`: `Err` why it doesn't start, as the user was told.
+    fn begin_sandbox(&mut self, project: &str, slug: &str) -> Result<(), String> {
+        let feature = (self.feature(project, slug).cloned()).ok_or("the feature is gone")?;
+        if let Some(why) = self.start_refusal(&feature) {
+            self.show_warning(why.clone());
+            return Err(why);
         }
-        let Some(machine) = self.sandbox_place(&feature) else {
-            return;
-        };
+        let machine =
+            (self.sandbox_place(&feature)).ok_or("the machine it goes on can't be reached")?;
         if let Some(id) = &machine
             && self.set_up_there_first(&feature, id)
         {
-            return;
+            return Ok(());
         }
         let key = (project.to_owned(), slug.to_owned());
         let prepares = self.projects.workflows(&feature, |w| w.prepare.clone());
@@ -1172,7 +1194,7 @@ impl crate::flow::engine::Engine {
         });
         if machine.is_some() && there.is_none() {
             // The link went this moment: what it would have said comes next.
-            return self.sandbox_started(
+            self.sandbox_started(
                 project,
                 slug,
                 SandboxRun {
@@ -1185,6 +1207,7 @@ impl crate::flow::engine::Engine {
                 false,
                 Some(Vec::new()),
             );
+            return Ok(());
         }
         let (project, slug) = (project.to_owned(), slug.to_owned());
         self.feature_work(Some(busy), move |tx| {
@@ -1221,6 +1244,25 @@ impl crate::flow::engine::Engine {
                     slug,
                     run,
                     opened: Some(missing),
+                };
+            }
+            // A desktop looks before it asks for commands; an agent's ask
+            // finds out here.
+            let missing = sandbox_run::tools_missing(&Host::Here)
+                .or_else(|| sandbox_run::engines(&Host::Here).err());
+            if let Some(why) = missing {
+                let now = feature::now();
+                return Done::Sandbox {
+                    stopped: false,
+                    project,
+                    slug,
+                    run: SandboxRun {
+                        started: now,
+                        finished: Some(now),
+                        failed: Some(why),
+                        ..SandboxRun::default()
+                    },
+                    opened: None,
                 };
             }
             let tools = Tools::detect();
@@ -1263,6 +1305,73 @@ impl crate::flow::engine::Engine {
                 opened: None,
             }
         });
+        Ok(())
+    }
+
+    /// What a stage agent asked of feature `slug`'s sandbox, through
+    /// `sandbox-run start` or `restart` (`crate::flow::sandbox_ask`): it
+    /// starts at once, with the commands picked last, else all of them.
+    /// `Err` why not, which the agent prints.
+    pub(crate) fn agent_sandbox(
+        &mut self,
+        project: &str,
+        slug: &str,
+        act: SandboxAct,
+    ) -> Result<Asked, String> {
+        let feature = (self.feature(project, slug).cloned())
+            .ok_or("the feature isn't written on this machine")?;
+        let elsewhere = match &feature.sandbox {
+            Some(run) => run.machine.is_some(),
+            None => !matches!(
+                self.place_shown(project, slug, Stage::ManualTest),
+                Placed::Here
+            ),
+        };
+        if elsewhere {
+            return Err(
+                "the sandbox goes on another machine: start it from gerdr's feature page".into(),
+            );
+        }
+        let alive = feature.sandbox.as_ref().is_some_and(SandboxRun::alive);
+        let key = (project.to_owned(), slug.to_owned());
+        let title = &feature.title;
+        let starting = (feature.sandbox.as_ref())
+            .filter(|run| run.finished.is_none())
+            .filter(|_| self.jobs.build.sandbox_stops.contains_key(&key))
+            .map(|run| run.started);
+        let did = match act {
+            SandboxAct::Start if alive => return Ok(Asked::Running),
+            // Asked again while it starts: the agent waits on.
+            SandboxAct::Start if let Some(since) = starting => {
+                return Ok(Asked::Started { since });
+            }
+            SandboxAct::Stop {
+                what: StopFor::Restart,
+            } if alive => {
+                if self.jobs.build.sandbox_stops.contains_key(&key) {
+                    return Err(format!(
+                        "The sandbox of \u{201c}{title}\u{201d} is being started or stopped"
+                    ));
+                }
+                self.finish_stop(project, slug, StopFor::Restart);
+                "restarted"
+            }
+            // Not running, a restart starts it.
+            SandboxAct::Start
+            | SandboxAct::Stop {
+                what: StopFor::Restart,
+            } => {
+                self.begin_sandbox(project, slug)?;
+                "started"
+            }
+            _ => return Err("an agent may only start or restart the sandbox".into()),
+        };
+        let since = feature::now();
+        let who = feature.current().map_or("An", Stage::label);
+        self.show_notice(format!(
+            "{who} agent {did} the sandbox of \u{201c}{title}\u{201d}"
+        ));
+        Ok(Asked::Started { since })
     }
 
     /// The ports feature's sandbox leads out to its machine: its projects'
@@ -1479,7 +1588,7 @@ impl crate::flow::engine::Engine {
             return self.open_sandbox_shell_there(&feature, &id);
         }
         let data = store::dir(None, project, slug);
-        if let Err(why) = sandbox_run::write_script(&data, slug) {
+        if let Err(why) = sandbox_run::write_script(&data, project, slug) {
             return self.show_error(format!("Couldn't open a shell in the sandbox: {why}"));
         }
         let n = 1

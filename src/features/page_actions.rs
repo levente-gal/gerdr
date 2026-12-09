@@ -432,7 +432,7 @@ pub(super) fn hands_back(feature: &Feature) -> bool {
 }
 
 /// The buttons of `feature`'s sandbox on `stage`'s page, where it offers
-/// one: on Manual test's whenever its criteria can be marked.
+/// one (`offers_sandbox`).
 fn sandbox_actions(
     feature: &Feature,
     stage: Stage,
@@ -525,10 +525,13 @@ fn sandbox_actions(
             ));
         }
     }
-    out.push((
-        button("Commands\u{2026}", ButtonStyle::Quiet),
-        PanelOutcome::EditCommands(commands_tab(stage)),
-    ));
+    // Build's and Verify's have it with their setup already.
+    if !offers_setup(feature, stage) {
+        out.push((
+            button("Commands\u{2026}", ButtonStyle::Quiet),
+            PanelOutcome::EditCommands(commands_tab(stage)),
+        ));
+    }
     out
 }
 
@@ -941,10 +944,16 @@ pub(super) fn commands_tab(stage: Stage) -> CommandsTab {
     }
 }
 
-/// Whether `stage`'s page of `feature` offers its sandbox: where it is tried
-/// by hand, once there.
+/// Whether `stage`'s page of `feature` offers its sandbox: Manual test's
+/// once there, and from Build on the page of the stage the open feature is
+/// at, so its agents can try what they make.
 pub(super) fn offers_sandbox(feature: &Feature, stage: Stage) -> bool {
-    !feature.repos.is_empty() && marks_criteria(feature, stage)
+    let early = matches!(
+        stage,
+        Stage::Build | Stage::Verify | Stage::AiReview | Stage::CodeReview
+    ) && feature.status == Status::Open
+        && stage_mark(feature, stage) == StageMark::Current;
+    !feature.repos.is_empty() && (early || marks_criteria(feature, stage))
 }
 
 /// Whether `feature`'s sandbox is on another machine, as far as its terminals go.

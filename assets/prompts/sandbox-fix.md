@@ -1,6 +1,6 @@
 The user started you for the feature “{{feature.title}}” in project
 {{project.name}}, to fix why its sandbox didn't start. gerdr runs the
-feature's code in a sandbox for its Manual test: a private copy of the
+feature's code in a sandbox: a private copy of the
 project's containers and data, with its own network. Before the sandbox's
 services start, gerdr runs the project's Prepare steps in it. This one
 failed:
@@ -40,4 +40,4 @@ sandbox, and the others are the user's own. Commands that need no database
 are fine, such as `python manage.py makemigrations --merge` or a build.
 
 When you're done, say in a few lines what was wrong and what you changed, and
-tell the user to press Start sandbox again on the feature's Manual test page.
+tell the user to press Start sandbox again on the feature's page.

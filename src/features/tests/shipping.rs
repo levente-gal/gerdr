@@ -1018,6 +1018,7 @@ fn a_running_build_shows_its_agent_then_its_milestones() {
                 "Commands\u{2026}",
                 PanelOutcome::EditCommands(CommandsTab::Setup)
             ),
+            ("Start sandbox\u{2026}", PanelOutcome::StartSandbox),
         ]
     );
     assert_eq!(actions[0].0.style, ButtonStyle::Primary);
@@ -1044,7 +1045,15 @@ fn a_running_build_shows_its_agent_then_its_milestones() {
             PageSection::MilestoneMode {
                 fresh: false,
                 fixes: false
-            }
+            },
+            // The sandbox it can try what it makes in.
+            PageSection::Lines {
+                label: "Sandbox".into(),
+                lines: vec![CheckLine {
+                    text: "the project running here, on a copy of its containers and data".into(),
+                    tone: CheckTone::Note,
+                }],
+            },
         ]
     );
     // Show agent, the primary, is on the page's bar and its card; the rare
@@ -1070,7 +1079,7 @@ fn a_running_build_shows_its_agent_then_its_milestones() {
     assert_eq!(actions[1].1, PanelOutcome::ShowAgent(Stage::Build));
     let page = stage_page(&f, Stage::Build, &state, &actions, 2_000);
     assert_eq!(
-        page.sections.last(),
+        (page.sections.iter()).find(|s| matches!(s, PageSection::Milestones { .. })),
         Some(&PageSection::Milestones {
             label: "Build".to_owned(),
             state: None,
@@ -1614,6 +1623,7 @@ fn a_failed_verify_lists_its_failures_and_who_fixes_them() {
                 "Commands\u{2026}",
                 PanelOutcome::EditCommands(CommandsTab::Feature)
             ),
+            ("Start sandbox\u{2026}", PanelOutcome::StartSandbox),
         ]
     );
     let page = stage_page(&f, Stage::Verify, &state, &actions, 2_000);

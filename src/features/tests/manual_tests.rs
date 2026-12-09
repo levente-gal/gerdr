@@ -1058,3 +1058,49 @@ fn manual_test_back_at_verify_keeps_its_criteria_and_sandbox_to_try_more() {
         None
     );
 }
+
+#[test]
+fn the_sandbox_starts_from_build_on_and_its_criteria_stay_on_manual_test() {
+    let ctx = RowCtx::default();
+    let starts = |f: &Feature, stage| {
+        let actions = page_actions(f, stage, ctx);
+        let has = |o: &PanelOutcome| (actions.iter()).filter(|(_, x)| x == o).count();
+        let commands = has(&PanelOutcome::EditCommands(commands_tab(stage)));
+        assert!(commands <= 1, "{stage:?}: {actions:?}");
+        has(&PanelOutcome::StartSandbox) == 1
+    };
+    for (at, offered) in [
+        (Stage::Plan, false),
+        (Stage::PlanReview, false),
+        (Stage::Build, true),
+        (Stage::Verify, true),
+        (Stage::AiReview, true),
+        (Stage::CodeReview, true),
+        (Stage::ManualTest, true),
+    ] {
+        let f = feature("m", vec![repo("api", true)], stage_index(at));
+        assert_eq!(f.current(), Some(at));
+        assert_eq!(starts(&f, at), offered, "{at:?}");
+        // Only the page of the stage it is at, and the criteria wait.
+        if at != Stage::Build {
+            assert!(!starts(&f, Stage::Build), "{at:?}");
+        }
+        if at != Stage::ManualTest {
+            assert!(!marks_criteria(&f, Stage::ManualTest), "{at:?}");
+            assert!(!starts(&f, Stage::ManualTest), "{at:?}");
+        }
+        // Its card goes with its buttons.
+        let state = PanelState {
+            ctx,
+            ..PanelState::default()
+        };
+        let actions = stage_actions(&f, at, ctx, &[], &[], &[]);
+        let page = stage_page(&f, at, &state, &actions, 2_060);
+        let carded = (page.sections.iter())
+            .any(|s| matches!(s, PageSection::Lines { label, .. } if label == "Sandbox"));
+        assert_eq!(carded, offered, "{at:?}");
+    }
+    // Without repositories there is nothing to run.
+    let bare = feature("m", Vec::new(), stage_index(Stage::Build));
+    assert!(!starts(&bare, Stage::Build));
+}

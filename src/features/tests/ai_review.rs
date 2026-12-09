@@ -1273,7 +1273,14 @@ fn code_review_shows_the_diff() {
                     ),
                     next("Approve once every file is viewed: Manual test is next"),
                 ]
-            )
+            ),
+            // The sandbox, for the agents of its fixes too.
+            lines(
+                "Sandbox",
+                vec![next(
+                    "the project running here, on a copy of its containers and data"
+                )]
+            ),
         ]
     );
     // Written elsewhere there is no switch to count the files: the page does.

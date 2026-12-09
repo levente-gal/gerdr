@@ -17,6 +17,7 @@
 pub mod client;
 pub mod engine;
 mod lines;
+pub mod sandbox_ask;
 pub mod view;
 
 use std::{
@@ -389,6 +390,11 @@ pub enum Act {
     /// it (`Stop`), or open a shell in it (`Shell`), run by the daemon.
     SandboxRun {
         run: crate::features::stages::gerdr_sandbox::SandboxAct,
+        /// Asked by a stage agent through `sandbox-run` (`sandbox_ask`), not
+        /// by a desktop: what the flow says goes to the project's desktop,
+        /// and the answer is `agent_sandbox`'s.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        by_agent: bool,
     },
     /// A desktop closed the tab of `pane`, and herdr said so: a run held
     /// for its prompt there forgets it at once. Sent with no slug.
@@ -1375,7 +1381,18 @@ impl Daemon {
         self.sync();
         let facts = self.facts(project).unwrap_or_default();
         self.engine.set_facts(project, facts);
+        let by_agent = matches!(act, Act::SandboxRun { by_agent: true, .. });
         let value = self.engine.act(project, slug, act);
+        // An agent's connection shows nothing: the user's desktop does.
+        if by_agent {
+            self.said(project);
+            self.mirror();
+            return Reply::Done {
+                value,
+                said: Vec::new(),
+                changed: Vec::new(),
+            };
+        }
         let (said, changed) = self.saved();
         let (every, said): (Vec<_>, Vec<_>) = said.into_iter().partition(|e| e.to_every_desktop());
         for effect in every {
@@ -1911,6 +1928,51 @@ mod tests {
         let b = read(b_read);
         assert_eq!(b.len(), 2);
         assert_eq!(b[0].busy, vec![(busy, started)]);
+    }
+
+    #[test]
+    fn an_agents_ask_of_its_sandbox_is_answered_and_told_the_desktop() {
+        let mut daemon = Daemon {
+            state: State::new(Some(root()), 1),
+            engine: engine::Engine::new(Box::new(engine::Fake::default())),
+            synced: None,
+            settings_at: settings_changed(),
+            listed: None,
+            notifier: None,
+            pusher: None,
+            kept_read: BTreeSet::new(),
+            idle_since: None,
+            lines: None,
+        };
+        let Reply::Accepted { .. } = daemon.state.put(feature("p", "a"), None) else {
+            panic!("new feature refused");
+        };
+        let ask = |run| Act::SandboxRun {
+            run,
+            by_agent: true,
+        };
+        use crate::features::stages::gerdr_sandbox::{Asked, SandboxAct, StopFor};
+        // Nothing to run: why comes back to print, none of it to the agent's
+        // connection.
+        let Reply::Done { value, said, .. } = daemon.command("p", "a", ask(SandboxAct::Start))
+        else {
+            panic!();
+        };
+        assert!(said.is_empty(), "{said:?}");
+        let answer: Result<Asked, String> = serde_json::from_value(value).unwrap();
+        assert_eq!(
+            answer,
+            Err("Say what the sandbox runs: Edit commands on its page".into())
+        );
+        // Only start and restart.
+        let stop = SandboxAct::Stop {
+            what: StopFor::Stop,
+        };
+        let Reply::Done { value, .. } = daemon.command("p", "a", ask(stop)) else {
+            panic!();
+        };
+        let answer: Result<Asked, String> = serde_json::from_value(value).unwrap();
+        assert!(answer.is_err_and(|why| why.contains("only start or restart")));
     }
 
     #[test]

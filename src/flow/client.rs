@@ -106,6 +106,11 @@ impl Conn {
         let line = serde_json::to_string(request).map_err(std::io::Error::other)?;
         self.write.set_write_timeout(Some(time))?;
         writeln!(self.write, "{line}")?;
+        self.next(time)
+    }
+
+    /// The next line the daemon sends, waiting `time` for it.
+    pub(crate) fn next(&mut self, time: Duration) -> std::io::Result<Reply> {
         self.read.get_ref().set_read_timeout(Some(time))?;
         let mut answer = String::new();
         if self.read.read_line(&mut answer)? == 0 {

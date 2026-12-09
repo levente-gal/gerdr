@@ -1314,7 +1314,7 @@ fn the_build_page_shows_its_log_by_name_and_its_agent_tail() {
     let page = stage_page(&f, Stage::Build, &state, &actions, 2_000);
     // The log read beats the counts of the last stop.
     assert_eq!(
-        page.sections.last(),
+        (page.sections.iter()).find(|s| matches!(s, PageSection::Milestones { .. })),
         Some(&PageSection::Milestones {
             label: "Build".to_owned(),
             state: None,

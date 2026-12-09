@@ -7317,6 +7317,12 @@ fn command_line() -> Option<Args> {
         phone::run(args.next().as_deref());
         return None;
     }
+    // A stage agent's `sandbox-run start` or `restart`: asked of the flow
+    // daemon, never a gerdr of its own.
+    if std::env::args().nth(1).as_deref() == Some(flow::sandbox_ask::COMMAND) {
+        let rest: Vec<String> = std::env::args().skip(2).collect();
+        std::process::exit(flow::sandbox_ask::run(&rest));
+    }
     // The flow daemon, on its own: the one writer of feature records.
     if std::env::args().nth(1).as_deref() == Some(flow::COMMAND) {
         flow::run();
