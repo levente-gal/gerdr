@@ -11,7 +11,6 @@
 use std::{
     collections::BTreeMap,
     io::{Read as _, Seek as _, SeekFrom},
-    os::unix::fs::PermissionsExt as _,
     path::{Path, PathBuf},
     time::{Duration, UNIX_EPOCH},
 };
@@ -70,7 +69,7 @@ pub fn version() -> i64 {
 /// or any other error, leaves it as it is: it is tried again later.
 pub fn open(root: &Path) -> Result<Connection, String> {
     std::fs::create_dir_all(root).map_err(|e| format!("making {}: {e}", root.display()))?;
-    if let Err(err) = std::fs::set_permissions(root, std::fs::Permissions::from_mode(0o700)) {
+    if let Err(err) = crate::sys::fs::make_private(root) {
         tracing::warn!("ai work: keeping {} private: {err}", root.display());
     }
     let file = path(root);
@@ -143,7 +142,7 @@ fn open_tables(file: &Path) -> Result<Connection, Unopened> {
     }
     for name in ["", "-wal", "-shm"] {
         let one = PathBuf::from(format!("{}{name}", file.display()));
-        if let Err(err) = std::fs::set_permissions(&one, std::fs::Permissions::from_mode(0o600))
+        if let Err(err) = crate::sys::fs::make_private(&one)
             && err.kind() != std::io::ErrorKind::NotFound
         {
             tracing::warn!("ai work: keeping {} private: {err}", one.display());
@@ -1341,6 +1340,7 @@ pub mod testing {
 #[cfg(test)]
 mod tests {
     use serde_json::json;
+    use std::os::unix::fs::PermissionsExt as _;
 
     use super::{testing::*, *};
     use crate::ai_work::{EndWhy, RunChange, StartHow};

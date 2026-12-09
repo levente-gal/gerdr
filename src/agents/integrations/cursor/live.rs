@@ -3,7 +3,7 @@
 //! chat of its pane; under the IDE, it hands the event to the gerdr the IDE
 //! runs in (`cursor_agents`).
 
-use std::{os::unix::net::UnixDatagram, path::Path};
+use std::path::Path;
 
 use serde_json::Value;
 
@@ -14,6 +14,10 @@ use crate::{
         install::{self, Changed, hook_command, is_gerdr_command},
     },
     chat::live,
+    sys::{
+        ipc::Datagram,
+        process::{self, Pid},
+    },
 };
 
 /// The subcommand Cursor's hooks run.
@@ -52,7 +56,7 @@ pub fn run_hook() {
     // as the agent of its pane: its word goes to that pane's chat.
     let under_cli = crate::panes::launch::lineage(std::process::id())
         .into_iter()
-        .filter_map(|pid| std::fs::read(format!("/proc/{pid}/cmdline")).ok())
+        .filter_map(|pid| process::cmdline(Pid(pid)))
         .any(|cmdline| is_cli_agent(&crate::panes::launch::cmdline_args(&cmdline)));
     if under_cli {
         if let Some(what) = live_what(&payload) {
@@ -67,11 +71,11 @@ pub fn run_hook() {
     ) else {
         return;
     };
-    let Ok(socket) = UnixDatagram::unbound() else {
+    let Ok(socket) = Datagram::unbound() else {
         return;
     };
     let _ = socket.set_nonblocking(true);
-    let _ = socket.send_to(&message, path);
+    let _ = socket.send_to(&message, &path);
 }
 
 /// What hook input `payload` of Cursor's agent CLI says, for the chat of

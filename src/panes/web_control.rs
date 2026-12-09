@@ -23,10 +23,6 @@
 use std::{
     collections::HashMap,
     io::{Read, Write},
-    os::unix::{
-        fs::PermissionsExt,
-        net::{UnixListener, UnixStream},
-    },
     path::{Path, PathBuf},
     sync::{Mutex, PoisonError},
     time::{Duration, Instant},
@@ -39,6 +35,7 @@ use crate::{
     Gerdr,
     feature::manual::{Area, Picked},
     panes::desktop,
+    sys::ipc::{Listener, Stream},
 };
 
 /// The extension's id, which the key in its manifest fixes.
@@ -208,7 +205,7 @@ pub struct WebHistory {
 
 /// What happens on a connection to gerdr's socket, by the connection.
 enum Event {
-    Connected(u64, UnixStream),
+    Connected(u64, Stream),
     Message(u64, FromBrowser),
     Gone(u64),
 }
@@ -219,7 +216,7 @@ enum Event {
 pub struct WebControl {
     /// gerdr's socket, once it listens on it.
     socket: Option<PathBuf>,
-    connections: HashMap<u64, UnixStream>,
+    connections: HashMap<u64, Stream>,
     /// The connection of each pane whose tab the extension took, by pane.
     panes: HashMap<u32, u64>,
     /// Where each of those panes' tabs can go, by pane.
@@ -294,8 +291,7 @@ fn secret() -> &'static str {
 
 /// 128 random bits or so, in hex: from the kernel's random uuid.
 fn random_hex() -> String {
-    let uuid = std::fs::read_to_string("/proc/sys/kernel/random/uuid").unwrap_or_default();
-    let hex = uuid.trim().replace('-', "");
+    let hex = crate::sys::host::random_id().replace('-', "");
     if !hex.is_empty() {
         return hex;
     }
@@ -411,8 +407,7 @@ fn extension_hash() -> u64 {
 /// refused meanwhile stays an error page. A new version is registered
 /// afresh.
 fn profile_hash(profile: &Path) -> u64 {
-    use std::os::unix::ffi::OsStrExt;
-    content_hash(profile.as_os_str().as_bytes())
+    content_hash(profile.as_os_str().as_encoded_bytes())
 }
 
 /// The extension's version for its worker's `hash`: four numbers of up to
@@ -474,7 +469,7 @@ pub fn install(profile: &Path, socket: &Path) -> std::io::Result<PathBuf> {
         desktop::shell_quote(&socket.to_string_lossy())
     );
     write_if_changed(&host, script.as_bytes())?;
-    std::fs::set_permissions(&host, std::fs::Permissions::from_mode(0o755))?;
+    crate::sys::fs::make_executable(&host)?;
 
     let hosts = profile.join("NativeMessagingHosts");
     std::fs::create_dir_all(&hosts)?;
@@ -496,7 +491,7 @@ pub fn install(profile: &Path, socket: &Path) -> std::io::Result<PathBuf> {
 /// `io::copy`: what it splices to the browser's pipe never reaches it.
 pub fn run_host(socket: &Path) {
     let stream = loop {
-        match UnixStream::connect(socket) {
+        match Stream::connect(socket) {
             Ok(stream) => break stream,
             Err(_) => std::thread::sleep(HOST_RETRY),
         }
@@ -513,11 +508,10 @@ pub fn run_host(socket: &Path) {
         std::process::exit(0);
     });
     // Unbuffered: the browser waits for each message whole.
-    use std::os::fd::AsFd;
-    let Ok(stdout) = std::io::stdout().as_fd().try_clone_to_owned() else {
+    let Some(mut stdout) = crate::sys::tty::stdout_file() else {
         return;
     };
-    pass_messages(&mut &stream, &mut std::fs::File::from(stdout), MESSAGE_MAX);
+    pass_messages(&mut &stream, &mut stdout, MESSAGE_MAX);
 }
 
 /// Pass the messages read from `from` on to `to`, until either ends or
@@ -559,7 +553,7 @@ fn listen(socket: &Path) -> std::io::Result<channel::Channel<Event>> {
         Err(err) if err.kind() != std::io::ErrorKind::NotFound => return Err(err),
         _ => {}
     }
-    let listener = UnixListener::bind(socket)?;
+    let listener = Listener::bind(socket)?;
     let (tx, rx) = channel::channel();
     std::thread::spawn(move || {
         for (id, stream) in (0..).zip(listener.incoming()) {
@@ -595,8 +589,7 @@ impl Gerdr {
     /// Listen for the extension's hosts, on a socket of this gerdr's in
     /// the runtime folder.
     pub fn watch_web_control(&mut self) {
-        let socket = std::env::var_os("XDG_RUNTIME_DIR")
-            .map_or_else(std::env::temp_dir, PathBuf::from)
+        let socket = crate::sys::dirs::runtime_or_temp()
             .join(format!("gerdr-web-{}.sock", std::process::id()));
         let inserted = listen(&socket).map_err(|e| e.to_string()).and_then(|rx| {
             self.loop_handle
@@ -875,7 +868,7 @@ mod tests {
     fn web_sends_framed_to_the_pane_s_browser_only() {
         let mut web = crate::state::Web::default();
         assert!(!web.send_bytes(3, b"{}"));
-        let (ours, mut theirs) = UnixStream::pair().unwrap();
+        let (ours, mut theirs) = Stream::pair().unwrap();
         web.control.connections.insert(1, ours);
         web.control.panes.insert(3, 1);
         assert!(web.send_bytes(3, b"{}"));

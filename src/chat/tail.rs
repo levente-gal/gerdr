@@ -4,7 +4,6 @@
 use std::{
     collections::{HashMap, HashSet},
     fs::File,
-    os::unix::fs::MetadataExt as _,
     path::{Path, PathBuf},
     sync::{Arc, mpsc},
     time::{Duration, Instant},
@@ -25,6 +24,10 @@ use crate::{
     },
     ai_work::locate::Homes,
     panes::herdr::{AgentInfo, Herdr},
+    sys::{
+        fs::FileId,
+        process::{self, Pid},
+    },
 };
 
 /// The most of a transcript read the first time, its end; and how much
@@ -383,7 +386,7 @@ impl Chats {
 }
 
 /// When the agent in `agent`'s pane began and where it runs: herdr's
-/// foreground process there, as `/proc` says.
+/// foreground process there, as the system says.
 pub fn run_in(herdr: &mut Herdr, agent: &AgentInfo) -> Option<Run> {
     let info = (herdr.process_info(&agent.pane_id))
         .map_err(|err| tracing::warn!("agent chat of pane {}: {err}", agent.pane_id))
@@ -396,16 +399,12 @@ pub fn run_in(herdr: &mut Herdr, agent: &AgentInfo) -> Option<Run> {
     if Some(lead.pid) == info.shell_pid {
         return None;
     }
-    let stat = std::fs::read_to_string(format!("/proc/{}/stat", lead.pid)).ok()?;
-    let boot = std::fs::read_to_string("/proc/stat").ok()?;
+    let pid = u32::try_from(lead.pid).ok()?;
+    let started = started(pid)?;
     let cwd = (lead.cwd.clone())
         .or_else(|| agent.foreground_cwd.clone())
         .or_else(|| agent.cwd.clone())?;
-    Some(Run {
-        started: started_at(&stat, &boot, clock_ticks())?,
-        cwd,
-        pid: u32::try_from(lead.pid).ok()?,
-    })
+    Some(Run { started, cwd, pid })
 }
 
 /// The chat of the agent in `agent`'s pane: the one herdr names, else one
@@ -445,37 +444,21 @@ fn moves(run: &Run, had: &Path, newer: &Path) -> bool {
     if holds(&tree, had) {
         return false;
     }
-    let read = |pid: u32, what: &str| std::fs::read_to_string(format!("/proc/{pid}/{what}"));
-    let Ok(name) = read(run.pid, "comm") else {
+    let Some(name) = process::name(Pid(run.pid)) else {
         return false;
     };
     let cwd = std::fs::canonicalize(&run.cwd).unwrap_or_else(|_| run.cwd.clone());
     !procs.iter().any(|&(pid, _)| {
         !tree.contains(&pid)
-            && read(pid, "comm").is_ok_and(|comm| comm == name)
-            && std::fs::read_link(format!("/proc/{pid}/cwd")).is_ok_and(|open| open == cwd)
+            && process::name(Pid(pid)).is_some_and(|comm| comm == name)
+            && process::cwd(Pid(pid)).is_some_and(|open| open == cwd)
     })
 }
 
 /// Every process, with its parent's id.
 fn procs() -> Vec<(u32, u32)> {
-    let Ok(dir) = std::fs::read_dir("/proc") else {
-        return Vec::new();
-    };
-    (dir.flatten())
-        .filter_map(|p| {
-            let pid = p.file_name().to_str()?.parse().ok()?;
-            let stat = std::fs::read_to_string(p.path().join("stat")).ok()?;
-            // The fourth field, past the name in parentheses.
-            let parent = stat
-                .rsplit_once(')')?
-                .1
-                .split_whitespace()
-                .nth(1)?
-                .parse()
-                .ok()?;
-            Some((pid, parent))
-        })
+    (process::list().into_iter())
+        .filter_map(|pid| Some((pid.0, process::stat(pid)?.parent.0)))
         .collect()
 }
 
@@ -501,13 +484,7 @@ fn holds(tree: &[u32], path: &Path) -> bool {
     let Ok(path) = std::fs::canonicalize(path) else {
         return false;
     };
-    tree.iter().any(|pid| {
-        (std::fs::read_dir(format!("/proc/{pid}/fd"))
-            .into_iter()
-            .flatten()
-            .flatten())
-        .any(|fd| std::fs::read_link(fd.path()).is_ok_and(|open| open == path))
-    })
+    tree.iter().any(|&pid| process::holds_open(Pid(pid), &path))
 }
 
 /// The states of herdr's integrations by target, out of its
@@ -523,27 +500,10 @@ fn integration_states(reply: &Value) -> HashMap<String, String> {
         .collect()
 }
 
-/// When a process began, in seconds since the epoch: out of its
-/// `/proc/<pid>/stat` (`stat`, its start in clock ticks since boot) and
-/// `/proc/stat` (`boot`, its `btime`).
-fn started_at(stat: &str, boot: &str, ticks: u64) -> Option<u64> {
-    // The name, in brackets, may hold spaces and brackets of its own.
-    let fields = &stat[stat.rfind(')')? + 1..];
-    // `starttime`, the 22nd field: the 20th after the name.
-    let since_boot: u64 = fields.split_whitespace().nth(19)?.parse().ok()?;
-    let btime: u64 = (boot.lines())
-        .find_map(|line| line.strip_prefix("btime "))?
-        .trim()
-        .parse()
-        .ok()?;
-    Some(btime + since_boot / ticks.max(1))
-}
-
-/// The clock ticks a second `/proc` counts in.
-fn clock_ticks() -> u64 {
-    // SAFETY: sysconf reads a constant of the system.
-    let ticks = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
-    if ticks > 0 { ticks as u64 } else { 100 }
+/// When process `pid` began, in seconds since the epoch.
+fn started(pid: u32) -> Option<u64> {
+    let at = process::started_at(Pid(pid))?;
+    Some(at.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs())
 }
 
 impl Followed {
@@ -607,7 +567,7 @@ enum Store {
 #[derive(Default)]
 struct Lines {
     /// The file read (device and inode): another one is read from the start.
-    file: Option<(u64, u64)>,
+    file: Option<FileId>,
     /// How far it is read.
     offset: u64,
     /// Whether `offset` is at a line's start: not when the first read began
@@ -770,7 +730,7 @@ impl Chat {
     fn read_lines(&mut self, at: &mut Lines) -> std::io::Result<()> {
         let mut file = File::open(&self.source.path)?;
         let meta = file.metadata()?;
-        let (id, len) = ((meta.dev(), meta.ino()), meta.len());
+        let (id, len) = (FileId::of(&meta), meta.len());
         if at.file != Some(id) || len < at.offset {
             self.restart(at, id, len);
         }
@@ -822,7 +782,7 @@ impl Chat {
         let mut file = File::open(&self.source.path)?;
         let meta = file.metadata()?;
         // Another file now: the next poll reads it from its end.
-        if read != Some((meta.dev(), meta.ino())) || meta.len() < offset {
+        if read != Some(FileId::of(&meta)) || meta.len() < offset {
             return Ok(());
         }
         let from = self.from.saturating_sub(self.chunk);
@@ -853,7 +813,7 @@ impl Chat {
 
     /// Read file `id`, `len` bytes long, again from the start: its last
     /// `chunk` bytes.
-    fn restart(&mut self, at: &mut Lines, id: (u64, u64), len: u64) {
+    fn restart(&mut self, at: &mut Lines, id: FileId, len: u64) {
         self.reader = Reader::new(self.source.agent);
         self.subs.reset();
         at.file = Some(id);
@@ -1291,17 +1251,9 @@ mod tests {
     }
 
     #[test]
-    fn a_process_start_is_read_from_proc() {
-        let stat = "4242 (a (b) c) S 1 4242 4242 0 -1 4194560 100 0 0 0 5 1 0 0 20 0 1 0 123456 \
-                    1000 100 18446744073709551615";
-        let boot = "cpu  1 2 3\nbtime 1790000000\nprocesses 9\n";
-        assert_eq!(started_at(stat, boot, 100), Some(1_790_000_000 + 1234));
-        assert_eq!(started_at("4242 (x) S 1", boot, 100), None);
-        assert_eq!(started_at(stat, "cpu 1\n", 100), None);
+    fn a_process_start_is_read_from_the_system() {
         // This test's own process began a while ago, not in the future.
-        let own = std::fs::read_to_string("/proc/self/stat").unwrap();
-        let boot = std::fs::read_to_string("/proc/stat").unwrap();
-        let started = started_at(&own, &boot, clock_ticks()).unwrap();
+        let started = started(std::process::id()).unwrap();
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
@@ -1499,9 +1451,7 @@ mod tests {
             .arg("30")
             .spawn()
             .unwrap();
-        let stat = std::fs::read_to_string(format!("/proc/{}/stat", child.id())).unwrap();
-        let boot = std::fs::read_to_string("/proc/stat").unwrap();
-        let started = started_at(&stat, &boot, clock_ticks()).unwrap();
+        let started = started(child.id()).unwrap();
         let work = &home.dir.join("app");
         std::fs::create_dir_all(work).unwrap();
         codex_rollout(&home.dir, "c-old", work, started);

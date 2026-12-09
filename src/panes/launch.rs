@@ -29,10 +29,7 @@
 //!
 //! Launched apps are not kept in herdr: they end with gerdr.
 
-use std::{
-    path::{Path, PathBuf},
-    process::Command,
-};
+use std::path::{Path, PathBuf};
 
 use smithay::reexports::calloop::channel;
 
@@ -440,10 +437,9 @@ impl Gerdr {
             return;
         };
         let link = format!("{CHAT_LINK}{id}");
-        let mut cmd = Command::new("sh");
-        cmd.arg("-c")
-            .arg(format!("{own} --open-url {}", desktop::shell_quote(&link)))
-            .env("ELECTRON_OZONE_PLATFORM_HINT", "auto");
+        let mut cmd =
+            crate::sys::shell::line(&format!("{own} --open-url {}", desktop::shell_quote(&link)));
+        cmd.env("ELECTRON_OZONE_PLATFORM_HINT", "auto");
         let dir = home_dir().unwrap_or_default();
         self.spawn(cmd, &dir, CURSOR);
     }
@@ -531,8 +527,7 @@ impl Gerdr {
 
     /// The socket of the Alacritty gerdr keeps, to hand windows to it by.
     fn alacritty_socket(&self) -> PathBuf {
-        std::env::var_os("XDG_RUNTIME_DIR")
-            .map_or_else(std::env::temp_dir, PathBuf::from)
+        crate::sys::dirs::runtime_or_temp()
             .join(format!("gerdr-alacritty-{}.sock", self.shared_name()))
     }
 
@@ -725,18 +720,18 @@ impl Gerdr {
         let sandbox = self.sandbox_for(command, &dir);
         let line = match &sandbox {
             Some((holder, _)) => format!(
-                "exec nsenter --user --net --preserve-credentials -t {holder} -- sh -c {}",
+                "exec {} {} -c {}",
+                crate::sys::isolate::enter_line(*holder as u32),
+                crate::sys::shell::NAME,
                 desktop::shell_quote(&prepared.command)
             ),
             None => prepared.command.clone(),
         };
-        let mut cmd = Command::new("sh");
+        let mut cmd = crate::sys::shell::line(&line);
         // Electron apps would go for the X server, where gerdr can't tell
         // their window from others': nor for what runs in a terminal started
         // here.
-        cmd.arg("-c")
-            .arg(&line)
-            .env("ELECTRON_OZONE_PLATFORM_HINT", "auto");
+        cmd.env("ELECTRON_OZONE_PLATFORM_HINT", "auto");
         let log = program_name(command).unwrap_or_else(|| "app".into());
         if log == CURSOR
             && let Some(home) = home_dir()
@@ -1071,7 +1066,7 @@ fn link_entries(
         let name = entry?.file_name();
         let link = dir.join(&name);
         if linked(&name) && link.symlink_metadata().is_err() {
-            std::os::unix::fs::symlink(shared.join(&name), link)?;
+            crate::sys::fs::link(&shared.join(&name), &link)?;
         }
     }
     Ok(())
@@ -1292,8 +1287,7 @@ pub(crate) fn copy_tree(
             if kind.is_dir() {
                 copy_tree(&source, &target, skipped)
             } else if kind.is_symlink() {
-                std::fs::read_link(&source)
-                    .and_then(|link| std::os::unix::fs::symlink(link, &target))
+                std::fs::read_link(&source).and_then(|link| crate::sys::fs::link(&link, &target))
             } else if kind.is_file() {
                 std::fs::copy(&source, &target).map(drop)
             } else {
@@ -1487,7 +1481,7 @@ fn vs_code_of(command: &str) -> Option<String> {
 /// it then hands what it opens: the same `--user-data-dir`, or none for
 /// the default. `None` when `pid` doesn't run (or just started).
 fn with_profile_of(command: &str, pid: u32) -> Option<String> {
-    let cmdline = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+    let cmdline = crate::sys::process::cmdline(crate::sys::process::Pid(pid))?;
     let args = cmdline_args(&cmdline);
     if args.first().is_none_or(String::is_empty) {
         return None;
@@ -1622,17 +1616,10 @@ fn own_instance(command: &str, instance: Option<&Path>) -> Option<(String, Optio
 /// including) init.
 pub fn lineage(pid: u32) -> Vec<u32> {
     let mut chain = vec![pid];
-    // A bound, in case /proc changes under us into a loop.
+    // A bound, in case the process table changes under us into a loop.
     while chain.len() < 64 {
-        let Ok(stat) = std::fs::read_to_string(format!("/proc/{}/stat", chain[chain.len() - 1]))
-        else {
-            break;
-        };
-        // The command name, in parentheses, may hold spaces: the fields
-        // after it are the state, then the parent.
-        let parent = stat
-            .rsplit_once(')')
-            .and_then(|(_, rest)| rest.split_whitespace().nth(1)?.parse().ok());
+        let pid = crate::sys::process::Pid(chain[chain.len() - 1]);
+        let parent = crate::sys::process::stat(pid).map(|stat| stat.parent.0);
         match parent {
             Some(parent) if parent > 1 => chain.push(parent),
             _ => break,

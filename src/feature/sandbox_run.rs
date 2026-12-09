@@ -22,7 +22,6 @@ use std::{
     collections::HashMap,
     fs::{self, File},
     io::Read,
-    os::unix::process::CommandExt,
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::atomic::{AtomicBool, Ordering},
@@ -39,6 +38,10 @@ use super::{
     setup::{self, Exit},
 };
 use crate::panes::desktop::shell_quote;
+use crate::sys::fs as fs_seam;
+use crate::sys::isolate;
+use crate::sys::isolate::{HOLDER_SCRIPT, proxy_script as pasta_script};
+use crate::sys::process::{self, Pid, Signal};
 
 /// How long one container command may run: pulling an image can take a while.
 const ENGINE_TIMEOUT: Duration = Duration::from_secs(10 * 60);
@@ -80,10 +83,7 @@ pub fn script_text(slug: &str) -> String {
 pub fn write_script(feature_dir: &Path, slug: &str) -> Result<(), String> {
     let path = feature_dir.join(RUN_SCRIPT);
     let text = script_text(slug);
-    let runnable = fs::metadata(&path).is_ok_and(|m| {
-        use std::os::unix::fs::PermissionsExt;
-        m.permissions().mode() & 0o100 != 0
-    });
+    let runnable = fs::metadata(&path).is_ok_and(|m| fs_seam::owner_can_run(&m));
     if runnable && fs::read_to_string(&path).is_ok_and(|had| had == text) {
         return Ok(());
     }
@@ -365,13 +365,10 @@ fn listening_of(holder: &Proc) -> Vec<(u16, bool)> {
         return ports;
     }
     let mut ports = Vec::new();
-    if holder.alive() {
-        for table in ["tcp", "tcp6"] {
-            let path = format!("/proc/{}/net/{table}", holder.pid);
-            // Unreadable counts as nothing listening: the holder just ended.
-            let text = fs::read_to_string(path).unwrap_or_default();
-            ports.extend(listening_rows(&text));
-        }
+    if holder.alive()
+        && let Ok(pid) = u32::try_from(holder.pid)
+    {
+        ports = crate::sys::net::listening(Pid(pid));
     }
     ports.sort_unstable();
     ports.dedup();
@@ -397,9 +394,10 @@ pub fn there_script<'a>(runs: impl IntoIterator<Item = (&'a str, &'a SandboxRun)
         };
         let name = shell_quote(name);
         let (holder, pasta) = (holder.pid, pasta.pid);
+        let proxy = isolate::PROXY;
         script.push_str(&format!(
             "echo '@holder' {name}; cat /proc/{holder}/stat 2>/dev/null\n\
-             echo '@pasta' {name}; cat /proc/{pasta}/stat 2>/dev/null\n\
+             echo '@{proxy}' {name}; cat /proc/{pasta}/stat 2>/dev/null\n\
              echo '@ports' {name}; cat /proc/{holder}/net/tcp /proc/{holder}/net/tcp6 2>/dev/null\n"
         ));
     }
@@ -458,7 +456,7 @@ pub fn read_there(said: &str, name: &str, run: &SandboxRun) -> Elsewhere {
         proc.as_ref()
             .is_some_and(|p| start_in_stat(&section(what)) == Some(p.start))
     };
-    let alive = same(&run.holder, "holder") && same(&run.pasta, "pasta");
+    let alive = same(&run.holder, "holder") && same(&run.pasta, isolate::PROXY);
     let mut ports = Vec::new();
     if alive {
         // Two tables, each with its heading: a heading has no port to read.
@@ -477,85 +475,15 @@ pub fn read_there(said: &str, name: &str, run: &SandboxRun) -> Elsewhere {
 /// End every process in the namespace `holder` keeps but `holder`, waiting
 /// `END_WAIT` at most: a browser writing into its profile can't be removed.
 fn end_inside(holder: &Proc) {
-    let Ok(net) = fs::read_link(format!("/proc/{}/ns/net", holder.pid)) else {
-        return;
-    };
-    // Never what gerdr is in: that is everything else on the machine, as a holder
-    // that isn't one would have it.
-    if fs::read_link("/proc/self/ns/net").map_or(true, |own| own == net) {
-        tracing::error!("a sandbox's holder is in this machine's own network: nothing ended");
-        return;
-    }
-    let inside = || -> Vec<i32> {
-        // A folder that can't be listed leaves nothing to end.
-        let entries = fs::read_dir("/proc").into_iter().flatten().flatten();
-        entries
-            .filter_map(|entry| entry.file_name().to_str()?.parse::<i32>().ok())
-            .filter(|pid| *pid != holder.pid)
-            .filter(|pid| start_of(*pid).is_some())
-            .filter(|pid| fs::read_link(format!("/proc/{pid}/ns/net")).ok().as_ref() == Some(&net))
-            .collect()
-    };
-    // Never init or a whole group: a pid of 0 or 1 would be one of those.
-    for pid in inside().into_iter().filter(|pid| *pid > 1) {
-        // SAFETY: a plain signal; a process gone meanwhile is ESRCH.
-        unsafe { libc::kill(pid, libc::SIGTERM) };
-    }
-    let started = Instant::now();
-    while started.elapsed() < END_WAIT && !inside().is_empty() {
-        std::thread::sleep(Duration::from_millis(50));
-    }
+    crate::sys::isolate::end_inside(crate::sys::process::Pid(holder.pid as u32), END_WAIT);
 }
 
 /// The ports listening in the text of a `/proc/<pid>/net/tcp`.
 fn listening_in(table: &str) -> Vec<u16> {
-    listening_rows(table)
+    crate::sys::net::listening_rows(table)
         .into_iter()
         .map(|(port, _)| port)
         .collect()
-}
-
-/// `listening_in`, each port with whether its row is bound to loopback.
-fn listening_rows(table: &str) -> Vec<(u16, bool)> {
-    const LISTEN: &str = "0A";
-    table
-        .lines()
-        .skip(1)
-        .filter_map(|line| {
-            let mut fields = line.split_whitespace();
-            let local = fields.nth(1)?;
-            let state = fields.nth(1)?;
-            let (address, port) = local.rsplit_once(':')?;
-            let port = u16::from_str_radix(port, 16).ok()?;
-            (state == LISTEN).then(|| (port, loopback(address)))
-        })
-        .collect()
-}
-
-/// Whether `hex`, an address of `/proc/<pid>/net/tcp` or `tcp6`, is in
-/// 127.0.0.0/8, `::1` or 127/8 mapped into IPv6. The kernel prints it as
-/// words of 32 bits in its own byte order.
-fn loopback(hex: &str) -> bool {
-    use std::net::{Ipv4Addr, Ipv6Addr};
-    let word = |at: usize| {
-        let word = hex.get(at..at + 8)?;
-        u32::from_str_radix(word, 16).ok().map(u32::to_ne_bytes)
-    };
-    match hex.len() {
-        8 => word(0).is_some_and(|bytes| Ipv4Addr::from(bytes).is_loopback()),
-        32 => {
-            let mut bytes = [0u8; 16];
-            for (at, chunk) in bytes.chunks_mut(4).enumerate() {
-                let Some(word) = word(at * 8) else {
-                    return false;
-                };
-                chunk.copy_from_slice(&word);
-            }
-            let ip = Ipv6Addr::from(bytes);
-            ip.is_loopback() || ip.to_ipv4_mapped().is_some_and(|ip| ip.is_loopback())
-        }
-        _ => false,
-    }
 }
 
 /// The port of `ports` most like a web app's: a dev server's usual ones first,
@@ -719,8 +647,7 @@ impl Host {
         self.write(path, text)?;
         let shown = path.display();
         let Self::There(reach) = self else {
-            use std::os::unix::fs::PermissionsExt;
-            return fs::set_permissions(path, fs::Permissions::from_mode(0o755))
+            return fs_seam::make_executable(path)
                 .map_err(|e| format!("couldn't make {shown} a program: {e}"));
         };
         let script = format!("chmod 755 {}\n", shell_quote(&path.to_string_lossy()));
@@ -875,33 +802,6 @@ fn free_among(
         .find(|port| !held.contains(port) && !taken.contains(port))
 }
 
-/// The script starting what keeps the namespaces there, and saying its pid and
-/// `/proc` stat line. A background job here is no group leader, so `setsid` runs
-/// `unshare` in place, and it becomes `sleep`: the pid stays.
-const HOLDER_SCRIPT: &str = "own=$(readlink /proc/$$/ns/net)\n\
-setsid unshare --user --map-current-user --net sleep infinity </dev/null >/dev/null 2>&1 &\n\
-p=$!\n\
-i=0\n\
-while [ \"$i\" -lt 150 ]; do\n\
-net=$(readlink /proc/$p/ns/net 2>/dev/null)\n\
-if [ -n \"$net\" ] && [ \"$net\" != \"$own\" ]; then echo \"$p\"; cat /proc/$p/stat; exit 0; fi\n\
-sleep 0.02\n\
-i=$((i+1))\n\
-done\n\
-kill \"$p\" 2>/dev/null\n\
-exit 3\n";
-
-/// The script starting pasta there, its output in file `log`, and saying its pid
-/// and `/proc` stat line once it stayed a moment. Nothing more once it is gone.
-fn pasta_script(args: &[String], log: &str) -> String {
-    let args: Vec<String> = args.iter().map(|arg| shell_quote(arg)).collect();
-    format!(
-        "setsid pasta {} </dev/null >{} 2>&1 &\np=$!\nsleep 0.3\necho \"$p\"\ncat /proc/$p/stat 2>/dev/null\nexit 0\n",
-        args.join(" "),
-        shell_quote(log),
-    )
-}
-
 /// The process a start script says: its pid, then its `/proc` stat line.
 fn started_proc(said: &str) -> Option<Proc> {
     let mut lines = said.lines();
@@ -942,17 +842,20 @@ impl Proc {
     }
 
     fn kill(&self) {
-        if self.pid > 1 && self.alive() {
-            // SAFETY: a plain signal to the process `alive` just told from any
-            // later one with this pid.
-            unsafe { libc::kill(self.pid, libc::SIGTERM) };
+        if self.pid > 1
+            && self.alive()
+            && let Ok(pid) = u32::try_from(self.pid)
+        {
+            // To the process `alive` just told from any later one with this pid.
+            let _ = process::signal(Pid(pid), Signal::End);
         }
     }
 }
 
 /// When process `pid` started; `None` when it is gone or a zombie.
 fn start_of(pid: i32) -> Option<u64> {
-    start_in_stat(&fs::read_to_string(format!("/proc/{pid}/stat")).ok()?)
+    let stat = process::stat(Pid(u32::try_from(pid).ok()?))?;
+    (!stat.zombie()).then_some(stat.start)
 }
 
 /// The start time in the text of a `/proc/<pid>/stat`, whose second field (the
@@ -1093,8 +996,7 @@ fn tool(host: &Host, engine: Engine, args: &[&str], stop: &AtomicBool) -> Result
 /// Which tool is missing for a sandbox's network, in words. What runs its
 /// containers is `engines`' to find.
 pub fn tools_missing(host: &Host) -> Option<String> {
-    let tools = ["pasta", "unshare", "nsenter"];
-    let tools = tools.iter().chain(match host {
+    let tools = isolate::TOOLS.iter().chain(match host {
         Host::Here => &[][..],
         // A sandbox's terminals and a look at its app need it there; the
         // holder and the proxy start through it.
@@ -1776,8 +1678,8 @@ fn copy_data(
             "-v",
             &to,
             &image,
-            "-a",
-            "--reflink=auto",
+            fs_seam::CLONE_COPY[0],
+            fs_seam::CLONE_COPY[1],
             "/from/.",
             "/to/",
         ];
@@ -1808,9 +1710,11 @@ fn copy_data(
             job.host.make_dir(parent)?;
         }
         let (from, to) = (bind.from.to_string_lossy(), bind.to.to_string_lossy());
-        let args = ["-a", "--reflink=auto", from.as_ref(), to.as_ref()];
-        (job.host.output("cp", &args, COPY_TIMEOUT, job.stop))
-            .map_err(|why| format!("Couldn't copy {from}: {why}"))?;
+        let [all, clone] = fs_seam::CLONE_COPY;
+        let args = [all, clone, from.as_ref(), to.as_ref()];
+        (job.host
+            .output(fs_seam::COPY_PROGRAM, &args, COPY_TIMEOUT, job.stop))
+        .map_err(|why| format!("Couldn't copy {from}: {why}"))?;
         job.host.write(&mark, "")?;
     }
     run.fresh
@@ -2079,74 +1983,23 @@ fn stop_by_labels(
     tool(host, engine, &args, stop).map(drop)
 }
 
-/// Start `command` in a session of its own, so it outlives a gerdr restart and
-/// no signal for a terminal reaches it; a thread reaps it when it ends. Its
-/// output goes to `log`.
-fn start_detached(command: &mut Command, log: Option<File>) -> Result<i32, String> {
-    let (out, err) = match log {
-        Some(file) => {
-            let copy = file.try_clone().map_err(|e| e.to_string())?;
-            (Stdio::from(file), Stdio::from(copy))
-        }
-        None => (Stdio::null(), Stdio::null()),
-    };
-    command.stdin(Stdio::null()).stdout(out).stderr(err);
-    // SAFETY: `setsid` is async-signal-safe, and nothing else runs in the hook.
-    unsafe {
-        command.pre_exec(|| {
-            if libc::setsid() == -1 {
-                return Err(std::io::Error::last_os_error());
-            }
-            Ok(())
-        });
-    }
-    let mut child = command.spawn().map_err(|e| e.to_string())?;
-    let pid = child.id() as i32;
-    std::thread::spawn(move || {
-        // Only reaps it: nobody waits for how it ended.
-        let _ = child.wait();
-    });
-    Ok(pid)
-}
-
-/// Start the process that keeps the namespaces alive. `unshare` becomes `sleep`,
-/// keeping its pid.
+/// Start the process that keeps the namespaces alive.
 fn start_holder() -> Result<Proc, String> {
-    let own = fs::read_link("/proc/self/ns/net").map_err(|e| e.to_string())?;
-    let pid = start_detached(
-        Command::new("unshare").args([
-            "--user",
-            "--map-current-user",
-            "--net",
-            "sleep",
-            "infinity",
-        ]),
-        None,
-    )
-    .map_err(|why| format!("Couldn't start its network: {why}"))?;
-    let started = Instant::now();
-    while started.elapsed() < Duration::from_secs(3) {
-        if let Ok(net) = fs::read_link(format!("/proc/{pid}/ns/net"))
-            && net != own
-            && let Some(proc) = Proc::of(pid)
-        {
-            return Ok(proc);
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    let pid = crate::sys::isolate::start_holder()?;
     // Most likely this system doesn't let a user make namespaces.
-    Err("Couldn't start its network: unshare made no namespace".to_owned())
+    Proc::of(pid.0 as i32)
+        .ok_or_else(|| "Couldn't start its network: unshare made no namespace".to_owned())
 }
 
 /// Start pasta, the proxy leading `forwards`' ports inside to the host.
 fn start_pasta(holder: &Proc, forwards: &[Forward], dir: &Path) -> Result<Proc, String> {
     let log = dir.join("pasta.log");
     let file = File::create(&log).map_err(|e| format!("couldn't write {}: {e}", log.display()))?;
-    let pid = start_detached(
-        Command::new("pasta").args(pasta_args(holder.pid, forwards)),
-        Some(file),
-    )
-    .map_err(|why| format!("Couldn't start pasta: {why}"))?;
+    let mut proxy = Command::new(crate::sys::isolate::PROXY);
+    proxy.args(pasta_args(holder.pid, forwards));
+    let pid = crate::sys::process::spawn_detached(&mut proxy, Some(file))
+        .map_err(|why| format!("Couldn't start pasta: {why}"))?
+        .0 as i32;
     std::thread::sleep(Duration::from_millis(300));
     Proc::of(pid).ok_or_else(|| {
         let text = fs::read_to_string(&log).unwrap_or_default();
@@ -2155,42 +2008,26 @@ fn start_pasta(holder: &Proc, forwards: &[Forward], dir: &Path) -> Result<Proc, 
 }
 
 fn pasta_args(holder: i32, forwards: &[Forward]) -> Vec<String> {
-    let mut args: Vec<String> = ["-f", "--config-net", "-t", "none", "-u", "none"]
-        .map(str::to_owned)
-        .to_vec();
-    args.extend(["-T".to_owned(), sandbox::pasta_spec(forwards, false)]);
-    args.extend(["-U".to_owned(), sandbox::pasta_spec(forwards, true)]);
-    args.extend([
-        "--no-netns-quit".to_owned(),
-        "--userns".to_owned(),
-        format!("/proc/{holder}/ns/user"),
-        "--netns".to_owned(),
-        format!("/proc/{holder}/ns/net"),
-    ]);
-    args
+    crate::sys::isolate::proxy_args(
+        holder as u32,
+        &sandbox::pasta_spec(forwards, false),
+        &sandbox::pasta_spec(forwards, true),
+    )
 }
 
 /// Wait until the loopback address inside is up, which is pasta's to do. Without
 /// `ip` to ask, the first connection will tell.
 fn wait_loopback(host: &Host, holder: &Proc) {
-    let pid = holder.pid.to_string();
-    let args = [
-        "--user",
-        "--net",
-        "--preserve-credentials",
-        "-t",
-        &pid,
-        "--",
-        "ip",
-        "-o",
-        "addr",
-        "show",
-        "lo",
-    ];
+    let Ok(pid) = u32::try_from(holder.pid) else {
+        return;
+    };
+    let mut args = isolate::enter_args(pid);
+    args.extend(["ip", "-o", "addr", "show", "lo"].map(str::to_owned));
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let stop = AtomicBool::new(false);
     let started = Instant::now();
     while started.elapsed() < Duration::from_secs(3) {
-        match host.output("nsenter", &args, Duration::from_secs(2), &stop) {
+        match host.output(isolate::ENTER, &args, Duration::from_secs(2), &stop) {
             Ok(text) if text.contains("127.0.0.1") => return,
             Ok(_) | Err(_) => std::thread::sleep(Duration::from_millis(50)),
         }
@@ -2997,28 +2834,6 @@ mod tests {
 ";
         assert_eq!(listening_in(table), [9000, 4200]);
         assert_eq!(listening_in(""), [0u16; 0]);
-    }
-
-    #[test]
-    #[cfg(target_endian = "little")]
-    fn ports_bound_to_loopback_are_told_apart() {
-        let table =
-            "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid
-   0: 0100007F:240D 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000
-   1: 0301007F:1F90 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000
-   2: 00000000:1068 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000
-   3: 0A00A8C0:0050 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000
-";
-        let wide = [(9229, true), (8080, true), (4200, false), (80, false)];
-        assert_eq!(listening_rows(table), wide);
-        let six =
-            "  sl  local_address                         remote_address                        st
-   0: 00000000000000000000000001000000:240D 00000000000000000000000000000000:0000 0A
-   1: 0000000000000000FFFF00000100007F:1F90 00000000000000000000000000000000:0000 0A
-   2: 00000000000000000000000000000000:1068 00000000000000000000000000000000:0000 0A
-   3: 0000000000000000FFFF00000A00A8C0:0050 00000000000000000000000000000000:0000 0A
-";
-        assert_eq!(listening_rows(six), wide);
     }
 
     #[test]

@@ -63,7 +63,7 @@ use serde::{Deserialize, Serialize};
 use super::{Feature, PerProject, now, patch, setup::minutes};
 use crate::git::runner::{self, Reach};
 use crate::panes::desktop::shell_quote;
-use crate::sys::process::kill_group;
+use crate::sys::process::{self, Pid, Signal};
 
 /// The checks' key for the feature folder as a whole.
 pub const FEATURE_KEY: &str = "_feature";
@@ -667,10 +667,10 @@ pub trait Files {
     /// How long ago `at` was, by the clock of where the check runs.
     fn age(&self, at: SystemTime) -> Duration;
     /// Send `signal` to process group `group`, from check `i`'s pid file.
-    fn kill_group(&mut self, i: usize, group: i32, signal: i32);
+    fn kill_group(&mut self, i: usize, group: i32, signal: Signal);
     /// Send `signal` to the process group `pid` is in, from check `i`'s pid
     /// file.
-    fn kill_group_of(&mut self, i: usize, pid: i32, signal: i32);
+    fn kill_group_of(&mut self, i: usize, pid: i32, signal: Signal);
     /// Whether `pid`, from check `i`'s pid file, may still be its script's,
     /// so its group can be signalled: a file left from before a reboot or a
     /// crash names whatever took the pid since.
@@ -709,14 +709,21 @@ impl Files for LocalFiles<'_> {
         at.elapsed().unwrap_or_default()
     }
 
-    fn kill_group(&mut self, _i: usize, group: i32, signal: i32) {
-        kill_group(group, signal);
+    fn kill_group(&mut self, _i: usize, group: i32, signal: Signal) {
+        // A bad id (-1 from a failed lookup) is left alone, as before.
+        if let Ok(group) = u32::try_from(group) {
+            let _ = process::signal_group(Pid(group), signal);
+        }
     }
 
-    fn kill_group_of(&mut self, _i: usize, pid: i32, signal: i32) {
-        // SAFETY: getpgid takes no pointers; a pid gone gives -1, which
-        // `kill_group` leaves alone.
-        kill_group(unsafe { libc::getpgid(pid) }, signal);
+    fn kill_group_of(&mut self, _i: usize, pid: i32, signal: Signal) {
+        // A pid gone has no group, and is left alone.
+        let group = u32::try_from(pid)
+            .ok()
+            .and_then(|p| process::group_of_pid(Pid(p)));
+        if let Some(group) = group {
+            let _ = process::signal_group(group, signal);
+        }
     }
 
     fn still_check(&self, i: usize, pid: i32) -> bool {
@@ -760,46 +767,33 @@ fn group_ours(group: i32, members: &[Member], marker: &str) -> bool {
     })
 }
 
-/// A process's state and process group, from its `/proc/<pid>/stat`.
-fn state_and_group(stat: &str) -> Option<(char, i32)> {
-    // Its name, in parentheses, may hold anything: the state, parent and
-    // group come right after the last.
-    let mut fields = stat.rsplit_once(')')?.1.split_whitespace();
-    let state = fields.next()?.chars().next()?;
-    Some((state, fields.nth(1)?.parse().ok()?))
-}
-
 /// The processes of process group `group` now; one gone while it is read
 /// is left out.
 fn members(group: i32) -> Vec<Member> {
-    let entries = std::fs::read_dir("/proc").into_iter().flatten().flatten();
-    let pids = entries.filter_map(|e| e.file_name().to_str()?.parse::<i32>().ok());
-    pids.filter_map(|pid| {
-        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-        let (state, of) = state_and_group(&stat)?;
-        if of != group {
-            return None;
-        }
-        let read = |what: &str| std::fs::read(format!("/proc/{pid}/{what}")).ok();
-        let (environ, cmdline) = (read("environ"), read("cmdline"));
-        if environ.is_none() && !Path::new(&format!("/proc/{pid}")).exists() {
-            return None;
-        }
-        Some(Member {
-            pid,
-            zombie: state == 'Z',
-            environ,
-            cmdline,
+    let group = u32::try_from(group).ok().map(Pid);
+    (process::list().into_iter())
+        .filter_map(|pid| {
+            let stat = process::stat(pid)?;
+            if Some(stat.group) != group {
+                return None;
+            }
+            let (environ, cmdline) = (process::environ(pid), process::cmdline(pid));
+            if environ.is_none() && !process::exists(pid) {
+                return None;
+            }
+            Some(Member {
+                pid: i32::try_from(pid.0).ok()?,
+                zombie: stat.zombie(),
+                environ,
+                cmdline,
+            })
         })
-    })
-    .collect()
+        .collect()
 }
 
 /// When this machine booted, to the second.
 fn booted() -> Option<SystemTime> {
-    let stat = std::fs::read_to_string("/proc/stat").ok()?;
-    let secs = stat.lines().find_map(|l| l.strip_prefix("btime "))?;
-    Some(UNIX_EPOCH + Duration::from_secs(secs.trim().parse().ok()?))
+    Some(UNIX_EPOCH + Duration::from_secs(crate::sys::host::boot_time()?))
 }
 
 /// Why a terminal's text wasn't read, and what the error said.
@@ -990,14 +984,14 @@ pub fn watch_files(
                 // What it left running in the background goes with it, as
                 // nothing else would stop it: a server would hold its port.
                 if let Some(pid) = pid.filter(|&p| files.still_check(i, p)) {
-                    files.kill_group(i, pid, libc::SIGTERM);
+                    files.kill_group(i, pid, Signal::End);
                 }
                 ended(i, o);
                 return false;
             }
             if ask && panes.gone(&w.check.pane) {
                 if let Some(pid) = pid.filter(|&p| files.still_check(i, p)) {
-                    files.kill_group(i, pid, libc::SIGTERM);
+                    files.kill_group(i, pid, Signal::End);
                 }
                 ended(i, outcome(None, Some("its terminal was closed"), true, 0));
                 return false;
@@ -1033,7 +1027,7 @@ pub fn watch_files(
                 Some((at, _)) if !w.killed && at.elapsed() >= STOP_GRACE => {
                     w.killed = true;
                     if files.still_check(i, pid) {
-                        files.kill_group_of(i, pid, libc::SIGKILL);
+                        files.kill_group_of(i, pid, Signal::Kill);
                     }
                 }
                 Some((at, cut))
@@ -1724,7 +1718,7 @@ mod tests {
         script: Vec<Option<Seen>>,
         now: Vec<u64>,
         look: usize,
-        kills: Vec<(i32, i32)>,
+        kills: Vec<(i32, Signal)>,
     }
 
     impl FarFiles {
@@ -1771,11 +1765,11 @@ mod tests {
                 .unwrap_or_default()
         }
 
-        fn kill_group(&mut self, _i: usize, group: i32, signal: i32) {
+        fn kill_group(&mut self, _i: usize, group: i32, signal: Signal) {
             self.kills.push((group, signal));
         }
 
-        fn kill_group_of(&mut self, _i: usize, pid: i32, signal: i32) {
+        fn kill_group_of(&mut self, _i: usize, pid: i32, signal: Signal) {
             self.kills.push((pid, signal));
         }
 
@@ -1930,14 +1924,6 @@ mod tests {
     }
 
     #[test]
-    fn a_process_state_and_group_are_read_after_its_name() {
-        let stat = "123 (a ) b) (c) S 1 456 456 0 -1 4194560 9";
-        assert_eq!(state_and_group(stat), Some(('S', 456)));
-        assert_eq!(state_and_group("7 (z) Z 1 7 7"), Some(('Z', 7)));
-        assert_eq!(state_and_group("garbage"), None);
-    }
-
-    #[test]
     fn a_checks_script_marks_all_it_starts() {
         let check = rows(&[check("a", Path::new("/r"), "make test")]).remove(0);
         let dir = Path::new("/data/checks/3");
@@ -1987,7 +1973,7 @@ mod tests {
         let mut panes = FarPanes::default();
         let outcomes = far_watch(&mut files, &mut panes, false);
         assert_eq!(outcomes[0].exit, Some(1));
-        assert_eq!(files.kills, [(4_000_000, libc::SIGTERM)]);
+        assert_eq!(files.kills, [(4_000_000, Signal::End)]);
     }
 
     /// Terminals made of plain processes, each with its output in a file.
@@ -2019,7 +2005,7 @@ mod tests {
         }
 
         fn interrupt(&mut self, pane: &str) {
-            kill_group(self.group[pane], libc::SIGINT);
+            let _ = process::signal_group(Pid(self.group[pane] as u32), Signal::Interrupt);
         }
     }
 

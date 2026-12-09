@@ -34,7 +34,6 @@ pub(crate) mod work;
 use std::{
     collections::{BTreeMap, HashMap},
     io::{Read, Write},
-    os::unix::process::CommandExt,
     path::{Path, PathBuf},
     process::{Child, Command, Output, Stdio},
     sync::{
@@ -145,7 +144,10 @@ impl Failure {
         match self {
             Self::BadTarget => "Write it as user@host, the way you'd give it to ssh.".into(),
             Self::NoSsh => "gerdr can't find ssh on this machine.".into(),
-            Self::NoRuntime => "gerdr has no XDG_RUNTIME_DIR to keep the connection in.".into(),
+            Self::NoRuntime => format!(
+                "gerdr has no {} to keep the connection in.",
+                crate::sys::dirs::RUNTIME_VAR
+            ),
             Self::HostKey => "SSH doesn't trust this machine's host key.".into(),
             Self::Auth => "It didn't accept any of your SSH keys.".into(),
             Self::Unreachable(line) => {
@@ -319,30 +321,10 @@ impl Site {
     }
 }
 
-/// The script looking around a machine, for `sh` there: it prints what
-/// `parse_site` reads, and leaves the machine an id (`new_id`) if it has
-/// none. Noise from a login shell's startup files doesn't matter: only the
-/// lines of `env` asked for are kept.
+/// The script looking around a machine, for `sh` there (see
+/// `sys::remote::look_script`).
 fn look_script(new_id: &str, leave: &str) -> String {
-    format!(
-        r#"e=$("${{SHELL:-/bin/sh}}" -lc env </dev/null 2>/dev/null)
-pick() {{ printf '%s\n' "$e" | sed -n "s/^$1=//p" | tail -n 1; }}
-p=$(pick PATH); d=$(pick XDG_DATA_HOME); c=$(pick XDG_CONFIG_HOME)
-d=${{d:-$HOME/.local/share}}; c=${{c:-$HOME/.config}}
-echo "HOME=$HOME"; echo "DATA=$d"; echo "CONFIG=$c"
-for n in {agent_env}; do echo "ENV_$n=$(pick "$n")"; done
-h=$(PATH="$p:$HOME/.local/bin:$HOME/.cargo/bin:$PATH"; export PATH; command -v herdr)
-echo "HERDR=$h"
-echo "GERDR=$(PATH="$p:$HOME/.local/bin:$HOME/.cargo/bin:$PATH"; export PATH; command -v gerdr)"
-r=$(pick XDG_RUNTIME_DIR); echo "RUNTIME=${{r:-${{XDG_RUNTIME_DIR:-/run/user/$(id -u)}}}}"
-if [ -n "$h" ]; then echo "VERSION=$("$h" --version 2>/dev/null)"; fi
-f="$d/gerdr/machine-id"
-mkdir -p "$d/gerdr" && {{ [ -s "$f" ] || echo {new_id} > "$f"; }}
-{leave}echo "MACHINE=$(cat "$f" 2>/dev/null)"
-echo "NOW=$(date +%s)"
-"#,
-        agent_env = crate::ai_work::locate::AGENT_ENV.join(" ")
-    )
+    crate::sys::remote::look_script(new_id, leave, &crate::ai_work::locate::AGENT_ENV.join(" "))
 }
 
 /// The socket of this machine's own worker session, where another gerdr's work
@@ -449,15 +431,8 @@ fn clear_leftovers() {
     }
 }
 
-/// `ssh` over the master at `control`.
-pub(crate) fn over_master(control: &Path, target: &str) -> Command {
-    let mut ssh = Command::new("ssh");
-    ssh.arg("-S")
-        .arg(control)
-        .args(["-o", "BatchMode=yes", "-o", "ControlMaster=no"])
-        .arg(target);
-    ssh
-}
+/// `ssh` over the master at `control` (see `sys::remote::over_master`).
+pub(crate) use crate::sys::remote::over_master;
 
 /// A command for the POSIX shell there, whatever the login shell is.
 fn in_sh(script: &str) -> String {
@@ -695,36 +670,9 @@ fn start_master(
     cancel: &AtomicBool,
 ) -> Result<Child, Failure> {
     let _ = std::fs::remove_file(control);
-    let mut ssh = Command::new("ssh");
-    ssh.args(["-N", "-M", "-S"])
-        .arg(control)
-        .args([
-            "-o",
-            "BatchMode=yes",
-            "-o",
-            "ControlPersist=no",
-            "-o",
-            "StreamLocalBindUnlink=yes",
-            "-o",
-            "ServerAliveInterval=3",
-            "-o",
-            "ServerAliveCountMax=3",
-            "-o",
-        ])
-        .arg(format!("ConnectTimeout={secs}"))
-        .arg(target)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped());
-    // It goes when this thread does, gerdr crashing or not: an `ssh` left
-    // behind would hold a connection nothing uses. No thread of this link
-    // ends while the master is needed.
-    unsafe {
-        ssh.pre_exec(|| {
-            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
-            Ok(())
-        });
-    }
+    // It goes when this thread does (see `master_command`). No thread of
+    // this link ends while the master is needed.
+    let mut ssh = crate::sys::remote::master_command(target, control, secs);
     let mut master = ssh.spawn().map_err(|err| match err.kind() {
         std::io::ErrorKind::NotFound => Failure::NoSsh,
         _ => Failure::Other(err.to_string()),
@@ -793,7 +741,7 @@ fn connect(
         return Err(Failure::BadTarget);
     }
     let dir = links_dir().ok_or(Failure::NoRuntime)?;
-    create_private_dir(&dir).map_err(|err| Failure::Other(err.to_string()))?;
+    crate::sys::fs::create_private_dir(&dir).map_err(|err| Failure::Other(err.to_string()))?;
     let stem = link_stem(&dir, target);
     let control = stem.with_extension("ctl");
     let socket = stem.with_extension("sock");
@@ -905,14 +853,6 @@ fn why_not_answering(control: &Path, target: &str, site: &Site, cancel: &AtomicB
         Ok(_) => Failure::ServerStart(format!("{}/herdr-server.log", site.session())),
         Err(failure) => failure,
     }
-}
-
-fn create_private_dir(dir: &Path) -> std::io::Result<()> {
-    use std::os::unix::fs::DirBuilderExt;
-    std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(dir)
 }
 
 /// The addresses in the order a link tries them: as the machine has them,

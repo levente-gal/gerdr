@@ -113,17 +113,17 @@ impl Tools {
         let pyenv_root = env_dir("PYENV_ROOT")
             .or_else(|| under_home(".pyenv"))
             .filter(|root| root.join("versions").is_dir());
-        // nvm's installer picks `$XDG_CONFIG_HOME/nvm` where that is set,
-        // and gerdr may not have the variable its shell had.
+        // The config folder, none without a home to put it under.
+        let config = Some(crate::sys::dirs::config()).filter(|dir| dir.is_absolute());
+        // nvm's installer picks the config folder's `nvm` where its variable
+        // is set, and gerdr may not have the variable its shell had.
         let nvm_dirs = [
             env_dir("NVM_DIR"),
             under_home(".nvm"),
-            env_dir("XDG_CONFIG_HOME").map(|config| config.join("nvm")),
+            config.as_ref().map(|config| config.join("nvm")),
             under_home(".config/nvm"),
         ];
-        let fish_functions = env_dir("XDG_CONFIG_HOME")
-            .or_else(|| under_home(".config"))
-            .map(|config| config.join("fish/functions"));
+        let fish_functions = config.map(|config| config.join("fish/functions"));
         let mise_bin = find_program("mise");
         let fnm_bin = find_program("fnm");
         let nvm_script = (nvm_dirs.into_iter().flatten())
@@ -155,9 +155,8 @@ fn find_program(program: &str) -> Option<PathBuf> {
         .chain(usual)
         .map(|dir| dir.join(program))
         .find(|file| {
-            use std::os::unix::fs::PermissionsExt;
             file.metadata()
-                .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+                .is_ok_and(|m| m.is_file() && crate::sys::fs::is_executable(&m))
         })
 }
 
@@ -457,7 +456,7 @@ pub fn shell_of(info: &ProcessInfo) -> Shell {
         .find(|process| process.pid == pid)
         .and_then(shell_name);
     let from_proc = || {
-        let comm = std::fs::read_to_string(format!("/proc/{pid}/comm")).ok()?;
+        let comm = crate::sys::process::name(crate::sys::process::Pid(pid as u32))?;
         Shell::named(comm.trim())
     };
     reported.or_else(from_proc).unwrap_or(Shell::Posix)

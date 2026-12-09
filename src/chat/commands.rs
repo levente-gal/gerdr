@@ -83,12 +83,9 @@ pub fn compact_now(agent: &crate::panes::herdr::AgentInfo) -> Result<String, &'s
     }
 }
 
-/// This machine's config folder: `$XDG_CONFIG_HOME`, else `~/.config`.
+/// This machine's config folder (see `sys::dirs::config`).
 pub fn config_dir() -> PathBuf {
-    (std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from))
-        .filter(|dir| dir.is_absolute())
-        .or_else(|| crate::home_dir().map(|home| home.join(".config")))
-        .unwrap_or_default()
+    crate::sys::dirs::config()
 }
 
 /// What follows the `/` of a reply that is a command being typed: a `/`

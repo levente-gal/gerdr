@@ -490,25 +490,24 @@ pub fn redo(done: &Done, back: bool) -> Result<Spot, String> {
 /// disk can't cut the user's file short: to a file beside it with its
 /// mode, then renamed over it.
 fn write_whole(full: &Path, text: &str) -> std::io::Result<()> {
-    use std::{
-        io::Write as _,
-        os::unix::fs::{MetadataExt as _, OpenOptionsExt as _},
-    };
+    use crate::sys::fs;
+    use std::io::Write as _;
     // Through a link, what it points to changes.
     let full = std::fs::canonicalize(full)?;
     let meta = std::fs::metadata(&full)?;
     // A rename would part this name from the file's other hard links.
-    let linked = meta.nlink() > 1;
+    let linked = fs::links(&meta) > 1;
     let name = full.file_name().unwrap_or_default().to_string_lossy();
     let tmp = full.with_file_name(format!(".{name}.{}.tmp", std::process::id()));
     let written = (|| {
         // 0600 until it has the file's mode: the text may be private.
-        let mut file = std::fs::OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(&tmp)?;
+        let mut file = fs::private(
+            std::fs::OpenOptions::new()
+                .create(true)
+                .write(true)
+                .truncate(true),
+        )
+        .open(&tmp)?;
         file.write_all(text.as_bytes())?;
         file.sync_all()?;
         if linked {
@@ -516,13 +515,10 @@ fn write_whole(full: &Path, text: &str) -> std::io::Result<()> {
         }
         file.set_permissions(meta.permissions())?;
         // Not root, another's file can't stay theirs: it becomes ours.
-        match std::os::unix::fs::fchown(&file, Some(meta.uid()), Some(meta.gid())) {
-            Err(err) if err.raw_os_error() != Some(libc::EPERM) => {
-                tracing::warn!("keeping the owner of {}: {err}", full.display());
-            }
-            _ => {}
+        if let Err(err) = fs::keep_owner(&file, &meta) {
+            tracing::warn!("keeping the owner of {}: {err}", full.display());
         }
-        copy_xattrs(&full, &file);
+        fs::copy_attrs(&full, &file);
         std::fs::rename(&tmp, &full)
     })();
     if written.is_err() {
@@ -548,57 +544,6 @@ fn write_whole(full: &Path, text: &str) -> std::io::Result<()> {
         let _ = std::fs::remove_file(&tmp);
     }
     Ok(())
-}
-
-/// Copy the extended attributes of the file at `from` onto `to`, which
-/// takes its place by a rename. What fails is logged: the text is written.
-fn copy_xattrs(from: &Path, to: &std::fs::File) {
-    use std::{ffi::CString, os::fd::AsRawFd as _, os::unix::ffi::OsStrExt as _};
-    let warn = |what: &str| {
-        let err = std::io::Error::last_os_error();
-        // Unsupported, or refused by policy (an SELinux label not ours to
-        // set): the new file keeps the label it was given, nothing to say.
-        if !matches!(
-            err.raw_os_error(),
-            Some(libc::ENOTSUP | libc::EPERM | libc::EACCES)
-        ) {
-            tracing::warn!("copying {what} of {}: {err}", from.display());
-        }
-    };
-    let Ok(path) = CString::new(from.as_os_str().as_bytes()) else {
-        return;
-    };
-    // SAFETY: a NUL-ended path and buffers of the lengths given, here and below.
-    let len = unsafe { libc::llistxattr(path.as_ptr(), std::ptr::null_mut(), 0) };
-    let mut names = vec![0u8; len.max(0) as usize];
-    let len = unsafe { libc::llistxattr(path.as_ptr(), names.as_mut_ptr().cast(), names.len()) };
-    if len < 0 {
-        return warn("the extended attributes");
-    }
-    for name in names[..len as usize]
-        .split(|b| *b == 0)
-        .filter(|n| !n.is_empty())
-    {
-        let name = CString::new(name).unwrap_or_default();
-        let at = |buf: &mut [u8]| unsafe {
-            libc::lgetxattr(
-                path.as_ptr(),
-                name.as_ptr(),
-                buf.as_mut_ptr().cast(),
-                buf.len(),
-            )
-        };
-        let mut value = vec![0u8; at(&mut []).max(0) as usize];
-        let size = at(&mut value);
-        let fd = to.as_raw_fd();
-        if size < 0
-            || unsafe {
-                libc::fsetxattr(fd, name.as_ptr(), value.as_ptr().cast(), size as usize, 0)
-            } < 0
-        {
-            warn(&name.to_string_lossy());
-        }
-    }
 }
 
 /// The text of the file at `path`.

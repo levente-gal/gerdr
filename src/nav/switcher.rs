@@ -25,8 +25,6 @@
 use std::{
     cmp::Reverse,
     collections::{HashMap, HashSet},
-    ffi::OsStr,
-    os::unix::ffi::OsStrExt,
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::atomic::{AtomicU64, Ordering},
@@ -118,7 +116,7 @@ pub enum Target {
     /// Everything drawn a step bigger or smaller, or at the monitor's size.
     Zoom(ZoomStep),
     TextSize(ZoomStep),
-    /// The dialog raising the inotify limit (see `inotify_limit`).
+    /// The dialog raising the inotify limit (see `sys::watch::limit`).
     RaiseInotifyLimit,
     /// Start the flow daemon again (see `Gerdr::restart_flow`).
     RestartFlow,
@@ -2315,7 +2313,7 @@ fn zoxide_dirs() -> Vec<PathBuf> {
             .stdout
             .split(|b| *b == b'\n')
             .filter(|line| !line.is_empty())
-            .map(|line| PathBuf::from(OsStr::from_bytes(line)))
+            .map(crate::sys::fs::path_from_bytes)
             .collect(),
         Ok(_) => Vec::new(),
         Err(err) => {

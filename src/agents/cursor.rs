@@ -17,7 +17,6 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
-    os::unix::net::UnixDatagram,
     path::{Path, PathBuf},
     sync::mpsc,
     time::Duration,
@@ -27,6 +26,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::panes::herdr::{AgentStatus, runtime_dir};
+use crate::sys::ipc::Datagram;
 
 /// How often the database is read.
 pub const DB_INTERVAL: Duration = Duration::from_secs(1);
@@ -929,7 +929,7 @@ fn read_if_changed(
 }
 
 /// Where gerdr on Wayland socket `socket_name` hears hooks:
-/// `$XDG_RUNTIME_DIR/<socket_name>.cursor`, "gerdr-" first unless the name
+/// `<runtime dir>/<socket_name>.cursor`, "gerdr-" first unless the name
 /// starts with "gerdr" (as `run_hook` looks for them).
 pub fn hook_socket(socket_name: &std::ffi::OsStr) -> Option<PathBuf> {
     let socket_name = socket_name.to_string_lossy();
@@ -943,9 +943,9 @@ pub fn hook_socket(socket_name: &std::ffi::OsStr) -> Option<PathBuf> {
 
 /// Listen for hooks at `path`, made anew, without blocking. The sockets
 /// gerdrs that are gone left next to it go.
-pub fn bind_hook_socket(path: &Path) -> std::io::Result<UnixDatagram> {
+pub fn bind_hook_socket(path: &Path) -> std::io::Result<Datagram> {
     let _ = std::fs::remove_file(path);
-    let socket = UnixDatagram::bind(path)?;
+    let socket = Datagram::bind(path)?;
     socket.set_nonblocking(true)?;
     if let Some(dir) = path.parent() {
         remove_dead_sockets(dir);
@@ -955,7 +955,7 @@ pub fn bind_hook_socket(path: &Path) -> std::io::Result<UnixDatagram> {
 
 /// Remove the hook sockets in `dir` no gerdr listens on.
 fn remove_dead_sockets(dir: &Path) {
-    let (Ok(probe), Ok(entries)) = (UnixDatagram::unbound(), std::fs::read_dir(dir)) else {
+    let (Ok(probe), Ok(entries)) = (Datagram::unbound(), std::fs::read_dir(dir)) else {
         return;
     };
     let _ = probe.set_nonblocking(true);
@@ -981,7 +981,7 @@ fn is_hook_socket(path: &Path) -> bool {
 }
 
 /// The events waiting on `socket`.
-pub fn take_events(socket: &UnixDatagram) -> Vec<HookEvent> {
+pub fn take_events(socket: &Datagram) -> Vec<HookEvent> {
     let mut events = Vec::new();
     let mut buf = vec![0u8; 64 << 10];
     while let Ok(n) = socket.recv(&mut buf) {
@@ -1071,7 +1071,7 @@ impl crate::Gerdr {
                     self.cursor.socket = Some(path);
                 }
             }
-            None => tracing::warn!("cursor's hooks: no XDG_RUNTIME_DIR"),
+            None => tracing::warn!("cursor's hooks: no {}", crate::sys::dirs::RUNTIME_VAR),
         }
         let timer = Timer::from_duration(DB_INTERVAL);
         let tick = |_, _: &mut (), state: &mut crate::Gerdr| {
@@ -1749,7 +1749,7 @@ mod tests {
         let path = dir.join("gerdr-test.cursor");
         let socket = bind_hook_socket(&path).unwrap();
         let event = hook("stop", Some("completed"), 1);
-        let sender = UnixDatagram::unbound().unwrap();
+        let sender = Datagram::unbound().unwrap();
         sender
             .send_to(&serde_json::to_vec(&event).unwrap(), &path)
             .unwrap();
@@ -1882,7 +1882,7 @@ mod tests {
 
     #[test]
     fn a_hook_time_ahead_of_now_is_now() {
-        let (sender, receiver) = UnixDatagram::pair().unwrap();
+        let (sender, receiver) = Datagram::pair().unwrap();
         receiver.set_nonblocking(true).unwrap();
         for at_ms in [i64::MAX, i64::MIN, 5] {
             let message = serde_json::to_vec(&hook("stop", None, at_ms)).unwrap();

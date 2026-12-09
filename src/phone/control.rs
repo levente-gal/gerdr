@@ -7,7 +7,6 @@
 
 use std::{
     io::{BufRead, BufReader, Read, Write},
-    os::unix::net::{UnixListener, UnixStream},
     path::PathBuf,
     sync::mpsc,
     time::{Duration, Instant},
@@ -25,6 +24,7 @@ use crate::{
     features::PhoneAct,
     phone::web_push::{Note, Pusher},
     sys::host_idle,
+    sys::ipc::{Listener, Stream},
 };
 
 /// The most a request may take.
@@ -161,7 +161,7 @@ fn listen(path: &std::path::Path) -> std::io::Result<channel::Channel<Call>> {
         Err(err) if err.kind() != std::io::ErrorKind::NotFound => return Err(err),
         _ => {}
     }
-    let listener = UnixListener::bind(path)?;
+    let listener = Listener::bind(path)?;
     let (tx, rx) = channel::channel();
     std::thread::spawn(move || {
         for stream in listener.incoming() {
@@ -179,7 +179,7 @@ fn listen(path: &std::path::Path) -> std::io::Result<channel::Channel<Call>> {
     Ok(rx)
 }
 
-fn serve(stream: UnixStream, tx: &channel::Sender<Call>) {
+fn serve(stream: Stream, tx: &channel::Sender<Call>) {
     let mut line = String::new();
     let read = BufReader::new((&stream).take(REQUEST_MAX)).read_line(&mut line);
     let answer = match read.map_err(|e| e.to_string()).and_then(|_| {
@@ -216,7 +216,7 @@ fn remove_dead_sockets(dir: &std::path::Path, mine: &std::path::Path) {
         if path == mine || !name.is_some_and(|n| is_socket_name(&n)) {
             continue;
         }
-        if let Err(err) = UnixStream::connect(&path)
+        if let Err(err) = Stream::connect(&path)
             && err.kind() == std::io::ErrorKind::ConnectionRefused
             && let Err(err) = std::fs::remove_file(&path)
         {
@@ -578,9 +578,9 @@ mod tests {
             dir.join("phone-2.sock"),
             dir.join("phone-3.sock"),
         );
-        drop(UnixListener::bind(&dead).expect("dead"));
-        let _live = UnixListener::bind(&live).expect("live");
-        drop(UnixListener::bind(&mine).expect("mine"));
+        drop(Listener::bind(&dead).expect("dead"));
+        let _live = Listener::bind(&live).expect("live");
+        drop(Listener::bind(&mine).expect("mine"));
         std::fs::write(dir.join("other.sock"), "").expect("other");
         remove_dead_sockets(&dir, &mine);
         assert!(!dead.exists());
@@ -590,7 +590,7 @@ mod tests {
 
     #[test]
     fn a_request_is_answered_on_its_connection() {
-        let (a, b) = UnixStream::pair().expect("pair");
+        let (a, b) = Stream::pair().expect("pair");
         let (tx, rx) = channel::channel::<Call>();
         let server = std::thread::spawn(move || serve(b, &tx));
         writeln!(&a, r#"{{"op":"offer","project":"p","slug":"s"}}"#).expect("write");

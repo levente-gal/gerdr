@@ -14,7 +14,6 @@
 use std::{
     collections::{BTreeMap, HashMap},
     io::{BufRead, BufReader, Read, Write},
-    os::unix::net::{UnixListener, UnixStream},
     path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, Instant},
@@ -22,6 +21,8 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+
+use crate::sys::ipc::{Listener, Stream};
 
 use super::Item;
 use crate::panes::herdr::AgentSession;
@@ -290,7 +291,7 @@ impl PaneLive {
 pub struct HeldAsk {
     pub pane: String,
     pub conn: u64,
-    pub stream: UnixStream,
+    pub stream: Stream,
     /// The running call it asks for, as its tool and line match: once that
     /// call ends, the TUI's own prompt answered it (`settled_by`).
     pub call: Option<String>,
@@ -341,7 +342,7 @@ pub fn from_env() -> Option<(PathBuf, String)> {
 /// to `ASK_WAIT` and a little: `None` when no gerdr listens or it said
 /// nothing. Never fails: a hook must not get in its agent's way.
 pub fn send(socket: &Path, event: &LiveEvent) -> Option<Answer> {
-    let mut stream = UnixStream::connect(socket).ok()?;
+    let mut stream = Stream::connect(socket).ok()?;
     let wait = matches!(event.what, What::Ask { .. }).then_some(ASK_WAIT);
     let _ = stream.set_write_timeout(Some(SEND_WAIT));
     let mut line = serde_json::to_vec(event).ok()?;
@@ -357,9 +358,9 @@ pub fn send(socket: &Path, event: &LiveEvent) -> Option<Answer> {
 }
 
 /// Listen at `path`, made anew, without blocking.
-pub fn bind(path: &Path) -> std::io::Result<UnixListener> {
+pub fn bind(path: &Path) -> std::io::Result<Listener> {
     let _ = std::fs::remove_file(path);
-    let listener = UnixListener::bind(path)?;
+    let listener = Listener::bind(path)?;
     listener.set_nonblocking(true)?;
     Ok(listener)
 }
@@ -382,7 +383,7 @@ pub fn take_lines(buf: &mut Vec<u8>) -> (Vec<LiveEvent>, bool) {
 }
 
 /// Write `answer` on `stream`, one line; a hook gone meanwhile is fine.
-pub fn answer(stream: &mut UnixStream, answer: &Answer) {
+pub fn answer(stream: &mut Stream, answer: &Answer) {
     if let Ok(mut line) = serde_json::to_vec(answer) {
         line.push(b'\n');
         let _ = stream.set_write_timeout(Some(SEND_WAIT));
@@ -531,9 +532,9 @@ pub(crate) mod tests {
     fn an_ask_waits_for_its_answer_on_the_connection() {
         let dir = TempDir::new();
         let path = dir.path().join("live.sock");
-        let listener = UnixListener::bind(&path).unwrap();
+        let listener = Listener::bind(&path).unwrap();
         let server = std::thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
+            let mut stream = listener.accept().unwrap();
             let mut line = String::new();
             BufReader::new(stream.try_clone().unwrap())
                 .read_line(&mut line)

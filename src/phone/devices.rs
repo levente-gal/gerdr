@@ -234,17 +234,16 @@ pub fn started(port: u16) {
 fn server() -> Option<(Server, bool)> {
     let text = std::fs::read(server_path()?).ok()?;
     let server: Server = serde_json::from_slice(&text).ok()?;
-    let proc = PathBuf::from(format!("/proc/{}", server.pid));
+    let pid = crate::sys::process::Pid(server.pid);
     // A pid used again by another program isn't the server.
-    let cmdline = std::fs::read(proc.join("cmdline")).ok()?;
+    let cmdline = crate::sys::process::cmdline(pid)?;
     if !cmdline
         .split(|b| *b == 0)
         .any(|arg| arg == crate::phone::COMMAND.as_bytes())
     {
         return None;
     }
-    let cgroup = std::fs::read_to_string(proc.join("cgroup")).unwrap_or_default();
-    let in_unit = cgroup.contains(&format!("/{UNIT}.service"));
+    let in_unit = crate::sys::service::in_unit(pid, UNIT);
     Some((server, in_unit))
 }
 
@@ -465,13 +464,11 @@ impl Gerdr {
                     return self.show_warning("The phone view isn't running".to_owned());
                 };
                 // Started by hand, not as the unit: it ends with its signal.
-                // SAFETY: kill takes no pointers; the pid is the server's,
-                // checked against its command line just now.
-                if unsafe { libc::kill(server.pid as i32, libc::SIGTERM) } == 0 {
-                    self.show_success("Stopped the phone view".to_owned());
-                } else {
-                    let err = std::io::Error::last_os_error();
-                    self.show_error(format!("Couldn't stop the phone view: {err}"));
+                // The pid is the server's, checked against its command line just now.
+                let pid = crate::sys::process::Pid(server.pid);
+                match crate::sys::process::signal(pid, crate::sys::process::Signal::End) {
+                    Ok(()) => self.show_success("Stopped the phone view".to_owned()),
+                    Err(err) => self.show_error(format!("Couldn't stop the phone view: {err}")),
                 }
                 return self.look_at_kept();
             }
@@ -485,12 +482,12 @@ impl Gerdr {
                 return self.look_at_kept();
             }
         };
-        self.systemctl(verb);
+        self.phone_unit(verb);
     }
 
-    /// `systemctl --user <verb> gerdr-phone`, off the loop's thread; what
+    /// Start, stop or restart (`verb`) the phone view's service, off the loop's thread; what
     /// it did shows when it is done.
-    fn systemctl(&mut self, verb: &'static str) {
+    fn phone_unit(&mut self, verb: &'static str) {
         let (tx, rx) = channel::channel::<Result<(), String>>();
         let done = move |event, _: &mut (), state: &mut Gerdr| {
             let channel::Event::Msg(result) = event else {
@@ -511,20 +508,7 @@ impl Gerdr {
             return self.show_error(format!("Couldn't {verb} the phone view: {err}"));
         }
         std::thread::spawn(move || {
-            let result = Command::new("systemctl")
-                .args(["--user", verb, UNIT])
-                .output()
-                .map_err(|err| format!("systemctl: {err}"))
-                .and_then(|out| {
-                    out.status
-                        .success()
-                        .then_some(())
-                        // Toasts have no full stop; systemctl's lines do.
-                        .ok_or_else(|| {
-                            let said = String::from_utf8_lossy(&out.stderr);
-                            said.trim().trim_end_matches('.').to_owned()
-                        })
-                });
+            let result = crate::sys::service::user_unit(verb, UNIT);
             // The loop ends only with gerdr.
             let _ = tx.send(result);
         });

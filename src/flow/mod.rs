@@ -22,7 +22,6 @@ pub mod view;
 use std::{
     collections::{BTreeMap, BTreeSet},
     io::{BufRead, BufReader, Write},
-    os::unix::net::{UnixListener, UnixStream},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::Duration,
@@ -33,6 +32,7 @@ use serde::{Deserialize, Serialize};
 use crate::feature::{Feature, Stage, store};
 use crate::features::stages::fix::{FixStart, Go};
 use crate::machines::work::WorkEvent;
+use crate::sys::ipc::{Listener, Stream};
 
 /// What a desktop and the daemon must both speak; a daemon of another is
 /// told to quit.
@@ -585,9 +585,9 @@ pub enum Reply {
 /// and when it was written. The binary as it was started, even once
 /// replaced on disk.
 pub fn build() -> String {
-    std::fs::metadata("/proc/self/exe").map_or_else(
+    crate::sys::process::own_binary().map_or_else(
         |err| {
-            tracing::warn!("flow: /proc/self/exe: {err}");
+            tracing::warn!("flow: own binary: {err}");
             String::new()
         },
         |meta| {
@@ -643,7 +643,7 @@ fn files_changed(dir: &Path, depth: u32) -> Option<(u64, u32)> {
 /// A connection hearing changes.
 struct Subscriber {
     id: u64,
-    out: UnixStream,
+    out: Stream,
     projects: BTreeSet<String>,
     /// What it last told of the panes of the project it shows.
     facts: Option<engine::PaneFacts>,
@@ -899,7 +899,7 @@ impl State {
         });
     }
 
-    fn subscribe(&mut self, id: u64, out: &UnixStream, projects: Vec<String>) -> Reply {
+    fn subscribe(&mut self, id: u64, out: &Stream, projects: Vec<String>) -> Reply {
         let projects = projects.into_iter().collect();
         if let Some(s) = self.subscribers.iter_mut().find(|s| s.id == id) {
             s.projects = projects;
@@ -951,14 +951,7 @@ fn serve(path: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
     // One daemon: the lock is held while it lives, and goes with it.
     let lock = std::fs::File::create(dir.join("flow.lock"))?;
-    // SAFETY: flock on a file this process owns.
-    if unsafe {
-        libc::flock(
-            std::os::fd::AsRawFd::as_raw_fd(&lock),
-            libc::LOCK_EX | libc::LOCK_NB,
-        )
-    } != 0
-    {
+    if crate::sys::lock::exclusive_now(&lock).is_err() {
         tracing::info!("flow: another daemon runs");
         return Ok(());
     }
@@ -966,7 +959,7 @@ fn serve(path: &Path) -> std::io::Result<()> {
         Err(err) if err.kind() != std::io::ErrorKind::NotFound => return Err(err),
         _ => {}
     }
-    let listener = UnixListener::bind(path)?;
+    let listener = Listener::bind(path)?;
     let boot = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos() as u64)
@@ -1708,7 +1701,7 @@ type MachineEvents = (
 );
 
 /// Answer connection `id`'s requests until it ends.
-fn connection(id: u64, stream: UnixStream, state: &Mutex<Daemon>, path: &Path) {
+fn connection(id: u64, stream: Stream, state: &Mutex<Daemon>, path: &Path) {
     /// Counts the connection in `CONNECTIONS` while it is open.
     struct Open;
     impl Drop for Open {
@@ -1841,8 +1834,8 @@ mod tests {
     #[test]
     fn what_the_flow_asks_goes_to_the_first_desktop_showing_the_project() {
         let mut state = State::new(Some(root()), 1);
-        let (a, a_read) = UnixStream::pair().unwrap();
-        let (b, b_read) = UnixStream::pair().unwrap();
+        let (a, a_read) = Stream::pair().unwrap();
+        let (b, b_read) = Stream::pair().unwrap();
         state.subscribe(1, &a, vec!["p".into()]);
         state.subscribe(2, &b, vec!["p".into()]);
         state.subscribe(3, &b, vec!["p".into()]);
@@ -1883,7 +1876,7 @@ mod tests {
             idle_since: None,
             lines: None,
         };
-        let (a, a_read) = UnixStream::pair().unwrap();
+        let (a, a_read) = Stream::pair().unwrap();
         daemon.state.subscribe(1, &a, vec!["p".into()]);
         let busy = crate::features::Busy {
             project: "p".into(),
@@ -1897,13 +1890,13 @@ mod tests {
         let started = daemon.state.mirror.busy[0].1;
         daemon.mirror();
         // A later subscriber has it too, as it is.
-        let (b, b_read) = UnixStream::pair().unwrap();
+        let (b, b_read) = Stream::pair().unwrap();
         daemon.state.subscribe(2, &b, vec!["q".into()]);
         daemon.mirror();
         daemon.engine.jobs.running.busy.clear();
         daemon.mirror();
         drop((daemon, a, b));
-        let read = |r: UnixStream| -> Vec<crate::features::Mirror> {
+        let read = |r: Stream| -> Vec<crate::features::Mirror> {
             (BufReader::new(r).lines())
                 .map(|l| match serde_json::from_str(&l.unwrap()).unwrap() {
                     Reply::Mirror { mirror } => *mirror,
@@ -2248,7 +2241,7 @@ mod tests {
         let held = daemon.state.feature("p", "a").unwrap().clone();
         daemon.engine.poll([&held]);
         // The desktop running the flow shows none of it: desktop 2 took it over.
-        let (a, _a_read) = UnixStream::pair().unwrap();
+        let (a, _a_read) = Stream::pair().unwrap();
         daemon.state.subscribe(1, &a, vec!["p".into()]);
         daemon.state.subscribers[0].facts = Some(engine::PaneFacts {
             shown: Some("p".into()),
@@ -2324,7 +2317,7 @@ mod tests {
         assert!(facts.here.is_empty());
         assert_eq!(facts.lines_watched, BTreeSet::from(["p1".to_owned()]));
         // The first desktop to show it is told, once.
-        let (a, a_read) = UnixStream::pair().unwrap();
+        let (a, a_read) = Stream::pair().unwrap();
         daemon.state.subscribe(1, &a, vec!["p".into()]);
         daemon.state.subscribers[0].facts = Some(engine::PaneFacts {
             shown: Some("p".into()),

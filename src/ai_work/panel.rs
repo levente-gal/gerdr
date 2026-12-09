@@ -1168,28 +1168,20 @@ fn clock(at: Option<u64>, now: u64) -> String {
     let Some(at) = at else {
         return NONE.into();
     };
-    let local = |secs: u64| {
-        let time = libc::time_t::try_from(secs).ok()?;
-        // SAFETY: `localtime_r` writes only to the `tm` it is given, and an
-        // all-zero `tm` is a valid one.
-        unsafe {
-            let mut tm: libc::tm = std::mem::zeroed();
-            (!libc::localtime_r(&time, &mut tm).is_null()).then_some(tm)
-        }
-    };
+    let local = crate::sys::clock::Local::at;
     let (Some(tm), Some(today)) = (local(at), local(now)) else {
         return ago(now, at);
     };
     const MONTHS: [&str; 12] = [
         "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
     ];
-    let hm = format!("{:02}:{:02}", tm.tm_hour, tm.tm_min);
-    let same_day = (tm.tm_year, tm.tm_yday) == (today.tm_year, today.tm_yday);
+    let hm = format!("{:02}:{:02}", tm.hour, tm.minute);
+    let same_day = (tm.year, tm.yearday) == (today.year, today.yearday);
     match same_day {
         true => hm,
         false => {
-            let month = MONTHS.get(tm.tm_mon as usize).copied().unwrap_or("");
-            format!("{month} {} {hm}", tm.tm_mday)
+            let month = MONTHS.get((tm.month - 1) as usize).copied().unwrap_or("");
+            format!("{month} {} {hm}", tm.day)
         }
     }
 }

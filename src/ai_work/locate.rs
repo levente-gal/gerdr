@@ -121,7 +121,7 @@ impl Homes {
         if let Some(codex) = env("CODEX_HOME") {
             homes.codex = codex;
         }
-        if let Some(data) = env("XDG_DATA_HOME") {
+        if let Some(data) = env(crate::sys::dirs::DATA_VAR) {
             homes.opencode = data.join("opencode").join("opencode.db");
         }
         if let Some(sessions) = env("PI_CODING_AGENT_SESSION_DIR") {

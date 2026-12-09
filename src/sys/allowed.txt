@@ -1,0 +1,11 @@
+# Files outside src/sys that still make an OS call (ADR 0017), each with
+# why. The guard in src/sys/guard.rs fails on a file not listed here, and
+# on a listed file that makes none any more: this list only shrinks.
+#
+# "frontend" is the window, not the OS: out of scope until the desktop is
+# a cargo feature. "by design" stays.
+
+src/handlers.rs                             # frontend: Wayland handlers hold the client fds
+src/panes/herdr.rs                          # by design: herdr is told XDG_CONFIG_HOME, its own interface on every OS; its event sockets give the event loop their AsFd (ADR 0017)
+src/panes/x11.rs                            # frontend: the X11 bridge
+src/projects/mod.rs                         # by design: "sudo" is a word of the rerun deny list, not a call

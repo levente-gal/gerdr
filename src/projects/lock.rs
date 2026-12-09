@@ -14,7 +14,6 @@
 
 use std::fs::{File, OpenOptions};
 use std::io;
-use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -44,7 +43,7 @@ impl ProjectLock {
         let file = open(dir, id)?;
         let until = Instant::now() + TAKE_FOR;
         // Only a test holds it exclusively, and only for a moment.
-        while let Err(err) = flock(&file, libc::LOCK_SH | libc::LOCK_NB) {
+        while let Err(err) = crate::sys::lock::shared_now(&file) {
             if err.kind() != io::ErrorKind::WouldBlock || Instant::now() > until {
                 return Err(err);
             }
@@ -70,7 +69,7 @@ pub fn is_open_elsewhere(dir: &Path, id: &str) -> bool {
     // Closing the file lets go of the lock just taken. Another gerdr's
     // test holds it a moment only; a gerdr's shared lock stays.
     for test in 0..TESTS {
-        if flock(&file, libc::LOCK_EX | libc::LOCK_NB).is_ok() {
+        if crate::sys::lock::exclusive_now(&file).is_ok() {
             return false;
         }
         if test + 1 < TESTS {
@@ -88,14 +87,6 @@ fn open(dir: &Path, id: &str) -> io::Result<File> {
         .create(true)
         .truncate(false)
         .open(dir.join(format!("{id}.lock")))
-}
-
-fn flock(file: &File, op: libc::c_int) -> io::Result<()> {
-    // Safety: the fd is open for as long as `file` lives.
-    match unsafe { libc::flock(file.as_raw_fd(), op) } {
-        0 => Ok(()),
-        _ => Err(io::Error::last_os_error()),
-    }
 }
 
 #[cfg(test)]
@@ -151,7 +142,7 @@ mod tests {
     fn a_lock_is_taken_while_another_gerdr_tests_it() {
         let dir = temp_dir("tested");
         let test = open(&dir, "aft").unwrap();
-        flock(&test, libc::LOCK_EX | libc::LOCK_NB).unwrap();
+        crate::sys::lock::exclusive_now(&test).unwrap();
         let ends = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(20));
             drop(test);

@@ -47,9 +47,8 @@ fn used(data: &Value, models: Option<&Path>) -> Option<Context> {
 
 /// Where OpenCode keeps its models list: its cache folder.
 fn models_json() -> Option<PathBuf> {
-    let cache = (std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from))
-        .filter(|dir| dir.is_absolute())
-        .or_else(|| crate::home_dir().map(|home| home.join(".cache")))?;
+    // None without a home: no cache folder then, not a relative one.
+    let cache = Some(crate::sys::dirs::cache()).filter(|dir| dir.is_absolute())?;
     Some(cache.join("opencode/models.json"))
 }
 

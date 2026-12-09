@@ -8,9 +8,8 @@
 
 use std::{
     collections::BTreeMap,
-    fs::{DirBuilder, File, OpenOptions},
+    fs::{File, OpenOptions},
     io::{self, Write as _},
-    os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _},
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
 };
@@ -18,6 +17,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use super::{BlobRef, Line};
+use crate::sys::fs::{create_private_dir, private};
 
 /// The events file of machine `machine` in feature folder `dir`.
 pub fn events_path(dir: &Path, machine: &str) -> PathBuf {
@@ -55,7 +55,7 @@ pub fn safe_name(name: &str) -> String {
 
 /// Make folder `path` and those above it, each made 0700.
 pub fn make_dir(path: &Path) -> io::Result<()> {
-    DirBuilder::new().recursive(true).mode(0o700).create(path)
+    create_private_dir(path)
 }
 
 /// File `path` opened to append to; it and its folders are made as needed,
@@ -64,11 +64,7 @@ pub fn open_append(path: &Path) -> io::Result<File> {
     if let Some(parent) = path.parent() {
         make_dir(parent)?;
     }
-    OpenOptions::new()
-        .create(true)
-        .append(true)
-        .mode(0o600)
-        .open(path)
+    private(OpenOptions::new().create(true).append(true)).open(path)
 }
 
 /// Write `bytes` to `path` whole or not at all: to a file beside it, then
@@ -90,12 +86,8 @@ pub fn atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let n = N.fetch_add(1, Ordering::Relaxed);
     let tmp = parent.join(format!(".{name}.{}-{n}.tmp", std::process::id()));
     let written = (|| {
-        let mut file = OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(&tmp)?;
+        let mut file =
+            private(OpenOptions::new().create(true).write(true).truncate(true)).open(&tmp)?;
         file.write_all(bytes)?;
         if let Ok(old) = std::fs::metadata(path) {
             file.set_permissions(old.permissions())?;

@@ -11,10 +11,7 @@ use std::{
     collections::{BTreeMap, HashMap},
     ffi::OsStr,
     io::{BufRead, BufReader, ErrorKind, Read, Write},
-    os::{
-        fd::{AsFd, BorrowedFd},
-        unix::{net::UnixStream, process::CommandExt},
-    },
+    os::fd::{AsFd, BorrowedFd},
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::mpsc,
@@ -25,8 +22,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{
-    Theme, agents::integrations::cursor::launch as cursor_launch, home_dir, panes::layout::Dir,
-    state_dir,
+    Theme, agents::integrations::cursor::launch as cursor_launch, panes::layout::Dir, state_dir,
+    sys::ipc::Stream,
 };
 
 /// Who gerdr's workspace metadata is reported as.
@@ -70,23 +67,12 @@ const SERVER_LOG: &str = "herdr-server.log";
 /// A server log bigger than this is started over.
 const SERVER_LOG_MAX: u64 = 1 << 20;
 
-/// herdr's config folder's parent: `$XDG_CONFIG_HOME`, by default
-/// `~/.config`. herdr keeps its sessions under it.
-pub(crate) fn config_home() -> PathBuf {
-    std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .filter(|dir| dir.is_absolute())
-        .unwrap_or_else(|| home_dir().unwrap_or_default().join(".config"))
-}
+/// herdr's config folder's parent: the user's config folder. herdr keeps
+/// its sessions under it.
+pub(crate) use crate::sys::dirs::config as config_home;
 
-/// `$XDG_RUNTIME_DIR`, the user's own private folder for sockets; none
-/// without it (a world-writable temp folder is no place for a config
-/// link another user could plant first).
-pub(crate) fn runtime_dir() -> Option<PathBuf> {
-    std::env::var_os("XDG_RUNTIME_DIR")
-        .map(PathBuf::from)
-        .filter(|dir| dir.is_absolute())
-}
+/// The user's own private folder for sockets (see `sys::dirs::runtime`).
+pub(crate) use crate::sys::dirs::runtime as runtime_dir;
 
 /// The socket of `session` under the config folder `config`, as the
 /// server puts it (herdr 0.9 takes no socket path: `HERDR_SOCKET_PATH` is
@@ -123,8 +109,9 @@ fn pick_config_home(session: &str, config: &Path, runtime: Option<&Path>) -> (Pa
         }
         None => {
             tracing::warn!(
-                "the herdr socket path is too long under {} and XDG_RUNTIME_DIR is not set",
-                config.display()
+                "the herdr socket path is too long under {} and {} is not set",
+                config.display(),
+                crate::sys::dirs::RUNTIME_VAR
             );
             (config.to_path_buf(), false)
         }
@@ -160,7 +147,7 @@ fn link_config(link: &Path, config: &Path) -> std::io::Result<()> {
         Err(err) if err.kind() == ErrorKind::NotFound => {}
         Err(err) => return Err(err),
     }
-    std::os::unix::fs::symlink(config, link)
+    crate::sys::fs::link(config, link)
 }
 
 /// Where herdr keeps named session `session`: its socket, log and saved
@@ -219,13 +206,11 @@ pub fn has_saved_layout(session: &str) -> bool {
 /// Where the `herdr` executable is, looking through the folders of `path`
 /// (as in `PATH`).
 pub fn find_on_path(path: &OsStr) -> Option<PathBuf> {
-    use std::os::unix::fs::PermissionsExt;
     std::env::split_paths(path)
         .filter(|dir| !dir.as_os_str().is_empty())
         .map(|dir| dir.join("herdr"))
         .find(|file| {
-            std::fs::metadata(file)
-                .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+            std::fs::metadata(file).is_ok_and(|m| m.is_file() && crate::sys::fs::is_executable(&m))
         })
 }
 
@@ -276,41 +261,9 @@ const SERVER_SLICE: &str = "gerdr-herdr.slice";
 const SERVER_MEMORY_HIGH: &str = "MemoryHigh=60%";
 
 /// The command starting a herdr server: in `SERVER_SLICE` when the user's
-/// systemd takes its cap, else plain `herdr`.
+/// service manager takes its cap, else plain `herdr`.
 fn server_command() -> Command {
-    let capped = Command::new("systemctl")
-        .args(["--user", "set-property", "--runtime", SERVER_SLICE])
-        .arg(SERVER_MEMORY_HIGH)
-        .stdin(Stdio::null())
-        .output();
-    match capped {
-        Ok(out) if out.status.success() => in_slice(true),
-        Ok(out) => {
-            let said = String::from_utf8_lossy(&out.stderr);
-            tracing::warn!(
-                "herdr server starts without a memory cap: systemctl: {}",
-                said.trim()
-            );
-            in_slice(false)
-        }
-        Err(err) => {
-            tracing::warn!("herdr server starts without a memory cap: systemctl: {err}");
-            in_slice(false)
-        }
-    }
-}
-
-/// `herdr`, run through `systemd-run` in `SERVER_SLICE` when `slice`: a
-/// scope keeps the process, so its pid, session and env stay as spawned.
-fn in_slice(slice: bool) -> Command {
-    if !slice {
-        return Command::new("herdr");
-    }
-    let mut cmd = Command::new("systemd-run");
-    cmd.args(["--user", "--scope", "--quiet", "--collect"])
-        .arg(format!("--slice={SERVER_SLICE}"))
-        .args(["--description=herdr server started by gerdr", "--", "herdr"]);
-    cmd
+    crate::sys::service::capped("herdr", SERVER_SLICE, SERVER_MEMORY_HIGH, "herdr server")
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -770,13 +723,7 @@ impl Herdr {
                 server.stderr(Stdio::null());
             }
         }
-        // Safety: setsid is async-signal-safe.
-        unsafe {
-            server.pre_exec(|| {
-                libc::setsid();
-                Ok(())
-            });
-        }
+        crate::sys::process::detach(&mut server);
         if let Err(err) = server.spawn() {
             return Err(format!("herdr server failed to start: {err}"));
         }
@@ -825,7 +772,7 @@ impl Herdr {
         self.next_id += 1;
         let id = self.next_id.to_string();
         let fail = |e: &dyn std::fmt::Display| format!("{method}: {e}");
-        let mut stream = UnixStream::connect(&self.socket).map_err(|e| fail(&e))?;
+        let mut stream = Stream::connect(&self.socket).map_err(|e| fail(&e))?;
         stream
             .set_read_timeout(Some(self.timeout))
             .map_err(|e| fail(&e))?;
@@ -1068,7 +1015,7 @@ impl Herdr {
     /// ended with it. Any other says nothing of it: a server that didn't answer
     /// in time still has its terminals.
     pub fn pane_lost(&self, err: &str) -> bool {
-        err.ends_with(NO_PANE) || UnixStream::connect(&self.socket).is_err()
+        err.ends_with(NO_PANE) || Stream::connect(&self.socket).is_err()
     }
 
     /// Whether `err`, the error of a call about a pane, is the server saying
@@ -1312,7 +1259,7 @@ impl Herdr {
 
     /// Open the event connection.
     pub fn subscribe(&self) -> std::io::Result<Subscription> {
-        let mut stream = UnixStream::connect(&self.socket)?;
+        let mut stream = Stream::connect(&self.socket)?;
         let subscriptions: Vec<Value> = [
             "workspace.created",
             "workspace.renamed",
@@ -1352,7 +1299,7 @@ impl Herdr {
         lines: usize,
         pattern: &str,
     ) -> std::io::Result<OutputWatch> {
-        let mut stream = UnixStream::connect(&self.socket)?;
+        let mut stream = Stream::connect(&self.socket)?;
         let subscription = json!({
             "type": "pane.output_matched",
             "pane_id": pane_id,
@@ -1376,7 +1323,7 @@ impl Herdr {
 /// A connection ringing on matching output in one pane (see
 /// `Herdr::watch_output`).
 pub struct OutputWatch {
-    stream: UnixStream,
+    stream: Stream,
     buf: Vec<u8>,
 }
 
@@ -1429,10 +1376,10 @@ fn insert_index(order: &[String], before: Option<&str>) -> usize {
 /// says; `None` when none is a process here (a server on another machine).
 fn runs_grok(processes: &[Process]) -> Option<bool> {
     processes.iter().find_map(|p| {
-        let proc = PathBuf::from(format!("/proc/{}", p.pid));
+        let pid = crate::sys::process::Pid(p.pid as u32);
         // The same pid on this machine is this process only where it runs.
-        (std::fs::read_link(proc.join("cwd")).ok() == p.cwd).then_some(())?;
-        let exe = std::fs::read_link(proc.join("exe")).ok()?;
+        (crate::sys::process::cwd(pid) == p.cwd).then_some(())?;
+        let exe = crate::sys::process::exe(pid)?;
         Some(cursor_launch::leads_to_grok(&exe))
     })
 }
@@ -1502,7 +1449,7 @@ pub fn attach_command(terminal_id: &str, dir: &Path, options: &[String]) -> Comm
 /// The event connection; herdr replays recent events when it opens, so
 /// handlers must check what still exists.
 pub struct Subscription {
-    stream: UnixStream,
+    stream: Stream,
     buf: Vec<u8>,
 }
 
@@ -1607,22 +1554,6 @@ fn moved_pane(mut result: Value) -> Result<PaneInfo, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_capped_server_runs_herdr_in_the_slice() {
-        let args = |cmd: &Command| -> Vec<String> {
-            let program = cmd.get_program().to_string_lossy().into_owned();
-            std::iter::once(program)
-                .chain(cmd.get_args().map(|a| a.to_string_lossy().into_owned()))
-                .collect()
-        };
-        let capped = args(&in_slice(true));
-        assert_eq!(capped[0], "systemd-run");
-        assert!(capped.contains(&"--scope".to_owned()));
-        assert!(capped.contains(&format!("--slice={SERVER_SLICE}")));
-        assert_eq!(capped[capped.len() - 2..], ["--", "herdr"]);
-        assert_eq!(args(&in_slice(false)), ["herdr"]);
-    }
 
     #[test]
     fn a_cursor_pane_is_grok_when_its_program_is_groks() {

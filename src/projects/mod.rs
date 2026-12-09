@@ -1831,7 +1831,9 @@ pub fn foreground_command(
         .cwd
         .clone()
         .filter(|cwd| Some(cwd.as_path()) != pane_cwd);
-    let environ = std::fs::read(format!("/proc/{pid}/environ")).unwrap_or_default();
+    let environ = (u32::try_from(pid).ok())
+        .and_then(|pid| crate::sys::process::environ(crate::sys::process::Pid(pid)))
+        .unwrap_or_default();
     Some(Foreground::Busy {
         pid,
         captured: Captured {
@@ -1931,19 +1933,7 @@ pub fn greeting(hour: u32) -> &'static str {
 
 /// The local hour (0–23).
 pub fn local_hour() -> u32 {
-    // SAFETY: `localtime_r` writes only to the `tm` it is given, and an
-    // all-zero `tm` is a valid one.
-    let (tm, ok) = unsafe {
-        let now = libc::time(std::ptr::null_mut());
-        let mut tm: libc::tm = std::mem::zeroed();
-        let ok = !libc::localtime_r(&now, &mut tm).is_null();
-        (tm, ok)
-    };
-    if ok {
-        u32::try_from(tm.tm_hour).unwrap_or(12)
-    } else {
-        12
-    }
+    crate::sys::clock::Local::now().map_or(12, |at| u32::try_from(at.hour).unwrap_or(12))
 }
 
 /// The project made of the session gerdr used before it had projects

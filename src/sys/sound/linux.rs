@@ -1,6 +1,5 @@
-//! A sound when an agent needs you or finishes, in sight or not: the
-//! system's sound theme, or files the `[notifications]` table names, played
-//! by PipeWire's or PulseAudio's player off the event loop.
+//! Sounds on Linux: the freedesktop sound theme, played by PipeWire's
+//! `pw-play` or PulseAudio's `paplay`.
 
 use crate::config::Sounds;
 use std::path::{Path, PathBuf};

@@ -35,7 +35,7 @@ pub enum MenuAction {
     ChangeProjectId(String, String),
     /// An action of the repositories panel, as its footer offers it.
     ReposAction(ReposButton),
-    /// The dialog raising the inotify limit (see `inotify_limit`).
+    /// The dialog raising the inotify limit (see `sys::watch::limit`).
     RaiseInotifyLimit,
     /// The name and email git wants, asked for the panel's batch that
     /// failed for want of them (see `Gerdr::open_identity`).
