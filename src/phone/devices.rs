@@ -214,7 +214,7 @@ fn tailnet_name(ip: &str) -> Option<String> {
 /// The phone view's server started on `port`: say so to gerdr.
 pub fn started(port: u16) {
     let Some(path) = server_path() else {
-        return tracing::warn!("No runtime folder to tell gerdr the phone view runs in");
+        return tracing::warn!("No runtime folder to tell gerdr the web view runs in");
     };
     let server = Server {
         pid: std::process::id(),
@@ -253,7 +253,7 @@ fn unit_path() -> PathBuf {
         .join(format!("{UNIT}.service"))
 }
 
-/// Look at the phone view again.
+/// Look at the web view again.
 pub fn look() -> Seen {
     let (server, in_unit) = server().map_or((None, false), |(s, u)| (Some(s), u));
     let (devices, error) = match list() {
@@ -294,7 +294,7 @@ impl Seen {
         let server = self.server.as_ref()?;
         let names: Vec<&str> = self.connected(now).map(|d| d.name.as_str()).collect();
         let (chip, said) = match names.as_slice() {
-            [] => ("Phone view".to_owned(), "no phone connected".to_owned()),
+            [] => ("Web view".to_owned(), "no phone connected".to_owned()),
             [one] => (format!("Phone: {one}"), format!("{one} connected")),
             many => (
                 format!("{} phones", many.len()),
@@ -302,7 +302,7 @@ impl Seen {
             ),
         };
         Some(Task {
-            title: "Phone view".to_owned(),
+            title: "Web view".to_owned(),
             chip,
             detail: format!("{said} · port {}", server.port),
             dot: if names.is_empty() {
@@ -325,7 +325,7 @@ impl Seen {
                     actions.insert(0, ("Restart", phone(PhoneDo::Restart)));
                 }
                 Task {
-                    title: "Phone view".to_owned(),
+                    title: "Web view".to_owned(),
                     chip: String::new(),
                     detail: format!(
                         "on port {} · up {}",
@@ -337,7 +337,7 @@ impl Seen {
                 }
             }
             None => Task {
-                title: "Phone view".to_owned(),
+                title: "Web view".to_owned(),
                 chip: String::new(),
                 detail: if self.unit {
                     "stopped".to_owned()
@@ -461,14 +461,14 @@ impl Gerdr {
             PhoneDo::Stop if seen.in_unit => "stop",
             PhoneDo::Stop => {
                 let Some(server) = &seen.server else {
-                    return self.show_warning("The phone view isn't running".to_owned());
+                    return self.show_warning("The web view isn't running".to_owned());
                 };
                 // Started by hand, not as the unit: it ends with its signal.
                 // The pid is the server's, checked against its command line just now.
                 let pid = crate::sys::process::Pid(server.pid);
                 match crate::sys::process::signal(pid, crate::sys::process::Signal::End) {
-                    Ok(()) => self.show_success("Stopped the phone view".to_owned()),
-                    Err(err) => self.show_error(format!("Couldn't stop the phone view: {err}")),
+                    Ok(()) => self.show_success("Stopped the web view".to_owned()),
+                    Err(err) => self.show_error(format!("Couldn't stop the web view: {err}")),
                 }
                 return self.look_at_kept();
             }
@@ -485,7 +485,7 @@ impl Gerdr {
         self.phone_unit(verb);
     }
 
-    /// Start, stop or restart (`verb`) the phone view's service, off the loop's thread; what
+    /// Start, stop or restart (`verb`) the web view's service, off the loop's thread; what
     /// it did shows when it is done.
     fn phone_unit(&mut self, verb: &'static str) {
         let (tx, rx) = channel::channel::<Result<(), String>>();
@@ -499,13 +499,13 @@ impl Gerdr {
                 _ => "Restarted",
             };
             match result {
-                Ok(()) => state.show_success(format!("{done} the phone view")),
-                Err(err) => state.show_error(format!("Couldn't {verb} the phone view: {err}")),
+                Ok(()) => state.show_success(format!("{done} the web view")),
+                Err(err) => state.show_error(format!("Couldn't {verb} the web view: {err}")),
             }
             state.look_at_kept();
         };
         if let Err(err) = self.loop_handle.insert_source(rx, done) {
-            return self.show_error(format!("Couldn't {verb} the phone view: {err}"));
+            return self.show_error(format!("Couldn't {verb} the web view: {err}"));
         }
         std::thread::spawn(move || {
             let result = crate::sys::service::user_unit(verb, UNIT);
@@ -573,7 +573,7 @@ mod tests {
         assert_eq!(
             titles,
             [
-                "Phone view",
+                "Web view",
                 "phone 100.1.1.3",
                 "phone 100.1.1.1",
                 "phone 100.1.1.2"

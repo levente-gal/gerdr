@@ -70,7 +70,7 @@ Then build and install gerdr:
 The script builds a release binary and installs it to `~/.local/bin/gerdr`.
 It also adds a desktop entry and an icon under `~/.local/share`, so app
 launchers list gerdr. It links `~/.local/bin/cursor-acp` to gerdr, for
-Cursor over ACP, and restarts a running phone view. Run it again to
+Cursor over ACP, and restarts a running web view. Run it again to
 update.
 
 To build only:
@@ -196,7 +196,7 @@ Ctrl+R in it draws it again).
   setup problems.
 - [docs/features.md](docs/features.md): the feature workflow, stage by
   stage.
-- [docs/phone.md](docs/phone.md): the phone view.
+- [docs/phone.md](docs/phone.md): the web view.
 - [docs/chat-agents.md](docs/chat-agents.md): what the chat view does for
   each agent CLI.
 - [docs/agent-integrations.md](docs/agent-integrations.md): how agent CLIs

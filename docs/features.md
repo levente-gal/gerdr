@@ -625,5 +625,5 @@ Team settings are in `.gerdr/team.toml` (see [Teams](#teams)).
 - Its AI work (prompts, chats, check logs): see [AI work](../README.md#ai-work).
 - Project runs: `~/.local/share/gerdr/runs/<id>/`.
 
-The [phone view](phone.md) shows every feature and can do each step from a
+The [web view](phone.md) shows every feature and can do each step from a
 new feature to Code review.
