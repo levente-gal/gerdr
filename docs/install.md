@@ -54,7 +54,7 @@ gerdr runs without these, and loses only what the second column says.
 | [xwayland-satellite](https://github.com/Supreeeme/xwayland-satellite) | Apps that speak only X11, such as FreeCAD. |
 | [zoxide](https://github.com/ajeetdsouza/zoxide) | Your most-used folders in Find and switch (prefix `F`). |
 | ssh and rsync | Worker machines (`[machines]` in the settings), where agents, checks and sandboxes run on another computer. That machine needs an SSH server, herdr 0.9 or newer, git, rsync and the agent CLIs. For a sandbox it needs bash and the sandbox's tools below too. |
-| Podman with podman-compose, or Docker with its Compose plugin | Manual test's sandbox: a private copy of the project's containers. |
+| Podman with podman-compose, or Docker with its Compose plugin | A feature's sandbox: a private copy of the project's containers. |
 | pasta (from passt), and unshare and nsenter (from util-linux) | The sandbox's own network. |
 | [Tailscale](https://tailscale.com) | The web view (see [phone.md](phone.md)). |
 | mise, fnm or nvm; poetry or pipenv | A new terminal's Node version and Python venv, as the repository pins them. gerdr uses the ones you already have. |

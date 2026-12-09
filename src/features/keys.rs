@@ -1492,7 +1492,7 @@ pub(super) fn chain<'a>() -> &'a [Link<'a>] {
                 ),
                 row!(
                     "Ctrl+Shift+I",
-                    "what the setup runs and printed: Build and Verify; on Manual test, what the sandbox's failed Prepare step printed",
+                    "what the setup runs and printed: Build and Verify; else what the sandbox's failed Prepare step printed",
                     |t| {
                         let f = t.feature;
                         if offers_setup_log(f, t.stage) {
@@ -1507,7 +1507,7 @@ pub(super) fn chain<'a>() -> &'a [Link<'a>] {
                 ),
                 row!(
                     "Ctrl+E",
-                    "edit the project's commands: Build, Verify, Manual test",
+                    "edit the project's commands: Build to Manual test",
                     |t| {
                         let (f, s) = (t.feature, t.stage);
                         (offers_setup(f, s) || offers_sandbox(f, s))
@@ -1516,7 +1516,7 @@ pub(super) fn chain<'a>() -> &'a [Link<'a>] {
                 ),
                 row!(
                     "Ctrl+Shift+T",
-                    "Manual test: start or stop the sandbox, or show its terminals if on another machine",
+                    "start or stop the sandbox, or show its terminals if on another machine",
                     |t| {
                         let f = t.feature;
                         if !offers_sandbox(f, t.stage) {
@@ -1533,7 +1533,7 @@ pub(super) fn chain<'a>() -> &'a [Link<'a>] {
                 ),
                 row!(
                     "Alt+Shift+T",
-                    "Manual test: have an agent fix what failed the sandbox's Prepare step",
+                    "have an agent fix what failed the sandbox's Prepare step",
                     |t| {
                         let f = t.feature;
                         (offers_sandbox(f, t.stage)
@@ -1545,19 +1545,19 @@ pub(super) fn chain<'a>() -> &'a [Link<'a>] {
                 ),
                 row!(
                     "Alt+Shift+K",
-                    "Manual test: open a shell inside the running sandbox, in a new tab",
+                    "open a shell inside the running sandbox, in a new tab",
                     |t| {
                         (offers_sandbox(t.feature, t.stage) && sandbox_alive(t.feature))
                             .then_some(TabKey::Out(PanelOutcome::SandboxShell))
                     }
                 ),
-                row!("Ctrl+Shift+Y", "Manual test: open the sandbox's app", |t| {
+                row!("Ctrl+Shift+Y", "open the sandbox's app", |t| {
                     (offers_sandbox(t.feature, t.stage) && sandbox_alive(t.feature))
                         .then_some(TabKey::Out(PanelOutcome::OpenSandbox))
                 }),
                 row!(
                     "Alt+Y",
-                    "Manual test: open the sandbox's next page, as the buttons after Open app do",
+                    "open the sandbox's next page, as the buttons after Open app do",
                     |t| {
                         let f = t.feature;
                         (offers_sandbox(f, t.stage)
@@ -1568,20 +1568,20 @@ pub(super) fn chain<'a>() -> &'a [Link<'a>] {
                 ),
                 row!(
                     "Ctrl+Shift+N",
-                    "Manual test: open the sandbox to your network, for a phone, or close it",
+                    "open the sandbox to your network, for a phone, or close it",
                     |t| {
                         let f = t.feature;
                         (offers_sandbox(f, t.stage) && sandbox_alive(f) && !sandbox_elsewhere(f))
                             .then_some(TabKey::Out(PanelOutcome::SandboxLan))
                     }
                 ),
-                row!("Ctrl+Shift+G", "Manual test: restart the sandbox", |t| {
+                row!("Ctrl+Shift+G", "restart the sandbox", |t| {
                     (offers_sandbox(t.feature, t.stage) && sandbox_alive(t.feature))
                         .then_some(TabKey::Out(PanelOutcome::RestartSandbox))
                 }),
                 row!(
                     "Ctrl+Shift+X",
-                    "Manual test: reset the sandbox's data, or remove it once stopped",
+                    "reset the sandbox's data, or remove it once stopped",
                     |t| {
                         let f = t.feature;
                         if !offers_sandbox(f, t.stage) {
@@ -2276,7 +2276,7 @@ fn page_hints(f: &Footer, choices: AgentChoices) -> Vec<(String, String)> {
                     }
                     h.extend(f.says(
                         "Ctrl+Shift+G",
-                        "restart",
+                        "restart sandbox",
                         is(TabKey::Out(O::RestartSandbox)),
                     ));
                     h.extend(f.says(

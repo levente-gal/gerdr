@@ -299,7 +299,8 @@ until every criterion passes. Plan fixes sends the failures to
 [fixes](#fixes).
 
 **Start sandbox…** (Ctrl+Shift+T) runs the project from the feature's
-worktrees while main keeps running: on a private copy of its containers
+worktrees while main keeps running, from Build on, on the page of the stage
+the feature is at: on a private copy of its containers
 and their data, in a network namespace of its own, so its settings stay as
 they are. It runs `workflow.run` (one terminal per command), first
 `workflow.prepare` once (a migration on its copy), with
@@ -322,7 +323,11 @@ containers (only `exec`, `logs`, `ps`, `cp`, `top` and `port`), and
 `sandbox-run --help` says more. It refuses when the sandbox isn't running on
 that machine, and never runs the command outside it. Agents of a project with
 `workflow.run` are told its path in their prompt; they still ask before they
-run it.
+run it. `sandbox-run start` has gerdr start the sandbox with the commands
+picked last (else all of them), as an agent needs it, and waits until it runs
+or says what failed; `sandbox-run restart` starts it again after code changes.
+A toast says which stage's agent did it. Only a sandbox on the machine the
+agent runs on: one placed elsewhere starts from the feature's page.
 
 Over the sandbox's app, a **criteria strip** shows one criterion at a time
 to Pass or Fail… there, with **Screenshot** for what went wrong. Prefix

@@ -1487,6 +1487,7 @@ impl crate::flow::view::View {
             }
             PanelOutcome::FixSandbox => vec![Act::SandboxRun {
                 run: SandboxAct::Fix,
+                by_agent: false,
             }],
             PanelOutcome::StartSandbox => {
                 let stopping =
@@ -1510,6 +1511,7 @@ impl crate::flow::view::View {
                         go: "Start".into(),
                         acts: vec![Act::SandboxRun {
                             run: SandboxAct::Start,
+                            by_agent: false,
                         }],
                         first: Vec::new(),
                     },
@@ -1519,6 +1521,7 @@ impl crate::flow::view::View {
                 run: SandboxAct::Stop {
                     what: StopFor::Restart,
                 },
+                by_agent: false,
             }],
             PanelOutcome::StopSandbox
             | PanelOutcome::ResetSandbox
@@ -1530,6 +1533,7 @@ impl crate::flow::view::View {
                 };
                 let act = Act::SandboxRun {
                     run: SandboxAct::Stop { what },
+                    by_agent: false,
                 };
                 // What is still starting stops at once, as on the desktop.
                 let starting =

@@ -1194,7 +1194,11 @@ impl Engine {
                 title,
             } => self.change_pulls(p.to_owned(), s.to_owned(), *root, links, picks, title),
             Act::ReadPrReviews => self.refresh_pr_reviews(),
-            Act::SandboxRun { run } => {
+            Act::SandboxRun {
+                run,
+                by_agent: true,
+            } => return json!(self.agent_sandbox(p, s, run)),
+            Act::SandboxRun { run, .. } => {
                 use crate::features::stages::gerdr_sandbox::SandboxAct;
                 match run {
                     SandboxAct::Start => self.start_sandbox(p, s),

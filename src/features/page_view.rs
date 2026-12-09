@@ -432,6 +432,23 @@ pub(super) fn stage_page(
             .map_or(0, |i| i + 1);
         sections.splice(at..at, own);
     }
+    // Started early, for the agents to try what they make: under them and
+    // their milestones, else before the page's documents. Manual test's
+    // has it with its criteria.
+    if stage != Stage::ManualTest && offers_sandbox(feature, stage) {
+        let theirs = |s: &PageSection| {
+            matches!(
+                s,
+                PageSection::MilestoneMode { .. } | PageSection::Milestones { .. }
+            )
+        };
+        let at = (sections.iter())
+            .rposition(|s| matches!(s, PageSection::Agent { .. }))
+            .map(|i| i + 1 + sections[i + 1..].iter().take_while(|s| theirs(s)).count())
+            .or_else(|| (sections.iter()).position(|s| matches!(s, PageSection::Doc { .. })))
+            .unwrap_or(sections.len());
+        sections.splice(at..at, sandbox_sections(feature, state));
+    }
     // The page of the stage it is at says what the agents of the stages
     // still to run lack, at its top.
     if feature.current() == Some(stage) {

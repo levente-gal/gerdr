@@ -2,6 +2,8 @@
 # Written by gerdr, again at each start of the sandbox: edits don't last.
 # Runs a command inside the sandbox of feature SLUG. `sandbox-run --help` says how.
 slug=__SLUG__
+project=__PROJECT__
+gerdr=__GERDR__
 here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd) || exit 1
 holder="$here/sandbox/holder"
 me=sandbox-run
@@ -20,7 +22,7 @@ running() {
 
 not_running() {
     say "$me: the sandbox of $slug isn't running on this machine"
-    say "Start it on the feature's Manual test page (Ctrl+Shift+T). If it runs on another machine, run $me there."
+    say "Start it with $me start, or Start sandbox on the feature's page. If it runs on another machine, run $me there."
     exit 1
 }
 
@@ -37,6 +39,8 @@ usage() {
     cat <<EOF
 
 Usage:
+  $me start                 start the sandbox, and wait until it runs
+  $me restart               restart it, as code changes need: the app doesn't reload
   $me                       a shell inside the sandbox
   $me <command> [args...]   run a command inside the sandbox
   $me compose [<stack>] <exec|logs|ps|cp|top|port> [args...]
@@ -60,7 +64,7 @@ EOF
         echo "Services: $(services)"
     fi
     echo
-    echo "Stop, Restart (Ctrl+Shift+G) and Reset data... are on the Manual test page."
+    echo "Stop and Reset data... are on the feature's page."
 }
 
 compose() {
@@ -89,7 +93,7 @@ compose() {
         ;;
     *)
         say "$me: compose $1 isn't run here: it would change the sandbox under gerdr"
-        say "Use Stop, Restart (Ctrl+Shift+G) or Reset data... on the Manual test page."
+        say "Use $me restart, or Stop or Reset data... on the feature's page."
         exit 2
         ;;
     esac
@@ -131,6 +135,19 @@ if [ -n "${GERDR_SANDBOX-}" ]; then
         exit 1
     fi
     inside=1
+fi
+
+# Asked of gerdr, which alone starts and stops the sandbox.
+if [ -z "$escaped" ]; then
+    case "${1-}" in
+    start | restart)
+        if [ ! -x "$gerdr" ]; then
+            say "$me: no gerdr on this machine to ask: start it from gerdr's feature page"
+            exit 1
+        fi
+        exec "$gerdr" sandbox-ask "$1" "$project" "$slug"
+        ;;
+    esac
 fi
 
 running || not_running

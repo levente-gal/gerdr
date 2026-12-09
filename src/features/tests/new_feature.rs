@@ -1851,6 +1851,7 @@ fn the_tab_shows_repositories_the_rail_and_the_right_hints() {
             "Tab",
             "Ctrl+Shift+U",
             "Ctrl+E",
+            "Ctrl+Shift+T",
             "F10",
             "F1",
         ]

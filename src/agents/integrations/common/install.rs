@@ -196,13 +196,17 @@ pub fn undo(changed: &Changed) -> Result<(), String> {
 
 /// The command a hook runs this gerdr with: `<exe> <subcommand>`.
 pub fn hook_command(subcommand: &str) -> Result<String, String> {
-    let exe = std::env::current_exe().map_err(|err| err.to_string())?;
-    let exe = exe.to_string_lossy();
-    let exe = exe.strip_suffix(" (deleted)").unwrap_or(&exe);
     Ok(format!(
         "{} {subcommand}",
-        crate::panes::desktop::shell_quote(exe)
+        crate::panes::desktop::shell_quote(&own_exe()?)
     ))
+}
+
+/// This gerdr's binary, as built again under it too.
+pub fn own_exe() -> Result<String, String> {
+    let exe = std::env::current_exe().map_err(|err| err.to_string())?;
+    let exe = exe.to_string_lossy();
+    Ok(live_path(&exe).to_owned())
 }
 
 /// Whether hook `command` is a gerdr's, running its `subcommand`.

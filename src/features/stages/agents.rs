@@ -3904,7 +3904,8 @@ impl crate::projects::Store {
             return;
         }
         let data = feature::store::dir(None, &feature.project, &feature.slug);
-        if let Err(why) = feature::sandbox_run::write_script(&data, &feature.slug) {
+        if let Err(why) = feature::sandbox_run::write_script(&data, &feature.project, &feature.slug)
+        {
             // The agent is only not told of it.
             return tracing::warn!("writing {}: {why}", feature::sandbox_run::RUN_SCRIPT);
         }
