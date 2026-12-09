@@ -5,20 +5,20 @@ use std::{
     collections::HashMap,
     fs::File,
     io::{BufRead as _, Read as _, Seek as _, SeekFrom},
-    os::unix::fs::MetadataExt as _,
     path::{Path, PathBuf},
+    time::SystemTime,
 };
 
 use serde_json::Value;
 
-use crate::chat::parse::Reader;
+use crate::{chat::parse::Reader, sys::fs::FileId};
 
-/// A file as it is: its inode, change time and length.
-pub type Stamp = (u64, i64, i64, u64);
+/// A file as it is: which file, its change time and length.
+pub type Stamp = (FileId, Option<SystemTime>, u64);
 
 pub fn stamp(path: &Path) -> std::io::Result<Stamp> {
     let meta = std::fs::metadata(path)?;
-    Ok((meta.ino(), meta.mtime(), meta.mtime_nsec(), meta.len()))
+    Ok((FileId::of(&meta), meta.modified().ok(), meta.len()))
 }
 
 /// How database `path` and its WAL are now; an error when the database

@@ -6,8 +6,6 @@
 # docs/os-seams-wave1.md). "frontend" is the window, not the OS: out of
 # scope until the desktop is a cargo feature.
 
-src/agents/integrations/common/files.rs     # wave 1: D
-src/agents/integrations/opencode/stats.rs   # wave 1: D
 src/agents/pause.rs                         # wave 1: D
 src/ai_work/index.rs                        # wave 1: D
 src/ai_work/locate.rs                       # wave 1: D
