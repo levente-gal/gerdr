@@ -78,6 +78,8 @@ _Avoid_: root repository, parent repository.
 **Flow view**: what a client holds of the flow: the records, the mirror and the flow settings, as the flow daemon sends them (`flow::View`). A client reads it and changes it only by commands; the daemon's engine holds one too and keeps it current. See ADR 0016.
 _Avoid_: cache, snapshot, client engine.
 
+**Flow button**: what a button the flow puts on a toast or an ask does, in words every client reads (`flow::button::Button`): a command, a target to open, pausing the agents, or picking the fix round's agent. A desktop does it through its own menu action or confirm; a browser sends the command or opens its page. See ADR 0018.
+
 **Mirror**: what the flow daemon tells its clients of what runs: the jobs under way, the stage agents' standing, the retros, the checks, the features being started, other machines' views and load (`flow::engine::Mirror`). Part of the flow view: the daemon keeps it current where the run changes and sends it when it differs.
 
 **Command** (flow): what a gerdr asks the flow daemon's engine to do to a feature (`flow::Act`: start, resume, stop, tell, nudge, ready, approve, send back). Answered `Done`, with what the act answers and the records it changed, or `Refused` with why.

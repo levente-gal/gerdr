@@ -1363,8 +1363,14 @@ impl crate::flow::engine::Engine {
             self.problem(RUN_PROBLEMS, text.clone());
             // Its log is on the machine it ran on.
             let log = (has_step && !elsewhere).then(|| {
-                let action = MenuAction::SandboxLog(project.to_owned(), slug.to_owned());
-                ("Show log".to_owned(), action)
+                let target = crate::flow::button::Target::SandboxLog {
+                    project: project.to_owned(),
+                    slug: slug.to_owned(),
+                };
+                (
+                    "Show log".to_owned(),
+                    crate::flow::button::Button::Open(target),
+                )
             });
             return self.toast_with(text, crate::ui::toast::Level::Error, log);
         }

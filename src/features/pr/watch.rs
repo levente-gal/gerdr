@@ -17,7 +17,6 @@ use crate::{
     feature::{self, Status, layout, pr},
     features::{Busy, Done, Job, pr::change::PrChange},
     ui::confirm::Then,
-    ui::menu::MenuAction,
     ui::toast::Level,
 };
 
@@ -252,9 +251,16 @@ impl crate::flow::engine::Engine {
             let change = PrChange::Read { key, read };
             let told: Option<(String, bool)> = self.pr_changed(&project, &slug, change);
             let Some((text, moved)) = told else { continue };
+            use crate::flow::button::{Button, Target};
             let button = match moved {
-                true => ("Update".to_owned(), MenuAction::UpdatePrHead(project, slug)),
-                false => ("Open".to_owned(), MenuAction::OpenFeature(project, slug)),
+                true => {
+                    let act = Button::act(&project, &slug, crate::flow::Act::UpdatePrHead);
+                    ("Update".to_owned(), act)
+                }
+                false => (
+                    "Open".to_owned(),
+                    Button::Open(Target::Feature { project, slug }),
+                ),
             };
             self.toast_with(text, Level::Warning, Some(button));
         }

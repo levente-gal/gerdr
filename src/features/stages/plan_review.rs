@@ -852,7 +852,11 @@ impl crate::flow::engine::Engine {
         self.jobs.agents.remove(&key);
         self.feature_cursor_to_current_of(project, slug);
         // Done by one press, with nothing asked: Undo reopens it, as Reopen does.
-        let undo = MenuAction::ReopenStage(project.to_owned(), slug.to_owned(), STAGE);
+        let undo = crate::flow::button::Button::act(
+            project,
+            slug,
+            crate::flow::Act::Reopen { stage: STAGE },
+        );
         self.toast_with(toast, Level::Success, Some(("Undo".to_owned(), undo)));
     }
 }

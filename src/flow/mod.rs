@@ -14,6 +14,7 @@
 //! doesn't know from every record it saves. It ends once idle (`IDLE`).
 //! See ADRs 0013 and 0015.
 
+pub mod button;
 pub mod client;
 pub mod engine;
 mod lines;
@@ -36,7 +37,7 @@ use crate::sys::ipc::{Listener, Stream};
 
 /// What a desktop and the daemon must both speak; a daemon of another is
 /// told to quit.
-pub const PROTOCOL: u32 = 3;
+pub const PROTOCOL: u32 = 4;
 
 /// The command line option that runs the daemon.
 pub const COMMAND: &str = "--flow";
@@ -444,6 +445,11 @@ pub enum Act {
     /// A change research makes to the feature's record.
     Research {
         change: crate::features::stages::research_change::ResearchChange,
+    },
+    /// Stop research `id`'s agent: its tab closes, and the watch takes it
+    /// as stopped. Answers why not, if not.
+    StopResearch {
+        id: u32,
     },
     /// A change reviewing or watching its pull requests makes to the
     /// feature's record.
@@ -1963,8 +1969,8 @@ mod tests {
             title: "t".into(),
             body: "b".into(),
             other: None,
-            go: "Fresh agent",
-            then: crate::ui::confirm::Then::FixAgent {
+            go: "Fresh agent".into(),
+            then: button::Button::FixAgent {
                 project: "p".into(),
                 slug: "a".into(),
                 fresh: true,
@@ -1973,9 +1979,10 @@ mod tests {
         };
         let said = vec![
             engine::Effect::Ask(Box::new(ask)),
-            engine::Effect::DropToasts(crate::ui::menu::MenuAction::PlanFixes(
-                "p".into(),
-                "a".into(),
+            engine::Effect::DropToasts(button::Button::act(
+                "p",
+                "a",
+                Act::FindingsGo { unplanned: false },
             )),
             engine::Effect::Focus(crate::agents::AgentKey::Herdr("p1".into())),
         ];

@@ -530,7 +530,10 @@ impl Gerdr {
                     text,
                     level,
                     button,
-                } => self.toast_with(text, level, button),
+                } => {
+                    let button = button.and_then(|(label, b)| Some((label, menu_action(b)?)));
+                    self.toast_with(text, level, button)
+                }
                 super::engine::Effect::Focus(key) => self.focus_agent(&key),
                 // Only the daemon saves records.
                 super::engine::Effect::Save { project, slug } => {
@@ -701,8 +704,10 @@ impl Gerdr {
                     slug,
                     comments,
                 } => self.findings_sent(&project, &slug, comments),
-                super::engine::Effect::DropToasts(action) => {
-                    self.drop_toast_actions(|a| *a == action)
+                super::engine::Effect::DropToasts(button) => {
+                    if let Some(action) = menu_action(button) {
+                        self.drop_toast_actions(|a| *a == action)
+                    }
                 }
                 super::engine::Effect::CursorToCurrent { project, slug } => {
                     self.feature_cursor_to_current_of(&project, &slug)
@@ -754,7 +759,9 @@ impl Gerdr {
                         go,
                         then,
                     } = *ask;
-                    self.ask_or(title, body, other, go, then)
+                    let Some(then) = ask_then(then) else { continue };
+                    let other = other.and_then(|(label, b)| Some((leak(label), ask_then(b)?)));
+                    self.ask_or(title, body, other, leak(go), then)
                 }
                 super::engine::Effect::CommentsBack {
                     project,
@@ -1022,4 +1029,81 @@ impl Gerdr {
             self.show_success("Flow running again".into());
         }
     }
+}
+
+/// What a flow button does on this desktop: the menu action its own
+/// toasts have for it, which does what the desktop does first (saving the
+/// open review, asking before stopping an agent). None for one no toast
+/// here has.
+fn menu_action(button: super::button::Button) -> Option<MenuAction> {
+    use super::button::{Button, Target};
+    Some(match button {
+        Button::Act { project, slug, act } => match act {
+            Act::FindingsGo { unplanned: false } => MenuAction::PlanFixes(project, slug),
+            Act::FindingsGo { unplanned: true } => MenuAction::MakeFindingFixes(project, slug),
+            Act::WriteFinalPlan => MenuAction::WriteFinalPlan(project, slug),
+            Act::RerunFailedChecks => MenuAction::RunFailedChecks { project, slug },
+            Act::UpdatePrHead => MenuAction::UpdatePrHead(project, slug),
+            Act::Reopen { stage } => MenuAction::ReopenStage(project, slug, stage),
+            Act::Record {
+                change: crate::features::record_change::RecordChange::SetBase { repo, to },
+            } => MenuAction::SetFeatureBase {
+                project,
+                slug,
+                repo,
+                to,
+                undoing: false,
+            },
+            act => {
+                tracing::warn!("flow: no toast button here does {act:?}");
+                return None;
+            }
+        },
+        Button::Open(Target::Doc {
+            project,
+            slug,
+            file,
+        }) => MenuAction::ReviewDoc(project, slug, file),
+        Button::Open(Target::SetupLog { project, slug }) => MenuAction::SetupLog(project, slug),
+        Button::Open(Target::SandboxLog { project, slug }) => MenuAction::SandboxLog(project, slug),
+        Button::Open(Target::Feature { project, slug }) => MenuAction::OpenFeature(project, slug),
+        Button::Open(Target::Checks { project, slug }) => MenuAction::EditCommands {
+            project,
+            slug: Some(slug),
+            tab: crate::chrome::CommandsTab::Checks,
+        },
+        Button::PauseAgents => MenuAction::ToggleAgentsPaused,
+        Button::FixAgent { .. } => {
+            tracing::warn!("flow: picking the fix agent is an ask's, not a toast's");
+            return None;
+        }
+    })
+}
+
+/// What a flow ask's button does on this desktop: none but the fix
+/// agent's pick is asked.
+fn ask_then(button: super::button::Button) -> Option<crate::ui::confirm::Then> {
+    match button {
+        super::button::Button::FixAgent {
+            project,
+            slug,
+            fresh,
+            again,
+        } => Some(crate::ui::confirm::Then::FixAgent {
+            project,
+            slug,
+            fresh,
+            again,
+        }),
+        other => {
+            tracing::warn!("flow: asking {other:?} isn't done here");
+            None
+        }
+    }
+}
+
+/// shortcut: a flow ask's label is leaked, a few bytes an ask; make the
+/// confirm dialog's labels `String` if asks ever come often.
+fn leak(label: String) -> &'static str {
+    Box::leak(label.into_boxed_str())
 }

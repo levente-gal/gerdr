@@ -1403,7 +1403,7 @@ impl crate::flow::engine::Engine {
             ),
         };
         // Go switches the pick; the other button keeps it.
-        let then = |fresh| Then::FixAgent {
+        let then = |fresh| crate::flow::button::Button::FixAgent {
             project: feature.project.clone(),
             slug: feature.slug.clone(),
             fresh,
@@ -1413,8 +1413,8 @@ impl crate::flow::engine::Engine {
         let ask = crate::flow::engine::AskUser {
             title: title.to_owned(),
             body,
-            other: Some((other, keep)),
-            go,
+            other: Some((other.to_owned(), keep)),
+            go: go.to_owned(),
             then: switch,
         };
         self.out

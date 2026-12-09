@@ -92,8 +92,7 @@ pub enum Effect {
     Say {
         text: String,
         level: crate::ui::toast::Level,
-        #[serde(with = "button")]
-        button: Option<(String, crate::ui::menu::MenuAction)>,
+        button: Option<(String, super::button::Button)>,
     },
     Focus(crate::agents::AgentKey),
     /// Tell the user, outside gerdr if it isn't in sight, that `summary`
@@ -124,8 +123,8 @@ pub enum Effect {
         slug: String,
         stage: crate::feature::Stage,
     },
-    /// Drop the toasts whose button does `action`.
-    DropToasts(#[serde(with = "button::one")] crate::ui::menu::MenuAction),
+    /// Drop the toasts whose button does `button`.
+    DropToasts(super::button::Button),
     /// Make the check cards say what the features' Verify checks are at.
     CheckCards,
     /// Bring feature `slug`'s stage page to the front of its workspace.
@@ -389,219 +388,13 @@ impl Effect {
 }
 
 /// Ask the user `title`: `go` does `then`, `other` its own.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct AskUser {
     pub title: String,
     pub body: String,
-    pub other: Option<(&'static str, crate::ui::confirm::Then)>,
-    pub go: &'static str,
-    pub then: crate::ui::confirm::Then,
-}
-
-/// A toast's button over the wire: only the actions the flow's toasts
-/// have; another goes as none.
-mod button {
-    use crate::{feature::Stage, features::stages::doc_review::DocFile, ui::menu::MenuAction};
-    use serde::{Deserialize, Deserializer, Serialize, Serializer};
-
-    #[derive(Serialize, Deserialize)]
-    #[serde(rename_all = "snake_case")]
-    enum Wire {
-        ReviewDoc(String, String, DocFile),
-        ToggleAgentsPaused,
-        PlanFixes(String, String),
-        MakeFindingFixes(String, String),
-        WriteFinalPlan(String, String),
-        ReopenStage(String, String, Stage),
-        SetupLog(String, String),
-        RunFailedChecks(String, String),
-        SandboxLog(String, String),
-        UpdatePrHead(String, String),
-        OpenFeature(String, String),
-    }
-
-    fn wire(action: &MenuAction) -> Option<Wire> {
-        Some(match action {
-            MenuAction::ReviewDoc(p, f, d) => Wire::ReviewDoc(p.clone(), f.clone(), *d),
-            MenuAction::ToggleAgentsPaused => Wire::ToggleAgentsPaused,
-            MenuAction::PlanFixes(p, f) => Wire::PlanFixes(p.clone(), f.clone()),
-            MenuAction::MakeFindingFixes(p, f) => Wire::MakeFindingFixes(p.clone(), f.clone()),
-            MenuAction::WriteFinalPlan(p, f) => Wire::WriteFinalPlan(p.clone(), f.clone()),
-            MenuAction::ReopenStage(p, f, st) => Wire::ReopenStage(p.clone(), f.clone(), *st),
-            MenuAction::SetupLog(p, f) => Wire::SetupLog(p.clone(), f.clone()),
-            MenuAction::SandboxLog(p, f) => Wire::SandboxLog(p.clone(), f.clone()),
-            MenuAction::UpdatePrHead(p, f) => Wire::UpdatePrHead(p.clone(), f.clone()),
-            MenuAction::OpenFeature(p, f) => Wire::OpenFeature(p.clone(), f.clone()),
-            MenuAction::RunFailedChecks { project, slug } => {
-                Wire::RunFailedChecks(project.clone(), slug.clone())
-            }
-            _ => return None,
-        })
-    }
-
-    fn action(wire: Wire) -> MenuAction {
-        match wire {
-            Wire::ReviewDoc(p, f, d) => MenuAction::ReviewDoc(p, f, d),
-            Wire::ToggleAgentsPaused => MenuAction::ToggleAgentsPaused,
-            Wire::PlanFixes(p, f) => MenuAction::PlanFixes(p, f),
-            Wire::MakeFindingFixes(p, f) => MenuAction::MakeFindingFixes(p, f),
-            Wire::WriteFinalPlan(p, f) => MenuAction::WriteFinalPlan(p, f),
-            Wire::ReopenStage(p, f, st) => MenuAction::ReopenStage(p, f, st),
-            Wire::SetupLog(p, f) => MenuAction::SetupLog(p, f),
-            Wire::SandboxLog(p, f) => MenuAction::SandboxLog(p, f),
-            Wire::UpdatePrHead(p, f) => MenuAction::UpdatePrHead(p, f),
-            Wire::OpenFeature(p, f) => MenuAction::OpenFeature(p, f),
-            Wire::RunFailedChecks(project, slug) => MenuAction::RunFailedChecks { project, slug },
-        }
-    }
-
-    pub fn serialize<S: Serializer>(
-        button: &Option<(String, MenuAction)>,
-        s: S,
-    ) -> Result<S::Ok, S::Error> {
-        let wire = button.as_ref().and_then(|(label, action)| {
-            let Some(wire) = wire(action) else {
-                tracing::warn!("flow: a toast's button {action:?} isn't sent");
-                return None;
-            };
-            Some((label, wire))
-        });
-        wire.serialize(s)
-    }
-
-    pub fn deserialize<'de, D: Deserializer<'de>>(
-        d: D,
-    ) -> Result<Option<(String, MenuAction)>, D::Error> {
-        let wire = Option::<(String, Wire)>::deserialize(d)?;
-        Ok(wire.map(|(label, wire)| (label, action(wire))))
-    }
-
-    /// One action, as the toasts to drop name it.
-    pub mod one {
-        use super::*;
-
-        pub fn serialize<S: Serializer>(action: &MenuAction, s: S) -> Result<S::Ok, S::Error> {
-            let wire = super::wire(action)
-                .ok_or_else(|| serde::ser::Error::custom(format!("{action:?} isn't sent")))?;
-            wire.serialize(s)
-        }
-
-        pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<MenuAction, D::Error> {
-            Ok(super::action(Wire::deserialize(d)?))
-        }
-    }
-}
-
-/// An ask over the wire: only the questions the flow asks (`then` choosing
-/// a fix round's agent).
-#[derive(serde::Serialize, serde::Deserialize)]
-struct AskWire {
-    title: String,
-    body: String,
-    other: Option<(String, ThenWire)>,
-    go: String,
-    then: ThenWire,
-}
-
-#[derive(serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum ThenWire {
-    FixAgent {
-        project: String,
-        slug: String,
-        fresh: bool,
-        again: crate::features::stages::fix::FixStart,
-    },
-    /// Not sent: refused on the way in.
-    Other,
-}
-
-impl From<crate::ui::confirm::Then> for ThenWire {
-    fn from(then: crate::ui::confirm::Then) -> Self {
-        match then {
-            crate::ui::confirm::Then::FixAgent {
-                project,
-                slug,
-                fresh,
-                again,
-            } => ThenWire::FixAgent {
-                project,
-                slug,
-                fresh,
-                again,
-            },
-            other => {
-                tracing::warn!("flow: asking {other:?} isn't sent");
-                ThenWire::Other
-            }
-        }
-    }
-}
-
-impl TryFrom<ThenWire> for crate::ui::confirm::Then {
-    type Error = &'static str;
-    fn try_from(wire: ThenWire) -> Result<Self, Self::Error> {
-        match wire {
-            ThenWire::FixAgent {
-                project,
-                slug,
-                fresh,
-                again,
-            } => Ok(crate::ui::confirm::Then::FixAgent {
-                project,
-                slug,
-                fresh,
-                again,
-            }),
-            ThenWire::Other => Err("an ask the flow doesn't send"),
-        }
-    }
-}
-
-impl From<AskUser> for AskWire {
-    fn from(ask: AskUser) -> Self {
-        AskWire {
-            title: ask.title,
-            body: ask.body,
-            other: ask
-                .other
-                .map(|(label, then)| (label.to_owned(), then.into())),
-            go: ask.go.to_owned(),
-            then: ask.then.into(),
-        }
-    }
-}
-
-impl serde::Serialize for AskUser {
-    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        serde::Serialize::serialize(&AskWire::from(self.clone()), s)
-    }
-}
-
-impl<'de> serde::Deserialize<'de> for AskUser {
-    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        let wire = <AskWire as serde::Deserialize>::deserialize(d)?;
-        wire.try_into().map_err(serde::de::Error::custom)
-    }
-}
-
-impl TryFrom<AskWire> for AskUser {
-    type Error = &'static str;
-    fn try_from(wire: AskWire) -> Result<Self, Self::Error> {
-        // shortcut: a button's label is leaked, a few bytes an ask; keep the
-        // labels as `String` in `AskUser` if asks ever come often.
-        let label = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
-        Ok(AskUser {
-            title: wire.title,
-            body: wire.body,
-            other: match wire.other {
-                Some((l, then)) => Some((label(l), then.try_into()?)),
-                None => None,
-            },
-            go: label(wire.go),
-            then: wire.then.try_into()?,
-        })
-    }
+    pub other: Option<(String, super::button::Button)>,
+    pub go: String,
+    pub then: super::button::Button,
 }
 
 /// What a desktop knows of the panes, for the flow it runs: told at the end
@@ -951,9 +744,9 @@ impl Engine {
         self.drive(pane, crate::chat::drive::Act::Line(line.to_owned()), then)
     }
 
-    /// Drop the toasts whose button does `action`.
-    pub(crate) fn drop_toasts_doing(&mut self, action: crate::ui::menu::MenuAction) {
-        self.out.push(Effect::DropToasts(action));
+    /// Drop the toasts whose button does `button`.
+    pub(crate) fn drop_toasts_doing(&mut self, button: super::button::Button) {
+        self.out.push(Effect::DropToasts(button));
     }
 
     /// The toasts offering to send feature `slug`'s fixes or write its
@@ -972,11 +765,11 @@ impl Engine {
     }
 
     pub(crate) fn drop_fix_toasts(&mut self, project: &str, slug: &str) {
-        use crate::ui::menu::MenuAction;
-        let (p, s) = (project.to_owned(), slug.to_owned());
-        self.drop_toasts_doing(MenuAction::PlanFixes(p.clone(), s.clone()));
-        self.drop_toasts_doing(MenuAction::MakeFindingFixes(p.clone(), s.clone()));
-        self.drop_toasts_doing(MenuAction::WriteFinalPlan(p, s));
+        use super::{Act, button::Button};
+        let (p, s) = (project, slug);
+        self.drop_toasts_doing(Button::act(p, s, Act::FindingsGo { unplanned: false }));
+        self.drop_toasts_doing(Button::act(p, s, Act::FindingsGo { unplanned: true }));
+        self.drop_toasts_doing(Button::act(p, s, Act::WriteFinalPlan));
     }
 
     /// Drop the toasts whose text starts with `start`.
@@ -1142,7 +935,7 @@ impl Engine {
         &mut self,
         text: String,
         level: crate::ui::toast::Level,
-        button: Option<(String, crate::ui::menu::MenuAction)>,
+        button: Option<(String, super::button::Button)>,
     ) {
         self.out.push(Effect::Say {
             text,
@@ -1346,6 +1139,7 @@ impl Engine {
                 change: crate::features::stages::research_change::ResearchChange::Rerun { id },
             } => return json!(self.rerun_research(p, s, id)),
             Act::Research { change } => return self.change_research(p, s, change),
+            Act::StopResearch { id } => return json!(self.stop_research(p, s, id)),
             Act::Record { change } => return self.change_record(p, s, change),
             Act::Pr { change } => return self.change_pr(p, s, *change),
             Act::CreateReview { feature } => return json!(self.create_review(p, *feature)),
@@ -2279,6 +2073,18 @@ mod tests {
         // its card says why.
         let run = &engine.feature("p", "a").unwrap().research[0];
         assert!(run.done.is_none() && run.stopped.is_some(), "{run:?}");
+        // Stopping one not running is refused; a running one's tab closes.
+        let stop = |e: &mut Engine| e.act("p", "a", Act::StopResearch { id: 1 });
+        assert_eq!(stop(&mut engine), json!("Research R1 isn't running"));
+        let run = &mut engine.feature_mut("p", "a").unwrap().research[0];
+        (run.stopped, run.started, run.pane) = (None, Some(1), Some("w1:p3".into()));
+        engine.out.clear();
+        assert_eq!(stop(&mut engine), Value::Null);
+        assert!(
+            matches!(&engine.out[..], [Effect::ClosePane(p)] if p == "w1:p3"),
+            "{:?}",
+            engine.out
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 

@@ -293,14 +293,11 @@ impl crate::flow::engine::Engine {
         }
         artifacts::forget_approved(&store::dir(None, project, slug), stage);
         self.save_feature(project, slug);
-        // Nothing was lost, so it didn't ask: Undo marks it done again.
-        let undo = crate::ui::menu::MenuAction::Redone {
-            project: project.to_owned(),
-            slug: slug.to_owned(),
-            stage,
-        };
+        // shortcut: no Undo (marking it done again picks its act from the
+        // feature, `Gerdr::tick_current`); give it a `Button` once an act
+        // does that pick in the daemon.
         let text = format!("{} reopened", stage.label());
-        self.toast_with(text, Level::Success, Some(("Undo".to_owned(), undo)));
+        self.toast_with(text, Level::Success, None);
         self.probe_feature(project, slug);
         self.feature_cursor_to_current_of(project, slug);
     }

@@ -2720,11 +2720,11 @@ impl crate::flow::engine::Engine {
         self.notify_feature(project, slug, pane, &summary);
         // The user's turn: yellow, as the rail and the card say it; its
         // button opens the file to review.
-        let review = crate::ui::menu::MenuAction::ReviewDoc(
-            project.to_owned(),
-            slug.to_owned(),
-            crate::features::stages::doc_review::DocFile::Stage(stage),
-        );
+        let review = crate::flow::button::Button::Open(crate::flow::button::Target::Doc {
+            project: project.to_owned(),
+            slug: slug.to_owned(),
+            file: crate::features::stages::doc_review::DocFile::Stage(stage),
+        });
         let button = Some(("Review".into(), review));
         self.toast_with(summary, crate::ui::toast::Level::Warning, button);
     }

@@ -259,11 +259,12 @@ impl crate::flow::engine::Engine {
     /// The toasts saying feature `slug`'s retro is ready go: it was dealt
     /// with, or is being written again.
     fn drop_retro_toasts(&mut self, project: &str, slug: &str) {
-        self.drop_toasts_doing(crate::ui::menu::MenuAction::ReviewDoc(
-            project.to_owned(),
-            slug.to_owned(),
-            DocFile::Retro,
-        ));
+        let target = crate::flow::button::Target::Doc {
+            project: project.to_owned(),
+            slug: slug.to_owned(),
+            file: DocFile::Retro,
+        };
+        self.drop_toasts_doing(crate::flow::button::Button::Open(target));
     }
 
     /// Close own agent `n` of feature `slug`, a retro agent in `pane`.
@@ -347,11 +348,11 @@ impl crate::flow::engine::Engine {
             self.save_feature(project, &slug);
             let summary = format!("Retro of \u{201c}{title}\u{201d} is ready for review");
             self.notify_feature(project, &slug, Some(pane), &summary);
-            let review = crate::ui::menu::MenuAction::ReviewDoc(
-                project.to_owned(),
-                slug.clone(),
-                DocFile::Retro,
-            );
+            let review = crate::flow::button::Button::Open(crate::flow::button::Target::Doc {
+                project: project.to_owned(),
+                slug: slug.clone(),
+                file: DocFile::Retro,
+            });
             let button = Some(("Review".into(), review));
             self.toast_with(summary, crate::ui::toast::Level::Warning, button);
         }
