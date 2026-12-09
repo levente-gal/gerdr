@@ -159,16 +159,13 @@ impl Gerdr {
         let Some(next) = running else {
             return self.reopen_stage_now(project, slug, stage);
         };
-        let body = format!(
-            "{}'s agent is running and stops; it has written nothing yet.",
-            next.label()
-        );
+        let (title, body) = reopen_words(stage, next);
         let then = Then::ReopenStage {
             project: project.to_owned(),
             slug: slug.to_owned(),
             stage,
         };
-        self.ask(format!("Reopen {}?", stage.label()), body, "Reopen", then);
+        self.ask(title, body, "Reopen", then);
     }
 
     /// Reopen done `stage` of feature `slug`, the next stage's agent
@@ -414,6 +411,18 @@ impl crate::flow::view::View {
         let outputs = artifacts::outputs(&store::dir(None, project, slug));
         feature.locked_by(stage, |s| outputs.contains(&s))
     }
+}
+
+/// What reopening done `stage` asks while `next`'s agent runs: its question
+/// and body.
+pub(crate) fn reopen_words(stage: Stage, next: Stage) -> (String, String) {
+    (
+        format!("Reopen {}?", stage.label()),
+        format!(
+            "{}'s agent is running and stops; it has written nothing yet.",
+            next.label()
+        ),
+    )
 }
 
 #[cfg(test)]

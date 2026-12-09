@@ -508,7 +508,7 @@ fn import_question(name: &str) -> (String, String) {
 /// What the dialog finishing feature `title` unshipped says: what becomes of
 /// its branch and `worktrees` of them (`removing`: they go, as ticked), and
 /// `dirty`, its repositories with uncommitted changes.
-fn finish_question(
+pub(crate) fn finish_question(
     title: &str,
     branch: &str,
     (worktrees, removing): (usize, bool),

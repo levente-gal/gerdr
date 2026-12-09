@@ -102,6 +102,42 @@ impl StopFor {
     }
 }
 
+/// What stopping feature `title`'s sandbox for `what` asks first: its
+/// question, body and button. Restart asks nothing.
+pub(crate) fn stop_words(what: StopFor, title: &str) -> (String, String, &'static str) {
+    let (question, body, go) = match what {
+        StopFor::Reset => (
+            format!("Reset the data of \u{201c}{title}\u{201d}'s sandbox?"),
+            "What was done on its copy of the data is lost.\nMain's data is copied again.",
+            "Reset data",
+        ),
+        StopFor::Remove => (
+            format!("Remove the sandbox of \u{201c}{title}\u{201d}?"),
+            "Its containers and its copy of the data are lost.",
+            "Remove",
+        ),
+        StopFor::Stop | StopFor::Restart => (
+            format!("Stop the sandbox of \u{201c}{title}\u{201d}?"),
+            "Its terminals close and its containers stop.\nIts data stays for the next start.",
+            "Stop",
+        ),
+    };
+    (question, body.to_owned(), go)
+}
+
+/// What a sandbox of feature `title` that can't start for `why` says.
+pub(crate) fn start_refusal_text(why: StartRefusal, title: &str) -> String {
+    match why {
+        StartRefusal::Busy => {
+            format!("The sandbox of \u{201c}{title}\u{201d} is being started or stopped")
+        }
+        StartRefusal::Running => {
+            format!("The sandbox of \u{201c}{title}\u{201d} is already running")
+        }
+        StartRefusal::NoCommands => "Say what the sandbox runs: it starts once you save".into(),
+    }
+}
+
 /// Feature `slug` of `project`'s sandbox folder.
 pub fn sandbox_dir(project: &str, slug: &str) -> PathBuf {
     store::dir(None, project, slug).join("sandbox")
@@ -214,7 +250,7 @@ pub fn lines_of(
 }
 
 /// Whether anything in `lists` can run.
-fn has_commands(lists: &PerProject<BTreeMap<String, Vec<String>>>) -> bool {
+pub(crate) fn has_commands(lists: &PerProject<BTreeMap<String, Vec<String>>>) -> bool {
     std::iter::once(&lists.home)
         .chain(lists.links.values())
         .flat_map(|list| list.values().flatten())
@@ -367,14 +403,9 @@ impl Gerdr {
         let runs = self.projects.workflows(feature, |w| w.run.clone());
         match sandbox_start_refusal(feature, stopping, has_commands(&runs)) {
             None => return true,
-            Some(StartRefusal::Busy) => self.show_warning(format!(
-                "The sandbox of \u{201c}{}\u{201d} is being started or stopped",
-                feature.title
-            )),
-            Some(StartRefusal::Running) => self.show_warning(format!(
-                "The sandbox of \u{201c}{}\u{201d} is already running",
-                feature.title
-            )),
+            Some(why @ (StartRefusal::Busy | StartRefusal::Running)) => {
+                self.show_warning(start_refusal_text(why, &feature.title));
+            }
             Some(StartRefusal::NoCommands) => {
                 self.show_warning("Say what the sandbox runs: it starts once you save".into());
                 self.open_project_commands(&key.0, Some(&key.1), CommandsTab::Run);
@@ -586,15 +617,8 @@ impl Gerdr {
         let Some(title) = self.feature(project, slug).map(|f| f.title.clone()) else {
             return;
         };
-        self.ask_sandbox(
-            format!("Stop the sandbox of \u{201c}{title}\u{201d}?"),
-            "Its terminals close and its containers stop.\nIts data stays for the next start."
-                .into(),
-            "Stop",
-            project,
-            slug,
-            StopFor::Stop,
-        );
+        let (question, body, go) = stop_words(StopFor::Stop, &title);
+        self.ask_sandbox(question, body, go, project, slug, StopFor::Stop);
     }
 
     /// The Reset data button: all that was done on the copy goes.
@@ -602,14 +626,8 @@ impl Gerdr {
         let Some(title) = self.feature(project, slug).map(|f| f.title.clone()) else {
             return;
         };
-        self.ask_sandbox(
-            format!("Reset the data of \u{201c}{title}\u{201d}'s sandbox?"),
-            "What was done on its copy of the data is lost.\nMain's data is copied again.".into(),
-            "Reset data",
-            project,
-            slug,
-            StopFor::Reset,
-        );
+        let (question, body, go) = stop_words(StopFor::Reset, &title);
+        self.ask_sandbox(question, body, go, project, slug, StopFor::Reset);
     }
 
     /// The Remove button: its containers and data go.
@@ -627,14 +645,8 @@ impl Gerdr {
         let Some(title) = self.feature(project, slug).map(|f| f.title.clone()) else {
             return;
         };
-        self.ask_sandbox(
-            format!("Remove the sandbox of \u{201c}{title}\u{201d}?"),
-            "Its containers and its copy of the data are lost.".into(),
-            "Remove",
-            project,
-            slug,
-            StopFor::Remove,
-        );
+        let (question, body, go) = stop_words(StopFor::Remove, &title);
+        self.ask_sandbox(question, body, go, project, slug, StopFor::Remove);
     }
 
     /// Look for containers of sandboxes whose feature is gone, off the thread.
