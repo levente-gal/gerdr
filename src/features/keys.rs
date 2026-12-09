@@ -2276,7 +2276,7 @@ fn page_hints(f: &Footer, choices: AgentChoices) -> Vec<(String, String)> {
                     }
                     h.extend(f.says(
                         "Ctrl+Shift+G",
-                        "restart",
+                        "restart sandbox",
                         is(TabKey::Out(O::RestartSandbox)),
                     ));
                     h.extend(f.says(
