@@ -970,17 +970,29 @@ fn same_panes(saved: &SavedNode, live: &HashSet<&str>) -> bool {
     panes.len() == live.len() && panes.iter().all(|p| live.contains(p))
 }
 
-/// The commands of the apps in `saved`, in layout order.
-fn saved_apps(saved: &SavedNode) -> Vec<&str> {
-    match saved {
-        SavedNode::Leaf(SavedLeaf::App { command }) => vec![command.as_str()],
-        SavedNode::Leaf(_) => Vec::new(),
-        SavedNode::Split { first, second, .. } => {
-            let mut apps = saved_apps(first);
-            apps.extend(saved_apps(second));
-            apps
-        }
-    }
+/// Which of the `saved` tabs, but those `taken`, herdr tab `tab_id` with
+/// panes `live` comes back as: the one with exactly those panes, else the
+/// one holding most of them, else the one saved for that herdr tab. A tab
+/// whose panes changed still brings back its Zed and apps over them.
+fn saved_tab_of(
+    saved: &[TabRecord],
+    live: &HashSet<&str>,
+    tab_id: &str,
+    taken: &HashSet<usize>,
+) -> Option<usize> {
+    let open = || (0..saved.len()).filter(|i| !taken.contains(i));
+    let shared = |i: usize| {
+        let panes = saved[i].layout.herdr_panes();
+        panes.iter().filter(|p| live.contains(*p)).count()
+    };
+    open()
+        .find(|&i| same_panes(&saved[i].layout, live))
+        .or_else(|| {
+            open()
+                .filter(|&i| shared(i) > 0)
+                .max_by_key(|&i| (shared(i), std::cmp::Reverse(i)))
+        })
+        .or_else(|| open().find(|&i| saved[i].herdr_tab.as_deref() == Some(tab_id)))
 }
 
 /// The record of herdr pane `pane_id`: by its id, else by its place (tab
@@ -1055,11 +1067,11 @@ fn usage() -> String {
     format!(
         "\
 usage: gerdr [--project <name>] [--attach] [--] [folder…]
-       gerdr --phone [port]
+       gerdr --web [port]
        gerdr --flow
   --project <name>  show this project (created if new)
   --attach          join a project even if another gerdr has it open
-  --phone [port]    serve the phone view on localhost (default 8390)
+  --web [port]      serve the web view on localhost (default 8390); --phone too
   --flow            run the flow daemon, which saves the features (gerdr starts it)
   -h, --help        show this help
   -V, --version     show the version
@@ -3352,29 +3364,21 @@ impl Gerdr {
         // Whether a tab came back as saved: it brings its own Zed, if any.
         let mut restored_any = false;
         let mut zed_expected = false;
+        let mut taken = HashSet::new();
         for (tab_id, named, in_tab, cells) in tabs {
             let mirrored = self.workspaces[w]
                 .tabs
                 .iter()
                 .position(|t| t.herdr_tab_id() == Some(&tab_id));
             let live: HashSet<&str> = in_tab.iter().map(|p| p.pane_id.as_str()).collect();
-            let saved_tab = saved
-                .iter()
-                .find(|r| same_panes(&r.layout, &live))
-                .filter(|_| mirrored.is_none());
-            // Saved for this tab, but its panes changed since.
-            let extra_apps: Vec<String> = match (mirrored, saved_tab) {
-                (None, None) => saved
-                    .iter()
-                    .find(|r| r.herdr_tab.as_deref() == Some(tab_id.as_str()))
-                    .map_or(Vec::new(), |r| {
-                        saved_apps(&r.layout)
-                            .into_iter()
-                            .map(str::to_owned)
-                            .collect()
-                    }),
-                _ => Vec::new(),
-            };
+            let saved_tab = mirrored
+                .is_none()
+                .then(|| saved_tab_of(&saved, &live, &tab_id, &taken))
+                .flatten()
+                .map(|i| {
+                    taken.insert(i);
+                    &saved[i]
+                });
             let mut started = Vec::new();
             for pane in in_tab {
                 if let Some(pid) = self.attach(&pane, &dir) {
@@ -3436,11 +3440,6 @@ impl Gerdr {
                     e.chat = Some(chat::PaneChat::opened());
                 }
                 tab.expected.push(e);
-            }
-            for command in extra_apps {
-                let id = self.new_pane_id();
-                self.workspaces[w].tabs[t].split(None, id, Some(Dir::Right), area);
-                restored.apps.push((id, command));
             }
             zed_expected |= self.fill_restored(w, t, restored);
         }
@@ -7311,9 +7310,9 @@ fn command_line() -> Option<Args> {
         }
         return None;
     }
-    // The phone view, served on its own: no window, no compositor.
+    // The web view, served on its own: no window, no compositor.
     let mut args = std::env::args().skip(1);
-    if args.next().as_deref() == Some(phone::COMMAND) {
+    if matches!(args.next().as_deref(), Some(phone::COMMAND | phone::ALIAS)) {
         phone::run(args.next().as_deref());
         return None;
     }
@@ -7953,7 +7952,6 @@ fn start(
     state.watch_tasks();
     state.watch_machines(saved_machines);
     state.watch_web_control();
-    state.watch_phone();
     state.notices.idle = sys::host_idle::HostIdle::new(state.backend.window());
     state.watch_web_pages();
     state.watch_ci();
@@ -8305,7 +8303,38 @@ mod tests {
             &saved,
             &HashSet::from(["w1:p1", "w1:p2", "w1:p3"])
         ));
-        assert_eq!(saved_apps(&saved), ["x"]);
+    }
+
+    #[test]
+    fn a_tab_whose_panes_changed_comes_back_as_saved() {
+        let tab = |herdr_tab: &str, layout| TabRecord {
+            herdr_tab: Some(herdr_tab.into()),
+            layout,
+            label: None,
+            doc: None,
+        };
+        let zed = SavedNode::Leaf(SavedLeaf::Zed);
+        let saved = [
+            tab("w1:t0", split(zed, split(herdr_leaf("w1:p1"), herdr_leaf("w1:p2")))),
+            tab("w1:t1", split(herdr_leaf("w1:p3"), herdr_leaf("w1:p4"))),
+        ];
+        let none = HashSet::new();
+        // Exactly its panes.
+        let live = HashSet::from(["w1:p3", "w1:p4"]);
+        assert_eq!(saved_tab_of(&saved, &live, "w1:t9", &none), Some(1));
+        // One of its terminals went: Zed stays over the other.
+        let live = HashSet::from(["w1:p1"]);
+        assert_eq!(saved_tab_of(&saved, &live, "w1:t9", &none), Some(0));
+        // One came since.
+        let live = HashSet::from(["w1:p1", "w1:p2", "w1:p7"]);
+        assert_eq!(saved_tab_of(&saved, &live, "w1:t9", &none), Some(0));
+        // New panes, same herdr tab.
+        let live = HashSet::from(["w1:p8"]);
+        assert_eq!(saved_tab_of(&saved, &live, "w1:t1", &none), Some(1));
+        assert_eq!(saved_tab_of(&saved, &live, "w1:t9", &none), None);
+        // A saved tab comes back once.
+        let live = HashSet::from(["w1:p1"]);
+        assert_eq!(saved_tab_of(&saved, &live, "w1:t0", &HashSet::from([0])), None);
     }
 
     #[test]

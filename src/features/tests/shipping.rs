@@ -701,7 +701,7 @@ fn sandbox_labels(f: &Feature, stage: Stage, ctx: RowCtx) -> Vec<String> {
         .collect()
 }
 
-fn running_run() -> feature::sandbox_run::SandboxRun {
+pub(super) fn running_run() -> feature::sandbox_run::SandboxRun {
     let me = std::process::id() as i32;
     let start = std::fs::read_to_string(format!("/proc/{me}/stat")).unwrap();
     let start: u64 = start

@@ -51,23 +51,34 @@ pub enum FixStart {
     ShipProblem { planning: bool },
 }
 
+impl FixStart {
+    /// The command that starts it again, alike on every client.
+    pub(crate) fn act(&self) -> crate::flow::Act {
+        use crate::{features::shipping::run::ShipRun, flow::Act};
+        let ship = |run| Act::ShipRun { run: Box::new(run) };
+        match *self {
+            Self::Findings { unplanned } => Act::FindingsGo { unplanned },
+            Self::Verify { unplanned } => Act::VerifyFixesGo { unplanned },
+            Self::ManualTest { unplanned } => Act::ManualFixesGo { unplanned },
+            Self::ShipCi { planning } => ship(ShipRun::FixCi { planning }),
+            Self::ShipProblem { planning } => ship(ShipRun::FixProblem { planning }),
+            Self::CodeReview { unplanned, .. } => Act::CodeReviewFixes { unplanned },
+        }
+    }
+}
+
 impl Gerdr {
     /// Start the fix round `start` of feature `slug` again.
     fn start_fixes(&mut self, project: &str, slug: &str, start: FixStart) {
         match start {
-            FixStart::Findings { unplanned } => {
-                self.feature_save_review();
-                self.flow_act::<()>(project, slug, crate::flow::Act::FindingsGo { unplanned });
-            }
-            FixStart::Verify { unplanned } => {
-                self.flow_act::<()>(project, slug, crate::flow::Act::VerifyFixesGo { unplanned })
-            }
-            FixStart::ManualTest { unplanned } => {
-                self.send_manual_fixes(project, slug, unplanned);
-            }
             FixStart::CodeReview { text, unplanned } => self.feature_send_back(text, unplanned),
-            FixStart::ShipCi { planning } => self.fix_ship_ci(project, slug, planning),
             FixStart::ShipProblem { planning } => self.fix_ship_problem(project, slug, planning),
+            start => {
+                if let FixStart::Findings { .. } = start {
+                    self.feature_save_review();
+                }
+                self.flow_act::<()>(project, slug, start.act());
+            }
         }
     }
 
@@ -1403,7 +1414,7 @@ impl crate::flow::engine::Engine {
             ),
         };
         // Go switches the pick; the other button keeps it.
-        let then = |fresh| Then::FixAgent {
+        let then = |fresh| crate::flow::button::Button::FixAgent {
             project: feature.project.clone(),
             slug: feature.slug.clone(),
             fresh,
@@ -1413,8 +1424,8 @@ impl crate::flow::engine::Engine {
         let ask = crate::flow::engine::AskUser {
             title: title.to_owned(),
             body,
-            other: Some((other, keep)),
-            go,
+            other: Some((other.to_owned(), keep)),
+            go: go.to_owned(),
             then: switch,
         };
         self.out

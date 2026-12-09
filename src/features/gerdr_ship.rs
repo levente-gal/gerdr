@@ -280,8 +280,8 @@ impl Gerdr {
                         slug: slug.to_owned(),
                         repo: repo.clone(),
                     };
-                    let body = format!("{said}\nIt moves on to origin/{base}, only fast-forward");
-                    self.ask(format!("Pull {base} of {repo} first?"), body, "Pull", then);
+                    let (question, body) = pull_first_words(&repo, &base, &said);
+                    self.ask(question, body, "Pull", then);
                 }
                 None => self.show_warning(why),
             },

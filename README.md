@@ -49,9 +49,9 @@ they come back when it starts again.
   panes: back, forward, reload and copy the URL.
 - **Kept apps.** Apps such as Cursor can keep running across gerdr restarts
   through [wprs](https://github.com/wayland-transpositor/wprs).
-- **Phone view.** `gerdr --phone` serves a page of your features and
-  agents to your phone over your tailnet, and notifies it while you are
-  away. See [docs/phone.md](docs/phone.md).
+- **Web view.** `gerdr --web` serves a page of your features and agents
+  to your phone over your tailnet, and notifies it while you are away. It
+  works with no gerdr open on the desktop. See [docs/phone.md](docs/phone.md).
 
 ## Install
 
@@ -70,7 +70,7 @@ Then build and install gerdr:
 The script builds a release binary and installs it to `~/.local/bin/gerdr`.
 It also adds a desktop entry and an icon under `~/.local/share`, so app
 launchers list gerdr. It links `~/.local/bin/cursor-acp` to gerdr, for
-Cursor over ACP, and restarts a running phone view. Run it again to
+Cursor over ACP, and restarts a running web view. Run it again to
 update.
 
 To build only:
@@ -85,7 +85,7 @@ cargo build --release
 usage: gerdr [--project <name>] [--attach] [--] [folder…]
   --project <name>  show this project (created if new)
   --attach          join a project even if another gerdr has it open
-  --phone [port]    serve the phone view on localhost (default 8390)
+  --web [port]      serve the web view on localhost (default 8390); --phone too
   -h, --help        show this help
   -V, --version     show the version
 ```
@@ -196,7 +196,7 @@ Ctrl+R in it draws it again).
   setup problems.
 - [docs/features.md](docs/features.md): the feature workflow, stage by
   stage.
-- [docs/phone.md](docs/phone.md): the phone view.
+- [docs/phone.md](docs/phone.md): the web view.
 - [docs/chat-agents.md](docs/chat-agents.md): what the chat view does for
   each agent CLI.
 - [docs/agent-integrations.md](docs/agent-integrations.md): how agent CLIs

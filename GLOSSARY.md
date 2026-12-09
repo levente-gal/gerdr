@@ -78,6 +78,11 @@ _Avoid_: root repository, parent repository.
 **Flow view**: what a client holds of the flow: the records, the mirror and the flow settings, as the flow daemon sends them (`flow::View`). A client reads it and changes it only by commands; the daemon's engine holds one too and keeps it current. See ADR 0016.
 _Avoid_: cache, snapshot, client engine.
 
+**Web view**: `gerdr --web` (`--phone` the same), the page a phone or a browser reaches over the tailnet. A flow view client of kind web: it says so in its hello, forwards only `Load`, `Subscribe`, `Command`, `DiffOf` and `Chat`, and is never asked to do what the flow says; what its commands ask of herdr or a desktop is done by the desktop running the project's flow or the daemon. Nothing of it reaches a desktop but through the daemon. Linked to the daemon only while a page asks. See ADR 0018.
+_Avoid_: phone server.
+
+**Flow button**: what a button the flow puts on a toast or an ask does, in words every client reads (`flow::button::Button`): a command, a target to open, pausing the agents, or picking the fix round's agent. A desktop does it through its own menu action or confirm; a browser sends the command or opens its page. See ADR 0018.
+
 **Mirror**: what the flow daemon tells its clients of what runs: the jobs under way, the stage agents' standing, the retros, the checks, the features being started, other machines' views and load (`flow::engine::Mirror`). Part of the flow view: the daemon keeps it current where the run changes and sends it when it differs.
 
 **Command** (flow): what a gerdr asks the flow daemon's engine to do to a feature (`flow::Act`: start, resume, stop, tell, nudge, ready, approve, send back). Answered `Done`, with what the act answers and the records it changed, or `Refused` with why.
@@ -126,7 +131,7 @@ _Avoid_: tracking issue, epic.
 **Git runner**: the one module that runs gerdr's git commands (`git::runner`: `read`, `run`, `run_bytes`). It never prompts, kills a command that runs past its time limit, takes the repository's turn for a write, and says in one line why a command failed. See ADR 0003.
 _Avoid_: git helper, git wrapper.
 
-**Agent driver**: the one module that acts on an agent's pane (`chat::drive`): types a line, switches its mode, picks its model or effort, compacts it, opens its own menu and answers what it waits on. One guard runs before every action: the agent in front, not its shell; not paused (when the caller knows); not waiting on an answer, but for an action that answers it. The desktop chat and the phone both act through it, each with its own pane I/O. See ADR 0010.
+**Agent driver**: the one module that acts on an agent's pane (`chat::drive`): types a line, switches its mode, picks its model or effort, compacts it, opens its own menu and answers what it waits on. One guard runs before every action: the agent in front, not its shell; not paused (when the caller knows); not waiting on an answer, but for an action that answers it. The desktop chat and the flow daemon act through it, each with its own pane I/O; a web client's chat acts through one of them (Chat act). See ADR 0010.
 
 **Held reply**: a reply waiting for its agent's compact ("Compact and send"): gerdr holds it, one per pane, and sends it once the agent worked through the compact and is idle again, or gives it back to the side that wrote it. Owned by `chat::compact_send`.
 _Avoid_: agent client, agent controller.
@@ -153,6 +158,12 @@ _Avoid_: doc page, doc mode (the code says "file's tab").
 
 **File's owner**: the feature, agent chat's plan card or project run a file's tab belongs to (`DocOf::owner`), and where a shown file's tab gives way to as it closes or is done with: the feature's tab, the agent's pane, or the tab the user came from (`FileOwner::gives_way`). A shipped feature's retro is the feature's.
 _Avoid_: doc owner.
+
+**Line comment**: a comment on lines of a feature's file under review (the brief, a plan, the fix plan), made in its review tab or in the web view, sent with Send back and deleted once the file is approved or sent back. Kept in the feature's folder (`<stage>-comments.json`) and written only by the flow daemon (`Act::DocComment`). See ADR 0019.
+**Code review comment**: a comment of the user's on the code in Code review: on lines of the diff, on a file, or on the change as a whole (a general comment). Kept in the feature's folder (`code-review-comments.json`), written only by the flow daemon (`Act::CodeComment`), and sent to fix with Plan fixes or Make fixes (`Act::CodeReviewFixes`). See ADR 0020.
+_Avoid_: draft (it is no draft once written).
+
+**DiffOf**: what the flow daemon answers of a feature's diff for a browser (`Request::DiffOf`): its files with their viewed ticks and the gate Approve asks, and one file's hunks. See ADR 0020.
 
 **Page card**: a review comment drawn under its block on a file's page, with the review's own rows and buttons. In Preview every comment gets one; in Split only those written on the page do, and the review's own show as dots.
 _Avoid_: comment bubble, inline comment.
@@ -189,7 +200,9 @@ _Avoid_: drag (a `Drag` is a divider), hold; not a client's grab of the pointer 
 
 **Effect**: what the UI model asks the shell to do, as data (`ui::keys::Effect`, `ui::pointer::Effect`): give a popup the key, paste, run an action, open a menu, drop what was dragged. Run in order: a key's once the keyboard's filter is done. The feature glue's decisions on `Features` and `Feature` return effects the same way (`ProbeEffect`, `KeyEffect`, `TabEffect`), and so do the repositories panel's steps (`RepoEffect`: read diffs or a log, save, replay held keys, run the panel's outcome), though they are not part of the UI model.
 
-**Ask queue**: the asks waiting on a pane's agent (hook asks held on their connections) and which one its card shows: the oldest, on the desktop and the phone alike. Settled by live events, passed back on timeout, or once the pane's screen shows unless the agent's TUI asks beside the wait (`tui_prompts`). Owned by `chat::live::Asks`; the shell writes the answers it hands back.
+**Ask queue**: the asks waiting on a pane's agent (hook asks held on their connections) and which one its card shows: the oldest, on the desktop and the phone alike. Settled by live events, passed back on timeout, or once the pane's screen shows unless the agent's TUI asks beside the wait (`tui_prompts`). Owned by `chat::live::Asks`; the shell writes the answers it hands back. A desktop holds the queue of the herdr session it follows; the flow daemon holds that of each session no desktop listens for (`flow::live`), for the web view.
+
+**Chat act**: what a client's chat does to an agent pane, sent as a command with no slug (`Act::Chat`): a driver action (a line, a mode, model or effort, a compact, a menu answer), an ask answered, a compact and send, or the held reply taken back. The desktop running the project's flow does it with its own chat; with none, the flow daemon does. What a web client shows of the pane's chat beside its screen comes the same way (`Request::Chat`). See ADR 0018.
 
 **Choice** (of an ask): one of the answers an ACP agent names for its permission ask, in its own words, with its kind (`allow_once`, `allow_always`, `reject_once`, `reject_always`). The card offers each; the answer goes back as its place among them (`AskReply::Choice`). Owned by `chat::live::Choice`.
 

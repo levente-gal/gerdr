@@ -1801,7 +1801,7 @@ fn the_tab_shows_repositories_the_rail_and_the_right_hints() {
     };
     let slugs = vec!["b".to_owned()];
     let state = PanelState {
-        busy: &["web"],
+        busy: vec!["web"],
         ..PanelState::default()
     };
     let view = tab_view(&panel, &f, &slugs, &state, 2_060);

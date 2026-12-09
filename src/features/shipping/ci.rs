@@ -8,13 +8,10 @@
 use crate::features::shipping::change::ShipChange;
 use std::collections::BTreeMap;
 
-use crate::{
-    Gerdr,
-    feature::{
-        self, Feature, Stage,
-        pr::{self, CiCheck},
-        ship::PrState,
-    },
+use crate::feature::{
+    self, Feature, Stage,
+    pr::{self, CiCheck},
+    ship::PrState,
 };
 
 /// What a fix round from Ship is about, in its toasts, log and file names.
@@ -95,7 +92,7 @@ pub(crate) fn fixes_plan(title: &str, failing: &[Failing]) -> String {
     md
 }
 
-impl Gerdr {
+impl crate::flow::engine::Engine {
     /// The pull requests of feature `slug` failing checks, as its probe last
     /// read them.
     fn ci_failing(&self, project: &str, slug: &str) -> Vec<Failing> {
@@ -126,44 +123,17 @@ impl Gerdr {
         let change = ShipChange::OpenForFix {
             log: "CI failed on GitHub: Ship to do again once fixed".into(),
         };
-        if !self.ship_change::<bool>(project, slug, change) {
+        if !self.shipped_change::<bool>(project, slug, change) {
             return;
         }
         let text = failures_text(&title, &failing);
         let again = Some(crate::features::stages::fix::FixStart::ShipCi { planning });
         let started = match planning {
-            true => self.flow_act::<bool>(
-                project,
-                slug,
-                crate::flow::Act::SendToBuild {
-                    asked: Stage::Ship,
-                    what: (WHAT).into(),
-                    text,
-                    again,
-                },
-            ),
+            true => self.send_to_build(project, slug, Stage::Ship, WHAT, text, again),
             false => {
                 let plan = fixes_plan(&title, &failing);
-                (self.flow_act::<Option<std::path::PathBuf>>(
-                    project,
-                    slug,
-                    crate::flow::Act::FixInput {
-                        what: (WHAT).into(),
-                        text: (&text).into(),
-                        again,
-                    },
-                ))
-                .is_some_and(|input| {
-                    self.flow_act::<bool>(
-                        project,
-                        slug,
-                        crate::flow::Act::StartUnplannedFixRound {
-                            asked: Stage::Ship,
-                            what: (WHAT).into(),
-                            input,
-                            plan: (&plan).into(),
-                        },
-                    )
+                (self.fix_input(project, slug, WHAT, &text, again)).is_some_and(|input| {
+                    self.start_unplanned_fix_round(project, slug, Stage::Ship, WHAT, input, &plan)
                 })
             }
         };
@@ -172,7 +142,7 @@ impl Gerdr {
         }
         tracing::info!("feature {project}/{slug}: CI failures sent to Build");
         // Not sent: its plan waits on the page.
-        if planning || self.flow_act::<bool>(project, slug, crate::flow::Act::MakeUnplannedFixes) {
+        if planning || self.make_unplanned_fixes(project, slug) {
             self.show_build_agent(project, slug);
         }
     }

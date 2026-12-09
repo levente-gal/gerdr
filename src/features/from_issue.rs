@@ -45,7 +45,11 @@ impl Gerdr {
         }
         self.close_inbox();
         // Its page shows at once, reading it.
-        let act = crate::flow::Act::StartFromIssue { from, issue };
+        let act = crate::flow::Act::StartFromIssue {
+            from,
+            issue: Box::new(issue),
+            web: None,
+        };
         self.flow_act::<()>(&project, "", act);
     }
 
@@ -172,6 +176,17 @@ impl crate::flow::engine::Engine {
             brief: None,
             run: None,
         };
+        // A web client's start goes on at once, as it said to.
+        let web = (self.starting_mut(project, slug)).and_then(|s| s.web.take());
+        if let Some(web) = web {
+            let then = starting::Then::Phone {
+                idea: seed.idea,
+                agent: web.agent,
+                issue: seed.issue,
+            };
+            self.make_feature(project, &text.title, (then, false), web.work, Some(slug));
+            return;
+        }
         self.out.push(crate::flow::engine::Effect::IssueRead {
             project: project.to_owned(),
             slug: slug.to_owned(),
@@ -299,6 +314,60 @@ mod tests {
             updated: String::new(),
             place: place.into(),
         }
+    }
+
+    #[test]
+    fn a_web_clients_issue_start_is_made_once_read_with_no_dialog() {
+        use crate::flow::engine::{Effect, Engine, Fake};
+        let mut engine = Engine::new(Box::new(Fake::default()));
+        let gh = issue(IssueSource::GitHub, "github.com/o/shop#12", "#12", "o/shop");
+        let work = starting::Work::Named {
+            from: "/w/shop".into(),
+            search: Default::default(),
+            others: Vec::new(),
+            named: Vec::new(),
+            links: Vec::new(),
+        };
+        let web = starting::WebIssue {
+            work,
+            agent: Some("Claude Code".into()),
+        };
+        let slug = engine.start_from_issue(
+            "p".into(),
+            Some("/w".into()),
+            gh.clone(),
+            Some(Box::new(web)),
+        );
+        let text = Text {
+            title: "Dark mode".into(),
+            body: "Make it dark".into(),
+            url: "https://github.com/o/shop/issues/12".into(),
+            assignees: Vec::new(),
+        };
+        engine.out.clear();
+        engine.issue_taken("p", &slug, Some("/w".into()), gh, Ok((text, None)));
+        assert!(
+            !engine
+                .out
+                .iter()
+                .any(|e| matches!(e, Effect::IssueRead { .. })),
+            "no dialog: {:?}",
+            engine.out
+        );
+        let made = engine
+            .jobs
+            .starting
+            .iter()
+            .find(|((_, s), _)| s == "dark-mode");
+        let Some((_, made)) = made else {
+            panic!("{:?}", engine.jobs.starting.keys().collect::<Vec<_>>());
+        };
+        let starting::Then::Phone { idea, agent, issue } = &made.then else {
+            panic!("{:?}", made.then);
+        };
+        assert!(idea.contains("Make it dark"), "{idea}");
+        assert_eq!(agent.as_deref(), Some("Claude Code"));
+        assert_eq!(issue.as_ref().map(|i| i.key.as_str()), Some("#12"));
     }
 
     #[test]

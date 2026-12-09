@@ -12,7 +12,7 @@ use std::{
 
 use crate::chat::{
     LineFor,
-    drive::{Act, Driver, Facts},
+    drive::{Act, Done, Driver, Facts},
 };
 use crate::panes::herdr::Herdr;
 
@@ -25,15 +25,18 @@ pub(super) struct Job {
     pub pane: String,
     pub act: Act,
     pub then: LineFor,
+    /// What the daemon knows of the agent, for the driver's guard.
+    pub facts: Facts,
 }
 
 /// What came of the lines.
 pub(super) enum Went {
-    /// The act on `pane`'s agent went as `sent` says.
+    /// `act` on `pane`'s agent went as `sent` says.
     Acted {
         pane: String,
+        act: Act,
         then: LineFor,
-        sent: Result<(), String>,
+        sent: Result<Done, String>,
     },
     /// The agent in this pane never took the line typed to it.
     Ignored(String),
@@ -71,12 +74,18 @@ pub(super) fn start(went: impl Fn(Went) + Send + 'static) -> std::io::Result<Lin
                         pane,
                         act,
                         then,
+                        facts,
                     }) => {
                         let driver = (drivers.entry(socket.clone()))
                             .or_insert_with(|| Driver::new(Herdr::on_socket(socket)));
-                        let sent = driver.act(&pane, Facts::default(), None, act);
-                        let sent = sent.map(drop).map_err(|refusal| refusal.said);
-                        went(Went::Acted { pane, then, sent });
+                        let sent = driver.act(&pane, facts, None, act.clone());
+                        let sent = sent.map_err(|refusal| refusal.said);
+                        went(Went::Acted {
+                            pane,
+                            act,
+                            then,
+                            sent,
+                        });
                     }
                     Err(mpsc::RecvTimeoutError::Timeout) => {
                         for driver in drivers.values_mut() {

@@ -252,6 +252,7 @@ fn held(peer: &Peer, stop: &AtomicBool) -> String {
     let hello = crate::flow::Request::Hello {
         protocol: PROTOCOL,
         display: None,
+        kind: crate::flow::ClientKind::Desktop,
     };
     let mut asked = Instant::now();
     while !stop.load(Ordering::Relaxed) {

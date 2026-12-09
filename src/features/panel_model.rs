@@ -29,7 +29,10 @@ impl FeatureTab {
         if open == shown {
             return Synced::Same;
         }
-        if let Some(panel) = self.panel.take() {
+        if let Some(mut panel) = self.panel.take() {
+            // Back, its review takes what changed meanwhile (comments,
+            // viewed ticks, the code) as a review coming to show does.
+            panel.review_shown = false;
             self.parked
                 .insert((panel.project.clone(), panel.slug.clone()), panel);
         }

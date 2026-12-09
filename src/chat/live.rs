@@ -393,6 +393,37 @@ pub fn answer(stream: &mut Stream, answer: &Answer) {
     }
 }
 
+/// Give `held` back to its agent's TUI: it asks there, as it always does.
+pub fn pass(mut held: HeldAsk) {
+    let ask = held.asked.ask.clone();
+    answer(
+        &mut held.stream,
+        &Answer {
+            ask,
+            reply: AskReply::Pass,
+            answers: None,
+            message: None,
+        },
+    );
+}
+
+/// Ask `a` as a web client's card shows it: a plan as its markdown,
+/// rendered here, and the agent's own answers from the left as the
+/// desktop card has them, each by its place among them.
+pub fn ask_json(a: &PendingAsk) -> serde_json::Value {
+    let plan = a.plan.then(|| crate::text::markdown_html::render(&a.input));
+    let choices: Vec<serde_json::Value> = (crate::chrome::choice_order(&a.choices).into_iter())
+        .map(|i| {
+            let c = &a.choices[i];
+            serde_json::json!({ "n": i, "label": c.label, "kind": c.kind })
+        })
+        .collect();
+    serde_json::json!({
+        "ask": a.ask, "tool": a.tool, "gist": a.gist, "input": a.input,
+        "questions": a.questions, "plan": plan, "choices": choices,
+    })
+}
+
 /// Now, in ms since the epoch.
 pub fn now_ms() -> i64 {
     crate::agents::cursor::now_ms()

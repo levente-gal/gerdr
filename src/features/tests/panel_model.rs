@@ -24,6 +24,7 @@ fn sync_parks_the_panel_left_and_shows_it_again_as_it_was() {
     let panel = tab.panel.as_mut().unwrap();
     panel.focus = TabArea::Repos;
     panel.rail_keys = true;
+    panel.review_shown = true;
     panel.sources = vec![RepoSource {
         project: None,
         name: "acme".into(),
@@ -45,8 +46,10 @@ fn sync_parks_the_panel_left_and_shows_it_again_as_it_was() {
     );
     let panel = tab.panel.as_ref().unwrap();
     assert_eq!(panel.focus, TabArea::Repos);
-    // Coming to show, its review has the keys.
+    // Coming to show, its review has the keys, and takes what changed
+    // while parked (a browser's comments, viewed ticks).
     assert!(!panel.rail_keys);
+    assert!(!panel.review_shown);
     assert!(tab.parked.contains_key(&("acme".into(), "b".into())));
 }
 

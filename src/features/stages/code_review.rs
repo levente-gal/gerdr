@@ -45,7 +45,7 @@ use crate::{
         viewed::{self, Tick, Viewed},
     },
     features::plural,
-    features::stages::doc_review::DocFile,
+    features::stages::doc_review::{DocCommentChange, DocFile},
     git::diff::FileDiff,
     git::diff_read::{self, Arrived, Got, Seen, Target, Ticket},
     git::diff_view::Section,
@@ -53,7 +53,6 @@ use crate::{
     git::repos::review::{self, Comment, Flag, Quoted, Review},
     git::runner::Since,
     git::worktrees::diff::{DRAFT_OPEN, Env, Kind, WorktreeDiff},
-    ui::toast::Level,
 };
 
 /// The file a feature's code review comments are kept in, in its data
@@ -167,8 +166,30 @@ pub struct RepoOf {
 }
 
 impl RepoOf {
+    /// Take `read` of it, as named `name`: whether it was read.
+    pub fn take_read(&mut self, name: String, read: Result<viewed::Read, String>) -> bool {
+        self.name = name;
+        match read {
+            Ok(read) => {
+                self.error = None;
+                self.since = read.since;
+                self.blobs = read.blobs;
+                self.dirty = read.dirty;
+                self.since_viewed = read.since_viewed;
+                self.seen = read.seen;
+                self.files = read.files;
+                true
+            }
+            Err(why) => {
+                self.error = Some(format!("{}: {why}", self.shown()));
+                self.seen = None;
+                false
+            }
+        }
+    }
+
     /// What it is called on screen.
-    fn shown(&self) -> &str {
+    pub(crate) fn shown(&self) -> &str {
         if self.label.is_empty() {
             &self.name
         } else {
@@ -277,6 +298,63 @@ impl Standing {
 }
 
 impl FeatureOf {
+    /// Feature `feature`'s code review, its repositories named as `names`
+    /// has them, none read yet.
+    pub fn of(feature: &Feature, names: &crate::feature::PerProject<String>) -> FeatureOf {
+        let branch = feature.branch();
+        let repos = feature
+            .touched()
+            .map(|r| RepoOf {
+                name: r.key(),
+                label: names.label(r),
+                root: r.worktree.clone(),
+                branch: Some(r.branch.clone().unwrap_or_else(|| branch.clone())),
+                ..RepoOf::default()
+            })
+            .collect();
+        let dir = store::dir(None, &feature.project, &feature.slug);
+        let standing = Standing::of(feature);
+        FeatureOf {
+            project: feature.project.clone(),
+            slug: feature.slug.clone(),
+            title: feature.title.clone(),
+            state: standing.state,
+            stage: standing.stage,
+            closed: standing.closed,
+            seen: feature.writer.is_some(),
+            ready: standing.ready,
+            round: standing.round,
+            comments: dir.join(COMMENTS),
+            repos,
+            viewed: feature.viewed.clone(),
+            findings: (feature.review.as_ref())
+                .map(|r| r.findings.clone())
+                .unwrap_or_default(),
+            posts: standing.posts,
+            ..FeatureOf::default()
+        }
+    }
+
+    /// What Approve looks at, at `stage`, its diff `read` (a `draft` being
+    /// written) with `comments` of the user's: the one gate every client
+    /// asks, a desktop of its open review, a browser of the daemon's read.
+    pub fn gate(&self, stage: Option<Stage>, draft: bool, read: bool, comments: usize) -> Gate {
+        Gate {
+            stage,
+            draft,
+            read,
+            errors: self.repos.iter().filter_map(|r| r.error.clone()).collect(),
+            dirty: (self.repos.iter())
+                .filter(|r| !r.dirty.is_empty())
+                .map(|r| r.shown().to_owned())
+                .collect(),
+            unviewed: self.unviewed(),
+            comments,
+            holding: self.holding(),
+            posts: self.posts,
+        }
+    }
+
     /// What it is for now.
     pub fn role(&self) -> Role {
         if self.span.is_some() {
@@ -919,7 +997,7 @@ pub fn stage_refusal(stage: Option<Stage>) -> Option<String> {
 }
 
 /// What Approve looks at.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Gate {
     pub stage: Option<Stage>,
     /// A comment is being written.
@@ -1071,22 +1149,9 @@ impl WorktreeDiff {
     /// What Approve looks at, for the feature at `stage`: none for a diff of
     /// no feature.
     pub fn approve_gate(&self, stage: Option<Stage>) -> Option<Gate> {
-        let fe = self.feature()?;
-        Some(Gate {
-            stage,
-            draft: self.diff.editing.is_some(),
-            // Read once: a later read goes on behind what shows.
-            read: self.read,
-            errors: fe.repos.iter().filter_map(|r| r.error.clone()).collect(),
-            dirty: (fe.repos.iter())
-                .filter(|r| !r.dirty.is_empty())
-                .map(|r| r.shown().to_owned())
-                .collect(),
-            unviewed: fe.unviewed(),
-            comments: self.diff.review.own(),
-            holding: fe.holding(),
-            posts: fe.posts,
-        })
+        // Read once: a later read goes on behind what shows.
+        let (draft, read) = (self.diff.editing.is_some(), self.read);
+        Some((self.feature()?).gate(stage, draft, read, self.diff.review.own()))
     }
 
     /// Feature code review `fe`, in workspace `workspace`; the user's
@@ -1100,6 +1165,8 @@ impl WorktreeDiff {
             tree: Some(FileTree::default()),
             ..WorktreeDiff::default()
         };
+        // What the daemon has: each change of the user's goes to it.
+        wd.saved.clone_from(&review.comments);
         wd.diff.review = review;
         wd
     }
@@ -1122,27 +1189,12 @@ impl WorktreeDiff {
             let Some(repo) = fe.repos.iter_mut().find(|r| r.root == root) else {
                 continue;
             };
-            repo.name = name;
-            match read {
-                Ok(read) => {
-                    repo.error = None;
-                    repo.since = read.since;
-                    repo.blobs = read.blobs;
-                    repo.dirty = read.dirty;
-                    repo.since_viewed = read.since_viewed;
-                    repo.seen = read.seen;
-                    // In the file list's order.
-                    let mut read_files = read.files;
-                    let rank = tree.rank(&repo.since.changes);
-                    read_files
-                        .sort_by_key(|f| rank.get(f.path.as_str()).copied().unwrap_or(usize::MAX));
-                    repo.files = read_files;
-                    files.push(root);
-                }
-                Err(why) => {
-                    repo.error = Some(format!("{}: {why}", repo.shown()));
-                    repo.seen = None;
-                }
+            if repo.take_read(name, read) {
+                // In the file list's order.
+                let rank = tree.rank(&repo.since.changes);
+                (repo.files)
+                    .sort_by_key(|f| rank.get(f.path.as_str()).copied().unwrap_or(usize::MAX));
+                files.push(root);
             }
         }
         let first = !self.read;
@@ -1356,51 +1408,16 @@ impl Gerdr {
         finding: Option<&str>,
     ) -> Option<WorktreeDiff> {
         let feature = self.feature(project, slug)?;
-        let branch = feature.branch();
-        let names = self.projects.names(feature);
-        let repos = feature
-            .touched()
-            .map(|r| RepoOf {
-                name: r.key(),
-                label: names.label(r),
-                root: r.worktree.clone(),
-                branch: Some(r.branch.clone().unwrap_or_else(|| branch.clone())),
-                ..RepoOf::default()
-            })
-            .collect();
-        let dir = store::dir(None, project, slug);
-        let comments = dir.join(COMMENTS);
-        let standing = Standing::of(feature);
         let fe = FeatureOf {
-            project: project.to_owned(),
-            slug: slug.to_owned(),
-            title: feature.title.clone(),
-            state: standing.state,
-            stage: standing.stage,
-            closed: standing.closed,
-            seen: feature.writer.is_some(),
-            ready: standing.ready,
-            round: standing.round,
-            comments: comments.clone(),
             back: (self.ui.overlays.feature_tab.panel.as_ref())
                 .is_some_and(|p| p.project == project && p.slug == slug),
-            inline: false,
-            repos,
-            viewed: feature.viewed.clone(),
-            findings: (feature.review.as_ref())
-                .map(|r| r.findings.clone())
-                .unwrap_or_default(),
             focus: finding.map(str::to_owned),
-            focus_note: None,
-            sent_notes: Vec::new(),
-            span: None,
-            since: false,
-            posts: standing.posts,
+            ..FeatureOf::of(feature, &self.projects.names(feature))
         };
         let root = feature.root.clone();
         // A Zed opened from it goes to the feature's own workspace.
         let w = (self.feature_workspace(project, slug)).unwrap_or(self.active_workspace);
-        let review = review::load_file(&comments).without_findings();
+        let review = review::load_file(&fe.comments).without_findings();
         Some(WorktreeDiff::of_feature(fe, root, w, review))
     }
 
@@ -1482,10 +1499,7 @@ impl Gerdr {
         if fresh && !open {
             // What was left on its code from elsewhere meanwhile.
             if !wd.diff.review_dirty {
-                let path = wd.feature().map(|fe| fe.comments.clone());
-                if let Some(path) = path {
-                    wd.diff.review = review::load_file(&path).without_findings();
-                }
+                wd.take_saved_review();
                 if let Some(fe) = wd.feature_mut() {
                     fe.sent_notes = sent;
                 }
@@ -1550,15 +1564,23 @@ impl Gerdr {
     }
 
     /// The record of `project`'s `slug` changed: its open diff, if any,
-    /// goes by where the feature stands now, with no reading.
+    /// goes by where the feature stands now, and ticks the files viewed as
+    /// the record has them (a browser's ticks too), with no reading.
     pub(crate) fn feature_diff_stands(&mut self, project: &str, slug: &str) {
-        let Some(standing) = self.feature(project, slug).map(Standing::of) else {
+        let Some(feature) = self.feature(project, slug) else {
             return;
         };
-        if let Some(fe) = (self.wd_mut().and_then(|wd| wd.feature_mut()))
+        let (standing, viewed) = (Standing::of(feature), feature.viewed.clone());
+        let Some(fe) = (self.wd_mut().and_then(|wd| wd.feature_mut()))
             .filter(|fe| fe.project == project && fe.slug == slug)
-        {
-            fe.stands(standing);
+        else {
+            return;
+        };
+        fe.stands(standing);
+        // A fix round's diff has no ticks.
+        if fe.span.is_none() && fe.viewed != viewed {
+            fe.viewed = viewed;
+            self.code_review_counted();
         }
     }
 
@@ -1684,19 +1706,9 @@ impl Gerdr {
     /// Comments of feature `slug`'s Code review are back from a dropped fix
     /// plan, `own` the user's own now: in its review if it is open, and in
     /// its count.
-    pub(crate) fn code_review_comments_back(
-        &mut self,
-        project: &str,
-        slug: &str,
-        back: Vec<review::Comment>,
-        own: usize,
-    ) {
-        let open = self
-            .wd_mut()
-            .filter(|wd| (wd.feature()).is_some_and(|fe| fe.project == project && fe.slug == slug));
-        if let Some(wd) = open {
-            wd.diff.review.comments.extend(back);
-        }
+    pub(crate) fn code_review_comments_back(&mut self, project: &str, slug: &str, own: usize) {
+        // Its file has them already: the open review takes them in from it.
+        self.code_comments_saved(project, slug);
         let key = (project.to_owned(), slug.to_owned());
         if let Some(counts) = self.code_reviews.get_mut(&key) {
             counts.comments = own;
@@ -1904,13 +1916,10 @@ impl Gerdr {
             wd.with_diff(env, |diff, ctx| diff.show_comment(at, ctx));
             self.feature_save_review();
         } else {
-            let path = store::dir(None, project, slug).join(COMMENTS);
-            let mut own = review::load_file(&path);
-            own.comments.push(comment);
-            if let Err(err) = review::save_file(&path, &own) {
-                tracing::warn!("saving {}: {err}", path.display());
-                return self.show_error(format!("Couldn't save the comment: {err}"));
+            if !self.code_comment_act(project, slug, DocCommentChange::Insert { comment }) {
+                return;
             }
+            let own = review::load_file(&store::dir(None, project, slug).join(COMMENTS));
             let key = (project.to_owned(), slug.to_owned());
             if let Some(counts) = self.code_reviews.get_mut(&key) {
                 counts.comments = own.own();
@@ -2059,10 +2068,7 @@ impl Gerdr {
             );
         }
         self.code_review_round_opened(&project, &slug, opened);
-        if let Err(err) = review::save_file(&path, &Review::default()) {
-            tracing::warn!("deleting {}: {err}", path.display());
-            self.toast(format!("Couldn't delete the review: {err}"), Level::Error);
-        }
+        self.code_comment_act(&project, &slug, DocCommentChange::Clear);
         self.sent_comments_gone(&project, &slug);
         self.close_feature_diff(false);
         // Not sent: its plan waits on the page, with what was said of why.
@@ -2162,8 +2168,10 @@ impl Gerdr {
         self.probe_feature(project, slug);
     }
 
-    /// Save the user's comments in the open code review, if they changed:
-    /// the findings left out; a failure says so.
+    /// Send the user's changes to the comments in the open code review, if
+    /// any: the flow daemon writes them (`Act::CodeComment`), each change
+    /// as its own command, and the review then shows what it has; why not
+    /// is said.
     pub(crate) fn feature_save_review(&mut self) {
         let Some(wd) = self.wd_mut().filter(|wd| {
             wd.diff.review_dirty && (wd.feature()).is_some_and(|fe| fe.span.is_none())
@@ -2171,15 +2179,51 @@ impl Gerdr {
             return;
         };
         wd.diff.review_dirty = false;
-        let path = wd.feature().map(|f| f.comments.clone());
-        let review = wd.diff.review.without_findings();
-        if let Some(path) = path
-            && let Err(err) = review::save_file(&path, &review)
-        {
-            tracing::warn!("saving {}: {err}", path.display());
-            self.toast(format!("Couldn't save the review: {err}"), Level::Error);
-        }
+        let Some((project, slug)) = wd.feature().map(|f| (f.project.clone(), f.slug.clone()))
+        else {
+            return;
+        };
+        self.send_comment_changes(&project, &slug, |change| crate::flow::Act::CodeComment {
+            change,
+        });
         self.code_review_counted();
+    }
+
+    /// Have the flow daemon make `change` to feature `slug`'s Code review
+    /// comments; whether it did, why not said.
+    pub(crate) fn code_comment_act(
+        &mut self,
+        project: &str,
+        slug: &str,
+        change: DocCommentChange,
+    ) -> bool {
+        let act = crate::flow::Act::CodeComment { change };
+        self.comment_act(project, slug, act).is_ok()
+    }
+
+    /// Feature `slug`'s Code review comments changed at the flow daemon (a
+    /// browser's, or comments back from a dropped round): its open review
+    /// takes them in, unless one is being written there, and what counts
+    /// them says so.
+    pub(crate) fn code_comments_saved(&mut self, project: &str, slug: &str) {
+        let (popup_env, page_env) = (self.worktree_env(), self.inline_env());
+        let of = |wd: &&mut crate::git::worktrees::diff::WorktreeDiff| {
+            (wd.feature()).is_some_and(|fe| fe.project == project && fe.slug == slug)
+        };
+        let popup = self.repos.worktree.as_mut().map(|wd| (wd, popup_env));
+        // Its tab's review too while another tab shows (its panel parked).
+        let page = (self.ui.overlays.feature_tab)
+            .panel_of_mut(project, slug)
+            .and_then(|p| p.review_mut())
+            .map(|wd| (wd, page_env));
+        for (wd, env) in popup.into_iter().chain(page).filter(|(wd, _)| of(wd)) {
+            wd.take_saved_review();
+            if wd.read {
+                wd.place_findings(env);
+            }
+        }
+        let path = store::dir(None, project, slug).join(COMMENTS);
+        self.notes_are(project, slug, review::load_file(&path).comments);
     }
 
     /// Close the open code review: back to the page of the feature panel it
@@ -2462,6 +2506,63 @@ mod tests {
         let mut fe = fe;
         fe.findings[1].state = FindingState::Dismissed;
         assert_eq!(fe.finding_comments(&HashMap::new()).len(), 2);
+    }
+
+    /// A line comment a browser wrote (`web_code_comment`, through the
+    /// daemon) shows at its line in a desktop's open review once the
+    /// daemon says they changed (`code_comments_saved`).
+    #[test]
+    fn a_browsers_line_comment_shows_at_its_line_on_the_desktop() {
+        let dir = std::env::temp_dir().join(format!("gerdr-web-line-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let mut wd = popup(Stage::CodeReview, Vec::new(), Review::default());
+        wd.feature_mut().unwrap().comments = dir.join(COMMENTS);
+        let f = crate::feature::Feature {
+            project: "acme".into(),
+            slug: "b".into(),
+            repos: vec![crate::feature::Repo {
+                name: "api".into(),
+                worktree: "/w/api".into(),
+                main: "/m/api".into(),
+                base: "main".into(),
+                base_commit: String::new(),
+                touched: true,
+                branch: None,
+                project: None,
+            }],
+            ..crate::feature::Feature::default()
+        };
+        let mut web = crate::flow::view::View::default();
+        web.features.all.insert("acme".into(), vec![f]);
+        let args = serde_json::json!({
+            "op": "add", "repo": "api", "path": "a.rs", "text": "Name it",
+            "lines": [{ "kind": "added", "number": 1, "text": "let x = 1;" }],
+        });
+        let Ok(crate::flow::Act::CodeComment {
+            change: DocCommentChange::Insert { comment },
+        }) = web.web_code_comment("acme", "b", &args)
+        else {
+            panic!("not a comment");
+        };
+        let review = Review {
+            comments: vec![comment],
+            ..Review::default()
+        };
+        review::save_file(&dir.join(COMMENTS), &review).expect("save");
+        wd.take_saved_review();
+        wd.place_findings(POPUP_ENV);
+        std::fs::remove_dir_all(&dir).ok();
+        assert_eq!(wd.diff.review.own(), 1);
+        let file = wd.feature().unwrap().repos[0].files[0].clone();
+        assert!(review::locate(&file, &wd.diff.review.comments[0]).is_some());
+        let rows = &wd.diff.rows;
+        assert!(
+            rows.iter().any(|r| matches!(
+                r,
+                crate::git::diff_view::DiffRow::CommentHead { at: Some(_), c: 0 }
+            )),
+            "{rows:?}"
+        );
     }
 
     /// `wd` after the record's comment on its first finding became `note`.
@@ -2828,6 +2929,77 @@ mod tests {
         };
         wd.set_feature(vec![("api".into(), "/w/api".into(), Ok(read))], POPUP_ENV);
         wd
+    }
+
+    /// A desktop's open review and the daemon's read for a browser ask
+    /// one gate: the same reads, viewed marks, comments and findings give
+    /// the same `Gate`, and the browser is told the same refusal.
+    #[test]
+    fn the_desktops_gate_and_a_browsers_are_one() {
+        use crate::features::stages::code_review_flow::diff_json;
+        let open = Finding {
+            id: "r1-1".into(),
+            state: FindingState::Open,
+            ..Finding::default()
+        };
+        let ticked = Viewed([("api/a.rs".to_owned(), "b-a.rs".to_owned())].into());
+        let mine = Review {
+            comments: vec![Comment {
+                root: "/w/api".into(),
+                text: "Split it".into(),
+                ..Comment::default()
+            }],
+            ..Review::default()
+        };
+        let mut seen = Vec::new();
+        for viewed in [Viewed::default(), ticked] {
+            for own in [Review::default(), mine.clone()] {
+                for findings in [Vec::new(), vec![open.clone()]] {
+                    let mut wd = popup(Stage::CodeReview, findings.clone(), own.clone());
+                    wd.feature_mut().unwrap().viewed = viewed.clone();
+                    let desktop = wd.approve_gate(Some(Stage::CodeReview)).unwrap();
+                    // The daemon's: the same read of the same repository.
+                    let read = wd.feature().unwrap().repos[0].clone();
+                    let mut fe = FeatureOf {
+                        stage: Some(Stage::CodeReview),
+                        ready: true,
+                        repos: vec![RepoOf {
+                            root: read.root.clone(),
+                            ..RepoOf::default()
+                        }],
+                        viewed: viewed.clone(),
+                        findings,
+                        ..FeatureOf::default()
+                    };
+                    let got = viewed::Read {
+                        since: read.since.clone(),
+                        files: read.files.clone(),
+                        blobs: read.blobs.clone(),
+                        ..viewed::Read::default()
+                    };
+                    fe.repos[0].take_read("api".into(), Ok(got));
+                    let web = fe.gate(fe.stage, false, true, own.own());
+                    assert_eq!(desktop, web);
+                    let told = diff_json(&fe, &own, None)["refusal"].clone();
+                    assert_eq!(told, serde_json::json!(approve_refusal(&desktop)));
+                    seen.push(approve_refusal(&web));
+                }
+            }
+        }
+        // Each holds it up in turn, and once nothing does it goes.
+        assert!(
+            seen.iter()
+                .any(|w| w.as_deref().is_some_and(|w| w.contains("not viewed")))
+        );
+        assert!(
+            seen.iter()
+                .any(|w| w.as_deref().is_some_and(|w| w.contains("comment left")))
+        );
+        assert!(
+            seen.iter()
+                .any(|w| w.as_deref().is_some_and(|w| w.contains("finding")))
+        );
+        assert!(seen.contains(&None));
     }
 
     #[test]
