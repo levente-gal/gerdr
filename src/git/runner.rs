@@ -14,7 +14,6 @@
 
 use std::{
     io::Read,
-    os::unix::process::CommandExt,
     path::{Path, PathBuf},
     process::Stdio,
     sync::{
@@ -29,7 +28,7 @@ use crate::{
     git::diff::{self, FileDiff},
     git::{self, Change, InProgress},
     panes::desktop::shell_quote,
-    sys::process,
+    sys::process::{self, Pid, Signal},
 };
 
 /// How long a command that talks to a remote may take before it is killed.
@@ -311,9 +310,9 @@ fn exec_fed(dir: &Path, args: &[&str], reach: Reach, input: Option<&[u8]>) -> Ou
     })
     .stdout(Stdio::piped())
     .stderr(Stdio::piped())
-    .env("GIT_MERGE_AUTOEDIT", "no")
+    .env("GIT_MERGE_AUTOEDIT", "no");
     // Its own group, so that a kill takes its hooks and ssh too.
-    .process_group(0);
+    process::new_group(&mut cmd);
     if reach == Reach::Network
         && let Some(ssh) = batch_ssh(dir)
     {
@@ -376,7 +375,8 @@ fn exec_fed(dir: &Path, args: &[&str], reach: Reach, input: Option<&[u8]>) -> Ou
             });
         // Unfed, it would answer for no input at all.
         if let Err(err) = fed {
-            process::kill_group(process::group_of(&child), libc::SIGKILL);
+            // It leads its group.
+            let _ = process::signal_group(Pid(child.id()), Signal::Kill);
             let _ = child.wait();
             let err = format!("git: couldn't feed it its input: {err}\n").into_bytes();
             return finish(Vec::new(), err, None, None, false);
@@ -388,7 +388,7 @@ fn exec_fed(dir: &Path, args: &[&str], reach: Reach, input: Option<&[u8]>) -> Ou
     let deadline = Instant::now() + timeout;
     let mut pause = Duration::from_millis(1);
     let kill = |child: &mut std::process::Child| {
-        process::kill_group(process::group_of(child), libc::SIGKILL);
+        let _ = process::signal_group(Pid(child.id()), Signal::Kill);
         let _ = child.wait();
     };
     // Stopped by the user: asked to end first, so that git lets go of its
@@ -708,24 +708,12 @@ fn log_failed(dir: &Path, log: &[Ran]) {
 /// The local time now, `2026-10-27 14:03:52`.
 #[cfg(not(test))]
 fn local_time() -> String {
-    // SAFETY: `localtime_r` writes only to the `tm` it is given, and an
-    // all-zero `tm` is a valid one.
-    let tm = unsafe {
-        let now = libc::time(std::ptr::null_mut());
-        let mut tm: libc::tm = std::mem::zeroed();
-        if libc::localtime_r(&now, &mut tm).is_null() {
-            return String::new();
-        }
-        tm
+    let Some(at) = crate::sys::clock::Local::now() else {
+        return String::new();
     };
     format!(
         "{}-{:02}-{:02} {:02}:{:02}:{:02}",
-        tm.tm_year + 1900,
-        tm.tm_mon + 1,
-        tm.tm_mday,
-        tm.tm_hour,
-        tm.tm_min,
-        tm.tm_sec
+        at.year, at.month, at.day, at.hour, at.minute, at.second
     )
 }
 
