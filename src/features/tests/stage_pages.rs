@@ -3318,3 +3318,786 @@ fn a_feature_from_an_issue_opens_it_from_every_page() {
         assert_eq!(outcome, PanelOutcome::OpenPr(url.into()));
     }
 }
+
+/// A client with only the flow view (a web client: no herdr, no brief read
+/// of its own) builds the same stage pages as the desktop, the agent's state,
+/// the work running and the brief's criteria coming in the mirror.
+#[test]
+fn a_page_from_the_flow_view_alone_is_the_desktops() {
+    use crate::features::page_state::ClientPage;
+    use crate::flow::view::View;
+    let mut build = feature("b", vec![repo("api", true)], 3);
+    build.runs.insert(Stage::Build, agent_run(Some("p1"), None));
+    let manual = feature("m", vec![repo("api", true)], 7);
+    let criterion = crate::feature::manual::Criterion {
+        id: "AC-1".into(),
+        title: "Exports".into(),
+        text: "Given a list, when exported, then a file comes".into(),
+        comment: false,
+    };
+    let mut web = View::default();
+    web.features
+        .all
+        .insert("acme".into(), vec![build.clone(), manual.clone()]);
+    web.mirror.panes.insert(
+        "acme".into(),
+        crate::features::Panes {
+            agents: [("p1".to_owned(), AgentStatus::Working)].into(),
+            here: ["p1".to_owned()].into(),
+        },
+    );
+    let key = ("acme".to_owned(), "m".to_owned());
+    web.mirror.criteria = vec![(key.clone(), vec![criterion.clone()])];
+    let setup = Busy {
+        project: "acme".into(),
+        slug: "b".into(),
+        job: Job::Setup,
+        repo: Some("api".into()),
+        what: "Setting up".into(),
+    };
+    web.mirror.busy = vec![(setup, 0)];
+    // The desktop reads the brief itself as well.
+    let mut desktop = View {
+        features: Features {
+            all: web.features.all.clone(),
+            ..Features::default()
+        },
+        mirror: web.mirror.clone(),
+        ..View::default()
+    };
+    desktop.features.criteria.insert(key, vec![criterion]);
+    let projects = crate::projects::Store::default();
+    for (f, stage) in [(&build, Stage::Build), (&manual, Stage::ManualTest)] {
+        let page = |view: &View| {
+            let ctx = view.row_ctx(&projects, f, 0, false);
+            let actions = view.page_buttons(&projects, f, stage, ctx);
+            let state = view.panel_state(&projects, f, stage, ClientPage::default(), 2_000);
+            stage_page(f, stage, &state, &actions, 2_000)
+        };
+        assert_eq!(page(&web), page(&desktop), "{stage:?}");
+        let actions = page_actions(f, stage, RowCtx::default());
+        let bare = stage_page(f, stage, &PanelState::default(), &actions, 2_000);
+        assert_ne!(page(&web), bare, "the view's facts show on {stage:?}");
+    }
+    let state = web.panel_state(
+        &projects,
+        &build,
+        Stage::Build,
+        ClientPage::default(),
+        2_000,
+    );
+    assert_eq!(state.agent_status, Some(AgentStatus::Working));
+    assert_eq!((state.busy, state.setup), (vec!["api"], Some("Setting up")));
+    let state = web.panel_state(
+        &projects,
+        &manual,
+        Stage::ManualTest,
+        ClientPage::default(),
+        0,
+    );
+    assert_eq!(state.manual_gate, Some((0, 1)));
+    assert_eq!(state.criteria.len(), 1);
+}
+
+/// The phone's page and card of a feature come from the flow view alone:
+/// what the web server sends with no desktop.
+#[test]
+fn the_phones_page_and_card_come_from_the_flow_view() {
+    use crate::features::page_state::ClientPage;
+    use crate::flow::view::View;
+    use serde_json::{Value, json};
+    let mut build = feature("b", vec![repo("api", true)], 3);
+    build.runs.insert(Stage::Build, agent_run(Some("p1"), None));
+    let mut web = View::default();
+    web.features.all.insert("acme".into(), vec![build]);
+    web.mirror.panes.insert(
+        "acme".into(),
+        crate::features::Panes {
+            agents: [("p1".to_owned(), AgentStatus::Working)].into(),
+            here: ["p1".to_owned()].into(),
+        },
+    );
+    let projects = crate::projects::Store::default();
+    let offer = web.phone_offer(&projects, "acme", "b", None, ClientPage::default());
+    assert_eq!(offer["page"]["label"], "Build", "{offer}");
+    assert_eq!(offer["page"]["own"], true);
+    assert_eq!(
+        offer["rail"]["nodes"].as_array().map(Vec::len),
+        Some(Stage::ALL.len())
+    );
+    assert_eq!(offer["rail"]["nodes"][3]["mark"], "current");
+    let sections = offer["page"]["sections"].as_array().expect("sections");
+    let agent = (sections.iter())
+        .find(|s| s["kind"] == "agent")
+        .expect("Build's agent card");
+    assert_eq!(
+        (&agent["pane"], &agent["dot"]),
+        (&json!("p1"), &json!("working"))
+    );
+    assert!(offer["buttons"].is_array() && offer["menu"].is_array());
+    assert_eq!(offer["elsewhere"], Value::Null);
+    // Another page is asked by its place, and a feature none has, refused.
+    let plan = web.phone_offer(&projects, "acme", "b", Some(1), ClientPage::default());
+    assert_eq!(plan["page"]["label"], "Plan");
+    let none = web.phone_offer(&projects, "acme", "nope", None, ClientPage::default());
+    assert_eq!(none["error"], "gerdr has no such feature");
+    let cards = web.phone_cards(&projects, &[("acme".into(), "b".into())]);
+    let card = &cards["cards"]["acme/b"];
+    assert_eq!(
+        card["marks"].as_array().map(Vec::len),
+        Some(Stage::ALL.len())
+    );
+    assert_eq!(card["big"], 3);
+    assert!(
+        card["line"].as_str().is_some_and(|l| !l.is_empty()),
+        "{card}"
+    );
+}
+
+/// A research agent at work has Stop on its card in a browser, which can't
+/// close its tab: asked first, then the daemon's command. An answered one
+/// links its answer.
+#[test]
+fn a_browser_stops_research_and_reads_its_answer() {
+    use crate::feature::agents::ResearchRun;
+    use crate::features::WebPress;
+    use crate::features::page_state::ClientPage;
+    use crate::flow::{Act, view::View};
+    let mut f = feature("b", vec![repo("api", true)], 0);
+    let run = |id, pane: Option<&str>, done| ResearchRun {
+        id,
+        question: format!("Which {id}?"),
+        why: Some("It picks the store".into()),
+        agent: "claude".into(),
+        pane: pane.map(Into::into),
+        started: Some(1),
+        done,
+        ..ResearchRun::default()
+    };
+    f.research = vec![run(1, Some("p7"), None), run(2, None, Some(2))];
+    let mut web = View::default();
+    web.features.all.insert("acme".into(), vec![f]);
+    let projects = crate::projects::Store::default();
+    let offer = web.phone_offer(&projects, "acme", "b", Some(0), ClientPage::default());
+    let sections = offer["page"]["sections"].as_array().expect("sections");
+    let card = |name: &str| {
+        (sections.iter())
+            .find(|s| s["name"] == name)
+            .unwrap_or_else(|| panic!("{name} in {offer}"))
+    };
+    let running = card("Research R1");
+    assert_eq!(running["why"], "It picks the store");
+    let stop = (running["buttons"].as_array().into_iter().flatten())
+        .find(|b| b["label"] == "Stop")
+        .unwrap_or_else(|| panic!("Stop on {running}"));
+    assert_eq!(stop["id"], "StopResearch(1)");
+    assert_eq!(card("Research R2")["answer"], "research-R2.md");
+    match web.web_press(&projects, "acme", "b", &PanelOutcome::StopResearch(1), "") {
+        WebPress::Asks { go, acts, .. } => {
+            assert_eq!(
+                (go.as_str(), acts),
+                ("Stop", vec![Act::StopResearch { id: 1 }])
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+/// A press on the phone's page goes to the flow daemon as the command a
+/// desktop sends for it, with no desktop: what a desktop asks first is
+/// asked on the page, what it reads is read from the view.
+#[test]
+fn a_phone_press_is_the_command_a_desktop_sends() {
+    use crate::agents::{cli::CliAgent, icons::AgentIcon};
+    use crate::features::WebPress;
+    use crate::features::stages::{
+        agents::PickKind, manual_test::Outcome as Manual, plan_review::PlanChange,
+        review::ReviewChange, review_cards::ItemAct,
+    };
+    use crate::flow::{Act, view::View};
+    let mut web = View::default();
+    let cli = |name: &str, command: &str| CliAgent {
+        name: name.into(),
+        command: command.into(),
+        icon: AgentIcon::Claude,
+    };
+    web.cli_agents = vec![cli("Claude Code", "claude"), cli("Grok", "grok")];
+    web.features.all.insert(
+        "acme".into(),
+        vec![feature("b", vec![repo("api", true)], 3)],
+    );
+    let projects = crate::projects::Store::default();
+    let write = |web: &View, outcome: PanelOutcome, text: &str| {
+        web.web_press(&projects, "acme", "b", &outcome, text)
+    };
+    let press = |web: &View, outcome: PanelOutcome| write(web, outcome, "");
+    assert_eq!(
+        press(&web, PanelOutcome::RerunCheck(2)),
+        WebPress::Acts(vec![Act::RerunCheck { index: 2 }])
+    );
+    assert_eq!(
+        press(&web, PanelOutcome::StartAgent(Stage::Build, false)),
+        WebPress::Acts(vec![Act::Start {
+            stage: Stage::Build,
+            fresh: false
+        }])
+    );
+    // A fresh agent with none at work asks nothing.
+    assert_eq!(
+        press(&web, PanelOutcome::StartAgent(Stage::Build, true)),
+        WebPress::Acts(vec![Act::Start {
+            stage: Stage::Build,
+            fresh: true
+        }])
+    );
+    assert_eq!(
+        press(&web, PanelOutcome::NotYet(Stage::Plan)),
+        WebPress::Refused("Mark Plan done first".into())
+    );
+    assert_eq!(
+        press(&web, PanelOutcome::SendFixes),
+        WebPress::Acts(vec![Act::FindingsGo { unplanned: false }])
+    );
+    // Picks: the agent's chip, its effort typed; the one it runs anyway is
+    // no pick, one it can't run refused.
+    assert_eq!(
+        press(&web, PanelOutcome::PickAgent(Stage::Build, "Grok".into())),
+        WebPress::Acts(vec![Act::PickAgent {
+            stage: Stage::Build,
+            name: Some("Grok".into())
+        }])
+    );
+    assert!(matches!(
+        press(
+            &web,
+            PanelOutcome::PickAgent(Stage::Build, "Claude Code".into())
+        ),
+        WebPress::Refused(_)
+    ));
+    assert_eq!(
+        write(&web, PanelOutcome::PickEffort(Stage::Build), "HIGH"),
+        WebPress::Acts(vec![Act::StagePick {
+            stage: Stage::Build,
+            agent: "Claude Code".into(),
+            kind: PickKind::Effort,
+            value: Some("high".into()),
+        }])
+    );
+    assert!(matches!(
+        write(&web, PanelOutcome::PickEffort(Stage::Build), "loud"),
+        WebPress::Refused(why) if why.starts_with("Claude Code takes none of that")
+    ));
+    assert_eq!(
+        press(&web, PanelOutcome::RunChecks),
+        WebPress::Acts(vec![Act::RunVerify])
+    );
+    // Start over and other confirms of the desk's are asked on the page.
+    assert!(matches!(
+        press(&web, PanelOutcome::StartOver(Stage::Build)),
+        WebPress::Asks { title, acts, .. }
+            if title == "Start Build over?" && acts == [Act::StartOver { stage: Stage::Build }]
+    ));
+    // A finding's mark, and one asking why: what comes of it after.
+    let decided = |decision: Decision, done: &str| {
+        WebPress::Acts(vec![
+            Act::Review {
+                change: ReviewChange::Decide {
+                    id: "r1-1".into(),
+                    decision,
+                },
+            },
+            Act::AfterDecision { done: done.into() },
+        ])
+    };
+    assert_eq!(
+        press(
+            &web,
+            PanelOutcome::DecideFinding("r1-1".into(), Decision::Fix)
+        ),
+        decided(Decision::Fix, "Finding r1-1 marked to fix")
+    );
+    assert_eq!(
+        write(&web, PanelOutcome::AskDismiss("r1-1".into()), "by design"),
+        decided(
+            Decision::Dismiss("by design".into()),
+            "Finding r1-1 dismissed"
+        )
+    );
+    // Text asked for goes in its command: a comment on the stage it is at.
+    assert_eq!(
+        write(&web, PanelOutcome::AddComment, "rename it"),
+        WebPress::Acts(vec![Act::Review {
+            change: ReviewChange::Add {
+                text: "rename it".into()
+            }
+        }])
+    );
+    assert_eq!(
+        press(&web, PanelOutcome::Manual(Manual::MarkPassed)),
+        WebPress::Acts(vec![Act::ManualPassed])
+    );
+    assert_eq!(
+        press(&web, PanelOutcome::AcceptAllSuggestions),
+        WebPress::Acts(vec![Act::PlanReview {
+            change: PlanChange::AcceptAll
+        }])
+    );
+    // A suggestion none has is refused, not sent.
+    assert!(matches!(
+        press(
+            &web,
+            PanelOutcome::OnSuggestion("s1-1".into(), ItemAct::DeleteOwn)
+        ),
+        WebPress::Refused(_)
+    ));
+    web.mirror.verifying.push(("acme".into(), "b".into()));
+    assert!(matches!(
+        press(&web, PanelOutcome::RunChecks),
+        WebPress::Refused(_)
+    ));
+    assert!(matches!(
+        web.web_press(&projects, "acme", "nope", &PanelOutcome::RunFailed, ""),
+        WebPress::Refused(_)
+    ));
+    // Sent back, the file waiting for review goes with what was written.
+    assert!(web.web_send_back("acme", "b", "more").is_err());
+    let f = web.features.all.get_mut("acme").unwrap();
+    f[0] = feature("b", vec![repo("api", true)], 1);
+    f[0].runs
+        .insert(Stage::Plan, crate::feature::agents::StageRun::default());
+    f[0].runs.get_mut(&Stage::Plan).unwrap().phase = crate::feature::run::Phase::Gate { at: 1 };
+    assert_eq!(
+        web.web_send_back("acme", "b", " shorter "),
+        Ok(vec![
+            Act::SendBack {
+                stage: Stage::Plan,
+                comments: "shorter".into()
+            },
+            Act::SentBackComments {
+                stage: Stage::Plan,
+                sent: Vec::new()
+            },
+        ])
+    );
+    assert_eq!(
+        web.web_send_back("acme", "b", " "),
+        Err("Say what should change".into())
+    );
+    // Every outcome sent as one command alike is one, on any client.
+    for outcome in [
+        PanelOutcome::SetUp,
+        PanelOutcome::SendPrompt(Stage::Plan),
+        PanelOutcome::ResumeAgent(Stage::Plan),
+        PanelOutcome::Continue(Stage::Build),
+        PanelOutcome::RunFailed,
+        PanelOutcome::StopCheck(0),
+        PanelOutcome::StopChecks,
+        PanelOutcome::PlanFixes,
+        PanelOutcome::MakeVerifyFixes,
+        PanelOutcome::AskFixPlan,
+        PanelOutcome::AskReviewer,
+        PanelOutcome::WriteFinalPlan,
+        PanelOutcome::UpdatePrHead,
+        PanelOutcome::WriteSummary,
+        PanelOutcome::PullBase("api".into()),
+        PanelOutcome::ResolveConflicts("api".into(), true),
+        PanelOutcome::ResolveAllConflicts(false),
+        PanelOutcome::FreshMilestones(true),
+        PanelOutcome::FreshFixes(false),
+        PanelOutcome::Touch("api".into()),
+        PanelOutcome::FixCi("api".into(), true),
+        PanelOutcome::RerunShipCi("api".into()),
+    ] {
+        assert!(outcome.plain_act().is_some(), "{outcome:?}");
+    }
+    assert_eq!(PanelOutcome::ShowAgent(Stage::Build).plain_act(), None);
+    // A fix round's agent picked on a toast starts it again by a command,
+    // Code review's too: the daemon holds its comments (ADR 0020).
+    use crate::features::stages::fix::FixStart;
+    assert_eq!(
+        FixStart::ManualTest { unplanned: true }.act(),
+        crate::flow::Act::ManualFixesGo { unplanned: true }
+    );
+    let review = FixStart::CodeReview {
+        text: String::new(),
+        unplanned: false,
+    };
+    assert_eq!(
+        review.act(),
+        crate::flow::Act::CodeReviewFixes { unplanned: false }
+    );
+}
+
+#[test]
+fn the_web_says_what_the_desktop_says_after_a_suggestion_is_decided() {
+    use crate::feature::plan_review::{self, PlanReview, State};
+    use crate::flow::{Act, button::Button, view::View};
+    let mut f = feature("p", vec![repo("api", true)], stage_index(Stage::PlanReview));
+    let mut review = PlanReview::default();
+    let raws = plan_review::parse(
+        r#"{"suggestions": [{"kind": "question", "plan": "M1", "title": "A?", "why": "w"},
+            {"kind": "question", "plan": "M2", "title": "B?", "why": "w"}]}"#,
+    )
+    .unwrap();
+    let ids = plan_review::import(&mut review, 1, raws).ids;
+    f.plan_review = Some(review);
+    let mut web = View::default();
+    web.features.all.insert("acme".into(), vec![f]);
+    let set = |web: &mut View, i: usize, state: State| {
+        let f = &mut web.features.all.get_mut("acme").unwrap()[0];
+        let review = f.plan_review.as_mut().unwrap();
+        let s = review
+            .suggestions
+            .iter_mut()
+            .find(|s| s.id == ids[i])
+            .unwrap();
+        s.state = state;
+    };
+    let before = web.suggestion_states("acme", "p");
+    assert_eq!(web.suggestions_said("acme", "p", &before), None);
+    // One decided while another is open: its words, and Undo.
+    set(&mut web, 0, State::Accepted);
+    let (text, button) = web.suggestions_said("acme", "p", &before).unwrap();
+    assert_eq!(text, format!("Suggestion {} accepted", ids[0]));
+    assert!(
+        matches!(&button, Some((label, Button::Act { act: Act::PlanReview { .. }, .. })) if label == "Undo")
+    );
+    // The last decided: what comes next.
+    let before = web.suggestion_states("acme", "p");
+    set(&mut web, 1, State::Rejected);
+    let (text, button) = web.suggestions_said("acme", "p", &before).unwrap();
+    assert_eq!(text, "All suggestions decided: 1 accepted");
+    assert!(
+        matches!(&button, Some((label, Button::Act { act: Act::WriteFinalPlan, .. })) if label == "Write final plan")
+    );
+    // Reopened: said so, nothing to undo.
+    let before = web.suggestion_states("acme", "p");
+    set(&mut web, 1, State::Open);
+    let (text, button) = web.suggestions_said("acme", "p", &before).unwrap();
+    assert_eq!(text, format!("Suggestion {} reopened", ids[1]));
+    assert!(button.is_none());
+}
+
+/// A brief waiting for review has its review tab's actions on its web page,
+/// in the tab's words: Approve asks what the stage page's Approve asks, and
+/// a file not waiting takes none.
+#[test]
+fn a_file_waiting_for_review_has_its_tabs_actions_on_the_web() {
+    use crate::features::WebPress;
+    use crate::flow::view::View;
+    let mut f = feature("b", vec![repo("api", true)], 0);
+    f.runs.insert(Stage::Discover, agent_run(None, Some(1_500)));
+    let mut web = View::default();
+    web.features.all.insert("acme".into(), vec![f]);
+    let projects = crate::projects::Store::default();
+    let brief = crate::feature::artifacts::name(Stage::Discover).expect("brief");
+    let review = web
+        .web_doc_review("acme", "b", brief)
+        .expect("it takes comments");
+    let w = &review["words"];
+    let words: Vec<&str> = ["approve", "sendBack", "file", "clear", "field"]
+        .iter()
+        .map(|k| w[*k].as_str().unwrap_or_default())
+        .collect();
+    assert_eq!(
+        words,
+        [
+            "Approve",
+            "Send back",
+            "Comment on file",
+            "Clear review",
+            "Your comment"
+        ]
+    );
+    assert_eq!(w["clearAsk"], "Delete the review's 0 comments for good?");
+    let approve = web.web_doc_approve(&projects, "acme", "b", brief);
+    let page = web.web_press(
+        &projects,
+        "acme",
+        "b",
+        &PanelOutcome::ApproveDoc(Stage::Discover),
+        "",
+    );
+    assert_eq!(approve, page);
+    assert!(web.web_doc_review("acme", "b", "plan.md").is_none());
+    assert!(matches!(
+        web.web_doc_approve(&projects, "acme", "b", "plan.md"),
+        WebPress::Refused(_)
+    ));
+}
+
+/// A comment on the change as a whole, written on Code review's page in a
+/// browser, is the daemon's command, as one in the diff is: no desktop.
+#[test]
+fn a_code_review_comment_from_a_browser_is_a_command() {
+    use crate::features::WebPress;
+    use crate::features::stages::doc_review::DocCommentChange;
+    use crate::flow::{Act, view::View};
+    let at = Stage::ALL
+        .iter()
+        .position(|s| *s == Stage::CodeReview)
+        .expect("stage");
+    let f = feature("b", vec![repo("api", true)], at);
+    let root = f.touched().next().expect("touched").worktree.clone();
+    let mut web = View::default();
+    web.features.all.insert("acme".into(), vec![f]);
+    let projects = crate::projects::Store::default();
+    match web.web_press(
+        &projects,
+        "acme",
+        "b",
+        &PanelOutcome::AddComment,
+        " Split it ",
+    ) {
+        WebPress::Acts(acts) => match &acts[..] {
+            [
+                Act::CodeComment {
+                    change: DocCommentChange::Insert { comment },
+                },
+            ] => {
+                assert_eq!((&comment.root, comment.text.as_str()), (&root, "Split it"));
+                assert!(comment.path.is_empty() && comment.lines.is_empty());
+            }
+            other => panic!("{other:?}"),
+        },
+        other => panic!("{other:?}"),
+    }
+    // One on lines of the diff, as the page sends it.
+    let args = serde_json::json!({
+        "op": "add", "repo": "api", "path": "src/a.rs", "text": "Name it",
+        "lines": [{ "kind": "added", "number": 3, "text": "let x = 1;" }],
+    });
+    match web.web_code_comment("acme", "b", &args) {
+        Ok(Act::CodeComment {
+            change: DocCommentChange::Insert { comment },
+        }) => {
+            assert_eq!(
+                (comment.path.as_str(), comment.lines.len()),
+                ("src/a.rs", 1)
+            );
+            assert_eq!(comment.lines[0].kind, crate::git::diff::LineKind::Added);
+        }
+        other => panic!("{other:?}"),
+    }
+    let elsewhere = serde_json::json!({ "op": "add", "repo": "web", "text": "x" });
+    assert!(web.web_code_comment("acme", "b", &elsewhere).is_err());
+}
+
+/// A web view at Ship, as the flow daemon's view has it: feature `f` and
+/// its latest probe finding `check`.
+fn web_at_ship(f: Feature, check: Option<ShipCheck>) -> crate::flow::view::View {
+    let mut web = crate::flow::view::View::default();
+    let key = (f.project.clone(), f.slug.clone());
+    web.features.all.insert(f.project.clone(), vec![f]);
+    web.features.took_probe(&key, probe(check));
+    web
+}
+
+/// Ship from a browser asks with the desktop's Ship sheet: its steps, the
+/// squash's message as `squash_message` starts it, then sends the command a
+/// desktop's sheet sends, the message as edited.
+#[test]
+fn a_browsers_ship_sheet_sends_what_the_desktops_does() {
+    use crate::features::{WebPress, shipping::run::ShipRun};
+    use crate::flow::Act;
+    let mut f = feature("s", vec![repo("api", true)], 8);
+    f.project = "acme".into();
+    f.title = "Dark mode".into();
+    let mut c = check(&[], &["api"], &[]);
+    if let Some(c) = c.as_mut() {
+        c.repos[0].route = Route::Merge;
+    }
+    let web = web_at_ship(f.clone(), c);
+    let projects = crate::projects::Store::default();
+    let (title, body, message, asked) =
+        match web.web_press(&projects, "acme", "s", &PanelOutcome::Ship, "") {
+            WebPress::Ship {
+                title,
+                body,
+                message,
+                asked,
+                first,
+            } => {
+                assert!(first.is_empty());
+                (title, body, message, asked)
+            }
+            other => panic!("{other:?}"),
+        };
+    assert_eq!(title, "Ship \u{201c}Dark mode\u{201d}?");
+    assert!(!body.is_empty());
+    assert_eq!(message.as_deref(), Some(ship::squash_message(&f).as_str()));
+    assert!(
+        (asked.actions.iter()).any(|a| matches!(a, Action::Squash { .. })),
+        "{asked:?}"
+    );
+    // Sent with the message as edited, the sheet's own steps.
+    let went = web.web_ship_go(&projects, "acme", "s", &asked, " Dark mode\n\nEdited ");
+    let want = Act::ShipRun {
+        run: Box::new(ShipRun::Ship {
+            asked: asked.clone(),
+            message: "Dark mode\n\nEdited".into(),
+        }),
+    };
+    assert_eq!(went, Ok(want));
+    assert!(
+        web.web_ship_go(&projects, "acme", "s", &asked, "  ")
+            .is_err()
+    );
+    // What Ship does changed since the sheet asked: refused.
+    let other = Asked {
+        actions: Vec::new(),
+        patch: None,
+    };
+    assert!(
+        web.web_ship_go(&projects, "acme", "s", &other, "x")
+            .is_err()
+    );
+    // A page's Ship and Push base are the browser's to press.
+    assert!(PanelOutcome::Ship.facts().phone.quick());
+    let push_base = PanelOutcome::PushBase("api".into());
+    assert_ne!(
+        push_base.facts().phone,
+        crate::features::outcome_facts::Phone::Hidden
+    );
+}
+
+/// Push base ticks the step, then asks with the Ship sheet as it ships once
+/// ticked; Reopen is the daemon's command; the Ship page's tick boxes and
+/// ways press as their rows do.
+#[test]
+fn a_browser_pushes_a_merged_base_and_ticks_ships_rows() {
+    use crate::features::{WebPress, shipping::change::ShipChange};
+    use crate::flow::Act;
+    let mut f = feature("s", vec![repo("api", true)], 8);
+    f.project = "acme".into();
+    // Squashed into its base here, the base not pushed.
+    f.ship_ran(crate::feature::ShipDone {
+        at: 1_900,
+        repo: "api".into(),
+        step: ShipStep::Merge,
+        sha: Some("3f9c2a1".into()),
+        url: None,
+        undone: None,
+    });
+    f.ship_plan
+        .repos
+        .insert("api".into(), crate::feature::RepoPlan::new(Route::Merge));
+    let mut c = check(&[], &["api"], &[]);
+    if let Some(c) = c.as_mut() {
+        c.repos[0].route = Route::Merge;
+        c.repos[0].merged = true;
+        c.repos[0].unpushed = Some(1);
+    }
+    let web = web_at_ship(f, c);
+    let projects = crate::projects::Store::default();
+    let push = PanelOutcome::PushBase("api".into());
+    match web.web_press(&projects, "acme", "s", &push, "") {
+        WebPress::Ship { asked, first, .. } => {
+            let tick = Act::Ship {
+                change: Box::new(ShipChange::Step {
+                    repo: "api".into(),
+                    step: ShipStep::PushBase,
+                }),
+            };
+            assert_eq!(first, vec![tick]);
+            assert!(
+                (asked.actions.iter()).any(|a| matches!(a, Action::PushBase { .. })),
+                "{asked:?}"
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+    let route = PanelOutcome::ShipRoute("api".into(), Route::Nothing);
+    assert_eq!(
+        web.web_press(&projects, "acme", "s", &route, ""),
+        WebPress::Acts(vec![Act::Ship {
+            change: Box::new(ShipChange::Route {
+                repo: "api".into(),
+                route: Route::Nothing,
+            }),
+        }])
+    );
+    // Reopened as the daemon's command, locked as a desktop finds it.
+    let reopen = PanelOutcome::Untick(Stage::ManualTest);
+    assert!(matches!(
+        web.web_press(&projects, "acme", "s", &reopen, ""),
+        WebPress::Refused(why) if why.contains("locked")
+    ));
+    let mut fresh = feature("t", vec![repo("api", true)], 8);
+    fresh.project = "acme".into();
+    let web = web_at_ship(fresh, check(&[], &["api"], &[]));
+    assert_eq!(
+        web.web_press(&projects, "acme", "t", &reopen, ""),
+        WebPress::Acts(vec![Act::Reopen {
+            stage: Stage::ManualTest
+        }])
+    );
+}
+
+/// A sandbox's log is read for a browser only from its own folder, and its
+/// app's pages are links on the Manual test page; Stop asks as the desktop.
+#[test]
+fn a_browser_reads_a_sandbox_log_from_its_folder_and_gets_its_pages() {
+    use crate::feature::sandbox_run::{FailedStep, prepare_log};
+    use crate::features::{WebPress, stages::gerdr_sandbox::sandbox_dir};
+    use crate::flow::view::View;
+    let at = Stage::ALL
+        .iter()
+        .position(|s| *s == Stage::ManualTest)
+        .expect("stage");
+    let mut f = feature("m", vec![repo("api", true)], at);
+    f.project = "acme".into();
+    let step = |log: PathBuf| {
+        Some(Box::new(FailedStep {
+            shown: "npm ci".into(),
+            line: "npm ci".into(),
+            dir: "/w".into(),
+            excerpt: Vec::new(),
+            log,
+        }))
+    };
+    let view = |f: &Feature| {
+        let mut web = View::default();
+        web.features.all.insert("acme".into(), vec![f.clone()]);
+        web
+    };
+    assert!(view(&f).web_sandbox_log("acme", "m").is_err());
+    let own = prepare_log(&sandbox_dir("acme", "m"));
+    f.sandbox = Some(feature::sandbox_run::SandboxRun {
+        failed: Some("npm ci failed".into()),
+        failed_step: step("/etc/passwd".into()),
+        ..Default::default()
+    });
+    assert!(view(&f).web_sandbox_log("acme", "m").is_err());
+    if let Some(run) = f.sandbox.as_mut() {
+        run.failed_step = step(own.clone());
+    }
+    assert_eq!(
+        view(&f).web_sandbox_log("acme", "m"),
+        Ok((own, "npm ci".to_owned()))
+    );
+    // Running, its pages show as links.
+    let mut run = super::shipping::running_run();
+    run.pages = vec![feature::sandbox_pages::Page {
+        name: "App".into(),
+        url: "https://app.test/".into(),
+        guess: false,
+    }];
+    f.sandbox = Some(run);
+    let projects = crate::projects::Store::default();
+    let web = view(&f);
+    let offer = web.phone_offer(
+        &projects,
+        "acme",
+        "m",
+        Some(at),
+        crate::features::page_state::ClientPage::default(),
+    );
+    let sandbox = &offer["page"]["sandbox"];
+    assert_eq!(sandbox["pages"][0]["url"], "https://app.test/", "{offer}");
+    assert_eq!(sandbox["pages"][0]["name"], "Open app");
+    match web.web_press(&projects, "acme", "m", &PanelOutcome::StopSandbox, "") {
+        WebPress::Asks { go, .. } => assert_eq!(go, "Stop"),
+        other => panic!("{other:?}"),
+    }
+}

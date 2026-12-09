@@ -1050,6 +1050,15 @@ pub(super) fn pull_first_of(
     Some((repo.key.clone(), repo.base.clone(), said.clone()))
 }
 
+/// What Ship asks before pulling `base` of `repo` that holds it up for
+/// `said`: its question and body.
+pub(super) fn pull_first_words(repo: &str, base: &str, said: &str) -> (String, String) {
+    (
+        format!("Pull {base} of {repo} first?"),
+        format!("{said}\nIt moves on to origin/{base}, only fast-forward"),
+    )
+}
+
 /// What removing a shipped feature's worktrees costs where its project
 /// offers retros: the page that offers it goes with them (ADR 0001).
 pub(super) const NO_RETRO: &str = "No retro then: its page goes with them";

@@ -92,8 +92,7 @@ pub enum Effect {
     Say {
         text: String,
         level: crate::ui::toast::Level,
-        #[serde(with = "button")]
-        button: Option<(String, crate::ui::menu::MenuAction)>,
+        button: Option<(String, super::button::Button)>,
     },
     Focus(crate::agents::AgentKey),
     /// Tell the user, outside gerdr if it isn't in sight, that `summary`
@@ -116,6 +115,12 @@ pub enum Effect {
         act: crate::chat::drive::Act,
         then: crate::chat::LineFor,
     },
+    /// Do `op` to the agent in herdr pane `pane`, as its chat would
+    /// (`Act::Chat`; a `Drive` goes as `Drive`).
+    Chat {
+        pane: String,
+        op: super::ChatOp,
+    },
     /// Close the pane, and whatever shows it.
     ClosePane(String),
     /// Close feature `slug`'s doc tabs of `stage`, which is done.
@@ -124,8 +129,8 @@ pub enum Effect {
         slug: String,
         stage: crate::feature::Stage,
     },
-    /// Drop the toasts whose button does `action`.
-    DropToasts(#[serde(with = "button::one")] crate::ui::menu::MenuAction),
+    /// Drop the toasts whose button does `button`.
+    DropToasts(super::button::Button),
     /// Make the check cards say what the features' Verify checks are at.
     CheckCards,
     /// Bring feature `slug`'s stage page to the front of its workspace.
@@ -154,6 +159,12 @@ pub enum Effect {
         slug: String,
         back: Vec<crate::git::repos::review::Comment>,
         own: usize,
+    },
+    /// Feature `slug`'s Code review comments changed (`Act::CodeComment`):
+    /// every desktop's open review of it takes them in.
+    CodeComments {
+        project: String,
+        slug: String,
     },
     /// Feature `slug`'s `file` is done with (`done`: its comments go and
     /// its tab gives way), or is new on disk: its tab, if it shows, reads it.
@@ -372,6 +383,33 @@ pub enum Effect {
 }
 
 impl Effect {
+    /// Whether it is for the eyes of the user who asked, and nothing else:
+    /// it goes back to a web client's command (`Daemon::command`), as it
+    /// shows or asks something and changes nothing. The rest (panes to close
+    /// or type to, a desktop's tabs and pages, notifications) is done as if
+    /// no one had asked.
+    pub fn for_caller(&self) -> bool {
+        matches!(
+            self,
+            Self::Say { .. }
+                | Self::Ask(_)
+                | Self::AskShip { .. }
+                | Self::Shipped { .. }
+                | Self::ShipFailed { .. }
+                | Self::ReviewPosted { .. }
+                | Self::StartFailed { .. }
+                | Self::Focus(_)
+                | Self::CursorToCurrent { .. }
+                | Self::ShowStagePage { .. }
+                | Self::ShowBuildAgent { .. }
+                | Self::ShowMachinePane(_)
+                | Self::DropToasts(_)
+                | Self::DropToastsSaying(_)
+                | Self::SeededMade { .. }
+                | Self::IssueRead { .. }
+        )
+    }
+
     /// Whether every desktop does it, not only the one running the flow.
     pub fn to_every_desktop(&self) -> bool {
         matches!(
@@ -384,224 +422,20 @@ impl Effect {
                 | Self::StartingMade { .. }
                 | Self::RefreshGit
                 | Self::ReviewRetitled { .. }
+                | Self::Doc { done: false, .. }
+                | Self::CodeComments { .. }
         )
     }
 }
 
 /// Ask the user `title`: `go` does `then`, `other` its own.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct AskUser {
     pub title: String,
     pub body: String,
-    pub other: Option<(&'static str, crate::ui::confirm::Then)>,
-    pub go: &'static str,
-    pub then: crate::ui::confirm::Then,
-}
-
-/// A toast's button over the wire: only the actions the flow's toasts
-/// have; another goes as none.
-mod button {
-    use crate::{feature::Stage, features::stages::doc_review::DocFile, ui::menu::MenuAction};
-    use serde::{Deserialize, Deserializer, Serialize, Serializer};
-
-    #[derive(Serialize, Deserialize)]
-    #[serde(rename_all = "snake_case")]
-    enum Wire {
-        ReviewDoc(String, String, DocFile),
-        ToggleAgentsPaused,
-        PlanFixes(String, String),
-        MakeFindingFixes(String, String),
-        WriteFinalPlan(String, String),
-        ReopenStage(String, String, Stage),
-        SetupLog(String, String),
-        RunFailedChecks(String, String),
-        SandboxLog(String, String),
-        UpdatePrHead(String, String),
-        OpenFeature(String, String),
-    }
-
-    fn wire(action: &MenuAction) -> Option<Wire> {
-        Some(match action {
-            MenuAction::ReviewDoc(p, f, d) => Wire::ReviewDoc(p.clone(), f.clone(), *d),
-            MenuAction::ToggleAgentsPaused => Wire::ToggleAgentsPaused,
-            MenuAction::PlanFixes(p, f) => Wire::PlanFixes(p.clone(), f.clone()),
-            MenuAction::MakeFindingFixes(p, f) => Wire::MakeFindingFixes(p.clone(), f.clone()),
-            MenuAction::WriteFinalPlan(p, f) => Wire::WriteFinalPlan(p.clone(), f.clone()),
-            MenuAction::ReopenStage(p, f, st) => Wire::ReopenStage(p.clone(), f.clone(), *st),
-            MenuAction::SetupLog(p, f) => Wire::SetupLog(p.clone(), f.clone()),
-            MenuAction::SandboxLog(p, f) => Wire::SandboxLog(p.clone(), f.clone()),
-            MenuAction::UpdatePrHead(p, f) => Wire::UpdatePrHead(p.clone(), f.clone()),
-            MenuAction::OpenFeature(p, f) => Wire::OpenFeature(p.clone(), f.clone()),
-            MenuAction::RunFailedChecks { project, slug } => {
-                Wire::RunFailedChecks(project.clone(), slug.clone())
-            }
-            _ => return None,
-        })
-    }
-
-    fn action(wire: Wire) -> MenuAction {
-        match wire {
-            Wire::ReviewDoc(p, f, d) => MenuAction::ReviewDoc(p, f, d),
-            Wire::ToggleAgentsPaused => MenuAction::ToggleAgentsPaused,
-            Wire::PlanFixes(p, f) => MenuAction::PlanFixes(p, f),
-            Wire::MakeFindingFixes(p, f) => MenuAction::MakeFindingFixes(p, f),
-            Wire::WriteFinalPlan(p, f) => MenuAction::WriteFinalPlan(p, f),
-            Wire::ReopenStage(p, f, st) => MenuAction::ReopenStage(p, f, st),
-            Wire::SetupLog(p, f) => MenuAction::SetupLog(p, f),
-            Wire::SandboxLog(p, f) => MenuAction::SandboxLog(p, f),
-            Wire::UpdatePrHead(p, f) => MenuAction::UpdatePrHead(p, f),
-            Wire::OpenFeature(p, f) => MenuAction::OpenFeature(p, f),
-            Wire::RunFailedChecks(project, slug) => MenuAction::RunFailedChecks { project, slug },
-        }
-    }
-
-    pub fn serialize<S: Serializer>(
-        button: &Option<(String, MenuAction)>,
-        s: S,
-    ) -> Result<S::Ok, S::Error> {
-        let wire = button.as_ref().and_then(|(label, action)| {
-            let Some(wire) = wire(action) else {
-                tracing::warn!("flow: a toast's button {action:?} isn't sent");
-                return None;
-            };
-            Some((label, wire))
-        });
-        wire.serialize(s)
-    }
-
-    pub fn deserialize<'de, D: Deserializer<'de>>(
-        d: D,
-    ) -> Result<Option<(String, MenuAction)>, D::Error> {
-        let wire = Option::<(String, Wire)>::deserialize(d)?;
-        Ok(wire.map(|(label, wire)| (label, action(wire))))
-    }
-
-    /// One action, as the toasts to drop name it.
-    pub mod one {
-        use super::*;
-
-        pub fn serialize<S: Serializer>(action: &MenuAction, s: S) -> Result<S::Ok, S::Error> {
-            let wire = super::wire(action)
-                .ok_or_else(|| serde::ser::Error::custom(format!("{action:?} isn't sent")))?;
-            wire.serialize(s)
-        }
-
-        pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<MenuAction, D::Error> {
-            Ok(super::action(Wire::deserialize(d)?))
-        }
-    }
-}
-
-/// An ask over the wire: only the questions the flow asks (`then` choosing
-/// a fix round's agent).
-#[derive(serde::Serialize, serde::Deserialize)]
-struct AskWire {
-    title: String,
-    body: String,
-    other: Option<(String, ThenWire)>,
-    go: String,
-    then: ThenWire,
-}
-
-#[derive(serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum ThenWire {
-    FixAgent {
-        project: String,
-        slug: String,
-        fresh: bool,
-        again: crate::features::stages::fix::FixStart,
-    },
-    /// Not sent: refused on the way in.
-    Other,
-}
-
-impl From<crate::ui::confirm::Then> for ThenWire {
-    fn from(then: crate::ui::confirm::Then) -> Self {
-        match then {
-            crate::ui::confirm::Then::FixAgent {
-                project,
-                slug,
-                fresh,
-                again,
-            } => ThenWire::FixAgent {
-                project,
-                slug,
-                fresh,
-                again,
-            },
-            other => {
-                tracing::warn!("flow: asking {other:?} isn't sent");
-                ThenWire::Other
-            }
-        }
-    }
-}
-
-impl TryFrom<ThenWire> for crate::ui::confirm::Then {
-    type Error = &'static str;
-    fn try_from(wire: ThenWire) -> Result<Self, Self::Error> {
-        match wire {
-            ThenWire::FixAgent {
-                project,
-                slug,
-                fresh,
-                again,
-            } => Ok(crate::ui::confirm::Then::FixAgent {
-                project,
-                slug,
-                fresh,
-                again,
-            }),
-            ThenWire::Other => Err("an ask the flow doesn't send"),
-        }
-    }
-}
-
-impl From<AskUser> for AskWire {
-    fn from(ask: AskUser) -> Self {
-        AskWire {
-            title: ask.title,
-            body: ask.body,
-            other: ask
-                .other
-                .map(|(label, then)| (label.to_owned(), then.into())),
-            go: ask.go.to_owned(),
-            then: ask.then.into(),
-        }
-    }
-}
-
-impl serde::Serialize for AskUser {
-    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        serde::Serialize::serialize(&AskWire::from(self.clone()), s)
-    }
-}
-
-impl<'de> serde::Deserialize<'de> for AskUser {
-    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        let wire = <AskWire as serde::Deserialize>::deserialize(d)?;
-        wire.try_into().map_err(serde::de::Error::custom)
-    }
-}
-
-impl TryFrom<AskWire> for AskUser {
-    type Error = &'static str;
-    fn try_from(wire: AskWire) -> Result<Self, Self::Error> {
-        // shortcut: a button's label is leaked, a few bytes an ask; keep the
-        // labels as `String` in `AskUser` if asks ever come often.
-        let label = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
-        Ok(AskUser {
-            title: wire.title,
-            body: wire.body,
-            other: match wire.other {
-                Some((l, then)) => Some((label(l), then.try_into()?)),
-                None => None,
-            },
-            go: label(wire.go),
-            then: wire.then.try_into()?,
-        })
-    }
+    pub other: Option<(String, super::button::Button)>,
+    pub go: String,
+    pub then: super::button::Button,
 }
 
 /// What a desktop knows of the panes, for the flow it runs: told at the end
@@ -628,6 +462,11 @@ pub struct PaneFacts {
     /// of, by project and slug: their code comes here (`views_tick`).
     #[serde(default)]
     pub code_wanted: BTreeSet<(String, String)>,
+    /// What the desktop's chat holds of each agent pane, for a web client
+    /// (`Request::Chat`): its ask, side questions, a reply held, its tools
+    /// running, its chat as found. Only panes with any of it.
+    #[serde(default)]
+    pub chats: BTreeMap<String, serde_json::Value>,
 }
 
 /// How often the engine asks the sessions what runs.
@@ -703,6 +542,11 @@ impl Engine {
             panes: was.panes.clone(),
             machine_panes: was.machine_panes.clone(),
             places: self.places(),
+            criteria: (self.view.features.criteria.iter())
+                .filter(|((p, s), c)| !c.is_empty() && self.view.feature(p, s).is_some())
+                .map(|(k, c)| (k.clone(), c.clone()))
+                .collect(),
+            machines_saved: !self.machines.saved.is_empty(),
             ..self.run_state(was)
         }
     }
@@ -951,9 +795,9 @@ impl Engine {
         self.drive(pane, crate::chat::drive::Act::Line(line.to_owned()), then)
     }
 
-    /// Drop the toasts whose button does `action`.
-    pub(crate) fn drop_toasts_doing(&mut self, action: crate::ui::menu::MenuAction) {
-        self.out.push(Effect::DropToasts(action));
+    /// Drop the toasts whose button does `button`.
+    pub(crate) fn drop_toasts_doing(&mut self, button: super::button::Button) {
+        self.out.push(Effect::DropToasts(button));
     }
 
     /// The toasts offering to send feature `slug`'s fixes or write its
@@ -972,11 +816,11 @@ impl Engine {
     }
 
     pub(crate) fn drop_fix_toasts(&mut self, project: &str, slug: &str) {
-        use crate::ui::menu::MenuAction;
-        let (p, s) = (project.to_owned(), slug.to_owned());
-        self.drop_toasts_doing(MenuAction::PlanFixes(p.clone(), s.clone()));
-        self.drop_toasts_doing(MenuAction::MakeFindingFixes(p.clone(), s.clone()));
-        self.drop_toasts_doing(MenuAction::WriteFinalPlan(p, s));
+        use super::{Act, button::Button};
+        let (p, s) = (project, slug);
+        self.drop_toasts_doing(Button::act(p, s, Act::FindingsGo { unplanned: false }));
+        self.drop_toasts_doing(Button::act(p, s, Act::FindingsGo { unplanned: true }));
+        self.drop_toasts_doing(Button::act(p, s, Act::WriteFinalPlan));
     }
 
     /// Drop the toasts whose text starts with `start`.
@@ -1142,7 +986,7 @@ impl Engine {
         &mut self,
         text: String,
         level: crate::ui::toast::Level,
-        button: Option<(String, crate::ui::menu::MenuAction)>,
+        button: Option<(String, super::button::Button)>,
     ) {
         self.out.push(Effect::Say {
             text,
@@ -1313,9 +1157,23 @@ impl Engine {
             Act::DeleteShot { id, name } => return json!(self.delete_shot(p, s, &id, &name)),
             Act::SentBackComments { stage, sent } => self.sent_back_comments(p, s, stage, sent),
             Act::Manual { change } => return self.change_manual(p, s, change),
+            Act::ManualPassed => self.manual_passed(p, s),
+            Act::ManualFixesGo { unplanned } => self.send_manual_fixes(p, s, unplanned),
             Act::Ship { change } => return self.change_ship(p, s, *change),
             Act::ShipRun { run } => self.ship_run(p, s, *run),
+            Act::FinishReview => {
+                use crate::features::pr::change::PrChange;
+                let finished: Option<String> = self.pr_changed(p, s, PrChange::Finish);
+                if let Some(text) = finished {
+                    let run = crate::features::shipping::run::ShipRun::Finished { text };
+                    self.ship_run(p, s, run);
+                }
+            }
             Act::TabClosed { pane } => self.held_tab_closed(&pane),
+            // The daemon does a chat's acts itself (`Daemon::chat`).
+            Act::Chat { pane, .. } => {
+                tracing::warn!("flow: a chat act on {pane} reached the engine")
+            }
             Act::Touch { repo } => self.touch_repo(p, s, repo),
             Act::LinkRepos { adds } => self.link_repos(p.to_owned(), s.to_owned(), adds),
             Act::UpdatePrHead => self.update_pr_head(p, s),
@@ -1325,7 +1183,10 @@ impl Engine {
                 picks,
                 title,
                 reviewer,
-            } => self.start_review_of(p.to_owned(), *root, links, picks, title, reviewer),
+            } => {
+                let slug = self.start_review_of(p.to_owned(), *root, links, picks, title, reviewer);
+                return json!(slug);
+            }
             Act::AddPulls {
                 root,
                 links,
@@ -1339,6 +1200,7 @@ impl Engine {
                     SandboxAct::Start => self.start_sandbox(p, s),
                     SandboxAct::Stop { what } => self.finish_stop(p, s, what),
                     SandboxAct::Shell => self.open_sandbox_shell(p, s),
+                    SandboxAct::Fix => self.fix_sandbox(p, s),
                 }
             }
             Act::Sandbox { change } => return self.change_sandbox(p, s, *change),
@@ -1346,6 +1208,14 @@ impl Engine {
                 change: crate::features::stages::research_change::ResearchChange::Rerun { id },
             } => return json!(self.rerun_research(p, s, id)),
             Act::Research { change } => return self.change_research(p, s, change),
+            Act::StopResearch { id } => return json!(self.stop_research(p, s, id)),
+            Act::DocComment { file, change } => {
+                return json!(self.change_doc_comments(p, s, file, change));
+            }
+            Act::CodeComment { change } => return json!(self.change_code_comments(p, s, change)),
+            Act::CodeReviewFixes { unplanned } => {
+                return json!(self.code_review_fixes(p, s, unplanned));
+            }
             Act::Record { change } => return self.change_record(p, s, change),
             Act::Pr { change } => return self.change_pr(p, s, *change),
             Act::CreateReview { feature } => return json!(self.create_review(p, *feature)),
@@ -1360,7 +1230,9 @@ impl Engine {
                 work,
                 was,
             } => return json!(self.make_feature(p, &title, (then, focus), *work, was.as_deref())),
-            Act::StartFromIssue { from, issue } => self.start_from_issue(p.to_owned(), from, issue),
+            Act::StartFromIssue { from, issue, web } => {
+                return json!(self.start_from_issue(p.to_owned(), from, *issue, web));
+            }
             Act::Starting { act } => self.starting_act(p, s, act),
             Act::RetroFeature => self.retro_feature(p, s),
             Act::Linked { made, repos } => return json!(self.link_feature(p, s, made, repos)),
@@ -1478,7 +1350,7 @@ impl Engine {
     }
 }
 
-fn refused(why: String, level: Level) -> Reply {
+pub(super) fn refused(why: String, level: Level) -> Reply {
     Reply::Refused { why, level }
 }
 
@@ -2239,6 +2111,38 @@ mod tests {
     }
 
     #[test]
+    fn a_mark_sent_with_no_patch_waits_for_the_code_read() {
+        use crate::features::stages::manual_test::ManualChange;
+        let root = root("mark");
+        let (mut engine, _) = engine(&root);
+        let f = Feature {
+            project: "p".into(),
+            slug: "a".into(),
+            title: "A".into(),
+            ..Default::default()
+        };
+        engine.view.features.all.insert("p".into(), vec![f]);
+        engine.out.clear();
+        let mark = ManualChange::Mark {
+            id: "c1".into(),
+            patch: String::new(),
+            note: None,
+        };
+        assert_eq!(
+            engine.act("p", "a", Act::Manual { change: mark }),
+            serde_json::Value::Null
+        );
+        assert!(
+            (engine.out.iter()).any(|e| matches!(e, Effect::Say { text, .. }
+                if text.starts_with("Still reading the code"))),
+            "{:?}",
+            engine.out
+        );
+        assert!(engine.feature("p", "a").unwrap().manual.is_none());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn a_research_starts_and_is_answered_once() {
         use crate::feature::agents::ResearchRun;
         use crate::features::stages::research_change::ResearchChange;
@@ -2279,6 +2183,18 @@ mod tests {
         // its card says why.
         let run = &engine.feature("p", "a").unwrap().research[0];
         assert!(run.done.is_none() && run.stopped.is_some(), "{run:?}");
+        // Stopping one not running is refused; a running one's tab closes.
+        let stop = |e: &mut Engine| e.act("p", "a", Act::StopResearch { id: 1 });
+        assert_eq!(stop(&mut engine), json!("Research R1 isn't running"));
+        let run = &mut engine.feature_mut("p", "a").unwrap().research[0];
+        (run.stopped, run.started, run.pane) = (None, Some(1), Some("w1:p3".into()));
+        engine.out.clear();
+        assert_eq!(stop(&mut engine), Value::Null);
+        assert!(
+            matches!(&engine.out[..], [Effect::ClosePane(p)] if p == "w1:p3"),
+            "{:?}",
+            engine.out
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 

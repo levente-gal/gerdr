@@ -1157,6 +1157,7 @@ impl Gerdr {
             lines_watched: self.chat_jobs.lines_watched.iter().cloned().collect(),
             watching: self.features_shown(),
             code_wanted: self.code_wanted(),
+            chats: self.web_chats(),
         }
     }
 
@@ -1340,29 +1341,9 @@ impl Gerdr {
             return false;
         };
         let live = run.pane.as_deref().is_some_and(|p| self.pane_there(p));
-        // Only one at work is lost by it: an idle chat's tab just goes. At
-        // work as its card says, herdr not seeing it yet just after its start.
-        let card = (self.feature(project, slug)).and_then(|f| self.view.stage_standing(f, stage));
-        let asks = self.view.stage_run_state(project, run).0 == Some(AgentStatus::Blocked);
-        if !live || !(asks || card == Some(crate::chrome::Standing::Working)) {
+        let Some((title, body)) = (self.view).fresh_ask(&self.projects, project, slug, stage, live)
+        else {
             return false;
-        }
-        let body = match run.machine.as_deref() {
-            Some(id) => format!(
-                "The one on {} is working: the new one takes its place and it stops",
-                self.machines.machine_name(id)
-            ),
-            None => "The one working now stops and its tab closes: the new one takes its place"
-                .to_owned(),
-        };
-        // Another agent picked takes its place: say which.
-        let next = (self.feature(project, slug))
-            .and_then(|f| self.view.next_stage_agent(&self.projects, f, stage));
-        let title = match next {
-            Some(next) if !next.eq_ignore_ascii_case(&run.agent) => {
-                format!("Start {next} in {}'s place?", run.agent)
-            }
-            _ => format!("Start {} afresh?", run.agent),
         };
         self.ask(
             title,
@@ -1388,36 +1369,6 @@ impl Gerdr {
         self.same_repos_tick();
     }
 
-    /// What the button placing `stage`'s next agent says: none with no
-    /// machine to place it on.
-    pub(crate) fn place_label(&self, feature: &Feature, stage: Stage) -> Option<String> {
-        let running =
-            stage == Stage::Verify && crate::features::stages::checks::checks_running(feature);
-        // A sandbox's page offers it as long as there is no sandbox. It can be
-        // tried again once its stage is done, and has what it's on to say so.
-        let over = match stage {
-            Stage::ManualTest => feature.sandbox.is_some(),
-            _ => feature.is_done(stage),
-        };
-        if feature.status != Status::Open || !stage.facts().placed || over || running {
-            return None;
-        }
-        let picked = feature.stage_machines.contains_key(&stage);
-        if self.machines.saved.is_empty() && !picked {
-            return None;
-        }
-        if self.projects.goes_to_least_busy(feature, stage) {
-            return Some("Runs on the least busy".to_owned());
-        }
-        Some(
-            match (self.view).place_shown(&feature.project, &feature.slug, stage) {
-                Placed::Here => "Runs here".to_owned(),
-                Placed::There(id) => format!("Runs on {}", self.machines.machine_name(&id)),
-                Placed::Away(name) => format!("Runs on {name}: away"),
-            },
-        )
-    }
-
     /// Run `stage`'s next agent on the next machine that is up, then on whichever
     /// is least busy, then here again (Ctrl+Shift+W, the button on its agent
     /// card). One that runs goes on where it is.
@@ -1425,25 +1376,8 @@ impl Gerdr {
         let Some(feature) = self.feature(project, slug) else {
             return;
         };
-        if stage == Stage::Verify && crate::features::stages::checks::checks_running(feature) {
-            return self.show_warning(
-                "Its checks are running: pick their machine once they ended".to_owned(),
-            );
-        }
-        if stage == Stage::ManualTest
-            && let Some(run) = &feature.sandbox
-        {
-            let on = run.machine.as_deref().map_or("here".to_owned(), |id| {
-                format!("on {}", self.machines.machine_name(id))
-            });
-            return self.show_warning(format!(
-                "Its sandbox is {on}, and its data with it: remove it to start one elsewhere"
-            ));
-        }
-        if self.place_label(feature, stage).is_none() {
-            return self.show_warning(
-                "Connect a machine first, from the launcher: Connect a machine\u{2026}".to_owned(),
-            );
+        if let Some(why) = self.view.next_place_refusal(&self.projects, feature, stage) {
+            return self.show_warning(why);
         }
         let running = (feature.runs.get(&stage))
             .filter(|r| r.live())
@@ -1464,6 +1398,90 @@ impl Gerdr {
             ));
         }
     }
+}
+
+impl crate::flow::view::View {
+    /// Why `stage`'s next agent of `feature` can't move to the next place
+    /// now (`Act::NextPlace`), in words.
+    pub(crate) fn next_place_refusal(
+        &self,
+        projects: &crate::projects::Store,
+        feature: &Feature,
+        stage: Stage,
+    ) -> Option<String> {
+        if stage == Stage::Verify && crate::features::stages::checks::checks_running(feature) {
+            return Some("Its checks are running: pick their machine once they ended".to_owned());
+        }
+        if stage == Stage::ManualTest
+            && let Some(run) = &feature.sandbox
+        {
+            let on = (run.machine.as_deref()).map_or("here".to_owned(), |id| {
+                format!("on {}", self.machine_name(id))
+            });
+            return Some(format!(
+                "Its sandbox is {on}, and its data with it: remove it to start one elsewhere"
+            ));
+        }
+        if self.place_label(projects, feature, stage).is_none() {
+            return Some(
+                "Connect a machine first, from the launcher: Connect a machine\u{2026}".to_owned(),
+            );
+        }
+        None
+    }
+
+    /// What the user calls machine `id`, as the flow daemon names them.
+    /// This one is "this machine", whatever others call it.
+    pub(crate) fn machine_name(&self, id: &str) -> String {
+        if Gerdr::is_this_machine(id) {
+            return "this machine".to_owned();
+        }
+        self.mirror
+            .names
+            .get(id)
+            .cloned()
+            .unwrap_or_else(|| "another machine".to_owned())
+    }
+
+    /// Whether the flow daemon reaches machine `id` now.
+    pub(crate) fn machine_reached(&self, id: &str) -> bool {
+        self.mirror.machine_panes.contains_key(id)
+    }
+
+    /// What the button placing `stage`'s next agent says: none with no
+    /// machine to place it on.
+    pub(crate) fn place_label(
+        &self,
+        projects: &crate::projects::Store,
+        feature: &Feature,
+        stage: Stage,
+    ) -> Option<String> {
+        let running =
+            stage == Stage::Verify && crate::features::stages::checks::checks_running(feature);
+        // A sandbox's page offers it as long as there is no sandbox. It can be
+        // tried again once its stage is done, and has what it's on to say so.
+        let over = match stage {
+            Stage::ManualTest => feature.sandbox.is_some(),
+            _ => feature.is_done(stage),
+        };
+        if feature.status != Status::Open || !stage.facts().placed || over || running {
+            return None;
+        }
+        let picked = feature.stage_machines.contains_key(&stage);
+        if !self.mirror.machines_saved && !picked {
+            return None;
+        }
+        if projects.goes_to_least_busy(feature, stage) {
+            return Some("Runs on the least busy".to_owned());
+        }
+        Some(
+            match self.place_shown(&feature.project, &feature.slug, stage) {
+                Placed::Here => "Runs here".to_owned(),
+                Placed::There(id) => format!("Runs on {}", self.machine_name(&id)),
+                Placed::Away(name) => format!("Runs on {name}: away"),
+            },
+        )
+    }
 
     /// What `feature`'s card and page say of where its current agent runs:
     /// the words, and whether they say all there is to say of it.
@@ -1474,11 +1492,15 @@ impl Gerdr {
             if !crate::features::stages::checks::checks_running(feature) {
                 return None;
             }
-            let name = self.machines.machine_name(id);
+            let name = self.machine_name(id);
             // Seen from elsewhere, what its writer says is all there is to ask.
             let reached = match feature.writer.as_deref() {
-                Some(writer) => self.machines.work_of(writer).is_some(),
-                None => self.machines.work_of(id).is_some_and(|w| w.panes.is_some()),
+                Some(writer) => self.machine_reached(writer),
+                None => self
+                    .mirror
+                    .machine_panes
+                    .get(id)
+                    .is_some_and(Option::is_some),
             };
             return Some(match reached {
                 true => (format!("on {name}"), false),
@@ -1488,9 +1510,7 @@ impl Gerdr {
         let run = feature.runs.get(&stage)?;
         let id = run.machine.as_deref()?;
         // Seen from elsewhere, what its writer says is all there is to ask.
-        let name = self
-            .machines
-            .machine_name(feature.writer.as_deref().unwrap_or(id));
+        let name = self.machine_name(feature.writer.as_deref().unwrap_or(id));
         if run.starting.is_some() && run.pane.is_none() {
             return Some((format!("starting on {name}\u{2026}"), true));
         }
@@ -1502,7 +1522,7 @@ impl Gerdr {
         if feature.writer.as_deref() == Some(id) {
             return None;
         }
-        Some((format!("on {}", self.machines.machine_name(id)), false))
+        Some((format!("on {}", self.machine_name(id)), false))
     }
 }
 

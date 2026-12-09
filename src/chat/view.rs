@@ -1694,14 +1694,14 @@ pub(crate) fn screen_rows(herdr: &mut Herdr, pane_id: &str, n: usize) -> Result<
 
 /// Follow side question `follow` asked of pane `pane_id`'s agent, of kind
 /// `kind`, on its screen (`btw::Follow`), on the thread it runs on, until it
-/// is answered or fails; each change goes to `tx` as side `n` of the pane.
-fn follow_side(
+/// is answered or fails; each change goes to `put`, which says whether
+/// anyone still takes them. The desktop and the flow daemon follow alike.
+pub(crate) fn follow_side(
     herdr: &mut Herdr,
     pane_id: &str,
     kind: AgentKind,
-    n: usize,
     mut follow: Follow,
-    tx: &channel::Sender<(String, usize, Side)>,
+    mut put: impl FnMut(Side) -> bool,
 ) {
     let mut misses = 0;
     loop {
@@ -1734,12 +1734,7 @@ fn follow_side(
         {
             tracing::warn!("pressing {keys:?} for a side question in pane {pane_id}: {err}");
         }
-        // The loop is gone only as gerdr quits.
-        if follow.side != was
-            && tx
-                .send((pane_id.to_owned(), n, follow.side.clone()))
-                .is_err()
-        {
+        if follow.side != was && !put(follow.side.clone()) {
             return;
         }
         if matches!(step, btw::Step::Close(_) | btw::Step::Done) {
@@ -2565,7 +2560,10 @@ impl Gerdr {
                 std::thread::Builder::new()
                     .name("side question".into())
                     .spawn(move || {
-                        follow_side(&mut Herdr::on_socket(socket), &id, kind, n, follow, &tx)
+                        let mut herdr = Herdr::on_socket(socket);
+                        // The loop is gone only as gerdr quits.
+                        let put = |side| tx.send((id.clone(), n, side)).is_ok();
+                        follow_side(&mut herdr, &id, kind, follow, put);
                     })
                     .map(drop)
                     .map_err(|err| err.to_string())
@@ -2632,26 +2630,39 @@ impl Gerdr {
         }
     }
 
-    /// The side questions asked of pane `pane_id`'s agent this run, for
-    /// the phone's card: each answer as HTML.
-    pub(crate) fn phone_sides(&self, pane_id: &str) -> serde_json::Value {
-        let sides = self
-            .chats
-            .sides
-            .get(pane_id)
-            .map(Vec::as_slice)
-            .unwrap_or_default();
-        (sides.iter())
-            .map(|side| {
-                let html = crate::text::markdown_html::render(&btw::answer_md(&side.lines));
-                let mut entry = serde_json::to_value(&side.state).unwrap_or_default();
-                entry["question"] = side.question.clone().into();
-                // Which it is, for the phone: a new one is asked later.
-                entry["at"] = side.at.into();
-                entry["html"] = html.into();
-                entry
-            })
-            .collect()
+    /// What this desktop's chat holds of each agent pane of its session,
+    /// for a web client (`PaneFacts::chats`): the ask its card shows, its
+    /// side questions, whether a reply waits for its compact, the tools its
+    /// hooks say run, its chat as found and its session heard. Only the
+    /// panes with any of it.
+    pub(crate) fn web_chats(&self) -> std::collections::BTreeMap<String, serde_json::Value> {
+        let mut chats = std::collections::BTreeMap::new();
+        for agent in &self.session.agents {
+            let pane = agent.pane_id.as_str();
+            let ask = self.chats.live.asks.shown(pane);
+            let sides = self.chats.sides.get(pane).filter(|s| !s.is_empty());
+            let held = self.chats.after_compact.contains_key(pane);
+            let chat = chat_of(&self.workspaces, pane);
+            let running = chat.map_or(&[][..], |c| &c.live.running[..]);
+            let source = chat.and_then(|c| c.source.as_ref());
+            let session = self.chats.live.sessions.get(pane);
+            let nothing = ask.is_none() && sides.is_none() && !held && running.is_empty();
+            if nothing && source.is_none() && session.is_none() {
+                continue;
+            }
+            let mut entry = serde_json::json!({
+                "ask": ask.map(crate::chat::live::ask_json),
+                "held": held,
+                "running": running,
+                "source": source,
+                "session": session,
+            });
+            if let Some(sides) = sides {
+                entry["sides"] = btw::sides_json(sides);
+            }
+            chats.insert(pane.to_owned(), entry);
+        }
+        chats
     }
 
     /// Type `line` into the agent CLI in herdr pane `pane_id`, then Enter,
@@ -3462,26 +3473,6 @@ impl Gerdr {
             let middle = Point::from((r.loc.x + r.size.w / 2.0, r.loc.y + r.size.h / 2.0));
             screen && !covers_chat(self.overlay_at(middle))
         })
-    }
-
-    /// The active tab's panes shown as chats: each pane's id, its herdr
-    /// pane's, and what its chat is painted from.
-    /// How long agent pane `pane_id`'s turn has run, in seconds, while it
-    /// works as its chat would say: not paused, not asking. Its chat's
-    /// words date the turn when it shows one. For the phone's working row.
-    pub(crate) fn turn_took(&self, pane_id: &str) -> Option<u64> {
-        let agent = (self.session.agents.iter()).find(|a| a.pane_id == pane_id)?;
-        let asks = self.chats.live.asks.waits(pane_id);
-        if agent.agent_status != AgentStatus::Working || asks || self.pane_paused(pane_id) {
-            return None;
-        }
-        let items = (self.workspaces.iter().flat_map(|ws| &ws.tabs))
-            .flat_map(|tab| &tab.panes)
-            .filter(|p| p.herdr.as_ref().is_some_and(|h| h.pane_id == pane_id))
-            .find_map(|p| p.chat.as_deref())
-            .map_or(&[][..], |chat| &chat.items[..]);
-        let since = self.chats.turns.get(pane_id)?.since(items)?;
-        Some(crate::ai_work::now_ms().saturating_sub(since) / 1000)
     }
 
     /// What the bar over `pane` says while it shows its chat, in its

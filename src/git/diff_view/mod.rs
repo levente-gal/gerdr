@@ -74,6 +74,8 @@ pub const NO_REJECT_REASON: &str = "Not rejected: say why first";
 pub const UNANSWERED: &str = "Answer the question first: c writes the answer, then f accepts";
 /// Why `]` and `[` did nothing.
 pub const NO_COMMENTS: &str = "No findings or comments here";
+/// The heading over findings that can't be put on a line of the diff.
+pub const OFF_DIFF: &str = "Findings not on a line of the diff";
 
 /// How an AI review finding's card is coloured: by severity, muted once
 /// dismissed.
@@ -3556,7 +3558,7 @@ impl DiffView {
             },
             (DiffRow::Outdated(None), _) => DetailRow::Hunk {
                 context: match (self.outdated.is_empty(), self.plain) {
-                    (true, _) => "Findings not on a line of the diff",
+                    (true, _) => OFF_DIFF,
                     (false, true) => "Comments on lines no longer in the file",
                     (false, false) => "Comments on lines no longer in the diff",
                 }

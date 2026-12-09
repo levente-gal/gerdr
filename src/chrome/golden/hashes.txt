@@ -442,10 +442,10 @@ pane_bar_web dark 1 0x13717ff712de3f5a
 pane_bar_web dark 2 0x15ee5443b0556d0d
 pane_bar_web light 1 0xcb26e5962f9547b8
 pane_bar_web light 2 0x1b94dd2d4ab88554
-phones_panel dark 1 0x5cee2cc62bc6f3f2
-phones_panel dark 2 0x807341bd1ff3754a
-phones_panel light 1 0x58e8a72699165964
-phones_panel light 2 0x37c7c998a78ade68
+phones_panel dark 1 0x8594daf28c621bc4
+phones_panel dark 2 0x0276e40384982962
+phones_panel light 1 0x2ab203038efb68c8
+phones_panel light 2 0x83ace2180ac61f4b
 pinned_tab_strip dark 1 0x69dc9d6154305a1b
 pinned_tab_strip dark 2 0xf482454f83ae5fef
 pinned_tab_strip light 1 0x628549233c4dcc9d

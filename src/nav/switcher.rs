@@ -1564,7 +1564,7 @@ impl Gerdr {
             return None;
         }
         let detail = match &phone.server {
-            None => "the phone view is stopped".to_owned(),
+            None => "the web view is stopped".to_owned(),
             Some(_) => match self.keep.phone.task(crate::sys::clock::now_secs()) {
                 Some(task) => task.detail,
                 None => String::new(),

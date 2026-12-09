@@ -79,13 +79,19 @@ impl Gerdr {
     /// Ask before merging their bases into every repository of feature
     /// `slug` that is behind with no conflict, as its last check read them.
     pub(crate) fn ask_update_all_bases(&mut self, project: &str, slug: &str) {
-        let repos: Vec<String> = (self.last_probe(project, slug).into_iter())
-            .flat_map(|p| p.bases.iter())
-            .filter(|(_, state)| state.clean())
-            .map(|(key, _)| key.clone())
-            .collect();
+        let repos = behind_clean(self.last_probe(project, slug));
         self.ask_update_base(project, slug, repos, UpdateWay::Merge);
     }
+}
+
+/// The repositories behind their base with no conflict, as `probe` read
+/// them.
+fn behind_clean(probe: Option<&crate::feature::ship::Probe>) -> Vec<String> {
+    (probe.into_iter())
+        .flat_map(|p| p.bases.iter())
+        .filter(|(_, state)| state.clean())
+        .map(|(key, _)| key.clone())
+        .collect()
 }
 
 impl crate::flow::engine::Engine {
@@ -101,6 +107,16 @@ impl crate::flow::engine::Engine {
         let Some(feature) = self.feature(project, slug).cloned() else {
             return;
         };
+        let repos = match repos.is_empty() {
+            true => behind_clean(self.last_probe(project, slug)),
+            false => repos,
+        };
+        if repos.is_empty() {
+            return self.show_warning(format!(
+                "Nothing of \u{201c}{}\u{201d} is behind its base now",
+                feature.title
+            ));
+        }
         if self.feature_busy(project, slug) {
             return self.show_warning(format!(
                 "\u{201c}{}\u{201d} is busy; try again once it is done",

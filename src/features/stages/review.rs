@@ -457,15 +457,17 @@ impl Gerdr {
             self.feature_save_review();
             (done, own)
         } else {
+            // The flow daemon writes them, change by change.
             let path = store::dir(None, project, slug).join(COMMENTS);
-            let mut review = review::load_file(&path);
-            let done = change(&mut review.comments)?;
-            if let Err(err) = review::save_file(&path, &review) {
-                tracing::warn!("saving {}: {err}", path.display());
-                self.show_error(format!("Couldn't save your comments: {err}"));
-                return None;
+            let was = review::load_file(&path).comments;
+            let mut now = was.clone();
+            let done = change(&mut now)?;
+            for change in crate::features::stages::doc_review::comment_changes(&was, &now) {
+                if !self.code_comment_act(project, slug, change) {
+                    return None;
+                }
             }
-            (done, review.comments)
+            (done, now)
         };
         self.notes_are(project, slug, own);
         self.reselect_review_card(selected);
@@ -711,9 +713,10 @@ impl crate::flow::engine::Engine {
     /// fixes are planned first, as on its page.
     pub(crate) fn offer_fixes(&mut self, project: &str, slug: &str, text: String) {
         let (project, slug) = (project.to_owned(), slug.to_owned());
+        let act = crate::flow::Act::FindingsGo { unplanned: false };
         let button = (
             "Plan fixes".to_owned(),
-            MenuAction::PlanFixes(project, slug),
+            crate::flow::button::Button::act(&project, &slug, act),
         );
         self.toast_with(text, Level::Success, Some(button));
     }
@@ -771,7 +774,7 @@ impl crate::flow::engine::Engine {
         project: &str,
         slug: &str,
         done: String,
-        undo: Option<MenuAction>,
+        undo: Option<crate::flow::button::Button>,
     ) {
         let Some(review) = self.feature(project, slug).and_then(|f| f.review.as_ref()) else {
             return;
@@ -779,7 +782,7 @@ impl crate::flow::engine::Engine {
         let open = review.open();
         let fix = review.count(FindingState::Fix);
         let undecided = review.count(FindingState::Open);
-        let said = |this: &mut Self, done: String, undo: Option<MenuAction>| {
+        let said = |this: &mut Self, done: String, undo: Option<crate::flow::button::Button>| {
             let button = undo.map(|undo| ("Undo".to_owned(), undo));
             this.toast_with(done, Level::Success, button);
         };

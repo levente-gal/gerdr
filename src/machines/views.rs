@@ -682,15 +682,21 @@ impl Gerdr {
     pub(crate) fn seen_folders_changed(&self) {
         self.view.seen_folders_changed();
     }
+}
 
+impl crate::flow::view::View {
     /// What the page of feature `f`, written on another machine, says of that.
     pub(crate) fn seen_note(&self, f: &Feature) -> Option<(String, bool)> {
-        if let Some(note) = self.take_note(f) {
-            return Some(note);
+        // A feature being taken over says that first.
+        if let Some((_, from, step)) =
+            (self.mirror.taking.iter()).find(|((p, s), _, _)| *p == f.project && *s == f.slug)
+        {
+            let name = self.machine_name(from);
+            return Some((format!("Taking it over from {name}: {step}"), false));
         }
         let id = f.writer.as_deref()?;
-        let name = self.machines.machine_name(id);
-        if self.machines.work_of(id).is_none() {
+        let name = self.machine_name(id);
+        if !self.machine_reached(id) {
             return Some((
                 format!(
                     "Written on {name}, which can't be reached: this is how it last was. Changing it here asks first"
@@ -699,7 +705,7 @@ impl Gerdr {
             ));
         }
         let key = (f.project.clone(), f.slug.clone());
-        match self.view.features.code_here.get(&key) {
+        match self.features.code_here.get(&key) {
             Some(CodeHere::Failed(why)) => {
                 return Some((
                     format!("Written on {name}. Its code didn't come: {why}"),
@@ -713,7 +719,7 @@ impl Gerdr {
         }
         let stands = view::panes_of(f)
             .into_iter()
-            .filter_map(|pane| self.view.features.seen.get(pane))
+            .filter_map(|pane| self.features.seen.get(pane))
             .all(|seen| seen.stands(feature::now()));
         if !stands {
             return Some((

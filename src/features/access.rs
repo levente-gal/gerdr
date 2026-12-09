@@ -90,7 +90,7 @@ impl Features {
         slug: &str,
         was: &Bases,
         now: &Bases,
-    ) -> Vec<(String, MenuAction)> {
+    ) -> Vec<(String, crate::flow::button::Button)> {
         let at = format!("{project}/{slug}");
         let Some(feature) = self.feature(project, slug) else {
             return Vec::new();
@@ -128,14 +128,12 @@ impl Features {
         // Each a warning, its button "Use as base".
         (fresh.into_iter())
             .map(|(repo, branch, oid, text)| {
-                let then = MenuAction::SetFeatureBase {
-                    project: project.to_owned(),
-                    slug: slug.to_owned(),
+                let change = crate::features::record_change::RecordChange::SetBase {
                     repo,
                     to: (branch, oid),
-                    undoing: false,
                 };
-                (text, then)
+                let act = crate::flow::Act::Record { change };
+                (text, crate::flow::button::Button::act(project, slug, act))
             })
             .collect()
     }

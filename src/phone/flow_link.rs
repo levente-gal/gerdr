@@ -1,0 +1,489 @@
+//! The web server's link to the flow daemon (ADR 0018): a flow view client
+//! like a desktop, with no herdr of its own in the flow. It holds a flow
+//! `View` of every project, kept current by its subscription, and changes
+//! the flow only by commands.
+//!
+//! It is linked only while pages ask: the first request links it (starting
+//! the daemon when none runs, as a desktop does), a page's event stream
+//! counts as asking while it is open (`keep`), and a minute with none
+//! drops it, so an idle server doesn't keep the daemon up.
+//!
+//! It forwards only `Load`, `Subscribe`, `Command`, `DiffOf` and `Chat` (after its
+//! `Hello`): `forwarded` is the one place that says so.
+
+use std::{
+    io::BufRead,
+    sync::{
+        Arc, Condvar, LazyLock, Mutex, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Duration, Instant},
+};
+
+use crate::{
+    feature::Feature,
+    flow::{Act, ClientKind, Held, Reply, Request, client::Conn, view::View},
+    sys::ipc::Stream,
+};
+
+/// How long the link stays with no page asking.
+const IDLE: Duration = Duration::from_secs(60);
+/// How long reading a project waits: the daemon reads it from disk.
+const LOAD_TIME: Duration = Duration::from_secs(30);
+/// How long a command waits: it may open a pane, or make worktrees.
+const COMMAND_TIME: Duration = Duration::from_secs(25);
+/// How long the hello and the subscription wait.
+const HELLO_TIME: Duration = Duration::from_secs(2);
+
+/// Whether the web server may send `request` to the flow daemon. `Quit`,
+/// `Lease`, `View`, `Facts` and `RetryMachine` are a desktop's or another
+/// daemon's (ADR 0018).
+pub(crate) fn forwarded(request: &Request) -> bool {
+    matches!(
+        request,
+        Request::Hello { .. }
+            | Request::Load { .. }
+            | Request::Subscribe { .. }
+            | Request::Command { .. }
+            | Request::DiffOf { .. }
+            | Request::Chat { .. }
+    )
+}
+
+/// A connection to the daemon that sends only what may be forwarded.
+struct Forward(Conn);
+
+impl Forward {
+    fn call(&mut self, request: &Request, time: Duration) -> Result<Reply, String> {
+        if !forwarded(request) {
+            tracing::error!("web: refused to send the flow daemon {request:?}");
+            return Err("The web server doesn't send that to the flow daemon".into());
+        }
+        self.0.call(request, time).map_err(|e| e.to_string())
+    }
+}
+
+/// The link while it holds.
+struct Link {
+    conn: Mutex<Forward>,
+    view: Arc<Mutex<View>>,
+    /// The subscription's writing side, shut to end it.
+    sub: Stream,
+    /// The subscription ended: the daemon went.
+    lost: Arc<AtomicBool>,
+    used: Mutex<Instant>,
+}
+
+impl Drop for Link {
+    fn drop(&mut self) {
+        let _ = self.sub.shutdown(std::net::Shutdown::Both);
+    }
+}
+
+static LINK: LazyLock<Mutex<Option<Arc<Link>>>> = LazyLock::new(Mutex::default);
+
+/// How many times the flow view changed: a page's event stream waits on it
+/// (`/api/events`), and tells the page to read again.
+pub(crate) struct Changes {
+    n: Mutex<u64>,
+    rung: Condvar,
+}
+
+pub(crate) static CHANGES: Changes = Changes::new();
+
+impl Changes {
+    pub(crate) const fn new() -> Self {
+        Self {
+            n: Mutex::new(0),
+            rung: Condvar::new(),
+        }
+    }
+
+    pub(crate) fn bump(&self) {
+        *self.n.lock().unwrap_or_else(PoisonError::into_inner) += 1;
+        self.rung.notify_all();
+    }
+
+    pub(crate) fn now(&self) -> u64 {
+        *self.n.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The count once it passes `seen`, or as it is after `wait` with none.
+    pub(crate) fn wait_past(&self, seen: u64, wait: Duration) -> u64 {
+        let n = self.n.lock().unwrap_or_else(PoisonError::into_inner);
+        let (n, _) = (self.rung.wait_timeout_while(n, wait, |n| *n <= seen))
+            .unwrap_or_else(PoisonError::into_inner);
+        *n
+    }
+}
+
+/// Keep the link up for a page that listens for changes (its event
+/// stream counts as a page asking), linked again if it was lost.
+pub(crate) fn keep() -> Result<(), String> {
+    link().map(drop)
+}
+
+/// The link, made now if there is none or it was lost.
+fn link() -> Result<Arc<Link>, String> {
+    let mut held = LINK.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(link) = held.as_ref().filter(|l| !l.lost.load(Ordering::Relaxed)) {
+        *link.used.lock().unwrap_or_else(PoisonError::into_inner) = Instant::now();
+        return Ok(link.clone());
+    }
+    *held = None;
+    let link = Arc::new(connect()?);
+    *held = Some(link.clone());
+    drop(held);
+    reap_when_idle();
+    // A new view: what pages show may have changed while there was none.
+    CHANGES.bump();
+    Ok(link)
+}
+
+/// Drop the link once no page asked for `IDLE`, looking now and then.
+fn reap_when_idle() {
+    static STARTED: std::sync::Once = std::sync::Once::new();
+    STARTED.call_once(|| {
+        let reaper = std::thread::Builder::new().name("web flow link".into());
+        let spawned = reaper.spawn(|| {
+            loop {
+                std::thread::sleep(IDLE / 4);
+                let mut held = LINK.lock().unwrap_or_else(PoisonError::into_inner);
+                let idle = (held.as_ref()).is_some_and(|l| {
+                    let used = *l.used.lock().unwrap_or_else(PoisonError::into_inner);
+                    used.elapsed() >= IDLE
+                });
+                if idle {
+                    tracing::info!("web: no page asked for a minute: the flow link goes");
+                    *held = None;
+                }
+            }
+        });
+        if let Err(err) = spawned {
+            tracing::warn!("web: watching the flow link: {err}");
+        }
+    });
+}
+
+/// Say hello as a web client, starting the daemon when none runs. One of
+/// another build is left running, and said: a web client never tells the
+/// daemon to quit.
+fn hello() -> Result<Conn, String> {
+    match Conn::open_as(None, ClientKind::Web) {
+        Ok((conn, Ok(()))) => return Ok(conn),
+        Ok((_, Err(why))) => {
+            return Err(format!(
+                "The flow daemon running is another gerdr's ({why}): restart gerdr --web"
+            ));
+        }
+        Err(err) => tracing::info!("web: no flow daemon ({err}), starting one"),
+    }
+    crate::flow::client::spawn()?;
+    crate::flow::client::started(None, ClientKind::Web)
+}
+
+/// Link up: read every project's features, hear their changes from now on.
+fn connect() -> Result<Link, String> {
+    let mut conn = Forward(hello()?);
+    let mut view = View::default();
+    view.take_settings();
+    let projects: Vec<String> = (crate::projects::Store::load().0.projects.into_iter())
+        .map(|p| p.id)
+        .collect();
+    for project in &projects {
+        let load = Request::Load {
+            project: project.clone(),
+        };
+        match conn.call(&load, LOAD_TIME)? {
+            Reply::Loaded { features, .. } => {
+                let features = features.into_iter().map(|h| h.feature).collect();
+                view.features.all.insert(project.clone(), features);
+            }
+            Reply::Error { why } => tracing::warn!("web: reading {project}: {why}"),
+            other => tracing::warn!("web: reading {project} answered {other:?}"),
+        }
+    }
+    let view = Arc::new(Mutex::new(view));
+    let lost = Arc::new(AtomicBool::new(false));
+    // shortcut: a project added while linked shows once the link is made
+    // again (after a minute with no page); list projects each load if missed.
+    let sub = subscribe(projects, view.clone(), lost.clone())?;
+    Ok(Link {
+        conn: Mutex::new(conn),
+        view,
+        sub,
+        lost,
+        used: Mutex::new(Instant::now()),
+    })
+}
+
+/// Hear the changes of `projects` on a connection of its own, into `view`
+/// on a thread; `lost` once it ends.
+fn subscribe(
+    projects: Vec<String>,
+    view: Arc<Mutex<View>>,
+    lost: Arc<AtomicBool>,
+) -> Result<Stream, String> {
+    let mut conn = Forward(hello()?);
+    match conn.call(&Request::Subscribe { projects }, HELLO_TIME)? {
+        Reply::Subscribed => {}
+        other => return Err(format!("subscribe answered {other:?}")),
+    }
+    let (mut read, write) = conn.0.into_parts();
+    read.get_ref()
+        .set_read_timeout(None)
+        .map_err(|e| e.to_string())?;
+    std::thread::Builder::new()
+        .name("web flow changes".into())
+        .spawn(move || {
+            let mut line = String::new();
+            loop {
+                line.clear();
+                match read.read_line(&mut line) {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) => match serde_json::from_str::<Reply>(&line) {
+                        Ok(reply) => took(
+                            &mut view.lock().unwrap_or_else(PoisonError::into_inner),
+                            reply,
+                        ),
+                        Err(err) => tracing::warn!("web: a change unread: {err}"),
+                    },
+                }
+            }
+            tracing::info!("web: the flow daemon went away");
+            lost.store(true, Ordering::Relaxed);
+        })
+        .map_err(|e| e.to_string())?;
+    Ok(write)
+}
+
+/// Keep in `view` what the subscription told.
+fn took(view: &mut View, reply: Reply) {
+    match reply {
+        Reply::Changed { held } => {
+            let Held { feature, .. } = *held;
+            let all = view
+                .features
+                .all
+                .entry(feature.project.clone())
+                .or_default();
+            match all.iter_mut().find(|f| f.slug == feature.slug) {
+                Some(here) => *here = feature,
+                None => all.push(feature),
+            }
+        }
+        Reply::Gone { project, slug } => {
+            if let Some(all) = view.features.all.get_mut(&project) {
+                all.retain(|f: &Feature| f.slug != slug);
+            }
+        }
+        Reply::Mirror { mirror } => {
+            view.features.seen = mirror.seen.clone();
+            view.features.code_here = mirror.code_here.iter().cloned().collect();
+            let mut viewed = mirror.viewed.clone();
+            for f in viewed.values_mut().flatten() {
+                f.writer = (mirror.writers.iter())
+                    .find(|((p, s), _)| *p == f.project && *s == f.slug)
+                    .map(|(_, writer)| writer.clone());
+            }
+            view.features.viewed = viewed;
+            view.mirror = *mirror;
+        }
+        Reply::Probed {
+            project,
+            slug,
+            probe,
+        } => view.features.took_probe(&(project, slug), *probe),
+        // What the flow did on its own, and what it asks of desktops, aren't
+        // a web client's: the daemon pushes its notifications itself.
+        _ => return,
+    }
+    CHANGES.bump();
+}
+
+/// Read the flow view, linked first if need be.
+pub(crate) fn with_view<T>(read: impl FnOnce(&View) -> T) -> Result<T, String> {
+    let link = link()?;
+    let view = link.view.lock().unwrap_or_else(PoisonError::into_inner);
+    Ok(read(&view))
+}
+
+/// Have the flow do `act` to feature `slug` of `project`: what it answered.
+/// The records it changed are in the view before this returns.
+pub(crate) fn command(project: &str, slug: &str, act: Act) -> Result<Reply, String> {
+    let link = link()?;
+    let request = Request::Command {
+        project: project.to_owned(),
+        slug: slug.to_owned(),
+        act,
+    };
+    let reply =
+        (link.conn.lock().unwrap_or_else(PoisonError::into_inner)).call(&request, COMMAND_TIME);
+    let reply = match reply {
+        Ok(reply) => reply,
+        Err(why) => {
+            // The next request links again.
+            link.lost.store(true, Ordering::Relaxed);
+            return Err(format!("The flow daemon didn't answer: {why}"));
+        }
+    };
+    if let Reply::Done { changed, .. } = &reply {
+        let mut view = link.view.lock().unwrap_or_else(PoisonError::into_inner);
+        for held in changed {
+            took(
+                &mut view,
+                Reply::Changed {
+                    held: Box::new(held.clone()),
+                },
+            );
+        }
+    }
+    Ok(reply)
+}
+
+/// Feature `slug`'s diff as the flow daemon reads it now
+/// (`Request::DiffOf`): of `repo`'s `file`, its hunks too.
+pub(crate) fn diff_of(
+    project: &str,
+    slug: &str,
+    repo: Option<&str>,
+    file: Option<&str>,
+) -> Result<serde_json::Value, String> {
+    let link = link()?;
+    let request = Request::DiffOf {
+        project: project.to_owned(),
+        slug: slug.to_owned(),
+        repo: repo.map(str::to_owned),
+        file: file.map(str::to_owned),
+    };
+    let reply =
+        (link.conn.lock().unwrap_or_else(PoisonError::into_inner)).call(&request, COMMAND_TIME);
+    match reply {
+        Ok(Reply::Diff { diff }) => Ok(diff),
+        Ok(Reply::Error { why }) => Err(why),
+        Ok(other) => Err(format!("The flow daemon answered {other:?}")),
+        Err(why) => {
+            link.lost.store(true, Ordering::Relaxed);
+            Err(format!("The flow daemon didn't answer: {why}"))
+        }
+    }
+}
+
+/// What agent pane `pane` of `project` says for its chat, as the flow
+/// daemon holds it, or the desktop running the project's flow
+/// (`Request::Chat`).
+pub(crate) fn chat_of(project: &str, pane: &str) -> Result<serde_json::Value, String> {
+    let link = link()?;
+    let request = Request::Chat {
+        project: project.to_owned(),
+        pane: pane.to_owned(),
+    };
+    let reply =
+        (link.conn.lock().unwrap_or_else(PoisonError::into_inner)).call(&request, HELLO_TIME);
+    match reply {
+        Ok(Reply::Chat { chat }) => Ok(chat),
+        Ok(other) => Err(format!("The flow daemon answered {other:?}")),
+        Err(why) => {
+            link.lost.store(true, Ordering::Relaxed);
+            Err(format!("The flow daemon didn't answer: {why}"))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_load_subscribe_command_diff_of_and_chat_are_forwarded() {
+        let hello = Request::Hello {
+            protocol: crate::flow::PROTOCOL,
+            display: None,
+            kind: ClientKind::Web,
+        };
+        assert!(forwarded(&hello));
+        assert!(forwarded(&Request::Load {
+            project: "p".into()
+        }));
+        assert!(forwarded(&Request::Subscribe {
+            projects: Vec::new()
+        }));
+        assert!(forwarded(&Request::Command {
+            project: "p".into(),
+            slug: "s".into(),
+            act: Act::RunVerify,
+        }));
+        assert!(forwarded(&Request::DiffOf {
+            project: "p".into(),
+            slug: "s".into(),
+            repo: None,
+            file: None,
+        }));
+        assert!(forwarded(&Request::Chat {
+            project: "p".into(),
+            pane: "w1:p2".into(),
+        }));
+        let never = [
+            Request::Quit,
+            Request::RetryMachine { name: "m".into() },
+            Request::View {
+                project: "p".into(),
+                known: 0,
+            },
+            Request::Facts {
+                facts: Box::default(),
+            },
+        ];
+        for request in never {
+            assert!(!forwarded(&request), "{request:?}");
+        }
+        // Refused before it leaves.
+        let (a, b) = Stream::pair().unwrap();
+        drop(b);
+        let mut conn = Forward(Conn::for_test(a));
+        let err = conn.call(&Request::Quit, HELLO_TIME).unwrap_err();
+        assert!(err.contains("doesn't send"), "{err}");
+    }
+
+    #[test]
+    fn the_view_follows_what_the_subscription_tells() {
+        let mut view = View::default();
+        let feature = |slug: &str, title: &str| Feature {
+            project: "p".into(),
+            slug: slug.into(),
+            title: title.into(),
+            ..Default::default()
+        };
+        let held = |f: Feature| Reply::Changed {
+            held: Box::new(Held {
+                feature: f,
+                version: crate::flow::Version { boot: 1, n: 1 },
+            }),
+        };
+        took(&mut view, held(feature("a", "One")));
+        took(&mut view, held(feature("a", "Two")));
+        took(&mut view, held(feature("b", "Bee")));
+        let titles: Vec<&str> = view.features.all["p"]
+            .iter()
+            .map(|f| f.title.as_str())
+            .collect();
+        assert_eq!(titles, ["Two", "Bee"]);
+        took(
+            &mut view,
+            Reply::Gone {
+                project: "p".into(),
+                slug: "a".into(),
+            },
+        );
+        assert_eq!(view.features.all["p"].len(), 1);
+        let mut mirror = crate::features::Mirror::default();
+        mirror.verifying.push(("p".into(), "b".into()));
+        took(
+            &mut view,
+            Reply::Mirror {
+                mirror: Box::new(mirror),
+            },
+        );
+        assert!(view.checks_under_way("p", "b"));
+    }
+}

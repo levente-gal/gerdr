@@ -6,6 +6,7 @@ pub(crate) mod build;
 pub(crate) mod checks;
 pub(crate) mod code_check;
 pub(crate) mod code_review;
+pub(crate) mod code_review_flow;
 pub(crate) mod criteria_strip;
 pub(crate) mod doc_review;
 pub(crate) mod finding_dialog;

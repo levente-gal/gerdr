@@ -63,8 +63,12 @@ pub(crate) const SHELL_LABEL: &str = "Sandbox shell";
 #[serde(rename_all = "snake_case")]
 pub enum SandboxAct {
     Start,
-    Stop { what: StopFor },
+    Stop {
+        what: StopFor,
+    },
     Shell,
+    /// Have an agent of the feature's own fix the Prepare step that failed.
+    Fix,
 }
 
 impl Gerdr {
@@ -95,6 +99,42 @@ impl StopFor {
 
     pub(crate) fn starts_again(self) -> bool {
         matches!(self, Self::Restart | Self::Reset)
+    }
+}
+
+/// What stopping feature `title`'s sandbox for `what` asks first: its
+/// question, body and button. Restart asks nothing.
+pub(crate) fn stop_words(what: StopFor, title: &str) -> (String, String, &'static str) {
+    let (question, body, go) = match what {
+        StopFor::Reset => (
+            format!("Reset the data of \u{201c}{title}\u{201d}'s sandbox?"),
+            "What was done on its copy of the data is lost.\nMain's data is copied again.",
+            "Reset data",
+        ),
+        StopFor::Remove => (
+            format!("Remove the sandbox of \u{201c}{title}\u{201d}?"),
+            "Its containers and its copy of the data are lost.",
+            "Remove",
+        ),
+        StopFor::Stop | StopFor::Restart => (
+            format!("Stop the sandbox of \u{201c}{title}\u{201d}?"),
+            "Its terminals close and its containers stop.\nIts data stays for the next start.",
+            "Stop",
+        ),
+    };
+    (question, body.to_owned(), go)
+}
+
+/// What a sandbox of feature `title` that can't start for `why` says.
+pub(crate) fn start_refusal_text(why: StartRefusal, title: &str) -> String {
+    match why {
+        StartRefusal::Busy => {
+            format!("The sandbox of \u{201c}{title}\u{201d} is being started or stopped")
+        }
+        StartRefusal::Running => {
+            format!("The sandbox of \u{201c}{title}\u{201d} is already running")
+        }
+        StartRefusal::NoCommands => "Say what the sandbox runs: it starts once you save".into(),
     }
 }
 
@@ -210,7 +250,7 @@ pub fn lines_of(
 }
 
 /// Whether anything in `lists` can run.
-fn has_commands(lists: &PerProject<BTreeMap<String, Vec<String>>>) -> bool {
+pub(crate) fn has_commands(lists: &PerProject<BTreeMap<String, Vec<String>>>) -> bool {
     std::iter::once(&lists.home)
         .chain(lists.links.values())
         .flat_map(|list| list.values().flatten())
@@ -363,14 +403,9 @@ impl Gerdr {
         let runs = self.projects.workflows(feature, |w| w.run.clone());
         match sandbox_start_refusal(feature, stopping, has_commands(&runs)) {
             None => return true,
-            Some(StartRefusal::Busy) => self.show_warning(format!(
-                "The sandbox of \u{201c}{}\u{201d} is being started or stopped",
-                feature.title
-            )),
-            Some(StartRefusal::Running) => self.show_warning(format!(
-                "The sandbox of \u{201c}{}\u{201d} is already running",
-                feature.title
-            )),
+            Some(why @ (StartRefusal::Busy | StartRefusal::Running)) => {
+                self.show_warning(start_refusal_text(why, &feature.title));
+            }
             Some(StartRefusal::NoCommands) => {
                 self.show_warning("Say what the sandbox runs: it starts once you save".into());
                 self.open_project_commands(&key.0, Some(&key.1), CommandsTab::Run);
@@ -582,15 +617,8 @@ impl Gerdr {
         let Some(title) = self.feature(project, slug).map(|f| f.title.clone()) else {
             return;
         };
-        self.ask_sandbox(
-            format!("Stop the sandbox of \u{201c}{title}\u{201d}?"),
-            "Its terminals close and its containers stop.\nIts data stays for the next start."
-                .into(),
-            "Stop",
-            project,
-            slug,
-            StopFor::Stop,
-        );
+        let (question, body, go) = stop_words(StopFor::Stop, &title);
+        self.ask_sandbox(question, body, go, project, slug, StopFor::Stop);
     }
 
     /// The Reset data button: all that was done on the copy goes.
@@ -598,87 +626,27 @@ impl Gerdr {
         let Some(title) = self.feature(project, slug).map(|f| f.title.clone()) else {
             return;
         };
-        self.ask_sandbox(
-            format!("Reset the data of \u{201c}{title}\u{201d}'s sandbox?"),
-            "What was done on its copy of the data is lost.\nMain's data is copied again.".into(),
-            "Reset data",
-            project,
-            slug,
-            StopFor::Reset,
-        );
+        let (question, body, go) = stop_words(StopFor::Reset, &title);
+        self.ask_sandbox(question, body, go, project, slug, StopFor::Reset);
     }
 
     /// The Remove button: its containers and data go.
     /// Have an agent of feature `slug`'s own fix what failed its sandbox's
-    /// Prepare step: told the step and what it printed, in a tab of the
-    /// feature's workspace, its card on the page. It is the fix agent picked
-    /// on the page, apart from any fix round: Start sandbox is the user's to
-    /// press again.
+    /// Prepare step (see the flow's own): its tab opens in the feature's
+    /// workspace.
     pub(crate) fn fix_sandbox(&mut self, project: &str, slug: &str) {
-        let Some(feature) = self.feature(project, slug).cloned() else {
-            return;
-        };
-        if feature.posts_review() {
-            return self.show_warning(
-                "On someone else's pull request, nothing goes to an agent: fix it here first"
-                    .into(),
-            );
-        }
-        let Some(run) = feature.sandbox.as_ref() else {
-            return;
-        };
-        let Some(step) = run.failed_step.as_deref().cloned() else {
-            return self.show_warning(
-                "The sandbox failed before its Prepare steps: no agent can fix that".into(),
-            );
-        };
-        let (_, command) =
-            match self
-                .view
-                .picked_cli(&self.projects, &feature, feature::Stage::Build)
-            {
-                Ok(picked) => picked,
-                Err(why) => return self.show_warning(why),
-            };
-        let log = match run.machine.as_deref() {
-            Some(id) => format!("{} on {}", step.log.display(), self.machine_name(id)),
-            None => step.log.display().to_string(),
-        };
-        let vars = [
-            ("sandbox.step", step.shown),
-            ("sandbox.dir", step.dir.display().to_string()),
-            ("sandbox.line", step.line),
-            ("sandbox.excerpt", step.excerpt.join("\n")),
-            ("sandbox.log", log),
-        ];
-        let task = crate::features::stages::agents::OwnTask {
-            template: "sandbox-fix".into(),
-            dirs: Vec::new(),
-            vars: vars.into_iter().map(|(k, v)| (k.to_owned(), v)).collect(),
-            called: "Sandbox fix agent".into(),
-            picked: "fix agent".into(),
-        };
         if self.ensure_feature_workspace(project, slug).is_none() {
             return;
         }
-        // Its tab opens in front, the feature's log saying so.
-        let task = Some(Box::new(task));
-        let act = crate::flow::Act::OwnAgent { command, task };
-        self.flow_act::<bool>(project, slug, act);
+        self.sandbox_act(project, slug, SandboxAct::Fix);
     }
 
     pub(crate) fn ask_remove_sandbox(&mut self, project: &str, slug: &str) {
         let Some(title) = self.feature(project, slug).map(|f| f.title.clone()) else {
             return;
         };
-        self.ask_sandbox(
-            format!("Remove the sandbox of \u{201c}{title}\u{201d}?"),
-            "Its containers and its copy of the data are lost.".into(),
-            "Remove",
-            project,
-            slug,
-            StopFor::Remove,
-        );
+        let (question, body, go) = stop_words(StopFor::Remove, &title);
+        self.ask_sandbox(question, body, go, project, slug, StopFor::Remove);
     }
 
     /// Look for containers of sandboxes whose feature is gone, off the thread.
@@ -1363,8 +1331,14 @@ impl crate::flow::engine::Engine {
             self.problem(RUN_PROBLEMS, text.clone());
             // Its log is on the machine it ran on.
             let log = (has_step && !elsewhere).then(|| {
-                let action = MenuAction::SandboxLog(project.to_owned(), slug.to_owned());
-                ("Show log".to_owned(), action)
+                let target = crate::flow::button::Target::SandboxLog {
+                    project: project.to_owned(),
+                    slug: slug.to_owned(),
+                };
+                (
+                    "Show log".to_owned(),
+                    crate::flow::button::Button::Open(target),
+                )
             });
             return self.toast_with(text, crate::ui::toast::Level::Error, log);
         }
@@ -1613,6 +1587,61 @@ impl crate::flow::engine::Engine {
         } else {
             self.show_success("Sandbox stopped, its data kept".into());
         }
+    }
+}
+
+impl crate::flow::engine::Engine {
+    /// Have an agent of feature `slug`'s own fix what failed its sandbox's
+    /// Prepare step: told the step and what it printed, in a tab of the
+    /// feature's workspace, its card on the page. It is the fix agent picked
+    /// on the page, apart from any fix round: Start sandbox is the user's to
+    /// press again.
+    pub(crate) fn fix_sandbox(&mut self, project: &str, slug: &str) {
+        let Some(feature) = self.feature(project, slug).cloned() else {
+            return;
+        };
+        if feature.posts_review() {
+            return self.show_warning(
+                "On someone else's pull request, nothing goes to an agent: fix it here first"
+                    .into(),
+            );
+        }
+        let Some(run) = feature.sandbox.as_ref() else {
+            return;
+        };
+        let Some(step) = run.failed_step.as_deref().cloned() else {
+            return self.show_warning(
+                "The sandbox failed before its Prepare steps: no agent can fix that".into(),
+            );
+        };
+        let (_, command) =
+            match self
+                .view
+                .picked_cli(&self.projects, &feature, feature::Stage::Build)
+            {
+                Ok(picked) => picked,
+                Err(why) => return self.show_warning(why),
+            };
+        let log = match run.machine.as_deref() {
+            Some(id) => format!("{} on {}", step.log.display(), self.view.machine_name(id)),
+            None => step.log.display().to_string(),
+        };
+        let vars = [
+            ("sandbox.step", step.shown),
+            ("sandbox.dir", step.dir.display().to_string()),
+            ("sandbox.line", step.line),
+            ("sandbox.excerpt", step.excerpt.join("\n")),
+            ("sandbox.log", log),
+        ];
+        let task = crate::features::stages::agents::OwnTask {
+            template: "sandbox-fix".into(),
+            dirs: Vec::new(),
+            vars: vars.into_iter().map(|(k, v)| (k.to_owned(), v)).collect(),
+            called: "Sandbox fix agent".into(),
+            picked: "fix agent".into(),
+        };
+        // Its tab opens in front, the feature's log saying so.
+        self.start_own_agent(project, slug, &command, Some(task));
     }
 }
 

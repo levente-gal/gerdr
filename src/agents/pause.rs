@@ -352,7 +352,10 @@ impl crate::flow::engine::Engine {
         if !self.projects.paused_agents.iter().any(|p| p.live()) {
             return true;
         }
-        let button = ("Resume".to_owned(), MenuAction::ToggleAgentsPaused);
+        let button = (
+            "Resume".to_owned(),
+            crate::flow::button::Button::PauseAgents,
+        );
         self.toast_with(
             "Agents are paused: resume them, then start it".into(),
             Level::Warning,

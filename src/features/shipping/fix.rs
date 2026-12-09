@@ -56,6 +56,18 @@ impl Gerdr {
         self.toast_with(text, crate::ui::toast::Level::Error, fix);
     }
 
+    /// Have an agent fix why shipping feature `slug` stopped (see the
+    /// flow's own): its tab opens in the feature's workspace.
+    pub(crate) fn fix_ship_problem(&mut self, project: &str, slug: &str, planning: bool) {
+        if self.ensure_feature_workspace(project, slug).is_none() {
+            return;
+        }
+        let run = crate::features::shipping::run::ShipRun::FixProblem { planning };
+        self.ship_run(project, slug, run);
+    }
+}
+
+impl crate::flow::engine::Engine {
     /// Have an agent fix why shipping feature `slug` stopped: plan first
     /// when `planning`, else fix at once. A hook's refusal goes to the Build
     /// agent; the rest to an agent of the feature's own.
@@ -99,13 +111,8 @@ impl Gerdr {
             called: "Ship fix agent".into(),
             picked: "fix agent".into(),
         };
-        if self.ensure_feature_workspace(project, slug).is_none() {
-            return;
-        }
         // Its tab opens in front, the feature's log saying so.
-        let task = Some(Box::new(task));
-        let act = crate::flow::Act::OwnAgent { command, task };
-        self.flow_act::<bool>(project, slug, act);
+        self.start_own_agent(project, slug, &command, Some(task));
     }
 
     /// Send the hook's refusal `why` of feature `slug` to its Build agent as
@@ -127,48 +134,21 @@ impl Gerdr {
         let change = ShipChange::OpenForFix {
             log: "A hook refused shipping: Ship to do again once fixed".into(),
         };
-        if !self.ship_change::<bool>(project, slug, change) {
+        if !self.shipped_change::<bool>(project, slug, change) {
             return;
         }
         let text = hook_text(&title, why, log);
         let again = Some(crate::features::stages::fix::FixStart::ShipProblem { planning });
         let started = match planning {
-            true => self.flow_act::<bool>(
-                project,
-                slug,
-                crate::flow::Act::SendToBuild {
-                    asked: Stage::Ship,
-                    what: (WHAT).into(),
-                    text,
-                    again,
-                },
-            ),
+            true => self.send_to_build(project, slug, Stage::Ship, WHAT, text, again),
             false => {
                 let mut plan = feature::fix_round::header(
                     &title,
                     "a git hook refusing to ship it: the user wrote nothing of their own, so no plan was asked for. Run what the hook runs before you change code.",
                 );
                 plan.push_str(&format!("\n### {why}\n"));
-                (self.flow_act::<Option<std::path::PathBuf>>(
-                    project,
-                    slug,
-                    crate::flow::Act::FixInput {
-                        what: (WHAT).into(),
-                        text: (&text).into(),
-                        again,
-                    },
-                ))
-                .is_some_and(|input| {
-                    self.flow_act::<bool>(
-                        project,
-                        slug,
-                        crate::flow::Act::StartUnplannedFixRound {
-                            asked: Stage::Ship,
-                            what: (WHAT).into(),
-                            input,
-                            plan: (&plan).into(),
-                        },
-                    )
+                (self.fix_input(project, slug, WHAT, &text, again)).is_some_and(|input| {
+                    self.start_unplanned_fix_round(project, slug, Stage::Ship, WHAT, input, &plan)
                 })
             }
         };
@@ -177,7 +157,7 @@ impl Gerdr {
         }
         tracing::info!("feature {project}/{slug}: Ship problem sent to Build");
         // Not sent: its plan waits on the page.
-        if planning || self.flow_act::<bool>(project, slug, crate::flow::Act::MakeUnplannedFixes) {
+        if planning || self.make_unplanned_fixes(project, slug) {
             self.show_build_agent(project, slug);
         }
     }

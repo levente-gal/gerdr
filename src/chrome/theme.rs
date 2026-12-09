@@ -462,6 +462,85 @@ fn rgb(h: f32, s: f32, l: f32) -> Rgb {
     [r, g, b].map(|v| ((v + m) * 255.0).round().clamp(0.0, 255.0) as u8)
 }
 
+/// The web view's look (`gerdr --web`, its `/theme.css`): this palette's
+/// colours and the chrome's sizes as CSS custom properties, light by
+/// default and dark where the browser prefers it, as the desktop follows
+/// the system. Made here so the page can't drift from the desktop.
+pub(crate) fn web_css() -> String {
+    use super::consts::{CARD_RADIUS, POPUP_RADIUS};
+    use super::toast::{TOAST_GAP, TOAST_MARGIN, TOAST_WIDTH};
+    let sizes = format!(
+        "--popup-radius: {POPUP_RADIUS}px; --card-radius: {CARD_RADIUS}px; \
+         --toast-w: {TOAST_WIDTH}px; --toast-margin: {TOAST_MARGIN}px; --toast-gap: {TOAST_GAP}px;",
+    );
+    format!(
+        ":root {{ color-scheme: light dark; {sizes} {} }}\n\
+         @media (prefers-color-scheme: dark) {{ :root {{ {} }} }}\n",
+        Theme::Light.web_vars(),
+        Theme::Dark.web_vars(),
+    )
+}
+
+impl Theme {
+    /// This look's colours for the web view: the feature tab's page
+    /// palette for the page, the chrome's for the sidebar and toasts.
+    fn web_vars(self) -> String {
+        let (page, chrome) = (self.page_palette(), self.palette());
+        let tint = match self {
+            Theme::Dark => 16,
+            Theme::Light => 12,
+        };
+        let colours = [
+            ("bg", page.tab_active),
+            ("card", page.panel),
+            ("raised", page.element),
+            ("selected", page.selected),
+            ("text", page.text),
+            ("quiet", page.muted),
+            ("dim", page.placeholder),
+            ("line", page.border),
+            ("line-soft", page.border_variant),
+            ("accent", page.accent),
+            ("on-accent", page.on_accent),
+            ("ok", page.success),
+            ("wait", page.warning),
+            ("bad", page.error),
+            ("medium", page.medium),
+            ("term-bg", page.terminal_background),
+            ("term-text", page.terminal_foreground),
+            ("sidebar", chrome.panel),
+            ("popup", chrome.elevated),
+        ];
+        let mut out: String = (colours.iter())
+            .map(|(name, rgb)| format!("--{name}: {}; ", css(*rgb)))
+            .collect();
+        // Code in a doc, coloured as the desktop's page colours it.
+        let kinds = [
+            Kind::Keyword,
+            Kind::String,
+            Kind::Comment,
+            Kind::Constant,
+            Kind::Type,
+            Kind::Function,
+        ];
+        for kind in kinds {
+            let word = crate::text::markdown_html::kind_word(kind);
+            out.push_str(&format!("--code-{word}: {}; ", css(page.code(kind))));
+        }
+        let shadow = page.shadow;
+        out.push_str(&format!(
+            "--tint: {tint}%; --scrim: rgba(0,0,0,{:.2}); \
+             --shadow: 0 1px 2px rgba(0,0,0,{:.3}), 0 2px 8px rgba(0,0,0,{:.3}); \
+             --popup-shadow: 0 4px 16px rgba(0,0,0,{:.2});",
+            page.scrim,
+            shadow / 3.0,
+            shadow / 4.0,
+            shadow * 0.6,
+        ));
+        out
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{ONE_DARK, ONE_LIGHT, ONE_LIGHT_PAGE, Palette, Rgb, Theme, ThemeMode};

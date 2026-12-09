@@ -153,7 +153,7 @@ impl crate::flow::engine::Engine {
         picks: Vec<Pick>,
         title: String,
         reviewer: Option<String>,
-    ) {
+    ) -> String {
         let taken: Vec<String> = (self.view.features.all.get(&project).into_iter().flatten())
             .chain(
                 self.view
@@ -178,6 +178,7 @@ impl crate::flow::engine::Engine {
             repo: None,
             what: format!("Starting the review of {numbers}"),
         };
+        let slug = feature_slug.clone();
         self.feature_work(Some(busy), move |_| {
             let made = make_review(&project, &root, &links, &picks, &title, &feature_slug)
                 .map(|(feature, ignores)| (reviewed_by(feature, reviewer), ignores));
@@ -188,6 +189,7 @@ impl crate::flow::engine::Engine {
                 result: made.map(Box::new),
             }
         });
+        slug
     }
 
     /// Change the pull requests review `slug` of project `project` holds to

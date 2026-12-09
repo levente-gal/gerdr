@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use super::artifacts;
 
 /// An acceptance criterion of the brief.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Criterion {
     /// `AC-1`, `AC-2`…
     pub id: String,

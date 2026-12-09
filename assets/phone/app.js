@@ -1,7 +1,10 @@
-// The phone view: features, their stages and agents, read from gerdr's
-// `--phone` server, which it polls while shown. Its presses go back there:
-// a new feature, a stage page's buttons and send-backs to gerdr,
-// lines and keys to an agent's pane.
+// The web view: features, their stages and agents, read from gerdr's
+// `--web` server. It reads again what it shows when the server's event
+// stream says the flow changed (slowly polling while that is down), and an
+// agent's pane every 2 s. Its presses go back there: a new feature, a
+// stage page's buttons and send-backs to gerdr, lines and keys to an
+// agent's pane. Narrow, it is the phone's pages stacked; wide (900 px and
+// more), the desktop's look: the features down the left (`sideRender`).
 
 const main = document.getElementById("main");
 const titleEl = document.getElementById("title");
@@ -47,7 +50,7 @@ async function get(url) {
   try {
     res = await fetch(url, { cache: "no-store" });
   } catch {
-    offline.textContent = "Can't reach gerdr. Is Tailscale on, and the phone view running?";
+    offline.textContent = "Can't reach gerdr. Is Tailscale on, and the web view running?";
     offline.hidden = false;
     throw new Error("offline");
   }
@@ -65,13 +68,28 @@ let noteTimer = null;
 function say(lines, bad) {
   if (!lines.length) return;
   const level = (l) => l.level || (bad ? "error" : "");
-  note.innerHTML = lines.map((l) => `<div class="${esc(level(l))}">${esc(l.text)}</div>`).join("");
+  note.innerHTML = lines.map((l) => `<div class="${esc(level(l))}">${esc(l.text)}${noteButton(l.button)}</div>`).join("");
   note.hidden = false;
   clearTimeout(noteTimer);
   const worst = lines.some((l) => level(l) === "error") ? 10000 : lines.some((l) => level(l) === "warning") ? 7000 : 6000;
   noteTimer = setTimeout(() => { note.hidden = true; }, worst);
 }
-note.addEventListener("click", () => { note.hidden = true; });
+note.addEventListener("click", async (e) => {
+  note.hidden = true;
+  const b = e.target.closest("[data-flow]");
+  if (!b) return;
+  const a = await post("/api/button", { button: JSON.parse(b.dataset.flow) });
+  if (a.error) return say([{ text: a.error }], true);
+  say(a.said || []);
+  render(false, true);
+});
+
+// A toast's button: a link to what it shows, or what it does, pressed.
+function noteButton(b) {
+  if (!b) return "";
+  if (b.href) return ` <a class="note-go" href="${esc(b.href)}">${esc(b.label)}</a>`;
+  return ` <button class="note-go" data-flow="${esc(JSON.stringify(b.flow))}">${esc(b.label)}</button>`;
+}
 
 async function post(path, body) {
   let res;
@@ -91,6 +109,16 @@ async function post(path, body) {
 // again to be answered there. True when it went.
 async function ask(path, body) {
   let answer = await post(path, body);
+  // The Ship sheet: its steps, and the squash's commit message to edit.
+  if (answer.ship) {
+    const sh = answer.ship;
+    say(answer.said || []);
+    const sheetArgs = { title: sh.title, body: sh.body, go: sh.go };
+    const message = sh.message == null ? ""
+      : await sheetAsk({ ...sheetArgs, field: true, label: sh.field, keep: true, value: sh.message, draft: `${location.hash} ship` });
+    if (message === null || (sh.message == null && !(await sheetAsk(sheetArgs)))) { render(false, true); return false; }
+    answer = await post("/api/ship", { p: body.p, s: body.s, asked: sh.asked, message });
+  }
   if (answer.asks) {
     const a = answer.asks;
     const picked = await sheetAsk({ title: a.title, body: a.body, go: a.go || "Go", other: a.other });
@@ -144,8 +172,8 @@ function waitsLink(f, p, s) {
 
 // A sidebar card: its line says what it waits for, its page says more;
 // only agents at work or waiting show.
-function card(f, now) {
-  return `<a class="card tone-${esc(toneOf(f))}" href="${href("f", f.project, f.slug)}">
+function card(f, now, here = false) {
+  return `<a class="card tone-${esc(toneOf(f))}${here ? " here" : ""}" data-key="${esc(f.project)}/${esc(f.slug)}" href="${href("f", f.project, f.slug)}"${here ? ` aria-current="page"` : ""}>
     <div class="top"><span class="name">${esc(f.title)}</span><span class="ago">${ago(f.updated, now)}</span></div>
     <div class="meta">${esc(f.projectName)}</div>
     <div class="status">${dots(f)}<span class="line">${esc(f.card?.line || f.stage)}</span></div>
@@ -209,26 +237,100 @@ async function push(what) {
 
 // A note's tap on an agent: its feature's page of it.
 async function go(pane) {
-  const d = await get("/api/features");
+  const d = await features();
   const f = d.features.find((f) => f.agents.some((a) => a.pane === pane));
   const w = d.agents.find((w) => w.agents.some((a) => a.pane === pane));
   location.replace(f ? href("pane", f.project, f.slug, pane) : w ? href("agent", w.project, pane) : "#/");
   return { title: "gerdr", html: "" };
 }
 
-async function list() {
-  const d = await get("/api/features");
+// The features, those waiting for you first, as cards; `at` the one shown.
+function featureCards(d, at = "") {
   const waiting = d.features.filter((f) => f.waits);
   const rest = d.features.filter((f) => !f.waits);
-  let html = d.problems.map((p) => `<p class="error">${esc(p)}</p>`).join("");
-  if (!d.features.length) html += `<p class="quiet">No open features.</p>`;
   const group = (name, fs) => fs.length
-    ? `<h2>${name} <span class="count">${fs.length}</span></h2>` + fs.map((f) => card(f, d.now)).join("") : "";
-  html += group("Waiting for you", waiting) + group("In progress", rest);
+    ? `<h2>${name} <span class="count">${fs.length}</span></h2>` +
+      fs.map((f) => card(f, d.now, `${f.project}/${f.slug}` === at)).join("") : "";
+  const none = d.features.length ? "" : `<p class="quiet">No open features.</p>`;
+  return none + group("Waiting for you", waiting) + group("In progress", rest) +
+    `<a class="new-link" href="#/new">New feature</a>`;
+}
+
+// The list: wide, its features are the sidebar's, so the page has the rest.
+async function list() {
+  const d = await features();
+  let html = d.problems.map((p) => `<p class="error">${esc(p)}</p>`).join("");
+  html += wide()
+    ? (d.features.length ? `<p class="quiet">Open a feature on the left.</p>` : `<p class="quiet">No open features.</p>`)
+    : featureCards(d);
   html += d.agents.map(workspaceAgents).join("");
-  html += `<a class="new-link" href="#/new">New feature</a>`;
   html += await pushCard();
   return { title: "gerdr", html };
+}
+
+// The features, read once for the list and the sidebar alike.
+let featuresRead = null;
+function features() {
+  if (featuresRead && Date.now() - featuresRead.at < 500) return featuresRead.p;
+  const p = get("/api/features");
+  featuresRead = { at: Date.now(), p };
+  p.catch(() => { featuresRead = null; });
+  return p;
+}
+
+// Wide, the sidebar: the features as the desktop's sidebar shows them, the
+// one open lit. Drawn again only when it changes, its focus kept.
+const side = document.getElementById("side");
+const wideQ = matchMedia("(min-width: 900px)");
+const wide = () => wideQ.matches;
+async function sideRender() {
+  if (!wide()) return;
+  const d = await features().catch(() => null);
+  if (!d) return;
+  const [kind, p, s] = here();
+  const at = ["f", "pane"].includes(kind) && s ? `${p}/${s}` : "";
+  const html = `<div class="brand"><img src="/icon.svg" alt="">gerdr</div>` + featureCards(d, at);
+  if (side.dataset.html === html) return;
+  const focused = document.activeElement?.closest?.("#side [data-key]")?.dataset.key;
+  side.innerHTML = html;
+  side.dataset.html = html;
+  if (focused) side.querySelector(`[data-key="${CSS.escape(focused)}"]`)?.focus();
+}
+wideQ.addEventListener("change", () => { side.dataset.html = ""; sideRender(); render(false, true); });
+let sideTimer = null;
+function sideLoop() {
+  clearTimeout(sideTimer);
+  sideRender();
+  sideTimer = setTimeout(sideLoop, live ? SLOW : 5000);
+}
+
+// The server's event stream: an event when the flow changes, read again
+// then, a moment after the last of a burst. While it is down, pages poll.
+const SLOW = 30000;
+let live = false;
+let events = null;
+let eventTimer = null;
+function listen() {
+  if (!window.EventSource || events) return;
+  events = new EventSource("/api/events");
+  events.onopen = () => { live = true; };
+  events.onmessage = () => {
+    live = true;
+    clearTimeout(eventTimer);
+    eventTimer = setTimeout(() => {
+      featuresRead = null;
+      sideLoop();
+      // An agent's pane is read every 2 s anyway: from herdr, not the flow.
+      if (here()[0] !== "pane") render(false);
+    }, 150);
+  };
+  // It tries again by itself; till then, pages poll.
+  events.onerror = () => { live = false; };
+}
+function unlisten() {
+  events?.close();
+  events = null;
+  live = false;
 }
 
 // A project's agents in workspaces of no feature, one group per workspace:
@@ -334,6 +436,57 @@ const btn = (b, cls = "") => {
 };
 const row = (bs, cls = "") => writable && bs?.length ? `<div class="buttons">${bs.map((b) => btn(b, cls)).join("")}</div>` : "";
 
+// A doc as gerdr renders it. One waiting for review takes line comments
+// (`d.review`): each shows under the innermost block its last line is in
+// (`c.under`, a list's item rather than the list), with its buttons; a press
+// on a block (or a code line, or a selection across blocks) comments on its
+// lines. The words are gerdr's (`review.words`).
+const spanOf = (el) => {
+  if (el.dataset.line) return [+el.dataset.line, +el.dataset.line];
+  const m = /^(\d+):\d+-(\d+):/.exec(el.dataset.sourcepos || "");
+  return m ? [+m[1], +m[2]] : null;
+};
+function docArticle(d, cls = "doc") {
+  if (!d.html) return `<p class="error small">${esc(d.error || "")}</p>`;
+  const r = d.review;
+  if (!r) return `<article class="${cls}">${d.html}</article>`;
+  const t = document.createElement("template");
+  t.innerHTML = d.html;
+  const blocks = [...t.content.children].filter((b) => spanOf(b));
+  const w = r.words;
+  // The last box put under each block: the next goes after it.
+  const after = new Map();
+  let top = null;
+  for (const c of r.comments) {
+    const lines = c.first == null ? "on the file" : c.first === c.last ? `line ${c.first}` : `lines ${c.first}–${c.last}`;
+    const box = document.createElement("div");
+    box.className = "line-comment";
+    box.innerHTML = `<div class="where">${esc(lines)}${c.quote ? ` · ${esc(c.quote)}` : ""}</div>
+      <div>${esc(c.text)}</div>
+      <div class="buttons"><button data-comment-edit="${c.at}">${esc(w.edit)}…</button><button data-comment-delete="${c.at}">${esc(w.delete)}</button></div>`;
+    box.dataset.was = c.text;
+    // The innermost block the page has; else the last top one that starts
+    // at or before its last line.
+    const at = (c.under || []).map((p) => t.content.querySelector(`[data-sourcepos="${CSS.escape(p)}"]`)).find(Boolean)
+      || (c.last == null ? null : blocks.filter((b) => spanOf(b)[0] <= c.last).pop());
+    if (!at) {
+      if (top) top.after(box); else t.content.prepend(box);
+      top = box;
+      continue;
+    }
+    if (after.has(at)) after.get(at).after(box);
+    // In an item, under its own words: before a list nested in it.
+    else if (at.matches("li")) {
+      const nested = [...at.children].find((e) => e.matches("ul, ol, pre, blockquote, table"));
+      if (nested) nested.before(box); else at.append(box);
+    } else at.after(box);
+    after.set(at, box);
+  }
+  const wrap = document.createElement("div");
+  wrap.append(t.content);
+  return `<article class="${cls} takes" data-doc="${esc(d.name)}" data-add="${esc(w.add)}" data-field="${esc(w.field)}" data-delete-ask="${esc(w.deleteAsk)}" data-delete="${esc(w.delete)}">${wrap.innerHTML}</article>`;
+}
+
 // A section of a stage's page, as the desktop has it, in words.
 function section(x, f, p, s) {
   switch (x.kind) {
@@ -343,9 +496,11 @@ function section(x, f, p, s) {
       const head = `<div class="top">${dotOf(x.dot)}<span class="name">${esc(x.name || "Agent")}</span>
         ${a ? `<span class="chev">›</span>` : ""}</div>
         <div class="meta">${esc(x.status)}</div>
+        ${x.why ? `<div class="meta">${esc(x.why)}</div>` : ""}
         ${x.tail?.length ? `<pre class="tail">${esc(stripAnsi(x.tail.slice(-4).join("\n")))}</pre>` : ""}`;
       const cls = `card agent${x.waits ? " tone-waits" : x.dot === "working" ? " tone-working" : ""}`;
-      const top = a ? `<a class="open" href="${href("pane", p, s, a.pane)}">${head}</a>` : head;
+      const top = a ? `<a class="open" href="${href("pane", p, s, a.pane)}">${head}</a>`
+        : x.answer ? `<a class="open" href="${href("doc", p, s, x.answer)}">${head}</a>` : head;
       // The agent its next start runs on is lit; its model, after them.
       const picks = (x.picks || []).map((b) => btn({ ...b, primary: false }, `pick${b.primary ? " lit" : ""}`));
       if (x.model) picks.push(btn(x.model, "pick"));
@@ -356,7 +511,7 @@ function section(x, f, p, s) {
       return `<div class="fileline small"><b>${esc(x.name)}</b> · ${toned(x.state)}</div>${row(x.buttons)}`;
     case "doc":
       return `<details class="fold doc-fold" open><summary><h2>${esc(x.name)}</h2></summary>
-        ${x.html ? `<article class="doc card">${x.html}</article>` : `<p class="error small">${esc(x.error)}</p>`}</details>`;
+        ${docArticle(x, "doc card")}</details>`;
     case "lines":
       return `<h3>${esc(x.label)}</h3><ul class="lines">${x.lines.map((l) => `<li>${toned(l)}</li>`).join("")}</ul>${row(x.buttons)}`;
     case "heading":
@@ -396,24 +551,41 @@ function section(x, f, p, s) {
         `<div>${w ? `<dt>${esc(w)}</dt>` : ""}<dd>${esc(t)}</dd></div>`).join("")}</dl>`;
       // A file's place by its name on the card, its path unfolded.
       const path = x.place?.includes("/") ? x.place : "";
+      // A suggestion's evidence, each quote as code of its file from its line.
+      const dt = x.detail || {};
+      const cites = (dt.evidence || []).map((ev) => `<div class="evidence"><div class="where">${esc(ev.at)}${ev.found === false ? " · not found in the code" : ""}</div>
+        <pre><code>${ev.html}</code></pre></div>`).join("");
+      // Its body's "Cited:" lines are what the evidence shows in full.
+      const body = cites ? x.body.split("\n").filter((l) => !l.startsWith("Cited: ")).join("\n") : x.body;
       const more = [
         path && `<p class="quiet small">${esc(path)}</p>`,
         steps,
-        x.body && `<p>${esc(x.body)}</p>`,
+        dt.planQuote && `<blockquote class="small">${esc(dt.planQuote)}</blockquote>`,
+        body && `<p>${esc(body)}</p>`,
+        cites,
         x.fix && `<p>${esc(x.fix)}</p>`,
         x.note && `<p class="quiet">${esc(x.note)}</p>`,
         x.comment && `<p><b>Your comment:</b> ${esc(x.comment)}</p>`,
         x.preview?.length && `<pre class="tail">${esc(stripAnsi(x.preview.join("\n")))}</pre>`,
+        // Its screenshots, as files of the feature's folder.
+        x.shots?.length && `<div class="shots">${x.shots.map((f) => {
+          const src = `/api/image?${q({ p, s, f })}`;
+          return `<a href="${esc(src)}" target="_blank" rel="noopener"><img src="${esc(src)}" alt="Screenshot" loading="lazy"></a>`;
+        }).join("")}</div>`,
       ].filter(Boolean).join("");
-      const meta = [path ? path.split("/").pop() : x.place, x.state, x.clock].filter(Boolean).map(esc).join(" · ");
-      const body = `<div class="top">${lead}<span class="name">${esc(title)}</span>${x.made ? `<span class="t-ready small">made</span>` : ""}</div>
+      const round = dt.round ? `round ${dt.round}` : "";
+      const meta = [path ? path.split("/").pop() : x.place, x.state, round, x.clock].filter(Boolean).map(esc).join(" · ");
+      const head = `<div class="top">${lead}<span class="name">${esc(title)}</span>${x.made ? `<span class="t-ready small">made</span>` : ""}</div>
         ${meta ? `<div class="meta">${meta}</div>` : ""}`;
       // A comment's buttons edit what it says: it starts from that.
       const said = (x.commentButtons || []).map((b) => ({ ...b, value: b.value || x.comment }));
       const acts = row(x.buttons) + row(said);
+      // Folded as this browser left it (by its id), else open while undecided.
+      const cls = `card finding${x.faded ? " faded" : ""}${x.stripe ? ` stripe-${esc(x.stripe)}` : ""}`;
+      const open = x.id && x.id in cardFolds ? cardFolds[x.id] : !x.collapsed && !!x.detail;
       return more
-        ? `<div class="card finding${x.faded ? " faded" : ""}"><details class="in"><summary>${body}</summary>${more}</details>${acts}</div>`
-        : `<div class="card finding${x.faded ? " faded" : ""}">${body}${acts}</div>`;
+        ? `<div class="${cls}"><details class="in"${x.id ? ` data-id="${esc(x.id)}" data-card-fold` : ""}${open ? " open" : ""}><summary>${head}</summary>${more}</details>${acts}</div>`
+        : `<div class="${cls}">${head}${acts}</div>`;
     }
     case "review": {
       // As the desktop's: a pill per severity, what is left of it (all
@@ -433,11 +605,19 @@ function section(x, f, p, s) {
            ${c.meta ? `<div class="meta">${esc(c.meta)}</div>` : ""}
            ${[c.base, c.ci].filter(Boolean).map((l) => `<div class="small">${toned(l)}</div>`).join("")}`
         : `<h3>${esc(x.head)}</h3>`;
+      // A tick box presses as its row does on the desktop; a step's Undo
+      // sits at its end.
+      const box = (st) => st.id && writable
+        ? `<button class="tick box quiet-press" data-press="${esc(st.id)}" role="checkbox" aria-checked="${!!st.ticked}" aria-label="${esc(st.label)}">${st.ticked ? "✓" : ""}</button>`
+        : `<span class="tick${st.done ? "" : " box"}">${st.done || st.ticked ? "✓" : ""}</span>`;
       const steps = x.steps.length ? `<ul class="ticks">${x.steps.map((st) =>
-        `<li class="${st.done ? "done" : ""}${st.off ? " off" : ""}"><span class="tick${st.done ? "" : " box"}">${st.done || st.ticked ? "✓" : ""}</span>
-          <span>${esc(st.label)}${st.detail ? `<div class="small">${toned(st.detail)}</div>` : ""}</span></li>`).join("")}</ul>` : "";
+        `<li class="${st.done ? "done" : ""}${st.off ? " off" : ""}">${box(st)}
+          <span>${esc(st.label)}${st.detail ? `<div class="small">${toned(st.detail)}</div>` : ""}${st.button ? row([st.button]) : ""}</span></li>`).join("")}</ul>` : "";
+      // Its way: Pull request, Merge only or Nothing, the one taken lit.
+      const routes = x.routes?.length && writable
+        ? `<div class="buttons picks">${x.routes.map((b) => btn({ ...b, primary: false }, `pick${b.primary ? " lit" : ""}`)).join("")}</div>` : "";
       const note = x.note ? `<div class="meta">${esc(x.note)}</div>` : "";
-      return c ? `<div class="card">${head}${note}${steps}</div>` : head + note + steps;
+      return c ? `<div class="card">${head}${note}${routes}${steps}${row(x.buttons)}</div>` : head + note + routes + steps + row(x.buttons);
     }
     case "recap": {
       const figs = x.figures.length ? `<div class="figures">${x.figures.map(([v, c]) =>
@@ -451,6 +631,16 @@ function section(x, f, p, s) {
     default: return "";
   }
 }
+
+// How this browser left each review card, open or folded, by its id.
+let cardFolds = {};
+try { cardFolds = JSON.parse(localStorage.getItem("cardFolds") || "{}"); } catch {}
+document.addEventListener("toggle", (e) => {
+  const d = e.target;
+  if (!d.matches?.("details[data-card-fold]")) return;
+  cardFolds[d.dataset.id] = d.open;
+  try { localStorage.setItem("cardFolds", JSON.stringify(cardFolds)); } catch {}
+}, true);
 
 const fold = (label, n, inner) =>
   `<details class="fold"><summary><h3>${esc(label)} <span class="count">${n}</span></h3></summary>${inner}</details>`;
@@ -485,6 +675,7 @@ function stagePage(f, p, s) {
   const last = rest.map((x) => !!x.steps).lastIndexOf(true);
   const adds = (b) => last >= 0 && b.id === "AddComment";
   html += actions({ ...f.offer, buttons: (f.offer.buttons || []).filter((b) => !adds(b)) });
+  if (pg.review_code) html += `<div class="buttons"><a class="button primary" href="${href("review", p, s)}">Review code</a></div>`;
   // Settled findings fold under the open ones, earlier fix rounds under
   // the latest: what is still to do stays in sight.
   let settled = [], rounds = [], addHere = false;
@@ -510,12 +701,21 @@ function stagePage(f, p, s) {
     if (i === last) addHere = true;
     if (rest[i + 1]?.kind !== x.kind) flush();
   });
+  // The sandbox's pages here, as links on this machine's addresses, and its
+  // failed step's log; its terminals and windows are the desktop's.
+  const sb = pg.sandbox;
+  if (sb && (sb.pages.length || sb.log)) {
+    html += `<div class="buttons">${sb.pages.map((x) =>
+      `<a class="button" href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.name)}</a>`).join("")}${sb.log
+      ? `<a class="button" href="${href("doc", p, s, sb.logName)}">Show log</a>` : ""}</div>`;
+    if (sb.pages.length) html += `<p class="quiet small">Pages are on this machine's addresses: from another device, put each port on your tailnet with <code>tailscale serve</code>. Terminals and app windows open on the desktop.</p>`;
+  }
   // Latest files, one list: those read here unfold in place, the others
   // open on their own page.
   if (pg.files?.length) {
     html += `<h2>Latest files</h2><div class="group">` + pg.files.map((d) => d.html || d.error
       ? `<details class="file-row"${d.open ? " open" : ""}><summary class="row"><span>${esc(d.name)}</span><span class="mark"></span></summary>
-          ${d.html ? `<article class="doc">${d.html}</article>` : `<p class="error small">${esc(d.error)}</p>`}</details>`
+          ${docArticle(d)}</details>`
       : `<a class="row" href="${href("doc", p, s, d.name)}"><span>${esc(d.name)}</span><span class="chev">›</span></a>`).join("") + `</div>`;
   }
   return html;
@@ -595,57 +795,152 @@ function actions(offer) {
 }
 
 // A new feature: its project, title, the repositories it changes when the
-// project has several, the agent its Discover runs on and what it is for.
-// gerdr makes it and starts Discover; its page opens at once, showing the
-// start's steps until it is made.
+// project has several, the base each starts from, linked projects' repositories,
+// the agent its Discover runs on and what it is for; or the tracker issue it
+// starts from. gerdr makes it and starts Discover; its page opens at once,
+// showing the start's steps until it is made.
 let lastProject = "";
 try { lastProject = localStorage.getItem("newProject") || ""; } catch {}
+// The issue picked to start from, by project: its title and text are read.
+let newIssue = null;
+// The projects the form offers, as the server read them.
+let newOffer = [];
 async function newForm() {
   const d = await get("/api/new");
   const ok = d.projects.filter((x) => !x.error);
   const pick = (ok.find((x) => x.id === lastProject) || ok[0])?.id;
-  let html = d.error ? `<p class="error small">Starting a feature needs gerdr running: ${esc(d.error)}</p>` : "";
+  let html = d.error ? `<p class="error small">Starting a feature needs gerdr's flow: ${esc(d.error)}</p>` : "";
   if (!ok.length) {
     html += `<p class="quiet">No project can take a feature: each needs a workspace with a folder.</p>`;
     return { title: "New feature", back: "#/", html };
   }
+  newIssue = null;
+  newOffer = ok;
   const opts = d.projects.map((x) => `<option value="${esc(x.id)}"${x.id === pick ? " selected" : ""}${x.error ? " disabled" : ""}>
     ${esc(x.name)}${x.error ? ` (${esc(x.error)})` : ""}</option>`).join("");
   const parts = ok.map((x) => {
     const repos = x.multi ? `<div class="checks"><div class="caption">Repositories it changes</div>
       ${x.repos.map((r) => `<label><input type="checkbox" name="repo" value="${esc(r)}">${esc(r)}</label>`).join("")}</div>` : "";
+    // Where each starts from, as the dialog's base column: picked from its branches.
+    const bases = Object.entries(x.bases || {}).map(([r, b]) => {
+      const branches = b.branches.includes(b.base) ? b.branches : [b.base, ...b.branches];
+      return `<label>${esc(r)}<select name="base" data-repo="${esc(r)}" data-found="${esc(b.base)}">${branches.map((n) =>
+        `<option${n === b.base ? " selected" : ""}>${esc(n)}</option>`).join("")}</select></label>`;
+    }).join("");
+    const base = bases ? `<details class="checks"><summary class="caption">Starts from</summary>${bases}</details>` : "";
+    // Other projects' repositories it changes too, as the dialog links them.
+    const others = ok.filter((o) => o.id !== x.id && o.repos?.length);
+    const links = others.length ? `<details class="checks"><summary class="caption">Also changes, in linked projects</summary>
+      ${others.map((o) => o.repos.map((r) => `<label><input type="checkbox" name="link" data-project="${esc(o.id)}" value="${esc(r)}">${esc(o.name)} · ${esc(r)}</label>`).join("")).join("")}</details>` : "";
     const agents = x.agents?.agents || [];
     const agent = agents.length
       ? `<label>Discover runs on<select name="agent">${agents.map((a) =>
           `<option${a === x.agents.default ? " selected" : ""}>${esc(a)}</option>`).join("")}</select></label>`
       : `<p class="quiet small">${d.error ? "" : "No agent gerdr can start Discover on is installed."}</p>`;
-    return `<div class="for" data-for="${esc(x.id)}"${x.id === pick ? "" : " hidden"}>${repos}${agent}</div>`;
+    return `<div class="for" data-for="${esc(x.id)}"${x.id === pick ? "" : " hidden"}>${repos}${base}${links}${agent}</div>`;
   }).join("");
   html += `<form id="newf" class="form card">
     <label>Project<select name="project">${opts}</select></label>
+    <div class="issue-pick"><button type="button" data-issues>Start from an issue…</button>
+      <button type="button" data-pulls>Review pull requests…</button><div id="issues"></div></div>
     <label>Title<input name="title" autocomplete="off" enterkeyhint="next" placeholder="Bulk edit"></label>
     ${parts}
     <label>What it is for <span class="quiet">(optional)</span>
       <textarea name="idea" rows="1" placeholder="Discover's agent starts from this"></textarea></label>
-    <div class="buttons"><button class="primary" ${d.error ? "disabled" : ""}>Start feature</button></div>
+    <div class="buttons"><button class="primary" data-start ${d.error ? "disabled" : ""}>Start feature</button></div>
   </form>`;
   return { title: "New feature", back: "#/", html };
 }
+
+// The issues assigned to you a feature of the picked project can start from,
+// read now; a tap picks one, and its title and text take the form's place.
+let issuesRead = [];
+async function issuesShow(form) {
+  const box = form.querySelector("#issues");
+  const p = form.elements.project.value;
+  box.innerHTML = `<p class="quiet small">Reading the issues…</p>`;
+  let d;
+  try { d = await get(`/api/issues?${q({ p })}`); } catch (e) { box.innerHTML = `<p class="error small">${esc(e.message)}</p>`; return; }
+  issuesRead = d.issues;
+  const errors = d.errors.length ? `<p class="error small">${d.errors.map(esc).join("<br>")}</p>` : "";
+  box.innerHTML = errors + (d.issues.length ? `<div class="group">${d.issues.map((x, i) =>
+    `<button type="button" class="row" data-issue="${i}"><span><b>${esc(x.key)}</b> ${esc(x.title)}</span><span class="quiet small">${esc(x.state)}</span></button>`).join("")}</div>`
+    : `<p class="quiet small">No open issue is assigned to you here.</p>`);
+}
+// A pull request review, as the desktop's review dialog starts one: the open
+// pull requests of the project's repositories, one per repository, the AI
+// review's agent and a title (empty: after the first).
+async function pullsShow(form) {
+  const box = form.querySelector("#issues");
+  const p = form.elements.project.value;
+  const x = newOffer.find((o) => o.id === p);
+  box.innerHTML = `<p class="quiet small">Reading the pull requests…</p>`;
+  let d;
+  try { d = await get(`/api/pulls?${q({ p })}`); } catch (e) { box.innerHTML = `<p class="error small">${esc(e.message)}</p>`; return; }
+  const repos = d.repos.map((r) => `<div class="checks"><div class="caption">${esc(r.repo)}</div>
+    ${r.error ? `<p class="error small">${esc(r.error)}</p>` : ""}
+    ${r.pulls.map((pr) => `<label><input type="radio" name="pull-${esc(r.repo)}" data-repo="${esc(r.repo)}" data-head="${esc(pr.head_ref)}" value="${pr.number}"${pr.failed.length ? " disabled" : ""}>
+      #${pr.number} ${esc(pr.title)} <span class="quiet small">${esc(pr.author)}${pr.draft ? " · draft" : ""}${pr.failed.length ? ` · checks failed: ${esc(pr.failed.join(", "))}` : ""}</span></label>`).join("")
+      || `<p class="quiet small">No open pull request.</p>`}</div>`).join("");
+  const reviewers = x?.agents?.reviewers?.agents || [];
+  const reviewer = reviewers.length ? `<label>AI review runs on<select name="reviewer">${reviewers.map((a) =>
+    `<option${a === x.agents.reviewers.default ? " selected" : ""}>${esc(a)}</option>`).join("")}</select></label>` : "";
+  box.innerHTML = `${d.error ? `<p class="error small">${esc(d.error)}</p>` : ""}${repos}${reviewer}
+    <label>Title <span class="quiet">(optional)</span><input name="reviewTitle" autocomplete="off"></label>
+    <div class="buttons"><button type="button" class="primary" data-review>Start review</button><button type="button" data-issue-drop>Cancel</button></div>`;
+}
+async function startReview(form, button) {
+  const p = form.elements.project.value;
+  const picks = [...form.querySelectorAll("#issues input[type=radio]:checked")]
+    .map((x) => ({ repo: x.dataset.repo, number: Number(x.value), head_ref: x.dataset.head }));
+  if (!picks.length) return say([{ text: "Pick a pull request to review" }], true);
+  button.disabled = true;
+  const a = await post("/api/review", { p, picks, title: form.elements.reviewTitle?.value || "", reviewer: form.elements.reviewer?.value || null });
+  button.disabled = false;
+  if (a.error) return say([{ text: a.error }], true);
+  say(a.said || []);
+  // Made off the thread: it shows in the list once its worktrees are.
+  location.hash = "#/";
+}
+function issuePicked(form, issue) {
+  newIssue = issue;
+  const box = form.querySelector("#issues");
+  box.innerHTML = issue ? `<p class="small">From <b>${esc(issue.key)}</b> ${esc(issue.title)}: it is read, taken and its text goes to Discover.
+    <button type="button" class="quiet-chip" data-issue-drop>Not from an issue</button></p>` : "";
+  form.elements.title.closest("label").hidden = !!issue;
+  form.elements.idea.closest("label").hidden = !!issue;
+}
+document.addEventListener("click", (e) => {
+  const form = e.target.closest?.("#newf");
+  if (!form) return;
+  const b = e.target.closest("button");
+  if (b?.dataset.issues !== undefined) issuesShow(form);
+  else if (b?.dataset.pulls !== undefined) pullsShow(form);
+  else if (b?.dataset.review !== undefined) startReview(form, b);
+  else if (b?.dataset.issue !== undefined) issuePicked(form, issuesRead[Number(b.dataset.issue)]);
+  else if (b?.dataset.issueDrop !== undefined) issuePicked(form, null);
+});
 
 async function startFeature(form) {
   const f = form.elements;
   const p = f.project.value;
   const part = form.querySelector(`.for[data-for="${CSS.escape(p)}"]`);
+  const issue = newIssue;
   const title = f.title.value.trim();
-  if (!title) return say([{ text: "Give it a title" }], true);
+  if (!title && !issue) return say([{ text: "Give it a title" }], true);
   const boxes = [...(part?.querySelectorAll("input[name=repo]") || [])];
   const repos = boxes.filter((b) => b.checked).map((b) => b.value);
   if (boxes.length && !repos.length) return say([{ text: "Pick a repository it changes" }], true);
+  // Only a base picked goes: the rest start where they would.
+  const bases = Object.fromEntries([...(part?.querySelectorAll("select[name=base]") || [])]
+    .filter((x) => x.value !== x.dataset.found).map((x) => [x.dataset.repo, x.value]));
+  const links = {};
+  for (const x of part?.querySelectorAll("input[name=link]:checked") || []) (links[x.dataset.project] ||= []).push(x.value);
   const agent = part?.querySelector("select[name=agent]")?.value || null;
-  const button = form.querySelector("button");
+  const button = form.querySelector("button[data-start]");
   button.disabled = true;
   button.textContent = "Creating…";
-  const a = await post("/api/new", { p, title, repos, idea: f.idea.value, agent });
+  const a = await post("/api/new", { p, title, repos, bases, links, idea: f.idea.value, agent, issue });
   button.disabled = false;
   button.textContent = "Start feature";
   if (a.error) return say([{ text: a.error }], true);
@@ -653,6 +948,7 @@ async function startFeature(form) {
   lastProject = p;
   say(a.said || []);
   form.reset();
+  issuePicked(form, null);
   location.hash = href("f", p, a.slug);
 }
 
@@ -668,12 +964,312 @@ document.addEventListener("keydown", (e) => {
 document.addEventListener("change", (e) => {
   if (e.target.name !== "project" || e.target.form?.id !== "newf") return;
   e.target.form.querySelectorAll(".for").forEach((x) => { x.hidden = x.dataset.for !== e.target.value; });
+  // An issue is of a project: another's isn't offered.
+  issuePicked(e.target.form, null);
 });
 
 async function doc(p, s, name) {
   const d = await get(`/api/doc?${q({ p, s, f: name })}`);
-  return { title: name, back: href("f", p, s), html: `<article class="doc">${d.html}</article>`, keep: true };
+  // One waiting for review has its own actions, as its desktop tab has.
+  const w = d.review?.words;
+  writable = true;
+  const acts = w ? `<div class="buttons doc-acts" data-doc="${esc(name)}">
+      <button class="primary" data-docact="approve">${esc(w.approve)}</button>
+      <button data-docact="back">${esc(w.sendBack)}…</button>
+      <button data-docact="file">${esc(w.file)}…</button>
+      ${d.review.own ? `<button data-docact="clear" data-ask="${esc(w.clearAsk)}">${esc(w.clear)}…</button>` : ""}</div>` : "";
+  const down = d.reviewError ? `<p class="error small">${esc(d.reviewError)}</p>` : "";
+  return { title: name, back: href("f", p, s), html: down + acts + docArticle({ ...d, name }), keep: true };
 }
+document.addEventListener("click", async (e) => {
+  const b = e.target.closest?.("button[data-docact]");
+  if (!b) return;
+  const [, p, s] = here();
+  const f = b.closest("[data-doc]").dataset.doc;
+  const d = await get(`/api/doc?${q({ p, s, f })}`);
+  const w = d.review?.words;
+  if (!w) { say([{ text: d.reviewError || `${f} doesn't wait for your review now` }], true); return render(false, true); }
+  b.disabled = true;
+  try {
+    switch (b.dataset.docact) {
+      case "approve": await ask("/api/doc-approve", { p, s, f }); break;
+      case "back": {
+        const text = await sheetAsk({ title: w.sendBackField, field: true, go: w.sendBack, draft: `${location.hash} back` });
+        if (text !== null && text !== undefined) await ask("/api/send-back", { p, s, text });
+        break;
+      }
+      case "file": {
+        const text = await sheetAsk({ title: w.field, field: true, go: w.file, draft: `${location.hash} file` });
+        if (text) await docComment({ f, op: "file", text });
+        break;
+      }
+      case "clear":
+        if (await sheetAsk({ title: b.dataset.ask, go: w.clear })) await docComment({ f, op: "clear" });
+        break;
+    }
+  } finally { b.disabled = false; }
+});
+
+// A feature's Code review: its files, each ticked viewed or not, as gerdr's
+// diff has them (`/api/diff`, read by the flow daemon), "N of M files
+// viewed"; a file unfolded shows its diff, unchanged runs folded, with the
+// comments and findings at their lines. A press on a line (or a selection
+// across lines) comments on it. The buttons are the desktop review's:
+// Approve (refused as there, by the same gate), Plan and Make fixes, where
+// the fixes go, Add comment, Clear review.
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+const reviewOpen = new Set();
+const unfolded = new Set();
+// The words of the review's buttons and asks, as gerdr sent them.
+let reviewWords = {};
+const FOLD_RUN = 8, FOLD_KEEP = 3;
+async function codeReview(p, s) {
+  const d = await get(`/api/diff?${q({ p, s })}`);
+  writable = true;
+  // The files unfolded have their hunks read too.
+  const open = d.repos.flatMap((r) => r.files.filter((f) => reviewOpen.has(f.key)).map((f) => [r.name, f.path]));
+  const read = await Promise.all(open.map(([repo, file]) =>
+    get(`/api/diff?${q({ p, s, repo, file })}`).then((x) => x.repos.find((r) => r.name === repo)?.files.find((f) => f.path === file)).catch(() => null)));
+  const hunks = new Map(open.map(([repo, file], i) => [`${repo}/${file}`, read[i]]));
+  const w = reviewWords = d.words, c = d.counts;
+  const comment = (x, extra = "") => `<div class="line-comment" data-was="${esc(x.text)}">
+      ${extra}<div>${esc(x.text)}</div>
+      <div class="buttons"><button data-rc-edit="${x.at}">${esc(w.edit)}…</button><button data-rc-delete="${x.at}">${esc(w.delete)}</button></div></div>`;
+  const finding = (x) => `<div class="line-comment finding sev-${esc(x.severity)}">
+      <div class="where"><b>${esc(x.who)}</b> ${x.yours ? esc(x.id) : `${esc(x.severity)} · ${esc(x.state)} · ${esc(x.id)}`}</div>
+      <div>${esc(x.text)}</div>${x.note ? `<div class="quiet small">Your comment: ${esc(x.note)}</div>` : ""}</div>`;
+  const where = (x) => x.first == null ? "" : `<div class="where">${x.first === x.last ? `line ${x.first}` : `lines ${x.first}–${x.last}`}${x.quote ? ` · ${esc(x.quote)}` : ""}</div>`;
+  const body = (repo, f) => {
+    const x = hunks.get(`${repo}/${f.path}`);
+    if (!x) return `<p class="quiet small">Reading…</p>`;
+    const at = (h, l) => (y) => y.on && y.on.hunk === h && y.on.line === l;
+    let html = `<div class="buttons"><button data-rc-file>${esc(w.file)}…</button></div>`;
+    // On the file, or on lines no longer in its diff.
+    for (const y of x.comments.filter((y) => !y.on)) html += comment(y, y.lines ? `<div class="where">on lines no longer in the diff${y.quote ? ` · ${esc(y.quote)}` : ""}</div>` : `<div class="where">on the file</div>`);
+    // Findings on no line of it are listed apart, on top (`off_diff`).
+    if (x.binary) return html + `<p class="quiet small">Binary file: not shown</p>`;
+    if (x.too_big) return html + `<p class="quiet small">Too big to show here: ${x.lines} lines</p>`;
+    html += `<table class="diff">`;
+    x.hunks.forEach((h, hi) => {
+      html += `<tr class="hunk"><td colspan="3">@@ ${esc(h.context)}</td></tr>`;
+      // A long run of unchanged lines folds, but where something is said.
+      const said = (li) => x.comments.some(at(hi, li)) || x.findings.some(at(hi, li));
+      const hidden = new Set();
+      for (let i = 0; i < h.lines.length;) {
+        let j = i;
+        while (j < h.lines.length && h.lines[j].k === "c" && !said(j)) j++;
+        const id = `${repo}/${f.path}|${hi}|${i}`;
+        if (j - i >= FOLD_RUN && !unfolded.has(id)) for (let k = i + FOLD_KEEP; k < j - FOLD_KEEP; k++) hidden.add(k);
+        i = j > i ? j : i + 1;
+      }
+      h.lines.forEach((l, li) => {
+        if (hidden.has(li)) {
+          if (!hidden.has(li - 1)) {
+            let n = 0;
+            while (hidden.has(li + n)) n++;
+            html += `<tr class="fold-row"><td colspan="3"><button data-unfold="${esc(`${repo}/${f.path}|${hi}|${li - FOLD_KEEP}`)}">⋯ ${n} unchanged line${n === 1 ? "" : "s"}</button></td></tr>`;
+          }
+          return;
+        }
+        const sign = l.k === "a" ? "+" : l.k === "r" ? "−" : " ";
+        html += `<tr class="dl ${l.k}" data-k="${l.k}" data-number="${l.number}" data-t="${esc(l.t)}">
+          <td class="ln">${l.o ?? ""}</td><td class="ln">${l.n ?? ""}</td><td class="code"><span class="sign">${sign}</span>${l.h}</td></tr>`;
+        const here = x.comments.filter(at(hi, li)).map((y) => comment(y, where(y)))
+          .concat(x.findings.filter(at(hi, li)).map(finding));
+        if (here.length) html += `<tr class="said"><td colspan="3">${here.join("")}</td></tr>`;
+      });
+    });
+    return html + `</table>`;
+  };
+  const tick = (f) => {
+    const t = f.tick === "yes" ? " checked" : "";
+    const why = f.note ? ` title="${esc(f.note)}"` : "";
+    return `<input type="checkbox" class="viewed" data-key="${esc(f.key)}" data-blob="${esc(f.blob || "")}" data-dirty="${f.dirty ? 1 : ""}"${t}${why} aria-label="Viewed">`;
+  };
+  const many = d.repos.length > 1;
+  let files = "";
+  for (const r of d.repos) {
+    if (many) files += `<h3>${esc(r.label)}</h3>`;
+    if (r.error) files += `<p class="error small">${esc(r.error)}</p>`;
+    for (const f of r.files) {
+      files += `<details class="rfile" data-id="${esc(f.key)}" data-repo="${esc(r.name)}" data-path="${esc(f.path)}"${reviewOpen.has(f.key) ? " open" : ""}>
+        <summary class="row">${tick(f)}<span class="path">${esc(f.orig ? `${f.orig} → ${f.path}` : f.path)}</span>
+          <span class="small"><span class="t-success">+${f.added}</span> <span class="t-error">−${f.removed}</span>${f.comments ? ` · ${plural(f.comments, "comment")}` : ""}${f.findings ? ` · ${plural(f.findings, "finding")}` : ""}${f.note ? ` · <span class="t-warning">${esc(f.note)}</span>` : ""}</span></summary>
+        ${reviewOpen.has(f.key) ? body(r.name, f) : ""}</details>`;
+    }
+  }
+  const pick = (fresh, label) => `<button class="${d.fresh_fixes === fresh ? "lit" : ""}" data-rc-agent="${fresh ? 1 : ""}"${d.fresh_fixes === fresh ? " disabled" : ""}>${label}</button>`;
+  const html = `<div class="page-head"><h2>Code review</h2><div class="quiet small">${esc(d.state)}</div>
+      <div class="pstatus">${esc(d.next)}</div></div>
+    <div class="buttons">
+      <button class="${d.approve ? "primary" : "held"}" data-rc="approve"${d.refusal ? ` title="${esc(d.refusal)}"` : ""}>Approve</button>
+      ${c.comments && !d.posts ? `<button data-rc="plan">Plan fixes</button><button data-rc="make">Make fixes</button>` : ""}
+      <button data-rc="general">${esc(w.general)}…</button>
+      ${c.comments ? `<button data-rc="clear">${esc(w.clear)}…</button>` : ""}
+    </div>
+    ${c.comments && !d.posts ? `<div class="small quiet">Fixes go to</div><div class="buttons picks">${pick(false, "Same agent")}${pick(true, "Fresh agent")}</div>` : ""}
+    ${d.general.length || d.general_findings.length ? `<h3>General comments</h3>${d.general.map((x) => comment(x)).join("")}${d.general_findings.map(finding).join("")}` : ""}
+    ${d.off_diff?.length ? `<h3>${esc(d.off_diff_head)}</h3>${d.off_diff.map((x) => `<div class="where">${esc(x.place)}</div>${finding(x)}`).join("")}` : ""}
+    <h3>Files <span class="count">${c.viewed} of ${c.files} files viewed</span></h3>
+    <div class="group review-files" data-clear-ask="${esc(w.clearAsk)}">${files}</div>`;
+  return { title: d.title, back: href("f", p, s), html, keep: true };
+}
+async function reviewPost(body, confirm) {
+  const [, p, s] = here();
+  const went = confirm ? await ask("/api/code-review", { p, s, ...body }) : null;
+  if (confirm) return went;
+  const a = await post("/api/code-review", { p, s, ...body });
+  if (a.error) say([{ text: a.error }], true);
+  else say(a.said || []);
+  render(false, true);
+}
+main.addEventListener("toggle", (e) => {
+  const d = e.target;
+  if (!d.matches?.("details.rfile")) return;
+  const k = d.dataset.id;
+  if (d.open && !reviewOpen.has(k)) { reviewOpen.add(k); render(false, true); }
+  else if (!d.open && reviewOpen.has(k)) reviewOpen.delete(k);
+}, true);
+main.addEventListener("click", async (e) => {
+  if (here()[0] !== "review") return;
+  const t = e.target;
+  // The viewed tick is its own press, not the fold's.
+  const v = t.closest?.("input.viewed");
+  if (v) {
+    e.stopPropagation();
+    const was = !v.checked;
+    v.disabled = true;
+    await reviewPost({ op: "viewed", key: v.dataset.key, blob: v.dataset.blob || null, dirty: !!v.dataset.dirty });
+    if (v.isConnected) { v.checked = was; v.disabled = false; }
+    return;
+  }
+  const un = t.closest?.("button[data-unfold]");
+  if (un) { unfolded.add(un.dataset.unfold); return render(false, true); }
+  const file = t.closest?.(".rfile");
+  const w = reviewWords;
+  const edit = t.closest?.("button[data-rc-edit]"), del = t.closest?.("button[data-rc-delete]");
+  if (edit || del) {
+    const box = t.closest(".line-comment");
+    const was = box.dataset.was;
+    if (edit) {
+      const text = await sheetAsk({ title: w.field, field: true, value: was, go: w.edit });
+      if (text) await reviewPost({ op: "edit", at: Number(edit.dataset.rcEdit), was, text });
+    } else if (await sheetAsk({ title: w.deleteAsk, body: was, go: w.delete })) {
+      await reviewPost({ op: "delete", at: Number(del.dataset.rcDelete), was });
+    }
+    return;
+  }
+  if (t.closest?.("button[data-rc-file]") && file) {
+    const text = await sheetAsk({ title: w.field, field: true, go: w.file, draft: `${location.hash} ${file.dataset.id}` });
+    if (text) await reviewPost({ op: "add", repo: file.dataset.repo, path: file.dataset.path, lines: [], text });
+    return;
+  }
+  const agent = t.closest?.("button[data-rc-agent]");
+  if (agent) return reviewPost({ op: "agent", fresh: !!agent.dataset.rcAgent });
+  const b = t.closest?.("button[data-rc]");
+  if (b) {
+    b.disabled = true;
+    try {
+      switch (b.dataset.rc) {
+        case "approve":
+          if (b.title) say([{ text: b.title, level: "warning" }]);
+          else if (await sheetAsk({ title: "Approve Code review?", go: "Approve" })) await reviewPost({ op: "approve" }, true);
+          break;
+        case "plan":
+        case "make": {
+          const label = b.textContent;
+          if (await sheetAsk({ title: `${label}?`, body: "Your comments go to the Build agent, and leave the review.", go: label }))
+            await reviewPost({ op: "fixes", unplanned: b.dataset.rc === "make" }, true);
+          break;
+        }
+        case "general": {
+          const text = await sheetAsk({ title: w.generalField, field: true, go: w.add, draft: `${location.hash} general` });
+          if (text) await reviewPost({ op: "add", lines: [], text });
+          break;
+        }
+        case "clear": {
+          const ask = main.querySelector(".review-files")?.dataset.clearAsk;
+          if (await sheetAsk({ title: ask, go: w.clear })) await reviewPost({ op: "clear" });
+          break;
+        }
+      }
+    } finally { if (b.isConnected) b.disabled = false; }
+    return;
+  }
+  // A press on a line, or a selection across lines of one file: a comment on them.
+  if (t.closest("a, button, input, .line-comment, summary") || !file) return;
+  const rowOf = (n) => (n?.nodeType === 1 ? n : n?.parentElement)?.closest("tr.dl");
+  const sel = getSelection();
+  const ends = sel && !sel.isCollapsed && file.contains(sel.anchorNode) && file.contains(sel.focusNode)
+    ? [rowOf(sel.anchorNode), rowOf(sel.focusNode)] : [rowOf(t)];
+  if (!ends[0] || !ends.every(Boolean)) return;
+  const rows = [...file.querySelectorAll("tr.dl")];
+  const [i, j] = ends.map((r) => rows.indexOf(r)).sort((a, b) => a - b);
+  const picked = rows.slice(i, j + 1);
+  const KIND = { a: "added", r: "removed", c: "context" };
+  const lines = picked.map((r) => ({ kind: KIND[r.dataset.k], number: Number(r.dataset.number), text: r.dataset.t }));
+  picked.forEach((r) => r.classList.add("picked"));
+  try {
+    const text = await sheetAsk({ title: w.field, field: true, go: w.add, draft: `${location.hash} ${file.dataset.id} ${i}-${j}` });
+    if (text) await reviewPost({ op: "add", repo: file.dataset.repo, path: file.dataset.path, lines, text });
+  } finally { picked.forEach((r) => r.classList.remove("picked")); }
+});
+
+// A line comment on a doc that takes them: a press on a block, or on a
+// code line, comments on its lines; with text selected across blocks, on
+// all of theirs. Its buttons edit or delete one. The flow daemon keeps them.
+async function docComment(body) {
+  const [, p, s] = here();
+  const a = await post("/api/doc-comment", { p, s, ...body });
+  if (a.error) say([{ text: a.error }], true);
+  else say(a.said || []);
+  render(false, true);
+}
+document.addEventListener("click", async (e) => {
+  const art = e.target.closest?.("article.takes");
+  if (!art || !writable) return;
+  const d = art.dataset;
+  const edit = e.target.closest("button[data-comment-edit]");
+  const del = e.target.closest("button[data-comment-delete]");
+  if (edit || del) {
+    const b = edit || del;
+    const at = Number(edit ? b.dataset.commentEdit : b.dataset.commentDelete);
+    const was = b.closest(".line-comment").dataset.was;
+    b.disabled = true;
+    try {
+      if (edit) {
+        const text = await sheetAsk({ title: d.field, field: true, value: was, go: b.textContent.replace(/…$/, "") });
+        if (text) await docComment({ f: d.doc, op: "edit", at, was, text });
+      } else if (await sheetAsk({ title: d.deleteAsk, body: was, go: d.delete })) {
+        await docComment({ f: d.doc, op: "delete", at, was });
+      }
+    } finally { b.disabled = false; }
+    return;
+  }
+  if (e.target.closest("a, button, input, .line-comment, summary")) return;
+  // The blocks the press, or the selection, is in: a code line by itself.
+  const blockOf = (n) => {
+    const el = n?.nodeType === 1 ? n : n?.parentElement;
+    const line = el?.closest(".line[data-line]");
+    if (line) return line;
+    // The innermost block: a list's item, a table as a whole.
+    const b = el?.closest("table") || el?.closest("[data-sourcepos]");
+    return b && art.contains(b) && b !== art ? b : null;
+  };
+  const sel = getSelection();
+  const ends = sel && !sel.isCollapsed && art.contains(sel.anchorNode) && art.contains(sel.focusNode)
+    ? [blockOf(sel.anchorNode), blockOf(sel.focusNode)] : [blockOf(e.target)];
+  const spans = ends.filter(Boolean).map(spanOf).filter(Boolean);
+  if (!spans.length) return;
+  const first = Math.min(...spans.map((x) => x[0]));
+  const last = Math.max(...spans.map((x) => x[1]));
+  const marked = ends.filter(Boolean);
+  marked.forEach((b) => b.classList.add("picked"));
+  try {
+    const text = await sheetAsk({ title: d.field, field: true, go: d.add, draft: `${location.hash} ${d.doc} ${first}-${last}` });
+    if (text) await docComment({ f: d.doc, op: "add", first, last, text });
+  } finally { marked.forEach((b) => b.classList.remove("picked")); }
+});
 
 // How much of a pane is read: its last lines, more of them, then all its
 // scrollback. Each scroll to the top reads the next; a new pane starts over.
@@ -749,7 +1345,7 @@ async function pane(p, s, id) {
       : `<div class="term-box"><pre class="term">${text}</pre>${working}</div>`}`, pane: true, since,
     screen: !asChat, said: d.said || [], ask, askId: a?.ask || "", asking: !!a?.questions?.length, suggestion: d.suggestion || "",
     modes, modesKey: JSON.stringify([d.modes, d.mode, d.models, d.model, d.model_id, d.menu, d.context, d.efforts, d.effort, d.compact, d.compact_first, d.held, d.context_over, d.auto_approve]),
-    compactFirst: !!d.compact_first, held: !!d.held, givenBack: d.given_back || "",
+    compactFirst: !!d.compact_first, held: !!d.held, givenBack: d.given_back || "", told: d.told || [], write: !!d.write,
     picker: d.picker || listMenu(), pickerKey: JSON.stringify(d.picker || listMenu()),
     sides: sideCard(id, d.sides),
     bar: `<div id="picker"></div><div id="asked"></div><div id="sides"></div><button type="button" id="suggest" hidden></button><div id="files" hidden></div><form id="say"><ul id="slash" hidden></ul>
@@ -1018,6 +1614,7 @@ function route() {
   switch (parts[0]) {
     case "f": return { load: () => feature(parts[1], parts[2], parts[3]), every: 5000 };
     case "doc": return { load: () => doc(parts[1], parts[2], parts[3]), every: 10000 };
+    case "review": return { load: () => codeReview(parts[1], parts[2]), every: 15000 };
     case "pane": return { load: () => pane(parts[1], parts[2], parts[3]), every: 2000 };
     case "agent": return { load: () => pane(parts[1], "", parts[2]), every: 2000 };
     case "go": return { load: () => go(parts[1]), every: 0 };
@@ -1114,6 +1711,10 @@ async function render(fresh, force, keepBottom) {
         giveBack(v.givenBack);
         say([{ text: "Couldn't send the reply after the compact; it is back in the box" }], true);
       }
+      // What came of what was typed to it, said once: the flow daemon types it.
+      if (v.told.length) say(v.told.map((text) => ({ text })), true);
+      // Its menu's own-answer row was picked: the answer goes in the reply box.
+      if (v.write) document.getElementById("line")?.focus();
     }
     // The agent's model menu shows while its screen does; its keys and
     // replies would land in it.
@@ -1203,7 +1804,7 @@ async function render(fresh, force, keepBottom) {
       shown = "";
     }
   }
-  if (r.every && !document.hidden) timer = setTimeout(() => render(false), r.every);
+  if (r.every && !document.hidden) timer = setTimeout(() => render(false), r.every < 5000 || !live ? r.every : SLOW);
 }
 
 // The route's feature and pane: `#/f/<p>/<s>` or `#/pane/<p>/<s>/<pane>`;
@@ -1221,11 +1822,14 @@ const here = () => {
 // draft for the next time the same button asks. True, the text, or null.
 const sheet = document.getElementById("sheet");
 const drafts = new Map();
-function sheetAsk({ title, body, go, other, field, value = "", draft }) {
+// A field under a question (`label`) keeps its line breaks (`keep`): a
+// commit message.
+function sheetAsk({ title, body, go, other, field, label, keep, value = "", draft }) {
   const start = drafts.get(draft) ?? value;
-  sheet.innerHTML = `<form method="dialog">${field ? `<label for="sheetText">${esc(title)}</label>
+  const said = `<h3 class="ask">${esc(title)}</h3>${body ? `<p class="sheet-body">${esc(body)}</p>` : ""}`;
+  sheet.innerHTML = `<form method="dialog">${field ? `${label ? said : ""}<label for="sheetText">${esc(label || title)}</label>
       <textarea id="sheetText" rows="1">${esc(start)}</textarea>`
-    : `<h3 class="ask">${esc(title)}</h3>${body ? `<p>${esc(body)}</p>` : ""}`}
+    : said}
     <div class="buttons"><button value="">Cancel</button>${other ? `<button value="other">${esc(other)}</button>` : ""}<button class="primary" value="ok">${esc(go)}</button></div></form>`;
   const box = sheet.querySelector("textarea");
   sheet.returnValue = "";
@@ -1242,7 +1846,7 @@ function sheetAsk({ title, body, go, other, field, value = "", draft }) {
       if (ok || box.value === value) drafts.delete(draft);
       else drafts.set(draft, box.value);
     }
-    done(ok ? box.value.replace(/\s*\n\s*/g, " ").trim() : null);
+    done(ok ? (keep ? box.value.trim() : box.value.replace(/\s*\n\s*/g, " ").trim()) : null);
   }, { once: true }));
 }
 
@@ -1720,6 +2324,98 @@ window.addEventListener("hashchange", () => {
   saids = [];
   saidKey = "";
   render(true);
+  sideRender();
 });
-document.addEventListener("visibilitychange", () => { if (!document.hidden) render(false); });
+// Hidden, the stream closes: the server's link to the flow may go.
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) return unlisten();
+  listen();
+  render(false);
+  sideLoop();
+});
+
+// Keys for the main moves, never while typing in a field: features up and
+// down (the sidebar's, else the list's), Enter opens the one in focus, the
+// stages left and right, Esc closes a menu (a sheet closes itself), and ?
+// lists them. Buttons have none: they show their labels only.
+const KEYS_HELP = [
+  ["j  ↓", "Go to the next feature"],
+  ["k  ↑", "Go to the previous feature"],
+  ["Enter", "Open the feature"],
+  ["←  →", "Go to the stage before or after"],
+  ["Esc", "Close the sheet or menu"],
+  ["?", "Show these keys"],
+];
+// What a key does, from plain facts: a move, or nothing. ↑ and ↓ move only
+// from a feature's card, so they still scroll the page; ← and → don't move
+// from a block that scrolls sideways (code, a diff, a table): it scrolls.
+function keyMove({ key, mods, typing, onCard, inWide }) {
+  if (mods || typing) return null;
+  switch (key) {
+    case "j": return "next";
+    case "k": return "prev";
+    case "ArrowDown": return onCard ? "next" : null;
+    case "ArrowUp": return onCard ? "prev" : null;
+    case "ArrowLeft": return inWide ? null : "stage-before";
+    case "ArrowRight": return inWide ? null : "stage-after";
+    case "Escape": return "close";
+    case "?": return "help";
+    default: return null;
+  }
+}
+const cardsHere = () => [...(wide() ? side : main).querySelectorAll(".card[data-key]")];
+function keysSheet() {
+  sheet.innerHTML = `<form method="dialog"><h3 class="ask">Keys</h3><dl class="keys-help">${KEYS_HELP.map(([k, what]) =>
+    `<dt>${esc(k)}</dt><dd>${esc(what)}</dd>`).join("")}</dl>
+    <div class="buttons"><button class="primary" value="">Close</button></div></form>`;
+  sheet.showModal();
+}
+document.getElementById("keysBtn").addEventListener("click", keysSheet);
+// The browser scrolls with the arrows what was pressed last, focused or not.
+let lastPressed = null;
+document.addEventListener("pointerdown", (e) => { lastPressed = e.target; }, true);
+function inSideScroll(el) {
+  for (; el && el !== document.body; el = el.parentElement) {
+    const x = getComputedStyle(el).overflowX;
+    if ((x === "auto" || x === "scroll") && el.scrollWidth > el.clientWidth) return true;
+  }
+  return false;
+}
+document.addEventListener("keydown", (e) => {
+  if (sheet.open || e.defaultPrevented) return;
+  const move = keyMove({
+    key: e.key,
+    mods: e.ctrlKey || e.metaKey || e.altKey,
+    typing: !!e.target.closest?.("input:not([type=checkbox]):not([type=radio]), textarea, select, [contenteditable]"),
+    onCard: !!e.target.closest?.(".card[data-key]"),
+    inWide: inSideScroll(e.target === document.body ? lastPressed : e.target),
+  });
+  if (!move) return;
+  if (move === "help") { e.preventDefault(); return keysSheet(); }
+  if (move === "close") {
+    const open = document.querySelectorAll("details.menu[open]");
+    open.forEach((m) => m.removeAttribute("open"));
+    return;
+  }
+  if (move === "next" || move === "prev") {
+    const cards = cardsHere();
+    if (!cards.length) return;
+    e.preventDefault();
+    const at = cards.indexOf(e.target.closest?.(".card[data-key]") ?? cards.find((c) => c.classList.contains("here")));
+    const to = at < 0 ? (move === "next" ? 0 : cards.length - 1)
+      : Math.max(0, Math.min(cards.length - 1, at + (move === "next" ? 1 : -1)));
+    cards[to].focus();
+    cards[to].scrollIntoView({ block: "nearest" });
+    return;
+  }
+  const nodes = [...main.querySelectorAll(".rail .node")];
+  const at = nodes.findIndex((n) => n.classList.contains("selected"));
+  const to = nodes[at + (move === "stage-after" ? 1 : -1)];
+  if (at < 0 || !to) return;
+  e.preventDefault();
+  location.hash = to.getAttribute("href");
+});
+
+listen();
 render(true);
+sideLoop();

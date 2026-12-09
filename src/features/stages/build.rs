@@ -33,7 +33,7 @@ use crate::machines::work::Placed;
 use crate::{
     Gerdr,
     ai_work::SendKind,
-    chrome::{CommandsTab, Dot},
+    chrome::Dot,
     feature::{
         self, Feature, Stage, Status,
         patch::Reading,
@@ -45,8 +45,8 @@ use crate::{
     features::stages::checks::checks_running,
     features::stages::code_check::Refusal,
     features::{Busy, Done, Job},
+    flow::button::{Button, Target},
     panes::herdr::AgentStatus,
-    ui::menu::MenuAction,
     ui::toast::Level,
 };
 
@@ -193,13 +193,12 @@ pub(crate) fn planned_milestones(values: &crate::features::prompts::render::Vars
 }
 
 /// The toast's button that opens the checks of feature `slug`.
-fn set_checks(project: &str, slug: &str) -> (String, MenuAction) {
-    let action = MenuAction::EditCommands {
+fn set_checks(project: &str, slug: &str) -> (String, Button) {
+    let target = Target::Checks {
         project: project.to_owned(),
-        slug: Some(slug.to_owned()),
-        tab: CommandsTab::Checks,
+        slug: slug.to_owned(),
     };
-    ("Set checks".to_owned(), action)
+    ("Set checks".to_owned(), Button::Open(target))
 }
 
 /// Write `evidence` of `feature` to its file in `data`; a file that can't be
@@ -880,8 +879,11 @@ impl crate::flow::engine::Engine {
         }
         self.save_feature(project, slug);
         let log = || {
-            let action = MenuAction::SetupLog(project.to_owned(), slug.to_owned());
-            Some(("Show log".to_owned(), action))
+            let target = Target::SetupLog {
+                project: project.to_owned(),
+                slug: slug.to_owned(),
+            };
+            Some(("Show log".to_owned(), Button::Open(target)))
         };
         if !report.not_copied.is_empty() {
             let text = setup_copies_text(&title, &report.not_copied);
@@ -1148,10 +1150,7 @@ impl crate::flow::engine::Engine {
         }
         // Nor does the machine failing them: they run again, with no agent.
         if let Some(error) = (snapshot.verify.as_ref()).and_then(feature::verify::machine_failure) {
-            let again = MenuAction::RunFailedChecks {
-                project: project.to_owned(),
-                slug: slug.to_owned(),
-            };
+            let again = Button::act(project, slug, crate::flow::Act::RerunFailedChecks);
             return self.toast_with(
                 format!(
                     "Verify of \u{201c}{title}\u{201d} failed because of the machine, not its code: {error}"
