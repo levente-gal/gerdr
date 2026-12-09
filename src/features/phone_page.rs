@@ -454,13 +454,13 @@ fn starting_offer(s: &starting::Starting, now: std::time::Instant) -> Value {
 
 /// The act of a Starting page's button `id`, if it offers it now: a
 /// Retry pressed twice would run the work twice.
-fn starting_press(s: &starting::Starting, id: &str) -> Option<starting::Act> {
+pub(crate) fn starting_press(s: &starting::Starting, id: &str) -> Option<starting::Act> {
     s.acts().into_iter().find(|a| a.label() == id)
 }
 
 /// The phone's answer as a feature it asked for begins: it opens the
 /// feature's page at once, which shows the start's steps until it is made.
-fn begun(project: &str, slug: &str) -> Value {
+pub(crate) fn begun(project: &str, slug: &str) -> Value {
     json!({ "slug": slug, "project": project, "starting": true })
 }
 
@@ -479,16 +479,20 @@ pub(crate) enum PhoneAct {
     SendBack(String),
 }
 
-impl Gerdr {
+impl crate::flow::view::View {
     /// What a new feature of each of `projects` may start on: the agents
     /// Discover may run on, and the one it runs unless another is picked.
-    pub(crate) fn phone_new_offer(&self, projects: &[String]) -> Value {
+    pub(crate) fn phone_new_offer(
+        &self,
+        store: &crate::projects::Store,
+        projects: &[String],
+    ) -> Value {
         let agents: serde_json::Map<String, Value> = (projects.iter())
             .map(|id| {
-                let workflow = self.projects.project(id).map(|p| &p.workflow);
+                let workflow = store.project(id).map(|p| &p.workflow);
                 let (names, default) = crate::features::stages::agents::new_discover_agents(
                     workflow,
-                    &self.launcher.cli_agents,
+                    &self.cli_agents,
                 );
                 (id.clone(), json!({ "agents": names, "default": default }))
             })
@@ -496,72 +500,67 @@ impl Gerdr {
         json!({ "agents": agents })
     }
 
-    /// Start feature `title` of `project` for the phone, on the
-    /// repositories it `named`: its worktrees made off the thread, then
-    /// its Discover agent started (see `phone_created`). The phone gets
-    /// its answer once that is done, or at once if it can't be.
-    pub(crate) fn phone_create(
-        &mut self,
-        project: String,
-        title: String,
+    /// The command that starts feature `title` of `project` for the phone,
+    /// on the repositories it `named`: its worktrees made off the thread,
+    /// then its Discover agent started on `idea` (`agent`, if picked). Its
+    /// Starting page opens behind on a desktop; the phone shows the start's
+    /// steps itself. Sent with no slug; it answers the slug.
+    pub(crate) fn phone_make(
+        &self,
+        store: &crate::projects::Store,
+        project: &str,
+        title: &str,
         named: Vec<String>,
         idea: String,
         agent: Option<String>,
-        answer: std::sync::mpsc::Sender<Value>,
-    ) {
-        let refuse = |why: String| {
-            // The phone may have given up on it.
-            let _ = answer.send(json!({ "error": why }));
-        };
+    ) -> Result<crate::flow::Act, String> {
         let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
         if title.is_empty() {
-            return refuse("Give it a title".into());
+            return Err("Give it a title".into());
         }
-        let Some(p) = self.projects.project(&project) else {
-            return refuse("gerdr has no such project".into());
+        let Some(p) = store.project(project) else {
+            return Err("gerdr has no such project".into());
         };
         let Some(from) = p.workspaces.first().map(|w| w.dir.clone()) else {
-            return refuse(format!("Add a workspace with a folder to {} first", p.name));
+            return Err(format!("Add a workspace with a folder to {} first", p.name));
         };
-        let search = root_search(p);
         let agent = agent.filter(|a| !a.trim().is_empty());
         if let Some(name) = &agent {
-            let workflow = Some(&p.workflow);
             let (names, _) = crate::features::stages::agents::new_discover_agents(
-                workflow,
-                &self.launcher.cli_agents,
+                Some(&p.workflow),
+                &self.cli_agents,
             );
             if !names.contains(name) {
-                return refuse(format!("{name} can't run Discover here"));
+                return Err(format!("{name} can't run Discover here"));
             }
         }
-        let others = self.projects.other_projects_dirs(&project);
         let work = starting::Work::Named {
             from,
-            search,
-            others,
+            search: root_search(p),
+            others: store.other_projects_dirs(project),
             named,
             links: Vec::new(),
         };
-        // Its Starting page opens behind on the desktop; the phone has its
-        // answer at once, to show the start's steps itself.
-        let act = crate::flow::Act::MakeFeature {
-            title: title.clone(),
+        Ok(crate::flow::Act::MakeFeature {
+            title,
             then: starting::Then::Phone { idea, agent },
             focus: false,
             work: Box::new(work),
             was: None,
-        };
-        let Some(slug) = self.flow_act::<Option<String>>(&project, "", act) else {
-            return refuse(format!("\u{201c}{title}\u{201d} wasn't begun"));
-        };
-        // The phone may have given up on it.
-        let _ = answer.send(begun(&project, &slug));
+        })
     }
 
-    /// The page of `stage` (by its place in `Stage::ALL`; none: the one
-    /// the desktop shows) of feature `slug`, as the phone shows it.
-    fn phone_page(&self, project: &str, slug: &str, stage: Option<usize>) -> Option<PhonePage> {
+    /// The page of `stage` (by its place in `Stage::ALL`; none: the one the
+    /// feature is at) of feature `slug`, as the phone shows it, with
+    /// `client`'s own.
+    fn phone_page(
+        &self,
+        projects: &crate::projects::Store,
+        project: &str,
+        slug: &str,
+        stage: Option<usize>,
+        client: super::page_state::ClientPage,
+    ) -> Option<PhonePage> {
         let feature = self.feature(project, slug)?;
         let panel = FeaturePanel {
             project: project.to_owned(),
@@ -571,9 +570,21 @@ impl Gerdr {
             ..FeaturePanel::default()
         };
         let shown = panel.page_stage(feature);
-        let view = self.feature_tab_view_of(&panel)?;
-        let ctx = self.row_ctx(feature);
-        let actions = self.page_button_actions(feature, shown, ctx);
+        let lan = client.sandbox_lan.is_some();
+        let ctx = self.row_ctx(projects, feature, client.open_comments, lan);
+        let view = self.tab_view_of(projects, &panel, client, feature::now())?;
+        let mut actions = self.page_buttons(projects, feature, shown, ctx);
+        actions.extend(editing_actions(false));
+        let workflow = projects.project(project).map(|p| &p.workflow);
+        let slot = |stage, kind| {
+            crate::features::stages::agents::stage_slot(
+                feature,
+                stage,
+                workflow,
+                &self.cli_agents,
+                kind,
+            )
+        };
         // The pane of the agent a card's Show agent goes to.
         let pane_of = |buttons: &[usize]| {
             buttons.iter().find_map(|i| match &actions.get(*i)?.1 {
@@ -604,7 +615,7 @@ impl Gerdr {
                 _ => None,
             })
             .collect();
-        let criteria = self.view.features.criteria(project, slug);
+        let criteria = self.features.criteria(project, slug);
         let buttons: Vec<Option<PhoneButton>> = (actions.into_iter().enumerate())
             .map(|(i, (b, outcome))| {
                 let mut button = PhoneButton::new(
@@ -628,8 +639,8 @@ impl Gerdr {
                 }
                 // A question is accepted by answering it: the desk opens its field.
                 if let PanelOutcome::OnSuggestion(id, ItemAct::Decide(_)) = &button.outcome
-                    && self
-                        .suggestion_of(project, slug, id)
+                    && (feature.plan_review.as_ref())
+                        .and_then(|r| r.suggestion(id))
                         .is_some_and(|s| s.unanswered())
                 {
                     button.asks = Some("Your answer");
@@ -696,14 +707,16 @@ impl Gerdr {
             }
             if let Some(label) = model {
                 let mut pick = PhoneButton::new(label, PanelOutcome::PickModel(*stage), false);
-                let slot = self.slot_of(project, slug, *stage, PickKind::Model);
-                pick.value = slot.and_then(|s| s.picked).unwrap_or_default();
+                pick.value = (slot(*stage, PickKind::Model))
+                    .and_then(|s| s.picked)
+                    .unwrap_or_default();
                 extra.push((Some(i), pick));
             }
             if let Some(label) = effort {
                 let mut pick = PhoneButton::new(label, PanelOutcome::PickEffort(*stage), false);
-                let slot = self.slot_of(project, slug, *stage, PickKind::Effort);
-                pick.value = slot.and_then(|s| s.picked).unwrap_or_default();
+                pick.value = (slot(*stage, PickKind::Effort))
+                    .and_then(|s| s.picked)
+                    .unwrap_or_default();
                 extra.push((Some(i), pick));
             }
         }
@@ -726,31 +739,36 @@ impl Gerdr {
 
     /// What the phone may do to feature `slug`, for its page, with its
     /// rail and the page of `stage` (by its place in `Stage::ALL`), the
-    /// one the desktop shows when none is asked.
-    pub(crate) fn phone_offer(&self, project: &str, slug: &str, stage: Option<usize>) -> Value {
+    /// one the feature is at when none is asked; with `client`'s own.
+    pub(crate) fn phone_offer(
+        &self,
+        projects: &crate::projects::Store,
+        project: &str,
+        slug: &str,
+        stage: Option<usize>,
+        client: super::page_state::ClientPage,
+    ) -> Value {
         if self.feature(project, slug).is_none()
-            && let Some(s) = self.view.starting(project, slug)
+            && let Some(s) = self.starting(project, slug)
         {
             return starting_offer(s, std::time::Instant::now());
         }
         let (Some(feature), Some(page)) = (
             self.feature(project, slug),
-            self.phone_page(project, slug, stage),
+            self.phone_page(projects, project, slug, stage, client),
         ) else {
             return json!({ "error": "gerdr has no such feature" });
         };
-        let elsewhere = self.feature_writer(project, slug).map(str::to_owned);
+        let elsewhere = feature.writer.clone();
         // The file to send back, with the line comments that go with it.
         let send_back = (review_waiting(feature))
             .filter(|_| page.shown == own_page(feature) && elsewhere.is_none())
             .map(|file| {
-                let comments = self
-                    .doc_comments(project, slug, file)
-                    .map(|r| comments_json(&r));
+                let review = doc_comments(project, slug, file);
                 json!({
                     "name": file.name(),
-                    "comments": comments.as_ref().ok(),
-                    "error": comments.err(),
+                    "comments": comments_json(&review),
+                    "error": Value::Null,
                 })
             });
         let view = &page.view;
@@ -796,10 +814,15 @@ impl Gerdr {
     /// The sidebar cards of the features asked for, by `project/slug`:
     /// each stage's mark, the line, the tone, and the stage dot that is
     /// big and whether it blinks.
-    pub(crate) fn phone_cards(&self, features: &[(String, String)]) -> Value {
+    pub(crate) fn phone_cards(
+        &self,
+        projects: &crate::projects::Store,
+        features: &[(String, String)],
+    ) -> Value {
         let cards: serde_json::Map<String, Value> = (features.iter())
             .filter_map(|(project, slug)| {
-                let card = self.feature_card(self.feature(project, slug)?);
+                let f = self.feature(project, slug)?;
+                let card = self.feature_card(f, self.row_ctx(projects, f, 0, false), None);
                 let tone = match card.tone {
                     chrome::CardTone::Idle => "idle",
                     chrome::CardTone::Working => "working",
@@ -819,7 +842,122 @@ impl Gerdr {
             .collect();
         json!({ "cards": cards })
     }
+}
 
+/// What a web client does for a press of the phone's (see `View::web_press`).
+#[derive(Debug, PartialEq)]
+pub(crate) enum WebPress {
+    /// Send these commands, in turn, the next only if the one before was done.
+    Acts(Vec<crate::flow::Act>),
+    /// Say this, and do nothing.
+    Refused(String),
+    /// Only a desktop does it: what it reads or asks first is a desktop's.
+    Desk,
+}
+
+impl crate::flow::view::View {
+    /// The button `id` of the page of `stage` of feature `slug` (see
+    /// `PhoneButton::id`), if the phone may press it now: what it does,
+    /// what it asks for first, and the page it is on.
+    pub(crate) fn phone_button(
+        &self,
+        projects: &crate::projects::Store,
+        project: &str,
+        slug: &str,
+        stage: Option<usize>,
+        id: &str,
+    ) -> Result<(PanelOutcome, Option<&'static str>, Stage), String> {
+        let client = super::page_state::ClientPage::default();
+        let Some(page) = self.phone_page(projects, project, slug, stage, client) else {
+            return Err("gerdr has no such feature".into());
+        };
+        // Off with a reason, it presses all the same: gerdr says why.
+        let pressable = |b: &&PhoneButton| !b.off || b.why.is_some();
+        match page.all().filter(pressable).find(|b| b.id() == id) {
+            Some(b) => Ok((b.outcome.clone(), b.asks, page.shown)),
+            None => Err("That button isn't on its page any more".into()),
+        }
+    }
+
+    /// What a web client does for `outcome` pressed on feature `slug`'s
+    /// page: the commands a desktop sends for it, when it sends only those
+    /// and asks nothing a desktop alone can read.
+    pub(crate) fn web_press(&self, project: &str, slug: &str, outcome: &PanelOutcome) -> WebPress {
+        use crate::flow::Act;
+        let Some(feature) = self.feature(project, slug) else {
+            return WebPress::Refused("gerdr has no such feature".into());
+        };
+        if let Some(act) = outcome.plain_act() {
+            return WebPress::Acts(vec![act]);
+        }
+        let acts = match outcome {
+            PanelOutcome::Tick => match feature.tick_step() {
+                Some(TickStep::ReadAndTick(stage)) => vec![Act::ReadAndTick { stage }],
+                Some(TickStep::Approve(stage)) => vec![Act::Approve { stage }],
+                Some(TickStep::Tick) => vec![
+                    Act::Tick {
+                        patch: None,
+                        by: "you".into(),
+                    },
+                    Act::Probe {
+                        prs: false,
+                        fetch: false,
+                    },
+                ],
+                None => return WebPress::Refused("Nothing left to mark done".into()),
+            },
+            PanelOutcome::StartAgent(stage, false) => vec![Act::Start {
+                stage: *stage,
+                fresh: false,
+            }],
+            PanelOutcome::RunChecks if self.checks_busy(project, slug) => {
+                let text = format!(
+                    "The checks of \u{201c}{}\u{201d} run already",
+                    feature.title
+                );
+                return WebPress::Refused(text);
+            }
+            PanelOutcome::RunChecks => vec![Act::RunVerify],
+            PanelOutcome::SendFixes => vec![Act::FindingsGo { unplanned: false }],
+            PanelOutcome::MakeFindingFixes => vec![Act::FindingsGo { unplanned: true }],
+            PanelOutcome::ResendFixes => vec![Act::FixesGo {
+                go: crate::features::stages::fix::Go::Again,
+            }],
+            PanelOutcome::MakeFixes => match self.fixes_refusal(project, slug) {
+                Some(why) => return WebPress::Refused(why),
+                None => vec![Act::MakeFixes],
+            },
+            PanelOutcome::NotYet(first) => {
+                return WebPress::Refused(format!("Mark {} done first", first.label()));
+            }
+            PanelOutcome::ApproveDoc(stage) => {
+                if let Some(why) = self.approve_refusal(project, slug, *stage) {
+                    return WebPress::Refused(why);
+                }
+                // Comments not sent are asked about on the desk.
+                let file = DocFile::Stage(*stage);
+                if !doc_comments(project, slug, file).comments.is_empty() {
+                    return WebPress::Desk;
+                }
+                vec![Act::Approve { stage: *stage }]
+            }
+            // shortcut: picks, a fresh agent, the findings' and criteria's
+            // marks, plan review's suggestions, research, start over, the
+            // sandbox's fix and Ship's fixes read or ask on the desk first:
+            // they go through a desktop until W6 moves them.
+            _ => return WebPress::Desk,
+        };
+        WebPress::Acts(acts)
+    }
+}
+
+/// The line comments saved on feature `slug`'s `file` to review.
+fn doc_comments(project: &str, slug: &str, file: DocFile) -> crate::git::repos::review::Review {
+    let dir = crate::feature::store::dir(None, project, slug);
+    crate::git::repos::review::load_file(&file.comments(&dir))
+}
+
+impl Gerdr {
     /// Do `act` to feature `slug`, for the phone. `confirm`: answer a
     /// confirm it asks so (Go, or its other button), as the phone asked the
     /// user first.
@@ -851,7 +989,7 @@ impl Gerdr {
                     // other confirms are.
                     return self.phone_said(confirm, move |g| g.starting_act(&project, &slug, act));
                 }
-                let Some(page) = self.phone_page(&project, &slug, stage) else {
+                let Some(page) = self.desk_phone_page(&project, &slug, stage) else {
                     return json!({ "error": "gerdr has no such feature" });
                 };
                 // Off with a reason, it presses all the same: gerdr says why.
@@ -908,6 +1046,23 @@ impl Gerdr {
                 })
             }
         }
+    }
+
+    /// The phone's page of feature `slug` as this desktop has it.
+    fn desk_phone_page(
+        &self,
+        project: &str,
+        slug: &str,
+        stage: Option<usize>,
+    ) -> Option<PhonePage> {
+        let feature = self.feature(project, slug)?;
+        let panel = FeaturePanel {
+            project: project.to_owned(),
+            slug: slug.to_owned(),
+            ..FeaturePanel::default()
+        };
+        let client = self.client_page(&panel, feature);
+        (self.view).phone_page(&self.projects, project, slug, stage, client)
     }
 
     /// Do what the field `outcome` opens on the desktop does once `text` is

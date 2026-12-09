@@ -1439,11 +1439,6 @@ impl Gerdr {
             ));
         }
     }
-
-    /// See `View::machine_line`.
-    pub(crate) fn machine_line(&self, feature: &Feature, stage: Stage) -> Option<(String, bool)> {
-        self.view.machine_line(feature, stage)
-    }
 }
 
 impl crate::flow::view::View {

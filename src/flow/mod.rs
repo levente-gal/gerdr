@@ -1103,11 +1103,7 @@ fn settings_changed() -> Option<std::time::SystemTime> {
 /// Run the flow by the settings file as it is now, as a desktop does on
 /// saving it (`apply_settings`).
 fn take_settings(engine: &mut engine::Engine) {
-    let settings = crate::config::load();
-    engine.view.cli_agents = crate::agents::cli::installed(&settings.agents);
-    engine.view.skills = settings.skills;
-    engine.view.fixes = settings.fixes;
-    engine.view.linear = settings.linear;
+    let settings = engine.view.take_settings();
     crate::feature::agents::set_effort_defaults(settings.effort);
     engine.set_flow_machines(settings.machines);
 }

@@ -199,29 +199,13 @@ impl Gerdr {
         let Some(s) = self.view.starting(project, slug) else {
             return;
         };
-        let title = s.title.clone();
-        let claimed = s.claimed.is_some();
         let then = crate::ui::confirm::Then::EndStarting {
             project: project.to_owned(),
             slug: slug.to_owned(),
         };
-        match act {
-            Act::Retry => self.flow_act::<()>(project, slug, crate::flow::Act::Starting { act }),
-            Act::Stop => self.ask(
-                format!("Stop making \u{201c}{title}\u{201d}?"),
-                "What was made of it so far is taken down again.".into(),
-                "Stop",
-                then,
-            ),
-            Act::Discard => self.ask(
-                format!("Discard \u{201c}{title}\u{201d}?"),
-                match claimed {
-                    true => "Its page goes, and the issue taken for it goes back.".into(),
-                    false => "Its page goes.".into(),
-                },
-                "Discard",
-                then,
-            ),
+        match s.asks(act) {
+            None => self.flow_act::<()>(project, slug, crate::flow::Act::Starting { act }),
+            Some((title, body, go)) => self.ask(title, body, go, then),
         }
     }
 

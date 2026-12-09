@@ -31,9 +31,6 @@ use crate::{
 const REQUEST_MAX: u64 = 64 * 1024;
 /// How long a request waits for the loop to answer it.
 const ANSWER_TIME: Duration = Duration::from_secs(20);
-/// How long a new feature's request waits: its worktrees are made and
-/// origin is asked for its bases first.
-pub const CREATE_TIME: Duration = Duration::from_secs(120);
 /// A reminder goes to the phones only if nothing with its tag went for
 /// this long.
 const REMIND_PHONE: Duration = Duration::from_secs(15 * 60);
@@ -55,17 +52,6 @@ pub fn is_socket_name(name: &str) -> bool {
 #[derive(Debug, Deserialize, PartialEq)]
 #[serde(tag = "op", rename_all = "kebab-case")]
 pub enum Request {
-    /// What the phone may do to a feature, and the page of its `stage`
-    /// (by its place in `Stage::ALL`), else the one the desktop shows.
-    Offer {
-        project: String,
-        slug: String,
-        #[serde(default)]
-        stage: Option<usize>,
-    },
-    /// How features stand, as their sidebar cards show it: `[project, slug]`
-    /// pairs.
-    Cards { features: Vec<(String, String)> },
     /// Press button `id` of a stage's page (see `features::PhoneAct`),
     /// with the text it asks for, if it asks.
     Press {
@@ -90,8 +76,6 @@ pub enum Request {
         #[serde(default)]
         confirm: bool,
     },
-    /// What a new feature of each project may start on: Discover's agents.
-    NewOffer { projects: Vec<String> },
     /// The phone shows agent pane `pane` of `project`: the permission its
     /// agent asks for, if it waits on one (see `chat::live`). Its asks wait
     /// on the phone's card while it shows the pane.
@@ -131,20 +115,6 @@ pub enum Request {
         reply: crate::chat::live::AskReply,
         #[serde(default)]
         answers: Option<crate::chat::live::Answers>,
-    },
-    /// Start a feature, and its Discover agent: answered once both are.
-    Create {
-        project: String,
-        title: String,
-        /// The repositories it changes, by name: a root of several only.
-        #[serde(default)]
-        repos: Vec<String>,
-        /// What the user wants of it, for Discover's agent.
-        #[serde(default)]
-        idea: String,
-        /// The agent to run Discover on; none: the one it gets anyway.
-        #[serde(default)]
-        agent: Option<String>,
     },
 }
 
@@ -186,15 +156,11 @@ fn serve(stream: Stream, tx: &channel::Sender<Call>) {
         serde_json::from_str::<Request>(&line).map_err(|e| format!("bad request: {e}"))
     }) {
         Ok(request) => {
-            let time = match request {
-                Request::Create { .. } => CREATE_TIME,
-                _ => ANSWER_TIME,
-            };
             let (answer, wait) = mpsc::channel();
             if tx.send(Call { request, answer }).is_err() {
                 return;
             }
-            wait.recv_timeout(time)
+            wait.recv_timeout(ANSWER_TIME)
                 .unwrap_or_else(|_| json!({ "error": "gerdr didn't answer in time" }))
         }
         Err(why) => json!({ "error": why }),
@@ -317,20 +283,6 @@ impl Gerdr {
     fn answer_phone(&mut self, call: Call) {
         let Call { request, answer } = call;
         let reply = match request {
-            Request::Create {
-                project,
-                title,
-                repos,
-                idea,
-                agent,
-            } => return self.phone_create(project, title, repos, idea, agent, answer),
-            Request::NewOffer { projects } => self.phone_new_offer(&projects),
-            Request::Offer {
-                project,
-                slug,
-                stage,
-            } => self.phone_offer(&project, &slug, stage),
-            Request::Cards { features } => self.phone_cards(&features),
             Request::Ask {
                 pane, read_models, ..
             } => {
@@ -509,10 +461,6 @@ mod tests {
         )
         .expect("send back");
         assert!(matches!(back, Request::SendBack { confirm: true, .. }));
-        let cards: Request =
-            serde_json::from_str(r#"{"op":"cards","features":[["p","s"]]}"#).expect("cards");
-        let features = vec![("p".to_owned(), "s".to_owned())];
-        assert_eq!(cards, Request::Cards { features });
         // The phone sends the feature's slug too: not needed for an ask.
         let ask: Request =
             serde_json::from_str(r#"{"op":"ask","project":"p","slug":"s","pane":"w1:p2"}"#)
@@ -545,28 +493,6 @@ mod tests {
                 ..
             }
         ));
-        let create: Request = serde_json::from_str(
-            r#"{"op":"create","project":"p","slug":"","title":"Bulk edit","repos":["api"]}"#,
-        )
-        .expect("create");
-        assert_eq!(
-            create,
-            Request::Create {
-                project: "p".into(),
-                title: "Bulk edit".into(),
-                repos: vec!["api".into()],
-                idea: String::new(),
-                agent: None,
-            }
-        );
-        let offer: Request =
-            serde_json::from_str(r#"{"op":"new-offer","projects":["p"]}"#).expect("offer");
-        assert_eq!(
-            offer,
-            Request::NewOffer {
-                projects: vec!["p".into()]
-            }
-        );
     }
 
     #[test]
@@ -593,14 +519,13 @@ mod tests {
         let (a, b) = Stream::pair().expect("pair");
         let (tx, rx) = channel::channel::<Call>();
         let server = std::thread::spawn(move || serve(b, &tx));
-        writeln!(&a, r#"{{"op":"offer","project":"p","slug":"s"}}"#).expect("write");
+        writeln!(&a, r#"{{"op":"take-back","project":"p","pane":"w1:p2"}}"#).expect("write");
         let call = rx.recv().expect("call");
         assert_eq!(
             call.request,
-            Request::Offer {
+            Request::TakeBack {
                 project: "p".into(),
-                slug: "s".into(),
-                stage: None
+                pane: "w1:p2".into(),
             }
         );
         call.answer.send(json!({ "buttons": [] })).expect("answer");

@@ -1,18 +1,23 @@
-//! The phone view: a small web page of the open features, the stage each
-//! is at, what waits for the user, their history and stage files, and the
-//! last lines of their agents' panes. It only reads: the features' files on
-//! disk, and herdr.
+//! The phone view, served by the web server: a small web page of the open
+//! features, the stage each is at, what waits for the user, their history
+//! and stage files, and the last lines of their agents' panes.
 //!
-//! It runs on its own (`gerdr --phone [port]`), apart from the compositor,
-//! so nothing it does can hold gerdr up; a user service keeps it running
-//! (see `docs/phone.md`). It listens on localhost only: `tailscale serve`
-//! brings the tailnet's requests to it over HTTPS. A request naming any
-//! other host is refused, so a web page can't reach it by rebinding a
-//! name of its own to localhost.
+//! It runs on its own (`gerdr --web [port]`, `--phone` the same), apart from
+//! the compositor, so nothing it does can hold gerdr up; a user service keeps
+//! it running (see `docs/phone.md`). It is a flow view client of the flow
+//! daemon (ADR 0018, `flow_link`): features and pages come from its flow
+//! view, presses go as commands, and a gerdr on the desktop is needed only
+//! for what a desktop alone reads or asks first (`gerdr`). Agents' panes are
+//! read from herdr here, a client's own (ADR 0016).
+//!
+//! It listens on localhost only: `tailscale serve` brings the tailnet's
+//! requests to it over HTTPS. A request naming any other host is refused,
+//! so a web page can't reach it by rebinding a name of its own to localhost.
 
 mod chat;
 pub(crate) mod control;
 pub(crate) mod devices;
+mod flow_link;
 pub(crate) mod sandbox_lan;
 pub(crate) mod web_push;
 
@@ -48,7 +53,9 @@ use crate::{
 };
 
 /// The option that runs it in place of gerdr.
-pub const COMMAND: &str = "--phone";
+pub const COMMAND: &str = "--web";
+/// What it was called first: it runs the same.
+pub const ALIAS: &str = "--phone";
 /// The port it listens on unless told another.
 const PORT: u16 = 8390;
 /// The most a request's head may take.
@@ -91,7 +98,7 @@ pub fn run(port: Option<&str>) {
         None => PORT,
         Some(Ok(port)) => port,
         Some(Err(_)) => {
-            eprintln!("gerdr --phone: the port must be a number, like {PORT}");
+            eprintln!("gerdr --web: the port must be a number, like {PORT}");
             std::process::exit(2);
         }
     };
@@ -104,7 +111,7 @@ pub fn run(port: Option<&str>) {
     };
     let icons = Icons::new();
     devices::started(port);
-    tracing::info!("Phone view on http://127.0.0.1:{port}");
+    tracing::info!("Web view on http://127.0.0.1:{port}");
     for stream in listener.incoming() {
         match stream {
             Ok(stream) => {
@@ -352,8 +359,8 @@ fn answer(target: &str, icons: &Icons, from: &str) -> Reply {
         "/icon-192.png" => Reply::ok("image/png", icons.small.clone()),
         "/icon-512.png" => Reply::ok("image/png", icons.big.clone()),
         "/manifest.webmanifest" => Reply::ok("application/manifest+json", MANIFEST),
-        "/api/features" => Reply::json(&all_features()),
-        "/api/new" => Reply::json(&new_offer()),
+        "/api/features" => all_features(),
+        "/api/new" => new_offer(),
         "/api/feature" => feature_page(arg("p"), arg("s"), arg("stage").parse().ok()),
         "/api/doc" => doc(arg("p"), arg("s"), arg("f")),
         "/api/pane" => pane(arg("p"), arg("s"), arg("pane"), arg("lines")),
@@ -437,8 +444,9 @@ fn decode(text: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// A press from the page: `/api/new`, `/api/press` and `/api/send-back`
-/// go on to gerdr, `/api/agent` to the agent's pane.
+/// A press from the page: `/api/new`, `/api/press` and `/api/button` go to
+/// the flow daemon as commands, `/api/send-back` and `/api/answer` to the
+/// gerdr on the desktop, `/api/agent` to the agent's pane.
 fn act(target: &str, body: &[u8], host: &str, from: &str) -> Reply {
     if target == "/api/push" {
         return push(body, host, from);
@@ -479,8 +487,14 @@ fn act(target: &str, body: &[u8], host: &str, from: &str) -> Reply {
     };
     let (project, slug) = (text("p"), text("s"));
     let op = match target {
-        "/api/new" => "create",
-        "/api/press" => "press",
+        "/api/new" => return create(&project, Value::Object(args)),
+        "/api/press" => return press(&project, &slug, &Value::Object(args)),
+        "/api/button" => {
+            return match serde_json::from_value(args.remove("button").unwrap_or_default()) {
+                Ok(button) => said_reply(do_button(button)),
+                Err(_) => Reply::error(400, "Bad request"),
+            };
+        }
         "/api/send-back" => "send-back",
         "/api/answer" => "answer",
         "/api/agent" => {
@@ -522,12 +536,310 @@ fn act(target: &str, body: &[u8], host: &str, from: &str) -> Reply {
     for (name, value) in args {
         request[name] = value;
     }
-    let time = match op {
-        "create" => control::CREATE_TIME + Duration::from_secs(5),
-        _ => GERDR_TIME,
-    };
-    match gerdr_within(Some(&project), &request, time) {
+    // shortcut: sending a file back and answering an agent's ask are the
+    // desktop's (its review tab's comments, its chat's asks); W6 moves them.
+    desk(&project, &request)
+}
+
+/// Have the gerdr on the desktop do `request` (see `phone_control`): what
+/// only a desktop reads or asks first. With none running, said so.
+fn desk(project: &str, request: &Value) -> Reply {
+    match gerdr(Some(project), request) {
         Ok(answer) => Reply::json(&answer),
+        Err(why) => Reply::error(503, &format!("Only gerdr on the desktop does that: {why}")),
+    }
+}
+
+/// What came of a press done here: what the flow said, a question it asks,
+/// or why not.
+#[derive(Debug, Default, PartialEq)]
+struct Went {
+    said: Vec<Value>,
+    asks: Option<Value>,
+    error: Option<String>,
+}
+
+fn said_reply(said: Went) -> Reply {
+    match said.error {
+        Some(why) => Reply::json(&json!({ "error": why })),
+        None => Reply::json(&json!({ "said": said.said, "asks": said.asks })),
+    }
+}
+
+/// A toast's level as the page's styles name it.
+fn level_word(level: crate::ui::toast::Level) -> &'static str {
+    use crate::ui::toast::Level;
+    match level {
+        Level::Info => "info",
+        Level::Success => "success",
+        Level::Warning => "warning",
+        Level::Error => "error",
+    }
+}
+
+/// A flow button as the page offers it on a toast: a link for what it
+/// shows, a press for what it does; none for one the page can't do.
+/// shortcut: Pause agents has no command yet: left off the page.
+fn button_json(label: &str, button: &crate::flow::button::Button) -> Option<Value> {
+    use crate::flow::button::{Button, Target};
+    let link = |parts: &[&str]| {
+        let parts: Vec<String> = parts.iter().map(|p| encode(p)).collect();
+        format!("#/{}", parts.join("/"))
+    };
+    Some(match button {
+        Button::Act { .. } | Button::FixAgent { .. } => json!({ "label": label, "flow": button }),
+        Button::Open(Target::Doc {
+            project,
+            slug,
+            file,
+        }) => match file.name() {
+            Some(name) => json!({ "label": label, "href": link(&["doc", project, slug, name]) }),
+            None => json!({ "label": label, "href": link(&["f", project, slug]) }),
+        },
+        Button::Open(Target::SetupLog { project, slug }) => {
+            json!({ "label": label, "href": link(&["doc", project, slug, setup::LOG]) })
+        }
+        Button::Open(
+            Target::Feature { project, slug }
+            | Target::SandboxLog { project, slug }
+            | Target::Checks { project, slug },
+        ) => json!({ "label": label, "href": link(&["f", project, slug]) }),
+        Button::PauseAgents => return None,
+    })
+}
+
+/// `text` with what a link's part can't hold escaped.
+fn encode(text: &str) -> String {
+    text.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+/// Have the flow do `acts` to feature `slug` of `project`, in turn: what
+/// it said, the question it asks (`confirm`: answered by its button, Go or
+/// `other`, as the phone asked the user first), or why not.
+fn run_acts(project: &str, slug: &str, acts: Vec<crate::flow::Act>, confirm: Option<bool>) -> Went {
+    use crate::flow::{Reply as Flow, engine::Effect};
+    let mut out = Went::default();
+    for act in acts {
+        let said = match flow_link::command(project, slug, act) {
+            Ok(Flow::Done { said, .. }) => said,
+            Ok(Flow::Refused { why, level }) => {
+                let level = match level {
+                    crate::flow::Level::Success => "success",
+                    crate::flow::Level::Notice => "info",
+                    crate::flow::Level::Warning => "warning",
+                    crate::flow::Level::Error => "error",
+                };
+                out.said.push(json!({ "text": why, "level": level }));
+                return out;
+            }
+            Ok(Flow::Error { why }) | Err(why) => {
+                out.error = Some(why);
+                return out;
+            }
+            Ok(other) => {
+                tracing::warn!("web: a command answered {other:?}");
+                out.error = Some("The flow daemon answered something unexpected".into());
+                return out;
+            }
+        };
+        for effect in said {
+            let (text, level, button) = match effect {
+                Effect::Say {
+                    text,
+                    level,
+                    button,
+                } => (text, level, button),
+                Effect::Shipped { text, .. } | Effect::ReviewPosted { text, .. } => {
+                    (text, crate::ui::toast::Level::Success, None)
+                }
+                Effect::ShipFailed { text, .. } => (text, crate::ui::toast::Level::Error, None),
+                Effect::Ask(ask) => {
+                    match confirm {
+                        None => {
+                            let other = ask.other.as_ref().map(|(label, _)| label.clone());
+                            out.asks = Some(json!({
+                                "title": ask.title, "body": ask.body, "go": ask.go, "other": other,
+                            }));
+                        }
+                        Some(other) => {
+                            let then = match (other, ask.other) {
+                                (true, Some((_, b))) => b,
+                                _ => ask.then,
+                            };
+                            let done = do_button(then);
+                            out.said.extend(done.said);
+                            out.error = out.error.or(done.error);
+                        }
+                    }
+                    continue;
+                }
+                // What shows a desktop's tab or page has nothing to show here.
+                _ => continue,
+            };
+            let button = button.and_then(|(label, b)| button_json(&label, &b));
+            out.said
+                .push(json!({ "text": text, "level": level_word(level), "button": button }));
+        }
+    }
+    out
+}
+
+/// Do flow button `button`, pressed on the page: its command, or the fix
+/// round's agent picked and the round started again.
+fn do_button(button: crate::flow::button::Button) -> Went {
+    use crate::{
+        features::stages::fix::FixStart,
+        flow::{Act, button::Button},
+    };
+    match button {
+        Button::Act { project, slug, act } => run_acts(&project, &slug, vec![act], None),
+        Button::FixAgent {
+            project,
+            slug,
+            fresh,
+            again,
+        } => {
+            let go = match again {
+                FixStart::Findings { unplanned } => Act::FindingsGo { unplanned },
+                FixStart::Verify { unplanned } => Act::VerifyFixesGo { unplanned },
+                // shortcut: Manual test's, Code review's and Ship's fixes are
+                // started by the desktop (what it sends is read there); W6.
+                _ => {
+                    return Went {
+                        error: Some("Start these fixes on the desktop".into()),
+                        ..Went::default()
+                    };
+                }
+            };
+            let picked = Act::FreshFixes {
+                fresh,
+                picked: true,
+            };
+            run_acts(&project, &slug, vec![picked, go], None)
+        }
+        Button::Open(_) | Button::PauseAgents => Went {
+            error: Some("Not from the phone".into()),
+            ..Went::default()
+        },
+    }
+}
+
+/// What a press of the page's button names, as found on its feature's page.
+enum Pressed {
+    Acts(Vec<crate::flow::Act>),
+    /// Asked first: these words, then `.1` once the user said Go.
+    Asks(Value, Box<crate::flow::Act>),
+    Refused(String),
+    Desk,
+}
+
+/// Press button `id` of the page of `stage` of feature `slug` (`args`, as
+/// the page sends them): a command, as a desktop sends it; what only a
+/// desktop does goes to one.
+fn press(project: &str, slug: &str, args: &Value) -> Reply {
+    use crate::features::{WebPress, starting_press};
+    let id = args["id"].as_str().unwrap_or_default();
+    let stage = args["stage"].as_u64().and_then(|n| usize::try_from(n).ok());
+    let confirm = args["confirm"].as_bool().unwrap_or(false);
+    let other = args["other"].as_bool().unwrap_or(false);
+    let store = projects::Store::load().0;
+    let found = flow_link::with_view(|view| {
+        let feature = view.feature(project, slug);
+        if let Some(machine) = feature.and_then(|f| f.writer.as_deref()) {
+            let why = format!("{machine} writes it: act there, or take it over on the desktop");
+            return Pressed::Refused(why);
+        }
+        if feature.is_none()
+            && let Some(s) = view.starting(project, slug)
+        {
+            let Some(act) = starting_press(s, id) else {
+                return Pressed::Refused("That button isn't on its page any more".into());
+            };
+            let start = |act| crate::flow::Act::Starting { act };
+            return match s.asks(act) {
+                None => Pressed::Acts(vec![start(act)]),
+                Some((title, body, go)) => {
+                    let asks = json!({ "title": title, "body": body, "go": go, "other": null });
+                    // Ending a start stops it, as the desktop's confirm does.
+                    Pressed::Asks(asks, Box::new(start(crate::features::starting::Act::Stop)))
+                }
+            };
+        }
+        match view.phone_button(&store, project, slug, stage, id) {
+            Err(why) => Pressed::Refused(why),
+            // What is written for a field is the desktop's to take.
+            Ok((_, Some(_), _)) => Pressed::Desk,
+            Ok((outcome, None, _)) => match view.web_press(project, slug, &outcome) {
+                WebPress::Acts(acts) => Pressed::Acts(acts),
+                WebPress::Refused(why) => Pressed::Refused(why),
+                WebPress::Desk => Pressed::Desk,
+            },
+        }
+    });
+    match found {
+        Err(why) => Reply::error(502, &why),
+        Ok(Pressed::Refused(why)) => Reply::json(&json!({ "error": why })),
+        Ok(Pressed::Asks(asks, _)) if !confirm => Reply::json(&json!({ "said": [], "asks": asks })),
+        Ok(Pressed::Asks(_, act)) => said_reply(run_acts(project, slug, vec![*act], None)),
+        Ok(Pressed::Acts(acts)) => {
+            said_reply(run_acts(project, slug, acts, confirm.then_some(other)))
+        }
+        Ok(Pressed::Desk) => {
+            let mut request = args.clone();
+            request["op"] = "press".into();
+            request["project"] = project.into();
+            request["slug"] = slug.into();
+            desk(project, &request)
+        }
+    }
+}
+
+/// Start the feature the page asked for (`args`: its title, the
+/// repositories it changes, its idea, Discover's agent): its page opens at
+/// once, and shows the start's steps.
+fn create(project: &str, args: Value) -> Reply {
+    #[derive(serde::Deserialize)]
+    struct Ask {
+        #[serde(default)]
+        title: String,
+        #[serde(default)]
+        repos: Vec<String>,
+        #[serde(default)]
+        idea: String,
+        #[serde(default)]
+        agent: Option<String>,
+    }
+    let Ok(ask) = serde_json::from_value::<Ask>(args) else {
+        return Reply::error(400, "Bad request");
+    };
+    let store = projects::Store::load().0;
+    let made = flow_link::with_view(|view| {
+        view.phone_make(&store, project, &ask.title, ask.repos, ask.idea, ask.agent)
+    });
+    let act = match made {
+        Err(why) => return Reply::error(502, &why),
+        Ok(Err(why)) => return Reply::json(&json!({ "error": why })),
+        Ok(Ok(act)) => act,
+    };
+    let title = ask.title.split_whitespace().collect::<Vec<_>>().join(" ");
+    match flow_link::command(project, "", act) {
+        Ok(crate::flow::Reply::Done { value, .. }) => match value.as_str() {
+            Some(slug) => Reply::json(&crate::features::begun(project, slug)),
+            None => {
+                Reply::json(&json!({ "error": format!("\u{201c}{title}\u{201d} wasn't begun") }))
+            }
+        },
+        Ok(crate::flow::Reply::Refused { why, .. } | crate::flow::Reply::Error { why }) => {
+            Reply::json(&json!({ "error": why }))
+        }
+        Ok(other) => Reply::error(502, &format!("The flow daemon answered {other:?}")),
         Err(why) => Reply::error(502, &why),
     }
 }
@@ -537,6 +849,9 @@ fn act(target: &str, body: &[u8], host: &str, from: &str) -> Reply {
 /// the pane. And how long its turn has run, in seconds, while it works,
 /// and the side questions asked of it this run; with `read`, the models
 /// read from its CLI. None without a gerdr to ask.
+// shortcut: a pane's asks, turn clock, side questions, models read from its
+// CLI, held reply and running tools are the desktop chat's; with no desktop
+// the pane shows without them. W6 moves them.
 fn pane_ask(project: &str, pane: &str, read: bool) -> (Value, Value, Value, Value, Value) {
     let request = json!({ "op": "ask", "project": project, "pane": pane, "read_models": read });
     match gerdr(Some(project), &request) {
@@ -719,6 +1034,7 @@ fn agent_input(project: &str, slug: &str, pane: &str, line: &str, key: &str) -> 
     };
     // A side question goes through gerdr, which follows its answer; with
     // no gerdr to ask, plainly, its panel showing on the pane's screen.
+    // shortcut: following its answer is the desktop chat's; W6 moves it.
     if crate::chat::btw::question(line).is_some() {
         let request = json!({ "op": "side", "project": project.id, "pane": pane, "text": line });
         match gerdr(Some(&project.id), &request) {
@@ -821,6 +1137,7 @@ fn agent_auto_approve(project: &str, slug: &str, pane: &str, on: bool) -> Reply 
 
 /// Have the agent in `pane` compact its context, then send `line` ("Compact
 /// and send"): gerdr holds the line till the compact is done.
+// shortcut: the held line is the desktop chat's: refused with no desktop; W6.
 fn agent_compact_send(project: &str, slug: &str, pane: &str, line: &str) -> Reply {
     if line.trim().is_empty() {
         return Reply::error(400, "Nothing to send");
@@ -843,6 +1160,7 @@ fn agent_compact_send(project: &str, slug: &str, pane: &str, line: &str) -> Repl
 /// Take back the reply held for the compact of the agent in `pane`: its
 /// words when the phone wrote it (`text`), else they go back to gerdr's
 /// chat.
+// shortcut: as `agent_compact_send`; W6.
 fn agent_take_back(project: &str, slug: &str, pane: &str) -> Reply {
     let project = match agent_of(project, slug, pane) {
         Ok((project, _)) => project,
@@ -898,14 +1216,14 @@ fn pane_menu(kind: Option<AgentKind>, facts: &ScreenFacts) -> Value {
 /// What a new feature can be started on: each project with a workspace
 /// folder, its repositories as the new feature dialog finds them, and the
 /// agents gerdr may run its Discover on.
-fn new_offer() -> Value {
-    let all = projects();
-    let ids: Vec<&str> = all.iter().map(|p| p.id.as_str()).collect();
-    let (mut agents, error) = match gerdr(None, &json!({ "op": "new-offer", "projects": ids })) {
+fn new_offer() -> Reply {
+    let store = projects::Store::load().0;
+    let ids: Vec<String> = store.projects.iter().map(|p| p.id.clone()).collect();
+    let (mut agents, error) = match flow_link::with_view(|v| v.phone_new_offer(&store, &ids)) {
         Ok(answer) => (answer, None),
         Err(why) => (Value::Null, Some(why)),
     };
-    let projects: Vec<Value> = (all.iter())
+    let projects: Vec<Value> = (store.projects.iter())
         .map(|p| {
             let mut entry = json!({ "id": p.id, "name": p.name });
             let (dirs, ignore, bases) = crate::features::root_search(p);
@@ -925,7 +1243,7 @@ fn new_offer() -> Value {
             entry
         })
         .collect();
-    json!({ "projects": projects, "error": error })
+    Reply::json(&json!({ "projects": projects, "error": error }))
 }
 
 /// The projects gerdr keeps, as saved.
@@ -933,17 +1251,12 @@ fn projects() -> Vec<Project> {
     projects::Store::load().0.projects
 }
 
-/// How herdr says each agent of a project's session is doing, by pane; an
-/// error when its session can't be asked (gerdr's not running it, say).
-fn agent_states(session: &str) -> Result<HashMap<String, AgentStatus>, String> {
-    let mut herdr = Herdr::on_socket(herdr::socket_path(session));
-    Ok(states_of(&herdr.agent_list()?))
-}
-
-fn states_of(agents: &[AgentInfo]) -> HashMap<String, AgentStatus> {
-    (agents.iter())
-        .map(|a| (a.pane_id.clone(), a.agent_status))
-        .collect()
+/// How the flow view says the agent in `pane` of `project` does, while it
+/// is there (ADR 0016: the same for every client).
+fn pane_status(view: &crate::flow::view::View, project: &str, pane: &str) -> Option<AgentStatus> {
+    let key = crate::agents::AgentKey::Herdr(pane.to_owned());
+    let (status, there) = view.agent_key_state(project, &key);
+    there.then(|| status.unwrap_or(AgentStatus::Unknown))
 }
 
 /// Every agent of a project's session, and its workspaces; an error when
@@ -1015,35 +1328,41 @@ fn agent_of(project: &str, slug: &str, pane: &str) -> Result<(Project, String), 
 }
 
 /// Every open feature of every project, the ones waiting for the user
-/// first; and each project's agents in workspaces of no feature.
-fn all_features() -> Value {
-    let mut features = Vec::new();
-    let mut others = Vec::new();
-    let mut problems = Vec::new();
-    for project in projects() {
-        let all = match store::load_all(None, &project.id) {
-            Ok(all) => all,
-            Err(err) => {
-                tracing::warn!("Couldn't read {}'s features: {err}", project.name);
-                problems.push(format!("Couldn't read {}'s features: {err}", project.name));
-                continue;
-            }
-        };
-        let session = session_agents(&project.session);
-        if let Err(err) = &session {
-            // Normal for a project gerdr isn't running: said on its cards.
-            tracing::debug!("No agents of {}: {err}", project.name);
+/// first, with their cards; and each project's agents in workspaces of no
+/// feature, as herdr has them here.
+fn all_features() -> Reply {
+    let store = projects::Store::load().0;
+    let listed = flow_link::with_view(|view| {
+        let mut features = Vec::new();
+        let mut all = Vec::new();
+        for project in &store.projects {
+            let mine = view.features.all.get(&project.id).cloned();
+            let mine = mine.unwrap_or_default();
+            let status = |pane: &str| pane_status(view, &project.id, pane);
+            let open = mine.iter().filter(|f| f.status == Status::Open);
+            features.extend(open.map(|f| summary(project, f, &status)));
+            all.push(mine);
         }
-        let states = session
-            .as_ref()
-            .map(|(a, _)| states_of(a))
-            .map_err(Clone::clone);
-        let open = all.iter().filter(|f| f.status == Status::Open);
-        features.extend(open.map(|f| summary(&project, f, &states)));
+        features.sort_by_key(|f| {
+            let waits = f["waits"]["since"].as_u64();
+            let updated = f["updated"].as_u64().unwrap_or(0);
+            (waits.is_none(), waits.unwrap_or(0), u64::MAX - updated)
+        });
+        add_cards(view, &store, &mut features);
+        (features, all)
+    });
+    let (features, all) = match listed {
+        Ok(listed) => listed,
+        Err(why) => return Reply::error(502, &why),
+    };
+    let mut others = Vec::new();
+    for (project, all) in store.projects.iter().zip(&all) {
+        let session = session_agents(&project.session);
         let Ok((agents, workspaces)) = &session else {
+            // Normal for a project gerdr isn't running.
             continue;
         };
-        let found = workspace_agents(agents, workspaces, &project.workspaces, &all);
+        let found = workspace_agents(agents, workspaces, &project.workspaces, all);
         let theirs: Vec<Value> = (found.into_iter())
             .map(|(a, ws)| {
                 json!({
@@ -1062,60 +1381,32 @@ fn all_features() -> Value {
             others.push(entry);
         }
     }
-    features.sort_by_key(|f| {
-        let waits = f["waits"]["since"].as_u64();
-        let updated = f["updated"].as_u64().unwrap_or(0);
-        (waits.is_none(), waits.unwrap_or(0), u64::MAX - updated)
-    });
-    add_cards(&mut features);
-    json!({
+    Reply::json(&json!({
         "features": features,
         "agents": others,
-        "problems": problems,
+        "problems": [],
         "now": crate::sys::clock::now_secs(),
-    })
+    }))
 }
 
 /// Put on each of `features` its sidebar card as gerdr draws it (marks,
-/// line, tone); none when gerdr can't be asked, and the stages alone show.
-/// Each project's are asked of the gerdr showing it, if one does.
-fn add_cards(features: &mut [Value]) {
-    let mut by_project: std::collections::BTreeMap<String, Vec<Value>> = Default::default();
-    for f in features.iter() {
-        let project = f["project"].as_str().unwrap_or("").to_owned();
-        (by_project.entry(project).or_default()).push(json!([f["project"], f["slug"]]));
-    }
-    let mut cards = serde_json::Map::new();
-    for (project, asked) in by_project {
-        match gerdr(Some(&project), &json!({ "op": "cards", "features": asked })) {
-            Ok(mut answer) => {
-                if let Value::Object(got) = answer["cards"].take() {
-                    cards.extend(got);
-                }
-            }
-            Err(why) => {
-                // The page says gerdr isn't there by the actions it can't offer.
-                tracing::debug!("No cards of {project} from gerdr: {why}");
-            }
-        }
-    }
-    for f in features {
-        let key = format!(
-            "{}/{}",
-            f["project"].as_str().unwrap_or(""),
-            f["slug"].as_str().unwrap_or("")
-        );
-        f["card"] = cards.remove(&key).unwrap_or(Value::Null);
+/// line, tone), from the flow view.
+fn add_cards(view: &crate::flow::view::View, store: &projects::Store, features: &mut [Value]) {
+    let asked: Vec<(String, String)> = (features.iter())
+        .map(|f| {
+            let part = |k: &str| f[k].as_str().unwrap_or_default().to_owned();
+            (part("project"), part("slug"))
+        })
+        .collect();
+    let mut cards = view.phone_cards(store, &asked);
+    for (f, (project, slug)) in features.iter_mut().zip(&asked) {
+        f["card"] = cards["cards"][format!("{project}/{slug}")].take();
     }
 }
 
-/// What the list shows of feature `f`.
-/// `states`: how herdr says the project's agents do, or why it couldn't.
-fn summary(
-    project: &Project,
-    f: &Feature,
-    states: &Result<HashMap<String, AgentStatus>, String>,
-) -> Value {
+/// What the list shows of feature `f`; `status`: how its agent in a pane
+/// does, while there.
+fn summary(project: &Project, f: &Feature, status: &dyn Fn(&str) -> Option<AgentStatus>) -> Value {
     let current = f.current();
     let stages: Vec<Value> = Stage::ALL
         .into_iter()
@@ -1144,8 +1435,7 @@ fn summary(
         "stage": current.map_or("Shipped", Stage::label),
         "stages": stages,
         "waits": waits,
-        "agents": states.as_ref().map(|s| agents(f, s)).unwrap_or_default(),
-        "agentsError": states.as_ref().err().map(|_| "Couldn't ask herdr about its agents"),
+        "agents": agents(f, status),
         "updated": last.map_or(f.created, |e| e.at),
         "last": last.map(|e| e.what.clone()),
     })
@@ -1176,15 +1466,15 @@ fn agent_panes(f: &Feature) -> impl Iterator<Item = (String, &str, u64)> {
     stage_runs.chain(own).chain(research)
 }
 
-/// Feature `f`'s agents still in a pane here, with how herdr says they do.
-fn agents(f: &Feature, states: &HashMap<String, AgentStatus>) -> Vec<Value> {
+/// Feature `f`'s agents still in a pane here, with how they do.
+fn agents(f: &Feature, status: &dyn Fn(&str) -> Option<AgentStatus>) -> Vec<Value> {
     agent_panes(f)
         .filter_map(|(label, pane, started)| {
-            let status = states.get(pane)?;
+            let status = status(pane)?;
             Some(json!({
                 "label": label,
                 "pane": pane,
-                "status": status_word(*status),
+                "status": status_word(status),
                 "started": started,
             }))
         })
@@ -1206,20 +1496,13 @@ fn project_of(id: &str) -> Result<Project, Reply> {
         .ok_or_else(|| Reply::error(404, "No such project"))
 }
 
+/// Feature `slug` of `project`, as the flow view has it.
 fn find(project: &str, slug: &str) -> Result<(Project, Feature), Reply> {
     let project = project_of(project)?;
-    let feature = store::read_at(&store::dir(None, &project.id, slug))
-        .map_err(|err| Reply::error(404, &format!("Couldn't read the feature: {err}")))?;
+    let feature = flow_link::with_view(|v| v.feature(&project.id, slug).cloned())
+        .map_err(|why| Reply::error(502, &why))?
+        .ok_or_else(|| Reply::error(404, "No such feature"))?;
     Ok((project, feature))
-}
-
-/// Feature `slug` while gerdr makes it, not on disk yet: its start's
-/// steps, as gerdr says them. None once it is made, or gone.
-fn starting_page(project: &str, slug: &str) -> Option<Reply> {
-    let request = json!({ "op": "offer", "project": project, "slug": slug });
-    let offer = gerdr(Some(project), &request).ok()?;
-    let name = project_of(project).map_or_else(|_| project.to_owned(), |p| p.name);
-    starting_of(offer, &name).map(|page| Reply::json(&page))
 }
 
 /// The page of a feature being made, from gerdr's `offer` for it.
@@ -1231,44 +1514,44 @@ fn starting_of(mut offer: Value, project_name: &str) -> Option<Value> {
 }
 
 /// A feature's page: what the list shows, its history, and the page of
-/// its `stage` (by its place in `Stage::ALL`, else the one gerdr shows) as
-/// gerdr's feature tab says it, with that stage's files.
+/// its `stage` (by its place in `Stage::ALL`, else the one it is at) as
+/// gerdr's feature tab says it, with that stage's files. A feature being
+/// made shows its start's steps.
 fn feature_page(project: &str, slug: &str, stage: Option<usize>) -> Reply {
-    let (project, f) = match find(project, slug) {
-        Ok(found) => found,
-        Err(reply) => return starting_page(project, slug).unwrap_or(reply),
+    let project = match project_of(project) {
+        Ok(project) => project,
+        Err(reply) => return reply,
     };
-    let states = agent_states(&project.session);
-    let mut page = summary(&project, &f, &states);
-    add_cards(std::slice::from_mut(&mut page));
-    let history: Vec<Value> = f
-        .history
-        .iter()
-        .rev()
-        .take(HISTORY)
+    let store = projects::Store::load().0;
+    // shortcut: no tail of the stage agent's pane on its card (a desktop
+    // shows one only for the feature its tab shows); read it here if missed.
+    let client = crate::features::page_state::ClientPage::default;
+    let built = flow_link::with_view(|view| {
+        let offer = view.phone_offer(&store, &project.id, slug, stage, client());
+        let Some(f) = view.feature(&project.id, slug) else {
+            return Err(offer);
+        };
+        let status = |pane: &str| pane_status(view, &project.id, pane);
+        let mut page = summary(&project, f, &status);
+        add_cards(view, &store, std::slice::from_mut(&mut page));
+        Ok((page, offer, fix_plan_waits(f), f.history.clone()))
+    });
+    let (mut page, mut offer, waits, history) = match built {
+        Err(why) => return Reply::error(502, &why),
+        Ok(Err(offer)) => {
+            return match starting_of(offer, &project.name) {
+                Some(page) => Reply::json(&page),
+                None => Reply::error(404, "No such feature"),
+            };
+        }
+        Ok(Ok(built)) => built,
+    };
+    let history: Vec<Value> = (history.iter().rev().take(HISTORY))
         .map(|e| json!({ "at": e.at, "what": e.what }))
         .collect();
     page["history"] = history.into();
-    let request = json!({ "op": "offer", "project": project.id, "slug": slug, "stage": stage });
-    let mut offer =
-        gerdr(Some(&project.id), &request).unwrap_or_else(|why| json!({ "error": why }));
-    // Without gerdr, the stage alone, and its files.
     let mut shown = offer["page"].take();
-    if !shown.is_object() {
-        let at = f.current().unwrap_or(Stage::Ship);
-        let stage = stage.and_then(|i| Stage::ALL.get(i).copied()).unwrap_or(at);
-        shown = json!({
-            "stage": Stage::ALL.iter().position(|s| *s == stage),
-            "label": stage.label(),
-            "own": stage == at,
-            "sections": [],
-        });
-    }
-    add_files(
-        &mut shown,
-        &store::dir(None, &project.id, slug),
-        fix_plan_waits(&f),
-    );
+    add_files(&mut shown, &store::dir(None, &project.id, slug), waits);
     page["page"] = shown;
     page["offer"] = offer;
     page["now"] = crate::sys::clock::now_secs().into();

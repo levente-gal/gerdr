@@ -3398,3 +3398,138 @@ fn a_page_from_the_flow_view_alone_is_the_desktops() {
     assert_eq!(state.manual_gate, Some((0, 1)));
     assert_eq!(state.criteria.len(), 1);
 }
+
+/// The phone's page and card of a feature come from the flow view alone:
+/// what the web server sends with no desktop.
+#[test]
+fn the_phones_page_and_card_come_from_the_flow_view() {
+    use crate::features::page_state::ClientPage;
+    use crate::flow::view::View;
+    use serde_json::{Value, json};
+    let mut build = feature("b", vec![repo("api", true)], 3);
+    build.runs.insert(Stage::Build, agent_run(Some("p1"), None));
+    let mut web = View::default();
+    web.features.all.insert("acme".into(), vec![build]);
+    web.mirror.panes.insert(
+        "acme".into(),
+        crate::features::Panes {
+            agents: [("p1".to_owned(), AgentStatus::Working)].into(),
+            here: ["p1".to_owned()].into(),
+        },
+    );
+    let projects = crate::projects::Store::default();
+    let offer = web.phone_offer(&projects, "acme", "b", None, ClientPage::default());
+    assert_eq!(offer["page"]["label"], "Build", "{offer}");
+    assert_eq!(offer["page"]["own"], true);
+    assert_eq!(
+        offer["rail"]["nodes"].as_array().map(Vec::len),
+        Some(Stage::ALL.len())
+    );
+    assert_eq!(offer["rail"]["nodes"][3]["mark"], "current");
+    let sections = offer["page"]["sections"].as_array().expect("sections");
+    let agent = (sections.iter())
+        .find(|s| s["kind"] == "agent")
+        .expect("Build's agent card");
+    assert_eq!(
+        (&agent["pane"], &agent["dot"]),
+        (&json!("p1"), &json!("working"))
+    );
+    assert!(offer["buttons"].is_array() && offer["menu"].is_array());
+    assert_eq!(offer["elsewhere"], Value::Null);
+    // Another page is asked by its place, and a feature none has, refused.
+    let plan = web.phone_offer(&projects, "acme", "b", Some(1), ClientPage::default());
+    assert_eq!(plan["page"]["label"], "Plan");
+    let none = web.phone_offer(&projects, "acme", "nope", None, ClientPage::default());
+    assert_eq!(none["error"], "gerdr has no such feature");
+    let cards = web.phone_cards(&projects, &[("acme".into(), "b".into())]);
+    let card = &cards["cards"]["acme/b"];
+    assert_eq!(
+        card["marks"].as_array().map(Vec::len),
+        Some(Stage::ALL.len())
+    );
+    assert_eq!(card["big"], 3);
+    assert!(
+        card["line"].as_str().is_some_and(|l| !l.is_empty()),
+        "{card}"
+    );
+}
+
+/// A press on the phone's page goes to the flow daemon as the command a
+/// desktop sends for it; what a desktop reads or asks first stays one's.
+#[test]
+fn a_phone_press_is_the_command_a_desktop_sends() {
+    use crate::features::WebPress;
+    use crate::flow::{Act, view::View};
+    let mut web = View::default();
+    web.features.all.insert(
+        "acme".into(),
+        vec![feature("b", vec![repo("api", true)], 3)],
+    );
+    let press = |web: &View, outcome: PanelOutcome| web.web_press("acme", "b", &outcome);
+    assert_eq!(
+        press(&web, PanelOutcome::RerunCheck(2)),
+        WebPress::Acts(vec![Act::RerunCheck { index: 2 }])
+    );
+    assert_eq!(
+        press(&web, PanelOutcome::StartAgent(Stage::Build, false)),
+        WebPress::Acts(vec![Act::Start {
+            stage: Stage::Build,
+            fresh: false
+        }])
+    );
+    assert_eq!(
+        press(&web, PanelOutcome::StartAgent(Stage::Build, true)),
+        WebPress::Desk
+    );
+    assert_eq!(
+        press(&web, PanelOutcome::NotYet(Stage::Plan)),
+        WebPress::Refused("Mark Plan done first".into())
+    );
+    assert_eq!(
+        press(&web, PanelOutcome::SendFixes),
+        WebPress::Acts(vec![Act::FindingsGo { unplanned: false }])
+    );
+    assert_eq!(
+        press(&web, PanelOutcome::PickAgent(Stage::Plan, "Codex".into())),
+        WebPress::Desk
+    );
+    assert_eq!(
+        press(&web, PanelOutcome::RunChecks),
+        WebPress::Acts(vec![Act::RunVerify])
+    );
+    web.mirror.verifying.push(("acme".into(), "b".into()));
+    assert!(matches!(
+        press(&web, PanelOutcome::RunChecks),
+        WebPress::Refused(_)
+    ));
+    assert!(matches!(
+        web.web_press("acme", "nope", &PanelOutcome::RunFailed),
+        WebPress::Refused(_)
+    ));
+    // Every outcome sent as one command alike is one, on any client.
+    for outcome in [
+        PanelOutcome::SetUp,
+        PanelOutcome::SendPrompt(Stage::Plan),
+        PanelOutcome::ResumeAgent(Stage::Plan),
+        PanelOutcome::Continue(Stage::Build),
+        PanelOutcome::RunFailed,
+        PanelOutcome::StopCheck(0),
+        PanelOutcome::StopChecks,
+        PanelOutcome::PlanFixes,
+        PanelOutcome::MakeVerifyFixes,
+        PanelOutcome::AskFixPlan,
+        PanelOutcome::AskReviewer,
+        PanelOutcome::WriteFinalPlan,
+        PanelOutcome::UpdatePrHead,
+        PanelOutcome::WriteSummary,
+        PanelOutcome::PullBase("api".into()),
+        PanelOutcome::ResolveConflicts("api".into(), true),
+        PanelOutcome::ResolveAllConflicts(false),
+        PanelOutcome::FreshMilestones(true),
+        PanelOutcome::FreshFixes(false),
+        PanelOutcome::Touch("api".into()),
+    ] {
+        assert!(outcome.plain_act().is_some(), "{outcome:?}");
+    }
+    assert_eq!(PanelOutcome::ShowAgent(Stage::Build).plain_act(), None);
+}

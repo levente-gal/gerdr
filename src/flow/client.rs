@@ -102,6 +102,11 @@ impl Conn {
         Ok((conn, reply))
     }
 
+    /// Its reading and writing sides, for a subscription read on a thread.
+    pub(crate) fn into_parts(self) -> (BufReader<Stream>, Stream) {
+        (self.read, self.write)
+    }
+
     /// A connection on `stream`, as tests make one.
     #[cfg(test)]
     pub(crate) fn for_test(stream: Stream) -> Self {
@@ -181,7 +186,7 @@ impl Client {
         if self.conn.is_some() || self.connect_or_spawn()? {
             return Ok(());
         }
-        self.conn = Some(started(self.display.as_ref())?);
+        self.conn = Some(started(self.display.as_ref(), super::ClientKind::Desktop)?);
         Ok(())
     }
 
@@ -244,11 +249,11 @@ fn toast_level(level: super::Level) -> Level {
     }
 }
 
-/// Connect to a daemon just started, once it listens.
-fn started(display: Option<&Display>) -> Result<Conn, String> {
+/// Connect to a daemon just started, once it listens, as a client of `kind`.
+pub(crate) fn started(display: Option<&Display>, kind: super::ClientKind) -> Result<Conn, String> {
     let until = Instant::now() + START_TIME;
     loop {
-        let why = match Conn::open(display) {
+        let why = match Conn::open_as(display, kind) {
             Ok((conn, Ok(()))) => return Ok(conn),
             // The old one may not have gone yet.
             Ok((_, Err(why))) => why,
@@ -262,7 +267,7 @@ fn started(display: Option<&Display>) -> Result<Conn, String> {
 }
 
 /// Start a daemon, on its own: it outlives this gerdr.
-fn spawn() -> Result<(), String> {
+pub(crate) fn spawn() -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let log = super::log_path().ok_or("no runtime folder")?;
     if let Some(dir) = log.parent() {
@@ -1007,7 +1012,7 @@ impl Gerdr {
         self.show_notice(STARTING.into());
         let display = self.flow.display.clone();
         std::thread::spawn(move || {
-            let _ = tx.send(started(display.as_ref()));
+            let _ = tx.send(started(display.as_ref(), super::ClientKind::Desktop));
         });
     }
 

@@ -241,4 +241,91 @@ impl crate::flow::view::View {
             sandbox_lan: client.sandbox_lan,
         }
     }
+
+    /// The slugs of the features the panel lists for `project`.
+    pub(crate) fn listed_slugs(&self, project: &str) -> Vec<String> {
+        let own = self.features.all.get(project).map(|all| listed(all));
+        let viewed = listed(self.viewed_of(project));
+        (own.unwrap_or_default().into_iter().chain(viewed))
+            .map(|f| f.slug.clone())
+            .collect()
+    }
+
+    /// The feature tab `panel` would show, with `client`'s own: a feature
+    /// being made shows its start.
+    pub(crate) fn tab_view_of(
+        &self,
+        projects: &crate::projects::Store,
+        panel: &FeaturePanel,
+        client: ClientPage,
+        now: u64,
+    ) -> Option<chrome::FeatureTabView> {
+        let Some(feature) = self.feature(&panel.project, &panel.slug) else {
+            let starting = self.starting(&panel.project, &panel.slug)?;
+            return Some(starting.view(std::time::Instant::now()));
+        };
+        let slugs = self.listed_slugs(&panel.project);
+        let stage = panel.page_stage(feature);
+        let state = self.panel_state(projects, feature, stage, client, now);
+        let mut view = tab_view(panel, feature, &slugs, &state, now);
+        let (running, more) = self.running_of(&panel.project, &panel.slug, &feature.title);
+        view.running = running.into_iter().map(|(row, _)| row).collect();
+        view.running_more = more;
+        Some(view)
+    }
+
+    /// What `f`'s card says, on its row or its workspace's header, its row
+    /// context being `ctx` and its open code review's figures `code_counts`
+    /// (a client's own).
+    pub(crate) fn feature_card(
+        &self,
+        f: &Feature,
+        ctx: RowCtx,
+        code_counts: Option<crate::features::stages::code_review::Counts>,
+    ) -> chrome::FeatureCard {
+        let mine = || {
+            let busy = self.all_busy();
+            busy.filter(|b| b.project == f.project && b.slug == f.slug)
+        };
+        let doing = |job: Job| mine().find(|b| b.job == job).map(|b| b.what.as_str());
+        let key = (f.project.clone(), f.slug.clone());
+        let manual = self.manual_counts(f).map(manual_gate);
+        let machine = f.current().and_then(|stage| self.machine_line(f, stage));
+        let line = LineState {
+            machine,
+            probe: (self.features.probes.get(&key)).and_then(|p| p.last.as_ref()),
+            shipping: mine().any(|b| b.job == Job::Ship),
+            checks: ctx.checks,
+            setup: doing(Job::Setup),
+            verify: doing(Job::Verify),
+            manual_gate: manual,
+            code_counts,
+            agent: self.agent_standing_of(f),
+        };
+        let gate = crate::features::stages::agents::gate_of(f, |_| manual).is_some();
+        let busy = mine().next().is_some();
+        let hold = CardHold { gate, busy };
+        let back = rework(f, ctx);
+        let (stage, text, tone) = card_status(f, &line, hold, back, feature::now());
+        // What another machine writes says which, first as the end may not fit.
+        let text = match f.writer.as_deref() {
+            Some(id) => format!("{}: {text}", self.machine_name(id)),
+            None => text,
+        };
+        // A review's CI is its Verify: its failing says so first.
+        let text = match crate::features::status_lines::pr_ci_failed(f) {
+            true => format!("CI failed \u{b7} {text}"),
+            false => text,
+        };
+        chrome::FeatureCard {
+            marks: (Stage::ALL.iter())
+                .map(|s| node_mark(f, *s, ctx, &line))
+                .collect(),
+            stage,
+            line: text,
+            tone,
+            gate,
+            repos: f.repos.len(),
+        }
+    }
 }

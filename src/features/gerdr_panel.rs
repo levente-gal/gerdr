@@ -430,6 +430,10 @@ impl Gerdr {
             Guarded::Run(outcome) => outcome,
             Guarded::TakeFirst(press) => return self.take_feature(&project, &slug, press),
         };
+        // What is one command alike on every client (`plain_act`).
+        if let Some(act) = outcome.plain_act() {
+            return self.flow_act::<()>(&project, &slug, act);
+        }
         match outcome {
             // Only offered on what another machine writes, above.
             PanelOutcome::TakeOver => {}
@@ -446,9 +450,6 @@ impl Gerdr {
                 self.tick_ship_step(&project, &slug, &repo, step);
             }
             PanelOutcome::ShipAfter(after) => self.tick_ship_after(&project, &slug, after),
-            PanelOutcome::SetUp => {
-                self.flow_act::<()>(&project, &slug, crate::flow::Act::SetUpAgain)
-            }
             PanelOutcome::SetupLog => self.open_setup_log(&project, &slug),
             PanelOutcome::StartSandbox => self.ask_start_sandbox(&project, &slug),
             PanelOutcome::OpenSandbox => self.open_sandbox_app(&project, &slug, Some(0)),
@@ -473,9 +474,6 @@ impl Gerdr {
             PanelOutcome::StartAgent(stage, fresh) => {
                 self.start_stage_agent(&project, &slug, stage, fresh)
             }
-            PanelOutcome::SendPrompt(stage) => {
-                self.flow_act::<()>(&project, &slug, crate::flow::Act::Send { stage })
-            }
             PanelOutcome::ShowAgent(stage) => self.show_stage_agent(&project, &slug, stage),
             PanelOutcome::ShowOwnAgent(n) => {
                 let pane = (self.feature(&project, &slug))
@@ -487,17 +485,11 @@ impl Gerdr {
                     .and_then(|f| f.shipping.resolving.as_ref()?.pane.clone());
                 self.show_agent_pane(pane);
             }
-            PanelOutcome::ResumeAgent(stage) => {
-                self.flow_act::<()>(&project, &slug, crate::flow::Act::Resume { stage })
-            }
             PanelOutcome::OpenDoc(stage) => {
                 self.open_doc_tab(&project, &slug, DocFile::Stage(stage));
             }
             PanelOutcome::OpenBlocked => self.open_blocked(&project, &slug),
             PanelOutcome::ApproveDoc(stage) => self.approve_doc(&project, &slug, stage),
-            PanelOutcome::Continue(stage) => {
-                self.flow_act::<()>(&project, &slug, crate::flow::Act::Continue { stage })
-            }
             PanelOutcome::RunChecks => match self.feature(&project, &slug) {
                 Some(f) if self.busy_with(&project, &slug, Job::Verify).is_some() => {
                     let text = format!("The checks of \u{201c}{}\u{201d} run already", f.title);
@@ -506,22 +498,6 @@ impl Gerdr {
                 Some(_) => self.flow_act::<()>(&project, &slug, crate::flow::Act::RunVerify),
                 None => {}
             },
-            PanelOutcome::RunFailed => {
-                self.flow_act::<()>(&project, &slug, crate::flow::Act::RerunFailedChecks)
-            }
-            PanelOutcome::RerunCheck(index) => {
-                self.flow_act::<()>(&project, &slug, crate::flow::Act::RerunCheck { index })
-            }
-            PanelOutcome::StopCheck(index) => self.flow_act::<()>(
-                &project,
-                &slug,
-                crate::flow::Act::StopChecks { index: Some(index) },
-            ),
-            PanelOutcome::StopChecks => self.flow_act::<()>(
-                &project,
-                &slug,
-                crate::flow::Act::StopChecks { index: None },
-            ),
             PanelOutcome::ShowCheck(index) => self.show_check(&project, &slug, index),
             PanelOutcome::SkipCheck {
                 repo,
@@ -550,12 +526,6 @@ impl Gerdr {
             PanelOutcome::SendFixes => self.send_findings(&project, &slug),
             PanelOutcome::MakeFindingFixes => self.make_finding_fixes(&project, &slug),
             PanelOutcome::FixAllFindings => self.fix_all_findings(&project, &slug),
-            PanelOutcome::PlanFixes => {
-                self.flow_act::<()>(&project, &slug, crate::flow::Act::PlanVerifyFixes)
-            }
-            PanelOutcome::MakeVerifyFixes => {
-                self.flow_act::<()>(&project, &slug, crate::flow::Act::MakeVerifyFixes)
-            }
             PanelOutcome::ReviewFixPlan => self.open_doc_tab(&project, &slug, DocFile::FixPlan),
             PanelOutcome::MakeFixes => self.make_fixes_now(&project, &slug),
             PanelOutcome::ResendFixes => self.resend_fixes(&project, &slug),
@@ -570,9 +540,6 @@ impl Gerdr {
                 if let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut() {
                     panel.toggle_fix_round(n);
                 }
-            }
-            PanelOutcome::AskFixPlan => {
-                self.flow_act::<()>(&project, &slug, crate::flow::Act::AskFixPlan)
             }
             PanelOutcome::DropFixPlan => self.ask_drop_fix_plan(project.clone(), slug.clone()),
             PanelOutcome::EditCommands(tab) => {
@@ -639,27 +606,15 @@ impl Gerdr {
             PanelOutcome::AcceptAllSuggestions => {
                 self.accept_all_suggestions(&project, &slug);
             }
-            PanelOutcome::AskReviewer => {
-                self.flow_act::<()>(&project, &slug, crate::flow::Act::AskReviewer)
-            }
-            PanelOutcome::WriteFinalPlan => {
-                self.flow_act::<()>(&project, &slug, crate::flow::Act::WriteFinalPlan)
-            }
             PanelOutcome::SkipPlanReview => self.ask_skip_plan_review(&project, &slug),
             PanelOutcome::ChangeDecisions => self.ask_change_decisions(&project, &slug),
             PanelOutcome::OpenPr(url) => self.open_feature_page(&project, &slug, url),
             PanelOutcome::OpenRepos(key) => self.open_feature_repos(&project, &slug, &key),
-            PanelOutcome::UpdatePrHead => {
-                self.flow_act::<()>(&project, &slug, crate::flow::Act::UpdatePrHead);
-            }
             PanelOutcome::SubmitReview(event) => self.ask_submit_review(&project, &slug, event),
             PanelOutcome::PushPr(only) => self.ask_push_pr(&project, &slug, only.as_deref()),
             PanelOutcome::FixHere => self.toggle_fix_here(&project, &slug),
             PanelOutcome::EditPulls => self.open_review_edit(&project, &slug),
             PanelOutcome::FinishReview => self.ask_finish_pr_review(&project, &slug),
-            PanelOutcome::WriteSummary => {
-                self.flow_act::<()>(&project, &slug, crate::flow::Act::WriteSummary);
-            }
             PanelOutcome::CheckShip => self.check_ship_again(&project, &slug),
             PanelOutcome::UndoShip(repo, step) => self.ask_undo_ship(&project, &slug, &repo, step),
             PanelOutcome::UndoAfter(step) => self.undo_after_ship(&project, &slug, step),
@@ -667,23 +622,7 @@ impl Gerdr {
                 self.ask_update_base(&project, &slug, vec![repo], way)
             }
             PanelOutcome::UpdateAllBases => self.ask_update_all_bases(&project, &slug),
-            PanelOutcome::PullBase(repo) => {
-                let run = crate::features::shipping::run::ShipRun::PullBase { repo };
-                self.ship_run(&project, &slug, run)
-            }
             PanelOutcome::CloseShipped => self.ask_close_shipped(&project, &slug),
-            PanelOutcome::ResolveConflicts(repo, planning) => {
-                let only = Some(repo);
-                let run =
-                    crate::features::shipping::run::ShipRun::ResolveConflicts { planning, only };
-                self.ship_run(&project, &slug, run);
-            }
-            PanelOutcome::ResolveAllConflicts(planning) => {
-                let only = None;
-                let run =
-                    crate::features::shipping::run::ShipRun::ResolveConflicts { planning, only };
-                self.ship_run(&project, &slug, run);
-            }
             PanelOutcome::ReviewConflictPlan(_) => self.review_conflict_plan(&project, &slug),
             PanelOutcome::StopResolving(_) => self.ask_stop_resolving(&project, &slug),
             PanelOutcome::FixCi(_, planning) => self.fix_ship_ci(&project, &slug, planning),
@@ -703,25 +642,11 @@ impl Gerdr {
             PanelOutcome::StopOnMachine(stage) => {
                 self.ask_stop_on_machine(&project, &slug, stage);
             }
-            PanelOutcome::FreshMilestones(fresh) => {
-                self.flow_act::<()>(&project, &slug, crate::flow::Act::FreshMilestones { fresh });
-            }
-            PanelOutcome::FreshFixes(fresh) => self.flow_act::<()>(
-                &project,
-                &slug,
-                crate::flow::Act::FreshFixes {
-                    fresh,
-                    picked: false,
-                },
-            ),
             PanelOutcome::Untick(stage) => self.reopen_stage(&project, &slug, stage),
             PanelOutcome::GoToCurrent => self.feature_cursor_to_current_of(&project, &slug),
             PanelOutcome::StartOver(stage) => self.ask_start_over(&project, &slug, stage),
             PanelOutcome::NotYet(first) => {
                 self.show_warning(format!("Mark {} done first", first.label()));
-            }
-            PanelOutcome::Touch(repo) => {
-                self.flow_act::<()>(&project, &slug, crate::flow::Act::Touch { repo });
             }
             PanelOutcome::RemoveRepo(key) => {
                 let keys = vec![key];
@@ -756,6 +681,28 @@ impl Gerdr {
             PanelOutcome::New => self.open_new_feature(None),
             // In its own tab, its workspace opened if need be.
             PanelOutcome::Show(to) => self.open_feature(&project, &to),
+            // Done by their command, above.
+            PanelOutcome::SetUp
+            | PanelOutcome::SendPrompt(_)
+            | PanelOutcome::ResumeAgent(_)
+            | PanelOutcome::Continue(_)
+            | PanelOutcome::RunFailed
+            | PanelOutcome::RerunCheck(_)
+            | PanelOutcome::StopCheck(_)
+            | PanelOutcome::StopChecks
+            | PanelOutcome::PlanFixes
+            | PanelOutcome::MakeVerifyFixes
+            | PanelOutcome::AskFixPlan
+            | PanelOutcome::AskReviewer
+            | PanelOutcome::WriteFinalPlan
+            | PanelOutcome::UpdatePrHead
+            | PanelOutcome::WriteSummary
+            | PanelOutcome::PullBase(_)
+            | PanelOutcome::ResolveConflicts(..)
+            | PanelOutcome::ResolveAllConflicts(_)
+            | PanelOutcome::FreshMilestones(_)
+            | PanelOutcome::FreshFixes(_)
+            | PanelOutcome::Touch(_) => {}
         }
     }
 
@@ -841,6 +788,56 @@ impl Gerdr {
             (_, Some(r)) => names.label_of(r.project.as_deref(), &r.name),
             _ => key.to_owned(),
         }
+    }
+}
+
+impl PanelOutcome {
+    /// The command that is all it does, on any client: a desktop and a web
+    /// client send it alike. None for one that shows something, asks first,
+    /// or does more.
+    pub(crate) fn plain_act(&self) -> Option<crate::flow::Act> {
+        use crate::{features::shipping::run::ShipRun, flow::Act};
+        Some(match self {
+            Self::SetUp => Act::SetUpAgain,
+            Self::SendPrompt(stage) => Act::Send { stage: *stage },
+            Self::ResumeAgent(stage) => Act::Resume { stage: *stage },
+            Self::Continue(stage) => Act::Continue { stage: *stage },
+            Self::RunFailed => Act::RerunFailedChecks,
+            Self::RerunCheck(index) => Act::RerunCheck { index: *index },
+            Self::StopCheck(index) => Act::StopChecks {
+                index: Some(*index),
+            },
+            Self::StopChecks => Act::StopChecks { index: None },
+            Self::PlanFixes => Act::PlanVerifyFixes,
+            Self::MakeVerifyFixes => Act::MakeVerifyFixes,
+            Self::AskFixPlan => Act::AskFixPlan,
+            Self::AskReviewer => Act::AskReviewer,
+            Self::WriteFinalPlan => Act::WriteFinalPlan,
+            Self::UpdatePrHead => Act::UpdatePrHead,
+            Self::WriteSummary => Act::WriteSummary,
+            Self::FreshMilestones(fresh) => Act::FreshMilestones { fresh: *fresh },
+            Self::FreshFixes(fresh) => Act::FreshFixes {
+                fresh: *fresh,
+                picked: false,
+            },
+            Self::Touch(repo) => Act::Touch { repo: repo.clone() },
+            Self::PullBase(repo) => Act::ShipRun {
+                run: Box::new(ShipRun::PullBase { repo: repo.clone() }),
+            },
+            Self::ResolveConflicts(repo, planning) => Act::ShipRun {
+                run: Box::new(ShipRun::ResolveConflicts {
+                    planning: *planning,
+                    only: Some(repo.clone()),
+                }),
+            },
+            Self::ResolveAllConflicts(planning) => Act::ShipRun {
+                run: Box::new(ShipRun::ResolveConflicts {
+                    planning: *planning,
+                    only: None,
+                }),
+            },
+            _ => return None,
+        })
     }
 }
 

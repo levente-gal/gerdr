@@ -1258,22 +1258,9 @@ impl Gerdr {
         }
     }
 
-    /// Why feature `slug`'s fixes can't be made now, as `make_fixes_now`
-    /// says it: asked first, so nothing is asked in vain.
+    /// See `View::fixes_refusal`.
     fn fixes_refusal(&self, project: &str, slug: &str) -> Option<String> {
-        // Planned while the checks run: what they fail later goes in first.
-        let planned_early = (self.feature(project, slug)).is_some_and(|f| {
-            (f.fix_round.as_ref()).is_some_and(|r| {
-                r.stage == Stage::Verify && r.trail.run == f.verify.as_ref().map(|v| v.n)
-            })
-        });
-        if planned_early && self.view.checks_under_way(project, slug) {
-            let title = (self.feature(project, slug)).map_or("", |f| f.title.as_str());
-            return Some(format!(
-                "The checks of \u{201c}{title}\u{201d} still run: make the fixes once they end, as what fails later joins the plan"
-            ));
-        }
-        self.view.checks_refusal(project, slug)
+        self.view.fixes_refusal(project, slug)
     }
 
     /// Send the file under review back to its agent with `comments`
@@ -1417,6 +1404,26 @@ impl crate::flow::engine::Engine {
             draft.comments = sent;
             self.save_feature(project, slug);
         }
+    }
+}
+
+impl crate::flow::view::View {
+    /// Why feature `slug`'s fixes can't be made now, as `make_fixes_now`
+    /// says it: asked first, so nothing is asked in vain.
+    pub(crate) fn fixes_refusal(&self, project: &str, slug: &str) -> Option<String> {
+        // Planned while the checks run: what they fail later goes in first.
+        let planned_early = (self.feature(project, slug)).is_some_and(|f| {
+            (f.fix_round.as_ref()).is_some_and(|r| {
+                r.stage == Stage::Verify && r.trail.run == f.verify.as_ref().map(|v| v.n)
+            })
+        });
+        if planned_early && self.checks_under_way(project, slug) {
+            let title = (self.feature(project, slug)).map_or("", |f| f.title.as_str());
+            return Some(format!(
+                "The checks of \u{201c}{title}\u{201d} still run: make the fixes once they end, as what fails later joins the plan"
+            ));
+        }
+        self.checks_refusal(project, slug)
     }
 }
 

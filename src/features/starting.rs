@@ -283,6 +283,28 @@ pub(crate) fn clock(d: Duration) -> String {
 }
 
 impl Starting {
+    /// What the user is asked before `act`, if it is asked: the title, the
+    /// words and the button that goes on. Ending it is; a retry isn't.
+    pub(crate) fn asks(&self, act: Act) -> Option<(String, String, &'static str)> {
+        let title = &self.title;
+        match act {
+            Act::Retry => None,
+            Act::Stop => Some((
+                format!("Stop making \u{201c}{title}\u{201d}?"),
+                "What was made of it so far is taken down again.".into(),
+                "Stop",
+            )),
+            Act::Discard => Some((
+                format!("Discard \u{201c}{title}\u{201d}?"),
+                match self.claimed.is_some() {
+                    true => "Its page goes, and the issue taken for it goes back.".into(),
+                    false => "Its page goes.".into(),
+                },
+                "Discard",
+            )),
+        }
+    }
+
     /// A start named `title` running `steps`, the first begun `now`.
     pub(crate) fn new(title: String, steps: &[Step], then: Then, now: Instant) -> Self {
         let mut steps: Vec<StepRun> = (steps.iter())

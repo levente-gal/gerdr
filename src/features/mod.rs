@@ -119,7 +119,12 @@ pub(crate) mod tests;
 mod texts;
 
 pub(crate) use self::{
-    cards::*, page_actions::*, page_view::*, phone_page::PhoneAct, rows::*, texts::*,
+    cards::*,
+    page_actions::*,
+    page_view::*,
+    phone_page::{PhoneAct, WebPress, begun, starting_press},
+    rows::*,
+    texts::*,
 };
 use self::{
     panel_model::{Guarded, KeyEffect, Synced, TickStep},

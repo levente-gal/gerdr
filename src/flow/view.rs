@@ -21,3 +21,16 @@ pub struct View {
     /// Linear, if set up: issues are taken and given back there.
     pub linear: Option<crate::config::Linear>,
 }
+
+impl View {
+    /// Take the flow settings from the settings file as it is now: the rest
+    /// of it is the caller's.
+    pub(crate) fn take_settings(&mut self) -> crate::config::Settings {
+        let mut settings = crate::config::load();
+        self.cli_agents = crate::agents::cli::installed(&settings.agents);
+        self.skills = std::mem::take(&mut settings.skills);
+        self.fixes = std::mem::take(&mut settings.fixes);
+        self.linear = settings.linear.take();
+        settings
+    }
+}
