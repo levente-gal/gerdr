@@ -1207,6 +1207,30 @@ pub fn commit_paths(dir: &Path, paths: &[String], msg: &str) -> OpResult {
     op.done()
 }
 
+/// Of `paths` (as `commit_paths` takes them), those whose staged copy
+/// differs from HEAD's. Right after `commit_paths` none should: a commit
+/// hook that rewrote the index (lint-staged on `--only`) leaves some.
+pub fn staged_apart(dir: &Path, paths: &[String]) -> Vec<String> {
+    if paths.is_empty() {
+        return Vec::new();
+    }
+    let top = top(dir);
+    let mut args = vec![
+        "--literal-pathspecs",
+        "diff",
+        "--cached",
+        "--name-only",
+        "-z",
+        "--",
+    ];
+    args.extend(paths.iter().map(String::as_str));
+    let out = query(&top, &args).unwrap_or_default();
+    out.split('\0')
+        .filter(|p| !p.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
 /// Amend the last commit with `paths` (as `commit_paths` takes them; none
 /// to only reword it), and only them: its message replaced by `msg`, or
 /// kept without one. Other files already staged stay staged, out of it.
@@ -3341,6 +3365,24 @@ pub(crate) mod tests {
             .collect();
         all.sort();
         all
+    }
+
+    #[test]
+    fn staged_apart_finds_a_staged_copy_unlike_head() {
+        let fx = Fx::local();
+        let dir = &fx.repo;
+        commit(dir, "a", "a");
+        commit(dir, "b", "b");
+        write(dir, "a", "changed");
+        let paths = vec!["a".to_owned(), "b".to_owned()];
+        commit_paths(dir, &paths, "m").unwrap();
+        assert!(staged_apart(dir, &paths).is_empty());
+        // As a commit hook rewriting the index leaves it.
+        write(dir, "a", "hook");
+        run(dir, &["add", "a"]);
+        write(dir, "a", "changed");
+        assert_eq!(staged_apart(dir, &paths), ["a"]);
+        assert!(staged_apart(dir, &[]).is_empty());
     }
 
     #[test]

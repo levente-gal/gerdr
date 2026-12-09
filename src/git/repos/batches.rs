@@ -2252,6 +2252,14 @@ impl Gerdr {
                         false => perform(&task, &step),
                     };
                     let after = (!stopped).then(|| runner::head(&root)).flatten();
+                    let committed = matches!(
+                        task.kind,
+                        BatchKind::Commit { .. } | BatchKind::Amend { .. }
+                    );
+                    let staged_apart = match result.is_ok() && committed {
+                        true => runner::staged_apart(&root, &task.job.files),
+                        false => Vec::new(),
+                    };
                     runner::watch(None);
                     drop(turn);
                     Queue::done(&queue, &task);
@@ -2261,6 +2269,7 @@ impl Gerdr {
                         result,
                         before,
                         after,
+                        staged_apart,
                     });
                 }
             });
@@ -2284,7 +2293,28 @@ impl Gerdr {
                 result,
                 before,
                 after,
+                staged_apart,
             } => {
+                if !staged_apart.is_empty() {
+                    let n = staged_apart.len();
+                    tracing::warn!(
+                        "{}: committed, but the staged copy differs for {}",
+                        root.display(),
+                        staged_apart.join(", ")
+                    );
+                    let files = if n == 1 {
+                        "1 file".to_owned()
+                    } else {
+                        format!("{n} files")
+                    };
+                    let name = root.file_name().unwrap_or_default().to_string_lossy();
+                    self.toast(
+                        format!(
+                            "{name}: committed, but {files} still staged differently: a commit hook changed them; git restore --staged clears it"
+                        ),
+                        Level::Warning,
+                    );
+                }
                 if let Some(run) = self.repos.batch_run_mut(batch, &root) {
                     run.before = before;
                     run.after = after;

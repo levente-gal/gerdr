@@ -1102,6 +1102,9 @@ pub enum RepoEvent {
         result: OpResult,
         before: Option<Head>,
         after: Option<Head>,
+        /// Files committed whose staged copy still differs from the
+        /// commit (`runner::staged_apart`).
+        staged_apart: Vec<String>,
     },
     /// The fetch on opening the panel is done.
     Fetched,
