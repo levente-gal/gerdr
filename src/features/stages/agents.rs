@@ -1735,23 +1735,15 @@ impl Gerdr {
         let Some(feature) = self.feature(project, slug) else {
             return;
         };
-        if !self.view.stage_agent_moved(&self.projects, feature, stage) {
-            return;
+        let restarts = stage == Stage::AiReview && !feature.is_done(stage);
+        if restarts && self.view.stage_agent_moved(&self.projects, feature, stage) {
+            return self.start_stage_agent(project, slug, stage, true);
         }
-        match stage {
-            Stage::AiReview if !feature.is_done(stage) => {
-                self.start_stage_agent(project, slug, stage, true);
-            }
-            Stage::AiReview => self.show_notice(
-                "AI review is done: the picked agent reviews when it runs again".to_owned(),
-            ),
-            Stage::Build if feature.is_done(stage) => self.show_notice(
-                "The next fixes start the picked agent: the open one keeps its tab".to_owned(),
-            ),
-            _ => self.show_notice(format!(
-                "The {} agent already open goes on: restart it to use the pick",
-                stage.label()
-            )),
+        if let Some(text) = self
+            .view
+            .picked_notice(&self.projects, project, slug, stage)
+        {
+            self.show_notice(text);
         }
     }
 
@@ -4150,6 +4142,36 @@ impl crate::flow::view::View {
             && !feature.is_done(stage)
             && self.stage_agent_moved(projects, &feature, stage);
         restarts.then_some(Act::Start { stage, fresh: true })
+    }
+
+    /// What a desktop says after a pick of `stage`'s agent, model or effort
+    /// of feature `slug` that the open agent doesn't take: it goes on, or
+    /// the pick waits for its next start. None when nothing is open to go
+    /// on, or when AI review reviews again with it (`after_pick`).
+    pub(crate) fn picked_notice(
+        &self,
+        projects: &crate::projects::Store,
+        project: &str,
+        slug: &str,
+        stage: Stage,
+    ) -> Option<String> {
+        let feature = self.feature(project, slug)?;
+        if !self.stage_agent_moved(projects, feature, stage) {
+            return None;
+        }
+        Some(match stage {
+            Stage::AiReview if !feature.is_done(stage) => return None,
+            Stage::AiReview => {
+                "AI review is done: the picked agent reviews when it runs again".to_owned()
+            }
+            Stage::Build if feature.is_done(stage) => {
+                "The next fixes start the picked agent: the open one keeps its tab".to_owned()
+            }
+            _ => format!(
+                "The {} agent already open goes on: restart it to use the pick",
+                stage.label()
+            ),
+        })
     }
 
     /// What a fresh start of `stage`'s agent of feature `slug` asks first,

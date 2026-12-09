@@ -848,12 +848,14 @@ pub(crate) enum WebPress {
     /// Send these commands, in turn, the next only if the one before was done.
     Acts(Vec<crate::flow::Act>),
     /// Ask first, as a desktop's confirm does: `title`, `body`, and its `go`
-    /// button, which sends `acts`.
+    /// button, which sends `acts`. `first` is sent before it asks: a pick
+    /// stays when the restart it asks about is cancelled, as on the desktop.
     Asks {
         title: String,
         body: String,
         go: String,
         acts: Vec<crate::flow::Act>,
+        first: Vec<crate::flow::Act>,
     },
     /// Say this, and do nothing.
     Refused(String),
@@ -932,7 +934,8 @@ impl crate::flow::view::View {
                     title,
                     body,
                     go: "Start fresh".into(),
-                    acts: vec![act, after],
+                    acts: vec![after],
+                    first: vec![act],
                 },
                 None => WebPress::Acts(vec![act, after]),
             }
@@ -982,6 +985,7 @@ impl crate::flow::view::View {
                         body,
                         go: "Start fresh".into(),
                         acts: vec![act],
+                        first: Vec::new(),
                     },
                     None => WebPress::Acts(vec![act]),
                 };
@@ -1063,6 +1067,7 @@ impl crate::flow::view::View {
                         body,
                         go,
                         acts,
+                        first: Vec::new(),
                     };
                 }
                 acts
@@ -1074,6 +1079,7 @@ impl crate::flow::view::View {
                         body,
                         go: "Start over".into(),
                         acts: vec![Act::StartOver { stage: *stage }],
+                        first: Vec::new(),
                     },
                     Err(why) => WebPress::Refused(why),
                 };

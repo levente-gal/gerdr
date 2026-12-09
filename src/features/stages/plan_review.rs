@@ -1265,6 +1265,75 @@ impl crate::flow::view::View {
             .collect()
     }
 
+    /// Each suggestion of feature `slug` and how it stands: read before a
+    /// web client's press, for `suggestions_said` after it.
+    pub(crate) fn suggestion_states(&self, project: &str, slug: &str) -> Vec<(String, State)> {
+        (self.feature(project, slug))
+            .and_then(|f| f.plan_review.as_ref())
+            .map_or_else(Vec::new, |r| {
+                (r.suggestions.iter())
+                    .map(|s| (s.id.clone(), s.state))
+                    .collect()
+            })
+    }
+
+    /// What the desktop's toast says once feature `slug`'s suggestions
+    /// stood as `before` and stand as now, with its button: one decided
+    /// (Undo, or what comes next once none is left), or all accepted.
+    pub(crate) fn suggestions_said(
+        &self,
+        project: &str,
+        slug: &str,
+        before: &[(String, State)],
+    ) -> Option<(String, Option<(String, crate::flow::button::Button)>)> {
+        use crate::flow::{Act, button::Button};
+        let review = self.feature(project, slug)?.plan_review.as_ref()?;
+        let changed: Vec<(&str, State, State)> = (before.iter())
+            .filter_map(|(id, was)| {
+                let now = review.suggestion(id)?.state;
+                (now != *was).then_some((id.as_str(), *was, now))
+            })
+            .collect();
+        let button = |label: &str, act| Some((label.to_owned(), Button::act(project, slug, act)));
+        match changed.as_slice() {
+            [] => None,
+            [(id, was, now)] => {
+                let decides = *was == State::Open;
+                if decides && review.open() == 0 {
+                    let label = match review.any_accepted() {
+                        true => "Write final plan",
+                        false => "Use the plan as it is",
+                    };
+                    return Some((all_decided_text(review), button(label, Act::WriteFinalPlan)));
+                }
+                let decision = match now {
+                    State::Accepted => Decision::Accept,
+                    State::Rejected => Decision::Reject(String::new()),
+                    State::Open => Decision::Clear,
+                };
+                let undo = decides.then(|| {
+                    let change = PlanChange::Decide {
+                        id: (*id).to_owned(),
+                        decision: Decision::Clear,
+                        logged: decided_text(id, *now, &Decision::Clear),
+                    };
+                    button("Undo", Act::PlanReview { change })
+                });
+                Some((decided_text(id, *was, &decision), undo.flatten()))
+            }
+            many if many.iter().all(|(_, _, now)| *now == State::Accepted) => {
+                let ids: Vec<String> = many.iter().map(|(id, ..)| (*id).to_owned()).collect();
+                let mut text = format!("{} accepted", plural(ids.len(), "suggestion"));
+                if let waiting @ 1.. = review.waiting_answer() {
+                    text = format!("{text}; {}", waiting_text(waiting));
+                }
+                let change = PlanChange::ReopenAll { ids };
+                Some((text, button("Undo", Act::PlanReview { change })))
+            }
+            _ => None,
+        }
+    }
+
     /// The commands a client with no desk of its own sends for `act` on
     /// suggestion `id` of feature `slug`, `text` written for it (a reason,
     /// a comment, an answer), as the page's card does them; why not.

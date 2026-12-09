@@ -3675,3 +3675,53 @@ fn a_phone_press_is_the_command_a_desktop_sends() {
     };
     assert_eq!(review.act(), None);
 }
+
+#[test]
+fn the_web_says_what_the_desktop_says_after_a_suggestion_is_decided() {
+    use crate::feature::plan_review::{self, PlanReview, State};
+    use crate::flow::{Act, button::Button, view::View};
+    let mut f = feature("p", vec![repo("api", true)], stage_index(Stage::PlanReview));
+    let mut review = PlanReview::default();
+    let raws = plan_review::parse(
+        r#"{"suggestions": [{"kind": "question", "plan": "M1", "title": "A?", "why": "w"},
+            {"kind": "question", "plan": "M2", "title": "B?", "why": "w"}]}"#,
+    )
+    .unwrap();
+    let ids = plan_review::import(&mut review, 1, raws).ids;
+    f.plan_review = Some(review);
+    let mut web = View::default();
+    web.features.all.insert("acme".into(), vec![f]);
+    let set = |web: &mut View, i: usize, state: State| {
+        let f = &mut web.features.all.get_mut("acme").unwrap()[0];
+        let review = f.plan_review.as_mut().unwrap();
+        let s = review
+            .suggestions
+            .iter_mut()
+            .find(|s| s.id == ids[i])
+            .unwrap();
+        s.state = state;
+    };
+    let before = web.suggestion_states("acme", "p");
+    assert_eq!(web.suggestions_said("acme", "p", &before), None);
+    // One decided while another is open: its words, and Undo.
+    set(&mut web, 0, State::Accepted);
+    let (text, button) = web.suggestions_said("acme", "p", &before).unwrap();
+    assert_eq!(text, format!("Suggestion {} accepted", ids[0]));
+    assert!(
+        matches!(&button, Some((label, Button::Act { act: Act::PlanReview { .. }, .. })) if label == "Undo")
+    );
+    // The last decided: what comes next.
+    let before = web.suggestion_states("acme", "p");
+    set(&mut web, 1, State::Rejected);
+    let (text, button) = web.suggestions_said("acme", "p", &before).unwrap();
+    assert_eq!(text, "All suggestions decided: 1 accepted");
+    assert!(
+        matches!(&button, Some((label, Button::Act { act: Act::WriteFinalPlan, .. })) if label == "Write final plan")
+    );
+    // Reopened: said so, nothing to undo.
+    let before = web.suggestion_states("acme", "p");
+    set(&mut web, 1, State::Open);
+    let (text, button) = web.suggestions_said("acme", "p", &before).unwrap();
+    assert_eq!(text, format!("Suggestion {} reopened", ids[1]));
+    assert!(button.is_none());
+}

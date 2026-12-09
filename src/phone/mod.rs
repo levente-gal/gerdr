@@ -743,8 +743,9 @@ fn do_button(button: crate::flow::button::Button) -> Went {
 /// What a press of the page's button names, as found on its feature's page.
 enum Pressed {
     Acts(Vec<crate::flow::Act>),
-    /// Asked first: these words, then `.1` once the user said Go.
-    Asks(Value, Vec<crate::flow::Act>),
+    /// Asked first: these words, then `.1` once the user said Go; `.2`
+    /// goes before it asks.
+    Asks(Value, Vec<crate::flow::Act>, Vec<crate::flow::Act>),
     Refused(String),
     Desk,
 }
@@ -760,7 +761,11 @@ fn press(project: &str, slug: &str, args: &Value) -> Reply {
     let other = args["other"].as_bool().unwrap_or(false);
     let text = args["text"].as_str().unwrap_or_default().trim();
     let store = projects::Store::load().0;
+    // What the desktop says after it is read from how things stood before.
+    let (mut before, mut pick) = (Vec::new(), None);
     let found = flow_link::with_view(|view| {
+        use crate::features::PanelOutcome as O;
+        let (before, pick) = (&mut before, &mut pick);
         let feature = view.feature(project, slug);
         if let Some(machine) = feature.and_then(|f| f.writer.as_deref()) {
             let why = format!("{machine} writes it: act there, or take it over on the desktop");
@@ -778,7 +783,8 @@ fn press(project: &str, slug: &str, args: &Value) -> Reply {
                 Some((title, body, go)) => {
                     let asks = json!({ "title": title, "body": body, "go": go, "other": null });
                     // Ending a start stops it, as the desktop's confirm does.
-                    Pressed::Asks(asks, vec![start(crate::features::starting::Act::Stop)])
+                    let stop = start(crate::features::starting::Act::Stop);
+                    Pressed::Asks(asks, vec![stop], Vec::new())
                 }
             };
         }
@@ -786,8 +792,12 @@ fn press(project: &str, slug: &str, args: &Value) -> Reply {
             Err(why) => return Pressed::Refused(why),
             Ok((outcome, asks, _)) => (outcome, asks),
         };
+        *before = view.suggestion_states(project, slug);
+        *pick = match outcome {
+            O::PickAgent(stage, _) | O::PickModel(stage) | O::PickEffort(stage) => Some(stage),
+            _ => None,
+        };
         // A pick's empty answer is the agent's own default.
-        use crate::features::PanelOutcome as O;
         let picks = matches!(outcome, O::PickModel(_) | O::PickEffort(_));
         if asks.is_some() && text.is_empty() && !picks {
             return Pressed::Refused("Write what it asks for first".into());
@@ -799,9 +809,10 @@ fn press(project: &str, slug: &str, args: &Value) -> Reply {
                 body,
                 go,
                 acts,
+                first,
             } => {
                 let asks = json!({ "title": title, "body": body, "go": go, "other": null });
-                Pressed::Asks(asks, acts)
+                Pressed::Asks(asks, acts, first)
             }
             WebPress::Refused(why) => Pressed::Refused(why),
             WebPress::Desk => Pressed::Desk,
@@ -810,10 +821,22 @@ fn press(project: &str, slug: &str, args: &Value) -> Reply {
     match found {
         Err(why) => Reply::error(502, &why),
         Ok(Pressed::Refused(why)) => Reply::json(&json!({ "error": why })),
-        Ok(Pressed::Asks(asks, _)) if !confirm => Reply::json(&json!({ "said": [], "asks": asks })),
-        Ok(Pressed::Asks(_, acts)) => said_reply(run_acts(project, slug, acts, None)),
+        Ok(Pressed::Asks(asks, _, first)) if !confirm => {
+            let went = run_acts(project, slug, first, None);
+            match went.error {
+                Some(why) => Reply::json(&json!({ "error": why })),
+                None => Reply::json(&json!({ "said": went.said, "asks": asks })),
+            }
+        }
+        Ok(Pressed::Asks(_, acts, _)) => {
+            let mut went = run_acts(project, slug, acts, None);
+            said_after(project, slug, &store, &before, pick, &mut went);
+            said_reply(went)
+        }
         Ok(Pressed::Acts(acts)) => {
-            said_reply(run_acts(project, slug, acts, confirm.then_some(other)))
+            let mut went = run_acts(project, slug, acts, confirm.then_some(other));
+            said_after(project, slug, &store, &before, pick, &mut went);
+            said_reply(went)
         }
         Ok(Pressed::Desk) => {
             let mut request = args.clone();
@@ -823,6 +846,35 @@ fn press(project: &str, slug: &str, args: &Value) -> Reply {
             desk(project, &request)
         }
     }
+}
+
+/// What the desktop says after a press that `went` well, the flow said
+/// nothing of: a suggestion decided (from how they stood `before`), or a
+/// pick of `stage`'s agent that the open one doesn't take.
+fn said_after(
+    project: &str,
+    slug: &str,
+    store: &projects::Store,
+    before: &[(String, crate::feature::plan_review::State)],
+    pick: Option<Stage>,
+    went: &mut Went,
+) {
+    let bad = |s: &Value| matches!(s["level"].as_str(), Some("warning" | "error"));
+    if went.error.is_some() || went.asks.is_some() || went.said.iter().any(bad) {
+        return;
+    }
+    let more = flow_link::with_view(|view| {
+        let mut said = Vec::new();
+        if let Some((text, button)) = view.suggestions_said(project, slug, before) {
+            let button = button.and_then(|(label, b)| button_json(&label, &b));
+            said.push(json!({ "text": text, "level": "success", "button": button }));
+        }
+        if let Some(text) = pick.and_then(|s| view.picked_notice(store, project, slug, s)) {
+            said.push(json!({ "text": text, "level": "info" }));
+        }
+        said
+    });
+    went.said.extend(more.unwrap_or_default());
 }
 
 /// Send feature `slug`'s file waiting for review back to its agent, with
