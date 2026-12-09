@@ -803,9 +803,9 @@ fn read_gh_token() -> Option<String> {
 fn gh_token_in_file() -> bool {
     let dir = std::env::var_os("GH_CONFIG_DIR")
         .map(PathBuf::from)
-        .or_else(|| std::env::var_os("XDG_CONFIG_HOME").map(|d| PathBuf::from(d).join("gh")))
-        .or_else(|| crate::home_dir().map(|h| h.join(".config/gh")));
-    dir.and_then(|dir| std::fs::read_to_string(dir.join("hosts.yml")).ok())
+        .unwrap_or_else(|| crate::sys::dirs::config().join("gh"));
+    std::fs::read_to_string(dir.join("hosts.yml"))
+        .ok()
         .is_some_and(|hosts| hosts.contains("oauth_token:"))
 }
 

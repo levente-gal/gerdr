@@ -16,6 +16,8 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
+use crate::sys::clock::Local;
+
 /// The file's format version.
 pub const VERSION: u32 = 1;
 
@@ -162,19 +164,8 @@ const NIGHT_ENDS: i32 = 5;
 /// can't be worked out.
 pub fn tomorrow_morning(now: u64) -> u64 {
     let fallback = now + 24 * 3600;
-    let Ok(time) = libc::time_t::try_from(now) else {
+    let Some(at) = Local::at(now).and_then(|local| morning_after(local).secs()) else {
         return fallback;
-    };
-    // SAFETY: `localtime_r` only writes the `tm` it is given (zeroed, a
-    // valid `tm`) and reads `time`; `mktime` only reads and normalises
-    // the `tm` it is given. Both are thread-safe, unlike `localtime`.
-    let at = unsafe {
-        let mut tm: libc::tm = std::mem::zeroed();
-        if libc::localtime_r(&time, &mut tm).is_null() {
-            return fallback;
-        }
-        let mut morning = morning_after(tm);
-        libc::mktime(&mut morning)
     };
     match u64::try_from(at) {
         Ok(at) if at > now => at,
@@ -182,18 +173,17 @@ pub fn tomorrow_morning(now: u64) -> u64 {
     }
 }
 
-/// The broken-down local time of the morning after `tm`, for `mktime` to
+/// The local time of the morning after `local`, for `Local::secs` to
 /// normalise (a day past the month's end rolls over) and to work out
-/// daylight saving time for (`tm_isdst` -1).
-fn morning_after(mut tm: libc::tm) -> libc::tm {
-    if tm.tm_hour >= NIGHT_ENDS {
-        tm.tm_mday += 1;
+/// daylight saving time for.
+fn morning_after(mut local: Local) -> Local {
+    if local.hour >= NIGHT_ENDS {
+        local.day += 1;
     }
-    tm.tm_hour = MORNING;
-    tm.tm_min = 0;
-    tm.tm_sec = 0;
-    tm.tm_isdst = -1;
-    tm
+    local.hour = MORNING;
+    local.minute = 0;
+    local.second = 0;
+    local
 }
 
 /// Forget the triage entries not seen for `PRUNE_AFTER` before `now`, and
@@ -321,42 +311,37 @@ mod tests {
         assert_eq!(todos, ["t1", "t3"]);
     }
 
-    fn tm(mday: i32, hour: i32, min: i32) -> libc::tm {
-        // SAFETY: a zeroed `tm` is a valid one.
-        let mut tm: libc::tm = unsafe { std::mem::zeroed() };
-        tm.tm_year = 126;
-        tm.tm_mon = 9;
-        tm.tm_mday = mday;
-        tm.tm_hour = hour;
-        tm.tm_min = min;
-        tm.tm_sec = 30;
-        tm.tm_isdst = 0;
-        tm
+    fn tm(day: i32, hour: i32, minute: i32) -> Local {
+        Local {
+            year: 2026,
+            month: 10,
+            day,
+            hour,
+            minute,
+            second: 30,
+            weekday: 0,
+            yearday: 0,
+        }
     }
 
     #[test]
     fn the_morning_after_is_the_next_days_nine_oclock() {
-        let at = |tm: libc::tm| (tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec, tm.tm_isdst);
-        assert_eq!(at(morning_after(tm(27, 14, 5))), (28, 9, 0, 0, -1));
-        assert_eq!(at(morning_after(tm(27, 9, 0))), (28, 9, 0, 0, -1));
-        assert_eq!(at(morning_after(tm(27, 5, 0))), (28, 9, 0, 0, -1));
-        assert_eq!(at(morning_after(tm(27, 23, 59))), (28, 9, 0, 0, -1));
+        let at = |l: Local| (l.day, l.hour, l.minute, l.second);
+        assert_eq!(at(morning_after(tm(27, 14, 5))), (28, 9, 0, 0));
+        assert_eq!(at(morning_after(tm(27, 9, 0))), (28, 9, 0, 0));
+        assert_eq!(at(morning_after(tm(27, 5, 0))), (28, 9, 0, 0));
+        assert_eq!(at(morning_after(tm(27, 23, 59))), (28, 9, 0, 0));
         // Past midnight, before the night is over: this morning.
-        assert_eq!(at(morning_after(tm(27, 0, 10))), (27, 9, 0, 0, -1));
-        assert_eq!(at(morning_after(tm(27, 4, 59))), (27, 9, 0, 0, -1));
-        // The month's end is left for `mktime` to roll over.
-        assert_eq!(at(morning_after(tm(31, 12, 0))), (32, 9, 0, 0, -1));
+        assert_eq!(at(morning_after(tm(27, 0, 10))), (27, 9, 0, 0));
+        assert_eq!(at(morning_after(tm(27, 4, 59))), (27, 9, 0, 0));
+        // The month's end is left for `Local::secs` to roll over.
+        assert_eq!(at(morning_after(tm(31, 12, 0))), (32, 9, 0, 0));
     }
 
-    /// The local hour and minute at `secs`.
+    /// The local day of the year, hour and minute at `secs`.
     fn local(secs: u64) -> (i32, i32, i32) {
-        let time = secs as libc::time_t;
-        // SAFETY: as in `tomorrow_morning`.
-        unsafe {
-            let mut tm: libc::tm = std::mem::zeroed();
-            assert!(!libc::localtime_r(&time, &mut tm).is_null());
-            (tm.tm_yday, tm.tm_hour, tm.tm_min)
-        }
+        let l = Local::at(secs).unwrap();
+        (l.yearday, l.hour, l.minute)
     }
 
     #[test]
