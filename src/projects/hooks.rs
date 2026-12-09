@@ -7,7 +7,6 @@
 
 use std::{
     fs::File,
-    os::unix::process::CommandExt,
     path::{Path, PathBuf},
     process::{Command, Stdio},
     time::{Duration, Instant},
@@ -15,7 +14,15 @@ use std::{
 
 use smithay::reexports::calloop::channel;
 
-use crate::{home_dir, panes::herdr, projects::Project};
+use crate::{
+    panes::herdr,
+    projects::Project,
+    sys::{
+        dirs,
+        process::{self, Pid, Signal},
+        shell,
+    },
+};
 
 /// How long the start commands may take: pulling images is slow.
 pub const BEFORE_START_TIMEOUT: Duration = Duration::from_secs(5 * 60);
@@ -70,12 +77,7 @@ pub type Done = (String, Hook, Result<(), String>);
 
 /// The log file of project `id`'s `hook`.
 pub fn log_file(id: &str, hook: Hook) -> PathBuf {
-    let state = std::env::var_os("XDG_STATE_HOME")
-        .map(PathBuf::from)
-        .filter(|dir| dir.is_absolute())
-        .or_else(|| home_dir().map(|home| home.join(".local/state")))
-        .unwrap_or_default();
-    state
+    dirs::state()
         .join("gerdr/hooks")
         .join(format!("{id}-{}.log", hook.slug()))
 }
@@ -87,10 +89,8 @@ fn command(line: &str, dir: &Path, log: &Path) -> std::io::Result<Command> {
         std::fs::create_dir_all(parent)?;
     }
     let out = File::create(log)?;
-    let mut cmd = Command::new("sh");
-    cmd.arg("-c")
-        .arg(line)
-        .current_dir(dir)
+    let mut cmd = shell::line(line);
+    cmd.current_dir(dir)
         .stdin(Stdio::null())
         .stdout(out.try_clone()?)
         .stderr(out);
@@ -103,8 +103,7 @@ fn command(line: &str, dir: &Path, log: &Path) -> std::io::Result<Command> {
 /// line it wrote, else how it ended.
 pub fn run(line: &str, dir: &Path, log: &Path, timeout: Duration) -> Result<(), String> {
     let mut cmd = command(line, dir, log).map_err(|err| err.to_string())?;
-    let mut child = cmd
-        .process_group(0)
+    let mut child = process::new_group(&mut cmd)
         .spawn()
         .map_err(|err| err.to_string())?;
     let deadline = Instant::now() + timeout;
@@ -113,8 +112,8 @@ pub fn run(line: &str, dir: &Path, log: &Path, timeout: Duration) -> Result<(), 
             Ok(Some(status)) => break status,
             Ok(None) if Instant::now() < deadline => std::thread::sleep(POLL),
             Ok(None) => {
-                use crate::sys::process;
-                process::kill_group(process::group_of(&child), libc::SIGKILL);
+                // It leads its group.
+                let _ = process::signal_group(Pid(child.id()), Signal::Kill);
                 // Only reaping: it was just killed.
                 let _ = child.wait();
                 return Err(format!("timed out after {}s", timeout.as_secs()));
@@ -156,14 +155,7 @@ pub fn spawn(id: String, hook: Hook, line: String, dir: PathBuf, tx: channel::Se
 /// and leave it: gerdr is quitting.
 pub fn spawn_detached(id: &str, hook: Hook, line: &str, dir: &Path) {
     let started = command(line, dir, &log_file(id, hook)).and_then(|mut cmd| {
-        // Safety: setsid is async-signal-safe.
-        unsafe {
-            cmd.pre_exec(|| {
-                libc::setsid();
-                Ok(())
-            });
-        }
-        cmd.spawn()
+        process::detach(&mut cmd).spawn()
     });
     if let Err(err) = started {
         tracing::warn!("running project {id}'s {}: {err}", hook.label());

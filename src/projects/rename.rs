@@ -258,7 +258,7 @@ impl Moved {
 
 fn relink(link: &Path, target: &Path) -> std::io::Result<()> {
     fs::remove_file(link)?;
-    std::os::unix::fs::symlink(target, link)
+    crate::sys::fs::link(target, link)
 }
 
 /// What is named by the old id under `data`, and where each goes: only
