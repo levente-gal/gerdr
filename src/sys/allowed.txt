@@ -6,10 +6,7 @@
 # docs/os-seams-wave1.md). "frontend" is the window, not the OS: out of
 # scope until the desktop is a cargo feature.
 
-src/config.rs                               # wave 1: F
 src/handlers.rs                             # frontend: Wayland handlers hold the client fds
-src/main.rs                                 # wave 1: F
-src/nav/switcher.rs                         # wave 1: F
 src/panes/herdr.rs                          # by design: herdr is told XDG_CONFIG_HOME, its own interface on every OS; its event sockets give the event loop their AsFd (ADR 0017)
 src/panes/x11.rs                            # frontend: the X11 bridge
 src/projects/mod.rs                         # by design: "sudo" is a word of the rerun deny list, not a call

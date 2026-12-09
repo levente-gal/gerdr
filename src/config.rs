@@ -1682,11 +1682,7 @@ impl Gerdr {
 /// gerdr's config file: `$XDG_CONFIG_HOME/gerdr/config.toml`, by default
 /// `~/.config/gerdr/config.toml`.
 pub fn config_file() -> PathBuf {
-    let config = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .filter(|dir| dir.is_absolute())
-        .unwrap_or_else(|| home_dir().unwrap_or_default().join(".config"));
-    config.join("gerdr/config.toml")
+    crate::sys::dirs::config().join("gerdr/config.toml")
 }
 
 #[cfg(test)]

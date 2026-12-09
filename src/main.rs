@@ -50,7 +50,6 @@ use std::{
     collections::{HashMap, HashSet},
     ffi::{OsStr, OsString},
     io::Read,
-    os::unix::process::CommandExt,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::Arc,
@@ -116,6 +115,7 @@ use smithay::{
     },
 };
 use sys::paths::tilde;
+use sys::process::{Pid, Signal};
 use ui::menu::{ContextMenu, MenuAction, MenuSpec};
 use ui::rename::{Rename, RenameTarget};
 use ui::toast::Level;
@@ -898,11 +898,6 @@ fn window_app_id(window: &Window) -> String {
     .unwrap_or_default()
 }
 
-fn process_exists(pid: u32) -> bool {
-    // Safety: signal 0 sends nothing, it only asks whether the process exists.
-    unsafe { libc::kill(pid as i32, 0) == 0 }
-}
-
 /// Whether `window` keeps one size whatever it is offered.
 fn is_fixed_size(window: &Window) -> bool {
     let Some(toplevel) = window.toplevel() else {
@@ -1006,15 +1001,12 @@ fn find_pane_record<'a>(
 
 /// Whether process group `group` still has processes.
 fn group_alive(group: i32) -> bool {
-    // Safety: signal 0 only checks.
-    let found = unsafe { libc::kill(-group, 0) } == 0;
-    found || std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
+    sys::process::group_exists(Pid(group as u32))
 }
 
-/// The process group of `pid`.
-fn group_of(pid: u32) -> i32 {
-    // Safety: reads only.
-    unsafe { libc::getpgid(pid as i32) }
+/// The process group of `pid`; none when it is gone.
+fn group_of(pid: u32) -> Option<i32> {
+    sys::process::group_of_pid(Pid(pid)).map(|group| group.0 as i32)
 }
 
 /// The deepest folder holding all of `dirs`.
@@ -1057,7 +1049,11 @@ fn project_detail(dirs: &[&Path], home: Option<&Path>) -> String {
     }
 }
 
-const USAGE: &str = "\
+/// The help text.
+fn usage() -> String {
+    let (config, state) = (sys::dirs::CONFIG_VAR, sys::dirs::STATE_VAR);
+    format!(
+        "\
 usage: gerdr [--project <name>] [--attach] [--] [folder…]
        gerdr --phone [port]
        gerdr --flow
@@ -1069,11 +1065,13 @@ usage: gerdr [--project <name>] [--attach] [--] [folder…]
   -V, --version     show the version
 
 files:
-  settings  $XDG_CONFIG_HOME/gerdr/config.toml (~/.config/gerdr/config.toml)
+  settings  ${config}/gerdr/config.toml (~/.config/gerdr/config.toml)
   projects  ~/.local/share/gerdr/projects/<id>.json
   state     ~/.local/share/gerdr/state.json
-  log       $XDG_STATE_HOME/gerdr/gerdr.log (~/.local/state/gerdr/gerdr.log)
-";
+  log       ${state}/gerdr/gerdr.log (~/.local/state/gerdr/gerdr.log)
+"
+    )
+}
 
 /// What gerdr was started with.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -1802,8 +1800,8 @@ impl Gerdr {
             None => cmd.env_remove("DISPLAY"),
         };
         cmd.env("WAYLAND_DISPLAY", display)
-            .current_dir(dir)
-            .process_group(0);
+            .current_dir(dir);
+        sys::process::new_group(&mut cmd);
         if let Some(log) = panes::launch::log_file(app) {
             cmd.stderr(Stdio::from(log));
         }
@@ -2320,7 +2318,7 @@ impl Gerdr {
                             }
                         }
                         None => {
-                            sys::process::kill_pid(pid, libc::SIGTERM);
+                            let _ = sys::process::signal(Pid(pid), Signal::End);
                         }
                     }
                 }
@@ -5024,7 +5022,7 @@ impl Gerdr {
             .flat_map(|ws| &ws.tabs)
             .flat_map(|tab| &tab.panes)
             .filter_map(|p| self.window_pid(&p.window))
-            .any(|pid| group_of(pid) == group)
+            .any(|pid| group_of(pid) == Some(group))
     }
 
     /// The pid of the client showing `window`.
@@ -5119,9 +5117,9 @@ impl Gerdr {
         // the `zed` itself is ended, not the windows with it.
         // A process, or a process group, gerdr started (see `spawn`).
         if self.group_shows_windows(pid as i32) {
-            sys::process::kill_pid(pid, libc::SIGTERM);
+            let _ = sys::process::signal(Pid(pid), Signal::End);
         } else {
-            sys::process::kill_group(pid as i32, libc::SIGTERM);
+            let _ = sys::process::signal_group(Pid(pid), Signal::End);
         }
     }
 
@@ -5235,7 +5233,7 @@ impl Gerdr {
             lineage.iter().any(|pid| {
                 groups
                     .iter()
-                    .any(|g| *g == *pid as i32 || *g == group_of(*pid))
+                    .any(|g| *g == *pid as i32 || Some(*g) == group_of(*pid))
             })
         };
         if claimed.is_none() && in_groups(&self.procs.retired) {
@@ -5396,7 +5394,7 @@ impl Gerdr {
             .iter()
             .take_while(|pid| **pid != me)
             .find_map(|pid| {
-                let environ = std::fs::read(format!("/proc/{pid}/environ")).ok()?;
+                let environ = sys::process::environ(Pid(*pid))?;
                 self.projects.project_of_environ(&environ)
             })
             .flatten();
@@ -5637,7 +5635,7 @@ impl Gerdr {
         // screen that didn't look like one, a first dialog): its main window
         // is still to come, and goes in the same place. Without this the tab
         // would close, and that window open in whichever tab is shown then.
-        if !asked && pane.x11_app.is_some_and(process_exists) {
+        if !asked && pane.x11_app.is_some_and(|pid| sys::process::can_signal(Pid(pid))) {
             let focus = tab.focused.as_ref() == Some(&pane.window);
             let mut e = Expected::new(pane.x11_app, "", pane.id, focus);
             e.app_command = pane.app_command;
@@ -6222,7 +6220,7 @@ impl Gerdr {
         let end = move |_, _: &mut (), _: &mut Gerdr| {
             for &group in &groups {
                 // A process group gerdr started.
-                sys::process::kill_group(group, libc::SIGTERM);
+                let _ = sys::process::signal_group(Pid(group as u32), Signal::End);
             }
             TimeoutAction::Drop
         };
@@ -6241,7 +6239,7 @@ impl Gerdr {
         self.retire_shared();
         for &group in groups.iter().chain(&self.procs.retired) {
             // A process group gerdr started.
-            sys::process::kill_group(group, libc::SIGTERM);
+            let _ = sys::process::signal_group(Pid(group as u32), Signal::End);
         }
         self.procs.retired.extend(groups);
     }
@@ -7142,8 +7140,7 @@ fn extend_path() {
     let path = std::env::var_os("PATH").unwrap_or_default();
     let mut dirs: Vec<PathBuf> = std::env::split_paths(&path).collect();
     let mise = (std::env::var_os("MISE_DATA_DIR").map(PathBuf::from))
-        .or_else(|| std::env::var_os("XDG_DATA_HOME").map(|d| PathBuf::from(d).join("mise")))
-        .unwrap_or_else(|| home.join(".local/share/mise"));
+        .unwrap_or_else(|| sys::dirs::data().join("mise"));
     let missing: Vec<PathBuf> = [home.join(".local/bin"), home.join(".cargo/bin")]
         .into_iter()
         .chain(Some(mise.join("shims")).filter(|d| d.is_dir()))
@@ -7198,11 +7195,7 @@ pub fn log_path() -> PathBuf {
 /// gerdr's state folder, for logs: `$XDG_STATE_HOME/gerdr`, by default
 /// `~/.local/state/gerdr`.
 pub fn state_dir() -> PathBuf {
-    std::env::var_os("XDG_STATE_HOME")
-        .map(PathBuf::from)
-        .filter(|dir| dir.is_absolute())
-        .unwrap_or_else(|| home_dir().unwrap_or_default().join(".local/state"))
-        .join("gerdr")
+    sys::dirs::state().join("gerdr")
 }
 
 pub fn set_preferred_scale(surface: &WlSurface, scale: f64) {
@@ -7333,7 +7326,7 @@ fn command_line() -> Option<Args> {
     match parse_args(std::env::args_os().skip(1)) {
         Ok(args) => Some(args),
         Err(ArgError::Help) => {
-            print!("{USAGE}");
+            print!("{}", usage());
             None
         }
         Err(ArgError::Version) => {
@@ -7341,7 +7334,7 @@ fn command_line() -> Option<Args> {
             None
         }
         Err(ArgError::Bad(why)) => {
-            eprint!("gerdr: {why}\n{USAGE}");
+            eprint!("gerdr: {why}\n{}", usage());
             std::process::exit(2);
         }
     }

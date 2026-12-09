@@ -25,8 +25,6 @@
 use std::{
     cmp::Reverse,
     collections::{HashMap, HashSet},
-    ffi::OsStr,
-    os::unix::ffi::OsStrExt,
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::atomic::{AtomicU64, Ordering},
@@ -2315,7 +2313,7 @@ fn zoxide_dirs() -> Vec<PathBuf> {
             .stdout
             .split(|b| *b == b'\n')
             .filter(|line| !line.is_empty())
-            .map(|line| PathBuf::from(OsStr::from_bytes(line)))
+            .map(crate::sys::fs::path_from_bytes)
             .collect(),
         Ok(_) => Vec::new(),
         Err(err) => {
