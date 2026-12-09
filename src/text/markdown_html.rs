@@ -5,6 +5,9 @@
 //!
 //! The markdown is an agent's: raw HTML in it is left out (comrak's
 //! `unsafe` stays off), and links to `javascript:` and the like are dropped.
+//! Code blocks are coloured as the desktop colours code (`highlight`): each
+//! run a class (`c-keyword`) the page's theme colours, each line marked with
+//! its line in the file (`data-line`).
 
 /// A file bigger than this isn't rendered: what shows it says so.
 pub(crate) const FILE_MAX: u64 = 512 * 1024;
@@ -13,7 +16,17 @@ pub(crate) const FILE_MAX: u64 = 512 * 1024;
 /// lines it comes from (`data-sourcepos="3:1-5:20"`). Raw HTML is left
 /// out, and links to `javascript:` and the like are dropped.
 pub fn render(text: &str) -> String {
+    render_doc(text, |_| String::new())
+}
+
+/// `render`, each image's address as `image` gives it from the one written:
+/// a local file's the route that serves it, else none.
+pub fn render_doc<F>(text: &str, image: F) -> String
+where
+    F: Fn(&str) -> String + Send + Sync + std::panic::RefUnwindSafe,
+{
     let mut options = comrak::Options::default();
+    options.extension.image_url_rewriter = Some(std::sync::Arc::new(image));
     let ext = &mut options.extension;
     ext.table = true;
     ext.strikethrough = true;
@@ -27,9 +40,136 @@ pub fn render(text: &str) -> String {
     let root = comrak::parse_document(&arena, text, &options);
     crate::text::markdown::hard_item_breaks(root);
     let mut html = String::new();
+    let mut plugins = comrak::options::Plugins::default();
+    plugins.render.codefence_syntax_highlighter = Some(&Coloured);
     // Writing to a String can't fail.
-    let _ = comrak::format_html(root, &options, &mut html);
+    let _ = comrak::format_html_with_plugins(root, &options, &mut html, &plugins);
     html
+}
+
+/// `code`, the lines of `lang_or_path` (a fence's language, a file's path)
+/// from line `first` of its file, as HTML: each line a `span` with its
+/// `data-line`, each run syntect or the light highlighter knows a class
+/// `c-<kind>`; plain where neither knows the language.
+pub fn code_html(lang_or_path: &str, code: &str, first: usize) -> String {
+    let lines: Vec<&str> = code.lines().collect();
+    let mut budget = crate::text::highlight::GRAMMAR_LINES;
+    let spans = (!lang_or_path.is_empty())
+        .then(|| crate::text::highlight::lines(lang_or_path, lines.iter().copied(), &mut budget))
+        .flatten()
+        .unwrap_or_default();
+    let mut out = String::new();
+    for (i, line) in lines.iter().enumerate() {
+        out.push_str(&format!(
+            "<span class=\"line\" data-line=\"{}\">",
+            first + i
+        ));
+        let chars: Vec<char> = line.chars().collect();
+        let mut at = 0;
+        let text = |from: usize, to: usize, out: &mut String| {
+            let run: String = chars[from.min(chars.len())..to.min(chars.len())]
+                .iter()
+                .collect();
+            escape_into(&run, out);
+        };
+        for (range, kind) in spans.get(i).map(Vec::as_slice).unwrap_or_default() {
+            text(at, range.start, &mut out);
+            out.push_str(&format!("<span class=\"c-{}\">", kind_word(*kind)));
+            text(range.start, range.end, &mut out);
+            out.push_str("</span>");
+            at = range.end;
+        }
+        text(at, chars.len(), &mut out);
+        out.push_str("</span>\n");
+    }
+    out
+}
+
+/// What a kind of code is called in the page's classes and theme.
+pub fn kind_word(kind: crate::text::syntax::Kind) -> &'static str {
+    use crate::text::syntax::Kind;
+    match kind {
+        Kind::Keyword => "keyword",
+        Kind::String => "string",
+        Kind::Comment => "comment",
+        Kind::Constant => "constant",
+        Kind::Type => "type",
+        Kind::Function => "function",
+    }
+}
+
+fn escape_into(text: &str, out: &mut String) {
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            c => out.push(c),
+        }
+    }
+}
+
+/// Code blocks coloured by `code_html`, their lines numbered from the
+/// block's first in the file.
+struct Coloured;
+
+impl comrak::adapters::SyntaxHighlighterAdapter for Coloured {
+    fn write_highlighted(
+        &self,
+        output: &mut dyn std::fmt::Write,
+        lang: Option<&str>,
+        code: &str,
+    ) -> std::fmt::Result {
+        let first = FIRST.with(std::cell::Cell::take);
+        output.write_str(&code_html(lang.unwrap_or_default(), code, first))
+    }
+
+    fn write_pre_tag(
+        &self,
+        output: &mut dyn std::fmt::Write,
+        attributes: std::collections::HashMap<&'static str, std::borrow::Cow<'_, str>>,
+    ) -> std::fmt::Result {
+        // The code's first line is the one after the fence.
+        let first = (attributes.get("data-sourcepos"))
+            .and_then(|at| at.split(':').next()?.parse::<usize>().ok())
+            .map_or(1, |n| n + 1);
+        FIRST.with(|f| f.set(first));
+        write_tag(output, "pre", &attributes)
+    }
+
+    fn write_code_tag(
+        &self,
+        output: &mut dyn std::fmt::Write,
+        attributes: std::collections::HashMap<&'static str, std::borrow::Cow<'_, str>>,
+    ) -> std::fmt::Result {
+        write_tag(output, "code", &attributes)
+    }
+}
+
+thread_local! {
+    /// The line in the file of the code block being written: its `pre` tag
+    /// says it, then its code is written.
+    static FIRST: std::cell::Cell<usize> = const { std::cell::Cell::new(1) };
+}
+
+/// An opening tag with `attributes`, escaped, in a steady order.
+fn write_tag(
+    output: &mut dyn std::fmt::Write,
+    tag: &str,
+    attributes: &std::collections::HashMap<&'static str, std::borrow::Cow<'_, str>>,
+) -> std::fmt::Result {
+    let mut names: Vec<&&str> = attributes.keys().collect();
+    names.sort();
+    let mut out = format!("<{tag}");
+    for name in names {
+        out.push_str(&format!(" {name}=\""));
+        escape_into(&attributes[*name], &mut out);
+        out.push('"');
+    }
+    out.push('>');
+    output.write_str(&out)
 }
 
 #[cfg(test)]
@@ -55,6 +195,36 @@ mod tests {
         assert!(html.contains("data-sourcepos=\"1:1-1:6\""), "{html}");
         assert!(html.contains("data-sourcepos=\"3:1-5:9\""), "{html}");
         assert!(html.contains("id=\"goal\""), "{html}");
+    }
+
+    #[test]
+    fn code_is_coloured_and_each_line_knows_its_place() {
+        let html = render("# T\n\n```rust\nfn main() {}\nlet x = \"<b>\";\n```\n");
+        assert!(
+            html.contains("<span class=\"line\" data-line=\"4\">"),
+            "{html}"
+        );
+        assert!(
+            html.contains("<span class=\"line\" data-line=\"5\">"),
+            "{html}"
+        );
+        assert!(
+            html.contains("<span class=\"c-keyword\">fn</span>"),
+            "{html}"
+        );
+        assert!(html.contains("&lt;b&gt;"), "{html}");
+        assert!(html.contains("data-sourcepos=\"3:1-6:3\""), "{html}");
+    }
+
+    #[test]
+    fn images_go_where_they_are_sent_and_raw_html_shows_as_text_or_not_at_all() {
+        let html = render_doc("![shot](shots/a.png)\n\n<b onclick=x>hi</b>\n", |url| {
+            format!("/api/image?f={url}")
+        });
+        assert!(html.contains("src=\"/api/image?f=shots/a.png\""), "{html}");
+        assert!(!html.contains("onclick"), "{html}");
+        // An image of no route has no address.
+        assert!(render("![x](http://t.example/x.png)").contains("src=\"\""));
     }
 
     #[test]

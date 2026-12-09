@@ -517,6 +517,12 @@ impl Gerdr {
                 self.open_doc_tab(&project, &slug, DocFile::Research(id));
             }
             PanelOutcome::RerunResearch(id) => self.rerun_research(&project, &slug, id),
+            PanelOutcome::StopResearch(id) => {
+                let act = crate::flow::Act::StopResearch { id };
+                if let Some(why) = self.flow_act::<Option<String>>(&project, &slug, act) {
+                    self.show_warning(why);
+                }
+            }
             PanelOutcome::Findings => {
                 let first = self
                     .feature(&project, &slug)

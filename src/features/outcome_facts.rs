@@ -240,6 +240,8 @@ impl PanelOutcome {
             // Discover's research.
             O::OpenResearch(_) => desk(""),
             O::RerunResearch(_) => phone("", CONFIRM),
+            // The web view asks itself, in words of its own (`web_press`).
+            O::StopResearch(_) => phone("", QUICK),
 
             // A pull request's review.
             O::OpenPr(_) => desk("open on GitHub"),

@@ -426,6 +426,41 @@ const btn = (b, cls = "") => {
 };
 const row = (bs, cls = "") => writable && bs?.length ? `<div class="buttons">${bs.map((b) => btn(b, cls)).join("")}</div>` : "";
 
+// A doc as gerdr renders it. One waiting for review takes line comments
+// (`d.review`): each shows under the block its last line is in, with its
+// buttons; a press on a block (or a code line, or a selection across
+// blocks) comments on its lines. The words are gerdr's (`review.words`).
+const spanOf = (el) => {
+  if (el.dataset.line) return [+el.dataset.line, +el.dataset.line];
+  const m = /^(\d+):\d+-(\d+):/.exec(el.dataset.sourcepos || "");
+  return m ? [+m[1], +m[2]] : null;
+};
+function docArticle(d, cls = "doc") {
+  if (!d.html) return `<p class="error small">${esc(d.error || "")}</p>`;
+  const r = d.review;
+  if (!r) return `<article class="${cls}">${d.html}</article>`;
+  const t = document.createElement("template");
+  t.innerHTML = d.html;
+  const blocks = [...t.content.children].filter((b) => spanOf(b));
+  const w = r.words;
+  for (const c of [...r.comments].reverse()) {
+    const lines = c.first == null ? "" : c.first === c.last ? `line ${c.first}` : `lines ${c.first}–${c.last}`;
+    const box = document.createElement("div");
+    box.className = "line-comment";
+    box.innerHTML = `<div class="where">${esc(lines)}${c.quote ? ` · ${esc(c.quote)}` : ""}</div>
+      <div>${esc(c.text)}</div>
+      <div class="buttons"><button data-comment-edit="${c.at}">${esc(w.edit)}…</button><button data-comment-delete="${c.at}">${esc(w.delete)}</button></div>`;
+    box.dataset.was = c.text;
+    // Under the last block that starts at or before its last line.
+    const under = c.last == null ? null : blocks.filter((b) => spanOf(b)[0] <= c.last).pop();
+    if (under) under.after(box);
+    else t.content.prepend(box);
+  }
+  const wrap = document.createElement("div");
+  wrap.append(t.content);
+  return `<article class="${cls} takes" data-doc="${esc(d.name)}" data-add="${esc(w.add)}" data-field="${esc(w.field)}" data-delete-ask="${esc(w.deleteAsk)}" data-delete="${esc(w.delete)}">${wrap.innerHTML}</article>`;
+}
+
 // A section of a stage's page, as the desktop has it, in words.
 function section(x, f, p, s) {
   switch (x.kind) {
@@ -435,9 +470,11 @@ function section(x, f, p, s) {
       const head = `<div class="top">${dotOf(x.dot)}<span class="name">${esc(x.name || "Agent")}</span>
         ${a ? `<span class="chev">›</span>` : ""}</div>
         <div class="meta">${esc(x.status)}</div>
+        ${x.why ? `<div class="meta">${esc(x.why)}</div>` : ""}
         ${x.tail?.length ? `<pre class="tail">${esc(stripAnsi(x.tail.slice(-4).join("\n")))}</pre>` : ""}`;
       const cls = `card agent${x.waits ? " tone-waits" : x.dot === "working" ? " tone-working" : ""}`;
-      const top = a ? `<a class="open" href="${href("pane", p, s, a.pane)}">${head}</a>` : head;
+      const top = a ? `<a class="open" href="${href("pane", p, s, a.pane)}">${head}</a>`
+        : x.answer ? `<a class="open" href="${href("doc", p, s, x.answer)}">${head}</a>` : head;
       // The agent its next start runs on is lit; its model, after them.
       const picks = (x.picks || []).map((b) => btn({ ...b, primary: false }, `pick${b.primary ? " lit" : ""}`));
       if (x.model) picks.push(btn(x.model, "pick"));
@@ -448,7 +485,7 @@ function section(x, f, p, s) {
       return `<div class="fileline small"><b>${esc(x.name)}</b> · ${toned(x.state)}</div>${row(x.buttons)}`;
     case "doc":
       return `<details class="fold doc-fold" open><summary><h2>${esc(x.name)}</h2></summary>
-        ${x.html ? `<article class="doc card">${x.html}</article>` : `<p class="error small">${esc(x.error)}</p>`}</details>`;
+        ${docArticle(x, "doc card")}</details>`;
     case "lines":
       return `<h3>${esc(x.label)}</h3><ul class="lines">${x.lines.map((l) => `<li>${toned(l)}</li>`).join("")}</ul>${row(x.buttons)}`;
     case "heading":
@@ -488,24 +525,36 @@ function section(x, f, p, s) {
         `<div>${w ? `<dt>${esc(w)}</dt>` : ""}<dd>${esc(t)}</dd></div>`).join("")}</dl>`;
       // A file's place by its name on the card, its path unfolded.
       const path = x.place?.includes("/") ? x.place : "";
+      // A suggestion's evidence, each quote as code of its file from its line.
+      const dt = x.detail || {};
+      const cites = (dt.evidence || []).map((ev) => `<div class="evidence"><div class="where">${esc(ev.at)}${ev.found === false ? " · not found in the code" : ""}</div>
+        <pre><code>${ev.html}</code></pre></div>`).join("");
+      // Its body's "Cited:" lines are what the evidence shows in full.
+      const body = cites ? x.body.split("\n").filter((l) => !l.startsWith("Cited: ")).join("\n") : x.body;
       const more = [
         path && `<p class="quiet small">${esc(path)}</p>`,
         steps,
-        x.body && `<p>${esc(x.body)}</p>`,
+        dt.planQuote && `<blockquote class="small">${esc(dt.planQuote)}</blockquote>`,
+        body && `<p>${esc(body)}</p>`,
+        cites,
         x.fix && `<p>${esc(x.fix)}</p>`,
         x.note && `<p class="quiet">${esc(x.note)}</p>`,
         x.comment && `<p><b>Your comment:</b> ${esc(x.comment)}</p>`,
         x.preview?.length && `<pre class="tail">${esc(stripAnsi(x.preview.join("\n")))}</pre>`,
       ].filter(Boolean).join("");
-      const meta = [path ? path.split("/").pop() : x.place, x.state, x.clock].filter(Boolean).map(esc).join(" · ");
-      const body = `<div class="top">${lead}<span class="name">${esc(title)}</span>${x.made ? `<span class="t-ready small">made</span>` : ""}</div>
+      const round = dt.round ? `round ${dt.round}` : "";
+      const meta = [path ? path.split("/").pop() : x.place, x.state, round, x.clock].filter(Boolean).map(esc).join(" · ");
+      const head = `<div class="top">${lead}<span class="name">${esc(title)}</span>${x.made ? `<span class="t-ready small">made</span>` : ""}</div>
         ${meta ? `<div class="meta">${meta}</div>` : ""}`;
       // A comment's buttons edit what it says: it starts from that.
       const said = (x.commentButtons || []).map((b) => ({ ...b, value: b.value || x.comment }));
       const acts = row(x.buttons) + row(said);
+      // Folded as this browser left it (by its id), else open while undecided.
+      const cls = `card finding${x.faded ? " faded" : ""}${x.stripe ? ` stripe-${esc(x.stripe)}` : ""}`;
+      const open = x.id && x.id in cardFolds ? cardFolds[x.id] : !x.collapsed && !!x.detail;
       return more
-        ? `<div class="card finding${x.faded ? " faded" : ""}"><details class="in"><summary>${body}</summary>${more}</details>${acts}</div>`
-        : `<div class="card finding${x.faded ? " faded" : ""}">${body}${acts}</div>`;
+        ? `<div class="${cls}"><details class="in"${x.id ? ` data-id="${esc(x.id)}" data-card-fold` : ""}${open ? " open" : ""}><summary>${head}</summary>${more}</details>${acts}</div>`
+        : `<div class="${cls}">${head}${acts}</div>`;
     }
     case "review": {
       // As the desktop's: a pill per severity, what is left of it (all
@@ -543,6 +592,16 @@ function section(x, f, p, s) {
     default: return "";
   }
 }
+
+// How this browser left each review card, open or folded, by its id.
+let cardFolds = {};
+try { cardFolds = JSON.parse(localStorage.getItem("cardFolds") || "{}"); } catch {}
+document.addEventListener("toggle", (e) => {
+  const d = e.target;
+  if (!d.matches?.("details[data-card-fold]")) return;
+  cardFolds[d.dataset.id] = d.open;
+  try { localStorage.setItem("cardFolds", JSON.stringify(cardFolds)); } catch {}
+}, true);
 
 const fold = (label, n, inner) =>
   `<details class="fold"><summary><h3>${esc(label)} <span class="count">${n}</span></h3></summary>${inner}</details>`;
@@ -607,7 +666,7 @@ function stagePage(f, p, s) {
   if (pg.files?.length) {
     html += `<h2>Latest files</h2><div class="group">` + pg.files.map((d) => d.html || d.error
       ? `<details class="file-row"${d.open ? " open" : ""}><summary class="row"><span>${esc(d.name)}</span><span class="mark"></span></summary>
-          ${d.html ? `<article class="doc">${d.html}</article>` : `<p class="error small">${esc(d.error)}</p>`}</details>`
+          ${docArticle(d)}</details>`
       : `<a class="row" href="${href("doc", p, s, d.name)}"><span>${esc(d.name)}</span><span class="chev">›</span></a>`).join("") + `</div>`;
   }
   return html;
@@ -764,8 +823,60 @@ document.addEventListener("change", (e) => {
 
 async function doc(p, s, name) {
   const d = await get(`/api/doc?${q({ p, s, f: name })}`);
-  return { title: name, back: href("f", p, s), html: `<article class="doc">${d.html}</article>`, keep: true };
+  return { title: name, back: href("f", p, s), html: docArticle({ ...d, name }), keep: true };
 }
+
+// A line comment on a doc that takes them: a press on a block, or on a
+// code line, comments on its lines; with text selected across blocks, on
+// all of theirs. Its buttons edit or delete one. The flow daemon keeps them.
+async function docComment(body) {
+  const [, p, s] = here();
+  const a = await post("/api/doc-comment", { p, s, ...body });
+  if (a.error) say([{ text: a.error }], true);
+  else say(a.said || []);
+  render(false, true);
+}
+document.addEventListener("click", async (e) => {
+  const art = e.target.closest?.("article.takes");
+  if (!art || !writable) return;
+  const d = art.dataset;
+  const edit = e.target.closest("button[data-comment-edit]");
+  const del = e.target.closest("button[data-comment-delete]");
+  if (edit || del) {
+    const b = edit || del;
+    const at = Number(edit ? b.dataset.commentEdit : b.dataset.commentDelete);
+    const was = b.closest(".line-comment").dataset.was;
+    b.disabled = true;
+    try {
+      if (edit) {
+        const text = await sheetAsk({ title: d.field, field: true, value: was, go: b.textContent.replace(/…$/, "") });
+        if (text) await docComment({ f: d.doc, op: "edit", at, was, text });
+      } else if (await sheetAsk({ title: d.deleteAsk, body: was, go: d.delete })) {
+        await docComment({ f: d.doc, op: "delete", at, was });
+      }
+    } finally { b.disabled = false; }
+    return;
+  }
+  if (e.target.closest("a, button, input, .line-comment, summary")) return;
+  // The blocks the press, or the selection, is in: a code line by itself.
+  const blockOf = (n) => {
+    const el = n?.nodeType === 1 ? n : n?.parentElement;
+    return el?.closest(".line[data-line]") || [...art.children].find((c) => c.contains(el) && spanOf(c));
+  };
+  const sel = getSelection();
+  const ends = sel && !sel.isCollapsed && art.contains(sel.anchorNode) && art.contains(sel.focusNode)
+    ? [blockOf(sel.anchorNode), blockOf(sel.focusNode)] : [blockOf(e.target)];
+  const spans = ends.filter(Boolean).map(spanOf).filter(Boolean);
+  if (!spans.length) return;
+  const first = Math.min(...spans.map((x) => x[0]));
+  const last = Math.max(...spans.map((x) => x[1]));
+  const marked = ends.filter(Boolean);
+  marked.forEach((b) => b.classList.add("picked"));
+  try {
+    const text = await sheetAsk({ title: d.field, field: true, go: d.add, draft: `${location.hash} ${d.doc} ${first}-${last}` });
+    if (text) await docComment({ f: d.doc, op: "add", first, last, text });
+  } finally { marked.forEach((b) => b.classList.remove("picked")); }
+});
 
 // How much of a pane is read: its last lines, more of them, then all its
 // scrollback. Each scroll to the top reads the next; a new pane starts over.

@@ -514,6 +514,19 @@ impl Theme {
         let mut out: String = (colours.iter())
             .map(|(name, rgb)| format!("--{name}: {}; ", css(*rgb)))
             .collect();
+        // Code in a doc, coloured as the desktop's page colours it.
+        let kinds = [
+            Kind::Keyword,
+            Kind::String,
+            Kind::Comment,
+            Kind::Constant,
+            Kind::Type,
+            Kind::Function,
+        ];
+        for kind in kinds {
+            let word = crate::text::markdown_html::kind_word(kind);
+            out.push_str(&format!("--code-{word}: {}; ", css(page.code(kind))));
+        }
         let shadow = page.shadow;
         out.push_str(&format!(
             "--tint: {tint}%; --scrim: rgba(0,0,0,{:.2}); \

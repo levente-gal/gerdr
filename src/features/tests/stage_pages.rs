@@ -3454,6 +3454,55 @@ fn the_phones_page_and_card_come_from_the_flow_view() {
     );
 }
 
+/// A research agent at work has Stop on its card in a browser, which can't
+/// close its tab: asked first, then the daemon's command. An answered one
+/// links its answer.
+#[test]
+fn a_browser_stops_research_and_reads_its_answer() {
+    use crate::feature::agents::ResearchRun;
+    use crate::features::WebPress;
+    use crate::features::page_state::ClientPage;
+    use crate::flow::{Act, view::View};
+    let mut f = feature("b", vec![repo("api", true)], 0);
+    let run = |id, pane: Option<&str>, done| ResearchRun {
+        id,
+        question: format!("Which {id}?"),
+        why: Some("It picks the store".into()),
+        agent: "claude".into(),
+        pane: pane.map(Into::into),
+        started: Some(1),
+        done,
+        ..ResearchRun::default()
+    };
+    f.research = vec![run(1, Some("p7"), None), run(2, None, Some(2))];
+    let mut web = View::default();
+    web.features.all.insert("acme".into(), vec![f]);
+    let projects = crate::projects::Store::default();
+    let offer = web.phone_offer(&projects, "acme", "b", Some(0), ClientPage::default());
+    let sections = offer["page"]["sections"].as_array().expect("sections");
+    let card = |name: &str| {
+        (sections.iter())
+            .find(|s| s["name"] == name)
+            .unwrap_or_else(|| panic!("{name} in {offer}"))
+    };
+    let running = card("Research R1");
+    assert_eq!(running["why"], "It picks the store");
+    let stop = (running["buttons"].as_array().into_iter().flatten())
+        .find(|b| b["label"] == "Stop")
+        .unwrap_or_else(|| panic!("Stop on {running}"));
+    assert_eq!(stop["id"], "StopResearch(1)");
+    assert_eq!(card("Research R2")["answer"], "research-R2.md");
+    match web.web_press(&projects, "acme", "b", &PanelOutcome::StopResearch(1), "") {
+        WebPress::Asks { go, acts, .. } => {
+            assert_eq!(
+                (go.as_str(), acts),
+                ("Stop", vec![Act::StopResearch { id: 1 }])
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
 /// A press on the phone's page goes to the flow daemon as the command a
 /// desktop sends for it, with no desktop: what a desktop asks first is
 /// asked on the page, what it reads is read from the view.

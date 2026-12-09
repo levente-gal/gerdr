@@ -143,8 +143,12 @@ impl PhonePage {
         let mut value = section_json(section)?;
         match section {
             S::Agent { buttons, .. } => {
-                let (models, picks): (Vec<&PhoneButton>, Vec<&PhoneButton>) = (self.added(i))
-                    .partition(|b| {
+                // Stopping research acts on its agent, as the card's own do.
+                let stops = |b: &&PhoneButton| matches!(b.outcome, PanelOutcome::StopResearch(_));
+                let mut own = self.at(buttons);
+                own.extend(self.added(i).filter(stops).map(PhoneButton::json));
+                let (models, picks): (Vec<&PhoneButton>, Vec<&PhoneButton>) =
+                    (self.added(i)).filter(|b| !stops(b)).partition(|b| {
                         matches!(
                             b.outcome,
                             PanelOutcome::PickModel(_) | PanelOutcome::PickEffort(_)
@@ -153,7 +157,7 @@ impl PhonePage {
                 let (models, efforts): (Vec<&PhoneButton>, Vec<&PhoneButton>) = (models
                     .into_iter())
                 .partition(|b| matches!(b.outcome, PanelOutcome::PickModel(_)));
-                value["buttons"] = self.at(buttons).into();
+                value["buttons"] = own.into();
                 value["picks"] = picks
                     .into_iter()
                     .map(PhoneButton::json)
@@ -247,6 +251,8 @@ fn section_json(section: &chrome::PageSection) -> Option<Value> {
             "steps": c.sheet.as_ref().map(|s| &s.steps),
             "made": c.made,
             "faded": c.faded,
+            "collapsed": c.collapsed,
+            "stripe": c.stripe.map(stripe_word),
         }),
         S::Round(r) => json!({
             "kind": "round",
@@ -332,6 +338,116 @@ fn section_json(section: &chrome::PageSection) -> Option<Value> {
         }),
         S::Heading(text) => json!({ "kind": "heading", "text": text }),
     })
+}
+
+/// A card's stripe as the browser's styles name it: `to-fix`, `sent`.
+fn stripe_word(stripe: chrome::CardStripe) -> &'static str {
+    match stripe {
+        chrome::CardStripe::ToDecide => "to-decide",
+        chrome::CardStripe::ToFix => "to-fix",
+        chrome::CardStripe::Sent => "sent",
+        chrome::CardStripe::Dismissed => "dismissed",
+    }
+}
+
+/// What a browser's card of review item `id` shows past the desktop card's
+/// words: the review round that raised it last, and a suggestion's
+/// evidence, each quote coloured as code of its file from its line, with
+/// the plan line it quotes. None for a card of no item (a check, a
+/// criterion).
+fn item_detail(feature: &Feature, id: &str) -> Option<Value> {
+    let found = (feature.review.as_ref()).and_then(|r| r.findings.iter().find(|f| f.id == id));
+    if let Some(f) = found {
+        return Some(json!({ "round": f.run }));
+    }
+    let s = feature.plan_review.as_ref()?.suggestion(id)?;
+    let evidence: Vec<Value> = (s.evidence.iter())
+        .map(|e| {
+            let at = match e.repo.is_empty() {
+                true => format!("{}:{}", e.file, e.line),
+                false => format!("{}/{}:{}", e.repo, e.file, e.line),
+            };
+            json!({
+                "at": at,
+                "found": e.found,
+                "html": crate::text::markdown_html::code_html(&e.file, &e.quote, e.line),
+            })
+        })
+        .collect();
+    Some(json!({
+        "round": s.run,
+        "evidence": evidence,
+        "planQuote": (!s.plan_quote.is_empty()).then_some(&s.plan_quote),
+    }))
+}
+
+/// The words of a browser's line comments on a file, as the desktop's
+/// comment buttons say them.
+const LINE_COMMENT_WORDS: [(&str, &str); 5] = [
+    ("add", "Comment"),
+    ("edit", "Edit comment"),
+    ("delete", "Delete"),
+    ("field", "Your comment"),
+    ("deleteAsk", "Delete this comment?"),
+];
+
+/// The file of `feature` named `name` that takes line comments now: the one
+/// waiting for the user's review (`review_waiting`), as before Approve or
+/// Send back; none while another machine writes it.
+fn commented_file(feature: &Feature, name: &str) -> Option<DocFile> {
+    (review_waiting(feature))
+        .filter(|f| f.name() == Some(name))
+        .filter(|_| feature.writer.is_none())
+}
+
+impl crate::flow::view::View {
+    /// The line comments on file `name` of feature `slug`, for a browser,
+    /// each by its place in those saved (`at`) and the lines it is on, in
+    /// the words of the desktop's buttons. None for a file that takes none
+    /// now (`commented_file`).
+    pub(crate) fn web_doc_review(&self, project: &str, slug: &str, name: &str) -> Option<Value> {
+        let file = commented_file(self.feature(project, slug)?, name)?;
+        let review = doc_comments(project, slug, file);
+        let comments: Vec<Value> = (review.comments.iter().enumerate())
+            .filter(|(_, c)| c.flag.is_none())
+            .map(|(at, c)| {
+                json!({
+                    "at": at,
+                    "first": c.lines.first().map(|q| q.number),
+                    "last": c.lines.last().map(|q| q.number),
+                    "quote": c.lines.first().map(|q| q.text.trim()),
+                    "text": c.text,
+                })
+            })
+            .collect();
+        let words: serde_json::Map<String, Value> = (LINE_COMMENT_WORDS.iter())
+            .map(|(k, v)| ((*k).to_owned(), (*v).into()))
+            .collect();
+        Some(json!({ "comments": comments, "words": words }))
+    }
+
+    /// The command for a browser's `change` to the line comments on file
+    /// `name` of feature `slug`, or why it can't be made.
+    pub(crate) fn web_doc_comment(
+        &self,
+        project: &str,
+        slug: &str,
+        name: &str,
+        change: crate::features::stages::doc_review::DocCommentChange,
+    ) -> Result<crate::flow::Act, String> {
+        let feature = self
+            .feature(project, slug)
+            .ok_or("gerdr has no such feature")?;
+        if let Some(machine) = &feature.writer {
+            return Err(format!(
+                "{machine} writes it: act there, or take it over on the desktop"
+            ));
+        }
+        let file = commented_file(feature, name).ok_or_else(|| {
+            format!("{name} takes no comments now: only a file waiting for your review does")
+        })?;
+        Ok(crate::flow::Act::DocComment { file, change })
+    }
 }
 
 /// The stage whose file waits for the user's review: the brief or a plan
@@ -677,6 +793,16 @@ impl crate::flow::view::View {
             else {
                 continue;
             };
+            // A browser can't close a research agent's tab: it stops it.
+            let research = (feature.research.iter())
+                .find(|r| *stage == Stage::Discover && *name == format!("Research R{}", r.id));
+            if let Some(r) = research {
+                if r.running() && r.pane.is_some() {
+                    let stop = PanelOutcome::StopResearch(r.id);
+                    extra.push((Some(i), PhoneButton::new("Stop", stop, false)));
+                }
+                continue;
+            }
             // An agent at work or done is no pick to make, but where the
             // next fixes go is.
             let next_fixes = *stage == Stage::Build
@@ -787,9 +913,40 @@ impl crate::flow::view::View {
         });
         let shown = page.shown;
         let p = &view.page;
-        let sections: Vec<Value> = (p.sections.iter().enumerate())
+        let mut sections: Vec<Value> = (p.sections.iter().enumerate())
             .filter_map(|(i, s)| page.section(i, s))
             .collect();
+        for s in &mut sections {
+            match s["kind"].as_str() {
+                // A review item's card starts its place with its id.
+                Some("finding") => {
+                    let place = s["place"].as_str().unwrap_or_default();
+                    let id = place
+                        .split(" \u{b7} ")
+                        .next()
+                        .unwrap_or_default()
+                        .to_owned();
+                    if let Some(detail) = item_detail(feature, &id) {
+                        s["id"] = id.into();
+                        s["detail"] = detail;
+                    }
+                }
+                // A research card's why, and its answer to read on its own page.
+                Some("agent") => {
+                    let name = s["name"].as_str().unwrap_or_default();
+                    let run =
+                        (feature.research.iter()).find(|r| name == format!("Research R{}", r.id));
+                    if let Some(r) = run {
+                        s["why"] = r.why.clone().into();
+                    }
+                    if let Some(r) = run.filter(|r| r.done.is_some()) {
+                        let path = crate::feature::artifacts::research_path("".as_ref(), r.id);
+                        s["answer"] = path.to_string_lossy().into_owned().into();
+                    }
+                }
+                _ => {}
+            }
+        }
         let page_json = json!({
             "stage": Stage::ALL.iter().position(|s| *s == shown),
             "label": shown.label(),
@@ -1088,6 +1245,17 @@ impl crate::flow::view::View {
                 let change =
                     crate::features::stages::research_change::ResearchChange::Rerun { id: *id };
                 vec![Act::Research { change }]
+            }
+            PanelOutcome::StopResearch(id) => {
+                return WebPress::Asks {
+                    title: format!("Stop research R{id}?"),
+                    body: "Its agent's tab closes, and the question shows as stopped: \
+                           Run again researches it anew."
+                        .into(),
+                    go: "Stop".into(),
+                    acts: vec![Act::StopResearch { id: *id }],
+                    first: Vec::new(),
+                };
             }
             PanelOutcome::FixSandbox => vec![Act::SandboxRun {
                 run: crate::features::stages::gerdr_sandbox::SandboxAct::Fix,
@@ -1398,6 +1566,54 @@ mod tests {
 
     fn phone_asks(outcome: &PanelOutcome) -> Option<&'static str> {
         outcome.facts().phone.asks()
+    }
+
+    #[test]
+    fn a_suggestions_card_has_its_evidence_as_code_and_its_round() {
+        use crate::feature::plan_review::{Evidence, PlanReview, Suggestion};
+        let s = Suggestion {
+            id: "r2-1".into(),
+            run: 2,
+            plan_quote: "- Store it in Redis".into(),
+            evidence: vec![Evidence {
+                repo: "api".into(),
+                file: "src/cache.rs".into(),
+                line: 40,
+                quote: "fn put(k: &str) {}".into(),
+                found: Some(false),
+            }],
+            ..Suggestion::default()
+        };
+        let feature = Feature {
+            plan_review: Some(PlanReview {
+                suggestions: vec![s],
+                ..PlanReview::default()
+            }),
+            ..Feature::default()
+        };
+        let detail = item_detail(&feature, "r2-1").expect("an item's card");
+        assert_eq!(detail["round"], 2);
+        assert_eq!(detail["planQuote"], "- Store it in Redis");
+        let ev = &detail["evidence"][0];
+        assert_eq!(
+            (ev["at"].as_str(), ev["found"].as_bool()),
+            (Some("api/src/cache.rs:40"), Some(false))
+        );
+        let html = ev["html"].as_str().unwrap_or_default();
+        assert!(html.contains("data-line=\"40\""), "{html}");
+        assert!(
+            html.contains("<span class=\"c-keyword\">fn</span>"),
+            "{html}"
+        );
+        assert!(html.contains("&amp;"), "{html}");
+        // A check's or a criterion's card is no item's.
+        assert_eq!(item_detail(&feature, "npm test"), None);
+    }
+
+    #[test]
+    fn a_running_research_is_stopped_after_asking() {
+        assert!(phone_quick(&PanelOutcome::StopResearch(1)));
+        assert_eq!(phone_asks(&PanelOutcome::StopResearch(1)), None);
     }
 
     #[test]

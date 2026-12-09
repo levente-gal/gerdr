@@ -1655,6 +1655,10 @@ pub enum PanelOutcome {
     OpenResearch(u32),
     /// Research this question again, with a fresh agent.
     RerunResearch(u32),
+    /// Stop the agent researching this question: its tab closes, and the
+    /// question shows as stopped (`Act::StopResearch`). A browser's: the
+    /// desktop closes the tab itself.
+    StopResearch(u32),
     /// Open this pull request's page.
     OpenPr(String),
     /// Open the repositories panel on the feature's worktree of this

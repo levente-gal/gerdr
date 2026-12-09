@@ -458,6 +458,7 @@ fn answer(target: &str, icons: &Icons, from: &str) -> Reply {
         "/api/new" => new_offer(),
         "/api/feature" => feature_page(arg("p"), arg("s"), arg("stage").parse().ok()),
         "/api/doc" => doc(arg("p"), arg("s"), arg("f")),
+        "/api/image" => image(arg("p"), arg("s"), arg("f")),
         "/api/pane" => pane(arg("p"), arg("s"), arg("pane"), arg("lines")),
         "/api/commands" => commands(arg("p"), arg("s"), arg("pane")),
         "/sw.js" => Reply::ok("text/javascript; charset=utf-8", SW_JS),
@@ -591,6 +592,7 @@ fn act(target: &str, body: &[u8], host: &str, from: &str) -> Reply {
             };
         }
         "/api/send-back" => return send_back(&project, &slug, &text("text")),
+        "/api/doc-comment" => return doc_comment(&project, &slug, &Value::Object(args)),
         "/api/answer" => "answer",
         "/api/agent" => {
             let (pane, line, key) = (text("pane"), text("text"), text("key"));
@@ -724,7 +726,10 @@ fn run_acts(project: &str, slug: &str, acts: Vec<crate::flow::Act>, confirm: Opt
     let mut out = Went::default();
     for act in acts {
         // These answer why not, if not.
-        let answers_why = matches!(act, Act::Research { .. } | Act::StopResearch { .. });
+        let answers_why = matches!(
+            act,
+            Act::Research { .. } | Act::StopResearch { .. } | Act::DocComment { .. }
+        );
         let (said, value) = match flow_link::command(project, slug, act) {
             Ok(Flow::Done { said, value, .. }) => (said, value),
             Ok(Flow::Refused { why, level }) => {
@@ -1742,7 +1747,29 @@ fn feature_page(project: &str, slug: &str, stage: Option<usize>) -> Reply {
         .collect();
     page["history"] = history.into();
     let mut shown = offer["page"].take();
-    add_files(&mut shown, &store::dir(None, &project.id, slug), waits);
+    add_files(
+        &mut shown,
+        &store::dir(None, &project.id, slug),
+        waits,
+        (&project.id, slug),
+    );
+    // The file waiting for review takes line comments where it shows.
+    let Value::Object(parts) = &mut shown else {
+        return Reply::error(502, "The page came without its sections");
+    };
+    let docs = (parts.iter_mut())
+        .filter(|(k, _)| *k == "sections" || *k == "files")
+        .filter_map(|(_, v)| v.as_array_mut())
+        .flatten()
+        .filter(|d| d["html"].is_string());
+    for d in docs {
+        let name = d["name"].as_str().unwrap_or_default().to_owned();
+        if let Ok(Some(review)) =
+            flow_link::with_view(|v| v.web_doc_review(&project.id, slug, &name))
+        {
+            d["review"] = review;
+        }
+    }
     page["page"] = shown;
     page["offer"] = offer;
     page["now"] = crate::sys::clock::now_secs().into();
@@ -1797,7 +1824,7 @@ fn fix_plan_waits(f: &Feature) -> bool {
 /// plan and evidence there rendered, folded, the plan open while it
 /// `waits`; the rest named, to open: the stage's others and those of no
 /// stage.
-fn add_files(page: &mut Value, dir: &Path, waits: bool) {
+fn add_files(page: &mut Value, dir: &Path, waits: bool, (project, slug): (&str, &str)) {
     let stage = (page["stage"].as_u64()).and_then(|i| Stage::ALL.get(i as usize).copied());
     let names = docs(dir);
     let mine_too = |n: &str| stage.is_some_and(|s| stage_files(s).contains(&n));
@@ -1834,7 +1861,7 @@ fn add_files(page: &mut Value, dir: &Path, waits: bool) {
             .then(|| std::fs::read_to_string(dir.join(name)).ok())
             .flatten();
         match text {
-            Some(text) => s["html"] = markdown_html::render(&text).into(),
+            Some(text) => s["html"] = doc_html(project, slug, &text).into(),
             None => s["error"] = format!("Couldn't read {name}").into(),
         }
     };
@@ -1898,7 +1925,91 @@ fn log_block(text: &str) -> String {
     format!("{fence}\n{last}\n{fence}\n")
 }
 
-/// Markdown file `name` of a feature, rendered; its setup log, as code.
+/// Markdown `text` of feature `slug`'s folder as HTML: its images from the
+/// folder, through `/api/image`, and none from elsewhere.
+fn doc_html(project: &str, slug: &str, text: &str) -> String {
+    let (p, s) = (encode(project), encode(slug));
+    markdown_html::render_doc(text, move |url: &str| {
+        let local = !url.contains(':') && !url.starts_with('/') && !url.starts_with('\\');
+        match local {
+            true => format!("/api/image?p={p}&s={s}&f={}", encode(&decode(url))),
+            false => String::new(),
+        }
+    })
+}
+
+/// The kind of image file `path` is by its name, if one served: no SVG, as
+/// it can hold a script.
+fn image_kind(path: &str) -> Option<&'static str> {
+    let ext = path.rsplit_once('.')?.1.to_ascii_lowercase();
+    Some(match ext.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        _ => return None,
+    })
+}
+
+/// `path` under folder `dir`, if it stays in it: no way up or to the root,
+/// and none out through a link.
+fn inside(dir: &Path, path: &str) -> Option<PathBuf> {
+    use std::path::Component;
+    let rel = Path::new(path);
+    if path.is_empty() || !rel.components().all(|c| matches!(c, Component::Normal(_))) {
+        return None;
+    }
+    let (dir, file) = (dir.canonicalize().ok()?, dir.join(rel).canonicalize().ok()?);
+    (file.starts_with(&dir) && file.is_file()).then_some(file)
+}
+
+/// An image a doc of feature `slug` shows, at `path` in its folder.
+fn image(project: &str, slug: &str, path: &str) -> Reply {
+    let Some(kind) = image_kind(path) else {
+        return Reply::error(404, "No such image");
+    };
+    let (project, _) = match find(project, slug) {
+        Ok(found) => found,
+        Err(reply) => return reply,
+    };
+    let file = inside(&store::dir(None, &project.id, slug), path);
+    match file.map(std::fs::read) {
+        Some(Ok(bytes)) => Reply::ok(kind, bytes),
+        _ => Reply::error(404, "No such image"),
+    }
+}
+
+/// A change to the line comments on a feature's file waiting for review,
+/// from its doc (`args`: `f` its name, `op` add, edit or delete, and the
+/// lines, place, words before and text it takes): the flow daemon makes it.
+fn doc_comment(project: &str, slug: &str, args: &Value) -> Reply {
+    use crate::features::stages::doc_review::DocCommentChange as Change;
+    let n = |k: &str| args[k].as_u64().and_then(|n| usize::try_from(n).ok());
+    let t = |k: &str| args[k].as_str().unwrap_or_default().to_owned();
+    let change = match (args["op"].as_str(), n("first"), n("last"), n("at")) {
+        (Some("add"), Some(first), Some(last), _) => Change::Add {
+            first,
+            last,
+            text: t("text"),
+        },
+        (Some("edit"), _, _, Some(at)) => Change::Edit {
+            at,
+            was: t("was"),
+            text: t("text"),
+        },
+        (Some("delete"), _, _, Some(at)) => Change::Delete { at, was: t("was") },
+        _ => return Reply::error(400, "Bad request"),
+    };
+    let name = t("f");
+    match flow_link::with_view(|v| v.web_doc_comment(project, slug, &name, change)) {
+        Err(why) => Reply::error(502, &why),
+        Ok(Err(why)) => Reply::json(&json!({ "error": why })),
+        Ok(Ok(act)) => said_reply(run_acts(project, slug, vec![act], None)),
+    }
+}
+
+/// Markdown file `name` of a feature, rendered, with its line comments if
+/// it takes them now; its setup log, as code.
 fn doc(project: &str, slug: &str, name: &str) -> Reply {
     if !doc_name_ok(name) && name != setup::LOG {
         return Reply::error(404, "No such file");
@@ -1911,7 +2022,11 @@ fn doc(project: &str, slug: &str, name: &str) -> Reply {
         Ok(text) if name == setup::LOG => {
             Reply::json(&json!({ "html": markdown_html::render(&log_block(&text)) }))
         }
-        Ok(text) => Reply::json(&json!({ "html": markdown_html::render(&text) })),
+        Ok(text) => {
+            let review = flow_link::with_view(|v| v.web_doc_review(&project.id, slug, name));
+            let html = doc_html(&project.id, slug, &text);
+            Reply::json(&json!({ "html": html, "review": review.ok().flatten() }))
+        }
         Err(err) => Reply::error(404, &format!("Couldn't read {name}: {err}")),
     }
 }
@@ -2380,7 +2495,7 @@ mod tests {
             std::fs::write(dir.join(name), "# Hi").expect("file");
         }
         let mut page = json!({ "stage": 0, "sections": [] });
-        add_files(&mut page, &dir, false);
+        add_files(&mut page, &dir, false, ("p", "s"));
         assert_eq!(page["sections"][0]["name"], "brief.md");
         assert!(
             page["sections"][0]["html"]
@@ -2393,13 +2508,13 @@ mod tests {
         );
         // Build's milestones say what its log holds: the log is only named.
         let mut page = json!({ "stage": 3, "sections": [{ "kind": "milestones" }] });
-        add_files(&mut page, &dir, false);
+        add_files(&mut page, &dir, false, ("p", "s"));
         assert_eq!(page["sections"].as_array().map(Vec::len), Some(1));
         // Manual test's evidence folds under the fix plan, open while it waits.
         std::fs::write(dir.join("evidence.md"), "# Ev").expect("file");
         std::fs::write(dir.join("fix-plan.md"), "# Fix").expect("file");
         let mut page = json!({ "stage": 7, "sections": [] });
-        add_files(&mut page, &dir, true);
+        add_files(&mut page, &dir, true, ("p", "s"));
         assert_eq!(page["sections"], json!([]));
         let files = page["files"].as_array().expect("files");
         let names: Vec<&str> = files.iter().filter_map(|f| f["name"].as_str()).collect();
@@ -2412,11 +2527,67 @@ mod tests {
         // Code review's fix plan leaves the page for the files, folded once made.
         let doc = json!({ "kind": "doc", "name": "fix-plan.md" });
         let mut page = json!({ "stage": 6, "sections": [doc] });
-        add_files(&mut page, &dir, false);
+        add_files(&mut page, &dir, false, ("p", "s"));
         assert_eq!(page["sections"], json!([]));
         assert_eq!(page["files"][0]["name"], "fix-plan.md");
         assert_eq!(page["files"][0]["open"], false);
         std::fs::remove_dir_all(&dir).expect("clean");
+    }
+
+    #[test]
+    fn an_image_is_served_only_from_inside_the_feature_folder() {
+        let root = std::env::temp_dir().join(format!("gerdr-web-images-{}", std::process::id()));
+        let dir = root.join("feature");
+        std::fs::create_dir_all(dir.join("shots")).expect("dir");
+        std::fs::write(dir.join("shots/a.png"), b"png").expect("file");
+        std::fs::write(root.join("secret.png"), b"no").expect("file");
+        assert_eq!(
+            inside(&dir, "shots/a.png"),
+            dir.join("shots/a.png").canonicalize().ok()
+        );
+        assert_eq!(inside(&dir, "../secret.png"), None);
+        assert_eq!(inside(&dir, "shots/../../secret.png"), None);
+        assert_eq!(
+            inside(&dir, &root.join("secret.png").to_string_lossy()),
+            None
+        );
+        assert_eq!(inside(&dir, ""), None);
+        // Out through a link is out.
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(root.join("secret.png"), dir.join("link.png"))
+                .expect("link");
+            assert_eq!(inside(&dir, "link.png"), None);
+        }
+        assert_eq!(image_kind("a.svg"), None);
+        assert_eq!(image_kind("a.PNG"), Some("image/png"));
+        assert_eq!(image("p", "s", "../../x.png").status, 404);
+        assert_eq!(image("p", "s", "a.svg").status, 404);
+        // A doc's images go through the route; others have no address.
+        let html = doc_html(
+            "p",
+            "s",
+            "![a](shots/a%20b.png) ![b](https://t.example/b.png)",
+        );
+        assert!(
+            html.contains("src=\"/api/image?p=p&amp;s=s&amp;f=shots%2Fa%20b.png\""),
+            "{html}"
+        );
+        assert!(html.contains("src=\"\""), "{html}");
+        std::fs::remove_dir_all(&root).expect("clean");
+    }
+
+    #[test]
+    fn a_doc_comment_is_a_known_change_or_refused() {
+        let post = |body: &[u8]| act("/api/doc-comment", body, "localhost", "").status;
+        assert_eq!(
+            post(br#"{"p":"p","s":"s","f":"brief.md","op":"nope"}"#),
+            400
+        );
+        assert_eq!(
+            post(br#"{"p":"p","s":"s","f":"brief.md","op":"add","first":1}"#),
+            400
+        );
     }
 
     #[test]

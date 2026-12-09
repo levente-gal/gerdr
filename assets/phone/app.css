@@ -186,6 +186,28 @@ a.row:active { background: var(--raised); }
 .doc table { border-collapse: collapse; display: block; overflow-x: auto; }
 .doc th, .doc td { border: 1px solid var(--line); padding: 4px 8px; }
 .doc img { max-width: 100%; }
+/* Code coloured as the desktop's page colours it (`--code-*`, from gerdr's theme). */
+.c-keyword { color: var(--code-keyword); }
+.c-string { color: var(--code-string); }
+.c-comment { color: var(--code-comment); font-style: italic; }
+.c-constant { color: var(--code-constant); }
+.c-type { color: var(--code-type); }
+.c-function { color: var(--code-function); }
+pre .line { display: block; min-height: 1.4em; }
+/* Line comments on a doc: the lines a block holds take one on a press,
+   and each shows under the block its last line is in. */
+.doc.takes [data-sourcepos]:not(li, td, th, tr, tbody, thead) { cursor: pointer; }
+.doc.takes [data-sourcepos].picked { background: color-mix(in srgb, var(--accent) 14%, transparent); border-radius: 4px; }
+.doc .line-comment { border-left: 3px solid var(--wait); background: var(--raised); border-radius: 6px; padding: 6px 10px; margin: 6px 0; font-size: 14px; }
+.doc .line-comment .where { color: var(--quiet); font-size: 12px; }
+.doc .line-comment .buttons { margin-top: 4px; }
+.evidence { margin: 6px 0; }
+.evidence .where { color: var(--quiet); font-size: 12px; }
+.evidence pre { margin: 2px 0 0; font: 12px/1.4 ui-monospace, "SF Mono", Menlo, monospace; overflow-x: auto; background: var(--card); border: 1px solid var(--line-soft); padding: 6px 8px; border-radius: 8px; }
+.stripe-to-fix { border-left: 3px solid var(--ok); }
+.stripe-sent { border-left: 3px solid var(--accent); }
+.stripe-dismissed { border-left: 3px solid var(--line); }
+.stripe-to-decide { border-left: 3px solid var(--wait); }
 /* A pane's output, and its working row right under the last line. */
 .term-box { background: var(--term-bg); margin: 0 -16px; min-height: 60vh; }
 .term {
