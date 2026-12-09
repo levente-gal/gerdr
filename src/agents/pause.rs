@@ -1,5 +1,5 @@
-//! Pausing an agent: its pane's processes stopped with SIGSTOP and let go
-//! with SIGCONT, so it goes on where it was.
+//! Pausing an agent: its pane's processes paused (`Signal::Pause`) and let
+//! go (`Signal::Resume`), so it goes on where it was.
 //!
 //! The pane's shell stops first. A shell whose foreground job stops takes
 //! the terminal back ("Stopped"), and the job would come back in the
@@ -8,7 +8,7 @@
 //! is kept with its start time: one that took its pid later is left alone.
 //!
 //! Only a pane's own tree is signalled, from its shell down, never a scan
-//! of what else runs; `process::kill_pid` refuses gerdr and init.
+//! of what else runs; `process::signal` refuses gerdr and init.
 
 use std::{
     cell::RefCell,
@@ -23,7 +23,7 @@ use crate::{
     chrome::Dot,
     panes::herdr::{self, Herdr},
     projects::lock,
-    sys::process::{self, Process},
+    sys::process::{self, Pid, Process, Signal},
     ui::menu::MenuAction,
     ui::tasks::Task,
     ui::toast::Level,
@@ -288,18 +288,10 @@ impl Gerdr {
 /// was being stopped.
 const WALKS: usize = 4;
 
-/// The children of `pid`, as its threads list them.
+/// The children of `pid` that still run.
 fn children(pid: u32) -> Vec<u32> {
-    let Ok(tasks) = std::fs::read_dir(format!("/proc/{pid}/task")) else {
-        return Vec::new();
-    };
-    (tasks.flatten())
-        .filter_map(|task| std::fs::read_to_string(task.path().join("children")).ok())
-        .flat_map(|list| {
-            (list.split_whitespace())
-                .filter_map(|pid| pid.parse().ok())
-                .collect::<Vec<u32>>()
-        })
+    (process::children(Pid(pid)).into_iter())
+        .map(|p| p.0)
         .collect()
 }
 
@@ -337,7 +329,7 @@ pub fn freeze(roots: &[u32]) -> Vec<Process> {
         }
         for pid in fresh {
             let p = Process::new(pid);
-            if p.start != 0 && process::kill_pid(pid, libc::SIGSTOP) {
+            if p.start != 0 && process::signal(Pid(pid), Signal::Pause).is_ok() {
                 stopped.push(p);
             }
         }
@@ -349,7 +341,7 @@ pub fn freeze(roots: &[u32]) -> Vec<Process> {
 /// One whose pid another process took since is left alone. How many were.
 pub fn thaw(stopped: &[Process]) -> usize {
     (stopped.iter().rev())
-        .filter(|p| p.runs() && process::kill_pid(p.pid, libc::SIGCONT))
+        .filter(|p| p.runs() && process::signal(Pid(p.pid), Signal::Resume).is_ok())
         .count()
 }
 
@@ -414,7 +406,7 @@ mod tests {
         assert!(stopped.iter().all(|p| comes_to(p.pid, 'T')));
         assert_eq!(thaw(&stopped), 3);
         assert!(stopped.iter().all(|p| comes_to(p.pid, 'S')));
-        process::kill_group(process::group_of(&sh), libc::SIGKILL);
+        let _ = process::signal_group(Pid(sh.id()), Signal::Kill);
         let _ = sh.wait();
     }
 
