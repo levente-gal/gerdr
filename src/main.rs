@@ -7947,7 +7947,6 @@ fn start(
     state.watch_tasks();
     state.watch_machines(saved_machines);
     state.watch_web_control();
-    state.watch_phone();
     state.notices.idle = sys::host_idle::HostIdle::new(state.backend.window());
     state.watch_web_pages();
     state.watch_ci();

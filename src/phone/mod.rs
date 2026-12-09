@@ -6,9 +6,8 @@
 //! the compositor, so nothing it does can hold gerdr up; a user service keeps
 //! it running (see `docs/phone.md`). It is a flow view client of the flow
 //! daemon (ADR 0018, `flow_link`): features and pages come from its flow
-//! view, presses go as commands, and a gerdr on the desktop is needed only
-//! for what a desktop alone reads or asks first (`gerdr`). Agents' panes are
-//! read from herdr here, a client's own (ADR 0016).
+//! view, presses go as commands, an agent's chat too (`Act::Chat`). Agents'
+//! panes are read from herdr here, a client's own (ADR 0016).
 //!
 //! It listens on localhost only: `tailscale serve` brings the tailnet's
 //! requests to it over HTTPS. A request naming any other host is refused,
@@ -27,7 +26,7 @@ use std::{
     net::{TcpListener, TcpStream},
     path::{Path, PathBuf},
     sync::{LazyLock, Mutex, Once, PoisonError},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use resvg::{tiny_skia, usvg};
@@ -38,7 +37,7 @@ use crate::{
     ai_work::AgentKind,
     ai_work::panel::chat_and_screen,
     chat::{
-        drive::{Act, Done, Driver, Facts, Refusal},
+        drive::Act,
         live::Running,
         offers::{self, Offers, Said, Told},
         screen::{self, Screen, ScreenFacts},
@@ -46,6 +45,7 @@ use crate::{
     feature::{Feature, Stage, Status, layout, setup, store},
     features::stages::agents::{self, Gate},
     features::workspace::feature_on,
+    flow::ChatOp,
     inbox::sources,
     panes::herdr::{self, AgentInfo, AgentStatus, Herdr, WorkspaceInfo},
     projects::{self, Project, WorkspaceRecord},
@@ -74,8 +74,6 @@ const BODY_LIMIT: u64 = 64 * 1024;
 /// The most a file sent for an agent's chat may take (`/api/file`): the
 /// page scales a photo down before it sends it.
 const FILE_LIMIT: u64 = 20 * 1024 * 1024;
-/// How long gerdr is given to answer.
-const GERDR_TIME: Duration = Duration::from_secs(25);
 
 const INDEX: &str = include_str!("../../assets/phone/index.html");
 const APP_JS: &str = include_str!("../../assets/phone/app.js");
@@ -456,6 +454,8 @@ fn answer(target: &str, icons: &Icons, from: &str) -> Reply {
         "/manifest.webmanifest" => Reply::ok("application/manifest+json", MANIFEST),
         "/api/features" => all_features(),
         "/api/new" => new_offer(),
+        "/api/issues" => issues(arg("p")),
+        "/api/pulls" => pulls(arg("p")),
         "/api/feature" => feature_page(arg("p"), arg("s"), arg("stage").parse().ok()),
         "/api/doc" => doc(arg("p"), arg("s"), arg("f")),
         "/api/diff" => diff(arg("p"), arg("s"), arg("repo"), arg("file")),
@@ -577,6 +577,8 @@ fn act(target: &str, body: &[u8], host: &str, from: &str) -> Reply {
         return Reply::error(400, "Bad request");
     };
     let asked = args.remove("asked").unwrap_or_default();
+    let reply = args.remove("reply").unwrap_or_default();
+    let answers = args.remove("answers");
     // How many letters of a model menu's search go before what is typed.
     let erase = args.get("erase").and_then(Value::as_u64).unwrap_or(0);
     let mut text = |name: &str| match args.remove(name) {
@@ -584,30 +586,41 @@ fn act(target: &str, body: &[u8], host: &str, from: &str) -> Reply {
         _ => String::new(),
     };
     let (project, slug) = (text("p"), text("s"));
-    let op = match target {
-        "/api/new" => return create(&project, Value::Object(args)),
-        "/api/press" => return press(&project, &slug, &Value::Object(args)),
-        "/api/button" => {
-            return match serde_json::from_value(args.remove("button").unwrap_or_default()) {
-                Ok(button) => said_reply(do_button(button)),
-                Err(_) => Reply::error(400, "Bad request"),
-            };
-        }
-        "/api/send-back" => return send_back(&project, &slug, &text("text")),
-        "/api/doc-comment" => return doc_comment(&project, &slug, &Value::Object(args)),
+    match target {
+        "/api/new" => create(&project, Value::Object(args)),
+        "/api/review" => review(&project, Value::Object(args)),
+        "/api/press" => press(&project, &slug, &Value::Object(args)),
+        "/api/button" => match serde_json::from_value(args.remove("button").unwrap_or_default()) {
+            Ok(button) => said_reply(do_button(button)),
+            Err(_) => Reply::error(400, "Bad request"),
+        },
+        "/api/send-back" => send_back(&project, &slug, &text("text")),
+        "/api/doc-comment" => doc_comment(&project, &slug, &Value::Object(args)),
         "/api/doc-approve" => {
             let name = text("f");
             let confirm = args.get("confirm").and_then(Value::as_bool) == Some(true);
-            return doc_approve(&project, &slug, &name, confirm);
+            doc_approve(&project, &slug, &name, confirm)
         }
-        "/api/code-review" => return code_review(&project, &slug, &Value::Object(args)),
+        "/api/code-review" => code_review(&project, &slug, &Value::Object(args)),
         "/api/ship" => {
             let Ok(asked) = serde_json::from_value(asked) else {
                 return Reply::error(400, "Bad request");
             };
-            return ship(&project, &slug, &asked, &text("message"));
+            ship(&project, &slug, &asked, &text("message"))
         }
-        "/api/answer" => "answer",
+        "/api/answer" => {
+            let Ok(reply) = serde_json::from_value(reply) else {
+                return Reply::error(400, "Bad request");
+            };
+            let answers = answers.and_then(|a| serde_json::from_value(a).ok());
+            let (pane, ask) = (text("pane"), text("ask"));
+            let op = ChatOp::Answer {
+                ask,
+                reply,
+                answers,
+            };
+            agent_chat(&project, &slug, &pane, op, "Couldn't answer")
+        }
         "/api/agent" => {
             let (pane, line, key) = (text("pane"), text("text"), text("key"));
             let mode = text("mode");
@@ -639,24 +652,9 @@ fn act(target: &str, body: &[u8], host: &str, from: &str) -> Reply {
             if !row.is_empty() || !typed.is_empty() || erase > 0 {
                 return agent_menu(&project, &slug, &pane, &row, &typed, erase);
             }
-            return agent_input(&project, &slug, &pane, &line, &key);
+            agent_input(&project, &slug, &pane, &line, &key)
         }
-        _ => return Reply::error(404, "Nothing here"),
-    };
-    let mut request = json!({ "op": op, "project": project, "slug": slug });
-    for (name, value) in args {
-        request[name] = value;
-    }
-    // shortcut: answering an agent's ask is the desktop chat's; W6 moves it.
-    desk(&project, &request)
-}
-
-/// Have the gerdr on the desktop do `request` (see `phone_control`): what
-/// only a desktop reads or asks first. With none running, said so.
-fn desk(project: &str, request: &Value) -> Reply {
-    match gerdr(Some(project), request) {
-        Ok(answer) => Reply::json(&answer),
-        Err(why) => Reply::error(503, &format!("Only gerdr on the desktop does that: {why}")),
+        _ => Reply::error(404, "Nothing here"),
     }
 }
 
@@ -873,12 +871,11 @@ enum Pressed {
     /// goes before it asks.
     Asks(Value, Vec<crate::flow::Act>, Vec<crate::flow::Act>),
     Refused(String),
-    Desk,
 }
 
 /// Press button `id` of the page of `stage` of feature `slug` (`args`, as
-/// the page sends them): a command, as a desktop sends it; what only a
-/// desktop does goes to one.
+/// the page sends them): a command, as a desktop sends it. A review
+/// reopened reads its pull requests' CI first, here (ADR 0012).
 fn press(project: &str, slug: &str, args: &Value) -> Reply {
     use crate::features::{WebPress, starting_press};
     let id = args["id"].as_str().unwrap_or_default();
@@ -888,10 +885,10 @@ fn press(project: &str, slug: &str, args: &Value) -> Reply {
     let text = args["text"].as_str().unwrap_or_default().trim();
     let store = projects::Store::load().0;
     // What the desktop says after it is read from how things stood before.
-    let (mut before, mut pick) = (Vec::new(), None);
+    let (mut before, mut pick, mut reads) = (Vec::new(), None, Vec::new());
     let found = flow_link::with_view(|view| {
         use crate::features::PanelOutcome as O;
-        let (before, pick) = (&mut before, &mut pick);
+        let (before, pick, reads) = (&mut before, &mut pick, &mut reads);
         let feature = view.feature(project, slug);
         if let Some(machine) = feature.and_then(|f| f.writer.as_deref()) {
             let why = format!("{machine} writes it: act there, or take it over on the desktop");
@@ -928,7 +925,14 @@ fn press(project: &str, slug: &str, args: &Value) -> Reply {
         if asks.is_some() && text.is_empty() && !picks {
             return Pressed::Refused("Write what it asks for first".into());
         }
-        match view.web_press(&store, project, slug, &outcome, text) {
+        let press = match view.web_press(&store, project, slug, &outcome, text) {
+            WebPress::CiFirst { reads: ci, then } => {
+                *reads = ci;
+                *then
+            }
+            press => press,
+        };
+        match press {
             WebPress::Acts(acts) => Pressed::Acts(acts),
             WebPress::Asks {
                 title,
@@ -958,9 +962,15 @@ fn press(project: &str, slug: &str, args: &Value) -> Reply {
                 Pressed::Ship(sheet, first)
             }
             WebPress::Refused(why) => Pressed::Refused(why),
-            WebPress::Desk => Pressed::Desk,
+            WebPress::CiFirst { .. } => Pressed::Refused("Reopen it again".into()),
         }
     });
+    // Its checks failing, it isn't reviewed again: its CI is its Verify.
+    if matches!(found, Ok(Pressed::Acts(_) | Pressed::Asks(..)))
+        && let Some(why) = crate::feature::pr::ci_refusals(&reads)
+    {
+        return Reply::json(&json!({ "error": why }));
+    }
     match found {
         Err(why) => Reply::error(502, &why),
         Ok(Pressed::Refused(why)) => Reply::json(&json!({ "error": why })),
@@ -999,13 +1009,6 @@ fn press(project: &str, slug: &str, args: &Value) -> Reply {
             let mut went = run_acts(project, slug, acts, confirm.then_some(other));
             said_after(project, slug, &store, &before, pick, &mut went);
             said_reply(went)
-        }
-        Ok(Pressed::Desk) => {
-            let mut request = args.clone();
-            request["op"] = "press".into();
-            request["project"] = project.into();
-            request["slug"] = slug.into();
-            desk(project, &request)
         }
     }
 }
@@ -1124,7 +1127,7 @@ fn doc_approve(project: &str, slug: &str, name: &str, confirm: bool) -> Reply {
     let acts = match pressed {
         Err(why) => return Reply::error(502, &why),
         Ok(WebPress::Refused(why)) => return Reply::json(&json!({ "error": why })),
-        Ok(WebPress::Desk | WebPress::Ship { .. }) => {
+        Ok(WebPress::CiFirst { .. } | WebPress::Ship { .. }) => {
             return Reply::json(&json!({ "error": "Approve it on the desktop" }));
         }
         Ok(WebPress::Acts(acts)) => acts,
@@ -1198,34 +1201,25 @@ fn send_back(project: &str, slug: &str, text: &str) -> Reply {
     }
 }
 
-/// Start the feature the page asked for (`args`: its title, the
-/// repositories it changes, its idea, Discover's agent): its page opens at
-/// once, and shows the start's steps.
+/// Start the feature the page asked for (`args`, a `WebNew`: its title,
+/// the repositories it changes and their bases, linked projects', its idea,
+/// Discover's agent, or the issue it starts from): its page opens at once,
+/// and shows the start's steps.
 fn create(project: &str, args: Value) -> Reply {
-    #[derive(serde::Deserialize)]
-    struct Ask {
-        #[serde(default)]
-        title: String,
-        #[serde(default)]
-        repos: Vec<String>,
-        #[serde(default)]
-        idea: String,
-        #[serde(default)]
-        agent: Option<String>,
-    }
-    let Ok(ask) = serde_json::from_value::<Ask>(args) else {
+    let Ok(ask) = serde_json::from_value::<crate::features::WebNew>(args) else {
         return Reply::error(400, "Bad request");
     };
     let store = projects::Store::load().0;
-    let made = flow_link::with_view(|view| {
-        view.phone_make(&store, project, &ask.title, ask.repos, ask.idea, ask.agent)
-    });
+    let title = match &ask.issue {
+        Some(issue) => issue.key.clone(),
+        None => ask.title.split_whitespace().collect::<Vec<_>>().join(" "),
+    };
+    let made = flow_link::with_view(|view| view.phone_make(&store, project, ask));
     let act = match made {
         Err(why) => return Reply::error(502, &why),
         Ok(Err(why)) => return Reply::json(&json!({ "error": why })),
         Ok(Ok(act)) => act,
     };
-    let title = ask.title.split_whitespace().collect::<Vec<_>>().join(" ");
     match flow_link::command(project, "", act) {
         Ok(crate::flow::Reply::Done { value, .. }) => match value.as_str() {
             Some(slug) => Reply::json(&crate::features::begun(project, slug)),
@@ -1241,56 +1235,88 @@ fn create(project: &str, args: Value) -> Reply {
     }
 }
 
-/// The permission the agent in `pane` of `project` asks for on gerdr's card,
-/// if it waits on one; gerdr holds its asks for the phone while it reads
-/// the pane. And how long its turn has run, in seconds, while it works,
-/// and the side questions asked of it this run; with `read`, the models
-/// read from its CLI. None without a gerdr to ask.
-// shortcut: a pane's asks, turn clock, side questions, models read from its
-// CLI, held reply and running tools are the desktop chat's; with no desktop
-// the pane shows without them. W6 moves them.
-fn pane_ask(project: &str, pane: &str, read: bool) -> (Value, Value, Value, Value, Value) {
-    let request = json!({ "op": "ask", "project": project, "pane": pane, "read_models": read });
-    match gerdr(Some(project), &request) {
-        Ok(answer) => (
-            answer["ask"].clone(),
-            answer["working"].clone(),
-            answer["sides"].clone(),
-            answer["read_models"].clone(),
-            answer,
-        ),
-        Err(why) => {
-            tracing::debug!("phone: the ask of pane {pane}: {why}");
-            (
-                Value::Null,
-                Value::Null,
-                Value::Null,
-                Value::Null,
-                Value::Null,
-            )
-        }
-    }
-}
-
 /// `reply` with what the phone's Send does (`compact_first`, as gerdr's
-/// chat decides it from `context` and gerdr's limit in `answer`, its `ask`
-/// read), whether a reply waits for the compact, and words given back.
+/// chat decides it from `context` and the settings' limit), whether a
+/// reply waits for the compact, words given back, and what came of what
+/// was typed to it (`told`, `write`), as `answer` (`Request::Chat`) says.
 fn with_compact_send(
     mut reply: Value,
     answer: &Value,
     context: Option<&crate::ai_work::context::Context>,
     compact: bool,
 ) -> Value {
-    let limit = answer["compact_above"].as_u64().unwrap_or(0);
+    let limit = crate::config::load().chat.compact_above;
     let first = crate::chat::compact_send::compact_first(context, limit, compact, "");
     reply["compact_first"] = json!(first);
     reply["held"] = json!(answer["held"].as_bool().unwrap_or(false));
     reply["given_back"] = answer["given_back"].clone();
+    reply["told"] = answer["told"].clone();
+    reply["write"] = json!(answer["write"].as_bool().unwrap_or(false));
     if let Some(context) = context {
         reply["context"] = json!(context.said_over(limit));
         reply["context_over"] = json!(context.over(limit));
     }
     reply
+}
+
+/// How long agent pane `pane` of `project`'s turn has run, in seconds,
+/// while it works (`status`) and asks nothing (`unasked`), as its chat says
+/// it: its user's last words in `items` date the turn, else when this
+/// server first saw it working (`chat::Turn`).
+fn turn_took(
+    project: &str,
+    pane: &str,
+    status: Option<AgentStatus>,
+    unasked: bool,
+    items: Option<&[crate::chat::Item]>,
+) -> Option<u64> {
+    static TURNS: LazyLock<Mutex<HashMap<(String, String), crate::chat::Turn>>> =
+        LazyLock::new(Mutex::default);
+    let now = crate::ai_work::now_ms();
+    let mut turns = TURNS.lock().unwrap_or_else(PoisonError::into_inner);
+    let key = (project.to_owned(), pane.to_owned());
+    let Some(status) = status else {
+        turns.remove(&key);
+        return None;
+    };
+    let turn = turns.entry(key).or_default();
+    turn.note(status, now);
+    if status != AgentStatus::Working || !unasked {
+        return None;
+    }
+    let since = turn.since(items.unwrap_or_default())?;
+    Some(now.saturating_sub(since) / 1000)
+}
+
+/// The models the CLI that lists its own lists (`chat::model::read_from`),
+/// read once on a thread of their own: none till then, or when it failed.
+fn listed_models() -> Value {
+    static LISTED: LazyLock<Mutex<Option<Vec<Value>>>> = LazyLock::new(Mutex::default);
+    static READ: Once = Once::new();
+    READ.call_once(|| {
+        let Some(base) = crate::chat::model::read_from() else {
+            return;
+        };
+        let spawned = std::thread::Builder::new()
+            .name("web models".into())
+            .spawn(move || {
+                let agent = integrations::by_command(base);
+                match agent.list_models(base) {
+                    Ok(offers) => {
+                        let listed = (offers.iter())
+                            .map(|o| json!({ "id": o.id, "name": o.name }))
+                            .collect();
+                        *LISTED.lock().unwrap_or_else(PoisonError::into_inner) = Some(listed);
+                    }
+                    Err(why) => tracing::warn!("web: reading {base}'s models: {why}"),
+                }
+            });
+        if let Err(err) = spawned {
+            tracing::warn!("web: reading the models: {err}");
+        }
+    });
+    let listed = LISTED.lock().unwrap_or_else(PoisonError::into_inner);
+    json!(listed.clone().unwrap_or_default())
 }
 
 /// The models a pane's chat offers (`offers`), for an agent switched by a
@@ -1322,137 +1348,25 @@ fn read_models(read: &Value) -> Vec<crate::features::stages::models::Offer> {
         .collect()
 }
 
-/// Ask the gerdr running here: `request` on its phone socket (see
-/// `phone_control`). For `project`, the gerdr showing it first: another
-/// gerdr's copy of its features is as of when that one read them. Then the
-/// one changed last first.
-fn gerdr(project: Option<&str>, request: &Value) -> Result<Value, String> {
-    gerdr_within(project, request, GERDR_TIME)
-}
-
-/// `gerdr`, given `time` to answer.
-fn gerdr_within(project: Option<&str>, request: &Value, time: Duration) -> Result<Value, String> {
-    let dir = control::dir().ok_or("No runtime folder to find gerdr in")?;
-    let mut sockets: Vec<(std::time::SystemTime, std::path::PathBuf)> = std::fs::read_dir(&dir)
-        .map_err(|e| format!("gerdr isn't running ({e})"))?
-        .flatten()
-        .filter(|e| control::is_socket_name(&e.file_name().to_string_lossy()))
-        .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
-        .collect();
-    sockets.sort_by_key(|s| std::cmp::Reverse(s.0));
-    let lock =
-        project.and_then(|id| Some(crate::projects::lock::dir()?.join(format!("{id}.lock"))));
-    if let Some(lock) = lock {
-        // Stable: newest first still, among those that don't show it.
-        sockets.sort_by_key(|(_, path)| !socket_holds(path, &lock));
-    }
-    for (_, path) in sockets {
-        let mut stream = match crate::sys::ipc::Stream::connect(&path) {
-            Ok(stream) => stream,
-            Err(err) => {
-                // Left by a gerdr that ended: nothing listens on it any more.
-                if err.kind() == std::io::ErrorKind::ConnectionRefused
-                    && let Err(err) = std::fs::remove_file(&path)
-                {
-                    tracing::warn!("Couldn't remove {}: {err}", path.display());
-                }
-                continue;
-            }
-        };
-        stream
-            .set_read_timeout(Some(time))
-            .map_err(|e| e.to_string())?;
-        writeln!(stream, "{request}").map_err(|e| format!("Couldn't ask gerdr: {e}"))?;
-        let mut line = String::new();
-        BufReader::new(&stream)
-            .read_line(&mut line)
-            .map_err(|e| format!("gerdr didn't answer: {e}"))?;
-        return serde_json::from_str(&line).map_err(|e| format!("gerdr's answer: {e}"));
-    }
-    Err("gerdr isn't running".into())
-}
-
-/// Whether the gerdr listening on phone socket `socket` (`phone-<pid>.sock`)
-/// holds file `lock` open: shows its project.
-fn socket_holds(socket: &Path, lock: &Path) -> bool {
-    let name = socket.file_name().map(|n| n.to_string_lossy().into_owned());
-    let pid = name
-        .as_deref()
-        .and_then(|n| n.strip_prefix("phone-")?.strip_suffix(".sock"));
-    let Some(pid) = pid.filter(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit())) else {
-        return false;
-    };
-    pid.parse()
-        .is_ok_and(|pid| crate::sys::process::holds_open(crate::sys::process::Pid(pid), lock))
-}
-
-/// The agent driver of each herdr session, shared by the requests: each
-/// holds the lines it typed until their agent takes them.
-static DRIVERS: LazyLock<Mutex<HashMap<PathBuf, Driver<Herdr>>>> = LazyLock::new(Mutex::default);
-
-/// How often the drivers look at the lines they typed.
-const LINES_TICK: Duration = Duration::from_secs(1);
-
-/// Do `act` on the agent in pane `pane` of the herdr session at `socket`,
-/// through its agent driver. The phone can't tell whether gerdr paused the
-/// agent or follows a side question of it.
-fn drive(socket: PathBuf, pane: &str, act: Act) -> Result<Done, Refusal> {
-    static TICKER: Once = Once::new();
-    TICKER.call_once(|| {
-        let ticker = std::thread::Builder::new().name("phone agent lines".into());
-        let spawned = ticker.spawn(|| {
-            loop {
-                std::thread::sleep(LINES_TICK);
-                let mut drivers = DRIVERS.lock().unwrap_or_else(PoisonError::into_inner);
-                for driver in drivers.values_mut() {
-                    for pane in driver.tick(Instant::now(), |_| false) {
-                        tracing::warn!("phone: pane {pane} never took the line typed to it");
-                    }
-                }
-            }
-        });
-        if let Err(err) = spawned {
-            tracing::warn!("phone: looking at the lines typed to agents: {err}");
-        }
-    });
-    let mut drivers = DRIVERS.lock().unwrap_or_else(PoisonError::into_inner);
-    let driver =
-        (drivers.entry(socket.clone())).or_insert_with(|| Driver::new(Herdr::on_socket(socket)));
-    driver.act(pane, Facts::default(), None, act)
-}
-
 /// Type `line` to an agent of feature `slug` (with no `slug`, of a
 /// workspace: see `agent_of`), Enter after it, or press `key`, or type a
 /// menu's number; `close` closes a feature agent's pane, as closing its
 /// tab on the desktop does: a research agent that answered nothing.
 fn agent_input(project: &str, slug: &str, pane: &str, line: &str, key: &str) -> Reply {
-    let project = match agent_of(project, slug, pane) {
-        Ok((project, _)) => project,
+    let found = match agent_of(project, slug, pane) {
+        Ok((found, _)) => found,
         Err(reply) => return reply,
     };
-    // A side question goes through gerdr, which follows its answer; with
-    // no gerdr to ask, plainly, its panel showing on the pane's screen.
-    // shortcut: following its answer is the desktop chat's; W6 moves it.
-    if crate::chat::btw::question(line).is_some() {
-        let request = json!({ "op": "side", "project": project.id, "pane": pane, "text": line });
-        match gerdr(Some(&project.id), &request) {
-            Ok(answer) if answer["error"].is_string() => {
-                return Reply::error(409, answer["error"].as_str().unwrap_or_default());
-            }
-            Ok(_) => return Reply::json(&json!({ "said": [] })),
-            Err(why) => tracing::warn!("phone: a side question through gerdr: {why}"),
-        }
-    }
-    let socket = herdr::socket_path(&project.session);
+    // A side question (`/btw …`) is followed for its answer by whoever
+    // types it. Line breaks stay: pasted, they don't send it (see `chat_send`).
     if !line.trim().is_empty() {
-        // Line breaks stay: pasted, they don't send it (see `chat_send`).
-        return match drive(socket, pane, Act::Line(line.trim().to_owned())) {
-            Ok(_) => Reply::json(&json!({ "said": [] })),
-            Err(refusal) => Reply::error(refusal.status(), &format!("Not sent: {refusal}")),
-        };
+        let act = Act::Line(line.trim().to_owned());
+        return agent_act(project, slug, pane, act, "Not sent");
     }
     if key == "close" && !slug.is_empty() {
-        return match Herdr::on_socket(socket).pane_close(pane) {
+        let project = found;
+        let mut herdr = Herdr::on_socket(herdr::socket_path(&project.session));
+        return match herdr.pane_close(pane) {
             Ok(()) => Reply::json(&json!({ "said": [] })),
             Err(err) => Reply::error(502, &format!("Couldn't reach the agent: {err}")),
         };
@@ -1460,19 +1374,9 @@ fn agent_input(project: &str, slug: &str, pane: &str, line: &str, key: &str) -> 
     let Some(key) = crate::chat::drive::key_named(key) else {
         return Reply::error(400, "Nothing to send");
     };
-    match drive(socket, pane, Act::Answer(key)) {
-        Ok(done) => done_reply(done),
-        Err(refusal) => Reply::error(refusal.status(), &format!("Not sent: {refusal}")),
-    }
-}
-
-/// What the phone is told an action did: `write` when the agent's
-/// free-answer row was picked, for the reply box to take the answer.
-fn done_reply(done: Done) -> Reply {
-    match done {
-        Done::Sent => Reply::json(&json!({ "said": [] })),
-        Done::WriteIt => Reply::json(&json!({ "said": [], "write": true })),
-    }
+    // The free-answer row picked: the reply box takes the answer once the
+    // pane's read says so (`write`).
+    agent_act(project, slug, pane, Act::Answer(key), "Not sent")
 }
 
 /// Switch the agent in `pane` to mode `want`, as the desktop chat does
@@ -1493,18 +1397,37 @@ fn agent_model(project: &str, slug: &str, pane: &str, id: &str) -> Reply {
 }
 
 /// Do `act` on the agent in `pane` through the agent driver; a refusal
-/// said after `failed`.
+/// said after `failed`. What it comes to later shows on the pane's next
+/// read (`told`).
 fn agent_act(project: &str, slug: &str, pane: &str, act: Act, failed: &str) -> Reply {
     if let Err(refusal) = crate::chat::drive::given(&act) {
         return Reply::error(refusal.status(), &format!("{failed}: {refusal}"));
     }
+    agent_chat(project, slug, pane, ChatOp::Drive(act), failed)
+}
+
+/// Have the agent in `pane` (of feature `slug`, else of a workspace) do
+/// `op`, as its chat would: a command the flow daemon does, or the desktop
+/// running the project's flow (`Act::Chat`). A refusal said after
+/// `failed`; what it answers is the reply's `text`.
+fn agent_chat(project: &str, slug: &str, pane: &str, op: ChatOp, failed: &str) -> Reply {
     let project = match agent_of(project, slug, pane) {
         Ok((project, _)) => project,
         Err(reply) => return reply,
     };
-    match drive(herdr::socket_path(&project.session), pane, act) {
-        Ok(done) => done_reply(done),
-        Err(refusal) => Reply::error(refusal.status(), &format!("{failed}: {refusal}")),
+    let act = crate::flow::Act::Chat {
+        pane: pane.to_owned(),
+        op,
+    };
+    match flow_link::command(&project.id, "", act) {
+        Ok(crate::flow::Reply::Done { value, .. }) => {
+            Reply::json(&json!({ "said": [], "text": value }))
+        }
+        Ok(crate::flow::Reply::Refused { why, .. } | crate::flow::Reply::Error { why }) => {
+            Reply::error(409, &format!("{failed}: {why}"))
+        }
+        Ok(other) => Reply::error(502, &format!("The flow daemon answered {other:?}")),
+        Err(why) => Reply::error(502, &format!("{failed}: {why}")),
     }
 }
 
@@ -1534,44 +1457,28 @@ fn agent_auto_approve(project: &str, slug: &str, pane: &str, on: bool) -> Reply 
 }
 
 /// Have the agent in `pane` compact its context, then send `line` ("Compact
-/// and send"): gerdr holds the line till the compact is done.
-// shortcut: the held line is the desktop chat's: refused with no desktop; W6.
+/// and send"): held till the compact is done.
 fn agent_compact_send(project: &str, slug: &str, pane: &str, line: &str) -> Reply {
     if line.trim().is_empty() {
         return Reply::error(400, "Nothing to send");
     }
-    let project = match agent_of(project, slug, pane) {
-        Ok((project, _)) => project,
-        Err(reply) => return reply,
+    let op = ChatOp::CompactSend {
+        text: line.trim().to_owned(),
     };
-    let request =
-        json!({ "op": "compact-send", "project": project.id, "pane": pane, "text": line.trim() });
-    match gerdr(Some(&project.id), &request) {
-        Ok(answer) if answer["error"].is_string() => {
-            Reply::error(409, answer["error"].as_str().unwrap_or_default())
-        }
-        Ok(_) => Reply::json(&json!({ "said": [] })),
-        Err(why) => Reply::error(502, &format!("Couldn't compact: {why}")),
-    }
+    agent_chat(project, slug, pane, op, "Couldn't compact")
 }
 
 /// Take back the reply held for the compact of the agent in `pane`: its
-/// words when the phone wrote it (`text`), else they go back to gerdr's
-/// chat.
-// shortcut: as `agent_compact_send`; W6.
+/// words (`text`) when the flow daemon held it; a desktop holding it puts
+/// them back in its own chat.
 fn agent_take_back(project: &str, slug: &str, pane: &str) -> Reply {
-    let project = match agent_of(project, slug, pane) {
-        Ok((project, _)) => project,
-        Err(reply) => return reply,
-    };
-    let request = json!({ "op": "take-back", "project": project.id, "pane": pane });
-    match gerdr(Some(&project.id), &request) {
-        Ok(answer) if answer["error"].is_string() => {
-            Reply::error(409, answer["error"].as_str().unwrap_or_default())
-        }
-        Ok(answer) => Reply::json(&json!({ "said": [], "text": answer["text"] })),
-        Err(why) => Reply::error(502, &format!("Couldn't take it back: {why}")),
-    }
+    agent_chat(
+        project,
+        slug,
+        pane,
+        ChatOp::TakeBack,
+        "Couldn't take it back",
+    )
 }
 
 /// In the model menu of the agent in `pane` (`model_menu`): pick the row
@@ -1634,6 +1541,18 @@ fn new_offer() -> Reply {
                     entry["multi"] = root.multi.into();
                     let names: Vec<&str> = root.repos.iter().map(|r| r.name.as_str()).collect();
                     entry["repos"] = names.into();
+                    // The base each starts from as found, and its branches
+                    // to pick another, as the dialog's base column offers.
+                    let bases: serde_json::Map<String, Value> = (root.repos.iter())
+                        .map(|r| {
+                            let branches = layout::branches_of(&r.main).unwrap_or_default();
+                            (
+                                r.name.clone(),
+                                json!({ "base": r.base, "branches": branches }),
+                            )
+                        })
+                        .collect();
+                    entry["bases"] = bases.into();
                 }
                 Err(why) => entry["error"] = why.into(),
             }
@@ -1642,6 +1561,194 @@ fn new_offer() -> Reply {
         })
         .collect();
     Reply::json(&json!({ "projects": projects, "error": error }))
+}
+
+/// Project `project`'s root as the new feature dialog finds it.
+fn root_of(project: &Project) -> Result<layout::Root, String> {
+    let (dirs, ignore, bases) = crate::features::root_search(project);
+    match dirs.first() {
+        None => Err("It has no workspace folder".to_owned()),
+        Some(from) => layout::find_project_root(from, &dirs, &[], &ignore, &bases),
+    }
+}
+
+/// The open pull requests of each repository of `project` on GitHub, as
+/// the review dialog lists them: the user's own first, then the newest.
+fn pulls(project: &str) -> Reply {
+    let Ok(project) = project_of(project) else {
+        return Reply::error(404, "gerdr has no such project");
+    };
+    let root = match root_of(&project) {
+        Ok(root) => root,
+        Err(why) => return Reply::json(&json!({ "repos": [], "error": why })),
+    };
+    let repos: Vec<Value> = std::thread::scope(|scope| {
+        let reads: Vec<_> = (root.repos.iter())
+            .map(|r| {
+                (
+                    r,
+                    scope.spawn(|| crate::feature::pr::open_pulls(&r.main, None)),
+                )
+            })
+            .collect();
+        (reads.into_iter())
+            .map(|(r, read)| match read.join() {
+                Ok(Ok(pulls)) => {
+                    let pulls: Vec<Value> = (pulls.iter())
+                        .map(|p| {
+                            json!({ "number": p.number, "title": p.title, "head_ref": p.head_ref,
+                                "author": p.author, "draft": p.draft, "mine": p.mine, "failed": p.failed })
+                        })
+                        .collect();
+                    json!({ "repo": r.name, "pulls": pulls })
+                }
+                Ok(Err(why)) => json!({ "repo": r.name, "pulls": [], "error": why }),
+                Err(_) => json!({ "repo": r.name, "pulls": [], "error": "reading it failed" }),
+            })
+            .collect()
+    });
+    Reply::json(&json!({ "repos": repos }))
+}
+
+/// Start the review of the pull requests the page picked (`args`: each
+/// pick's repository, number and head branch, a title, the AI review's
+/// agent), as the review dialog does: of the project's repositories as
+/// found now. One whose required checks failed isn't reviewed (ADR 0012).
+fn review(project: &str, args: Value) -> Reply {
+    #[derive(serde::Deserialize)]
+    struct Picked {
+        repo: String,
+        number: u64,
+        #[serde(default)]
+        head_ref: String,
+    }
+    #[derive(serde::Deserialize)]
+    struct Ask {
+        picks: Vec<Picked>,
+        #[serde(default)]
+        title: String,
+        #[serde(default)]
+        reviewer: Option<String>,
+    }
+    let Ok(ask) = serde_json::from_value::<Ask>(args) else {
+        return Reply::error(400, "Bad request");
+    };
+    if ask.picks.is_empty() {
+        return Reply::json(&json!({ "error": "Pick a pull request to review" }));
+    }
+    let Ok(p) = project_of(project) else {
+        return Reply::error(404, "gerdr has no such project");
+    };
+    let root = match root_of(&p) {
+        Ok(root) => root,
+        Err(why) => return Reply::json(&json!({ "error": why })),
+    };
+    let mut picks = Vec::new();
+    for picked in ask.picks {
+        let Some(repo) = root.repos.iter().find(|r| r.name == picked.repo) else {
+            return Reply::json(
+                &json!({ "error": format!("It has no repository {}", picked.repo) }),
+            );
+        };
+        let web = crate::git::web_url(&repo.main);
+        let Some((host, slug)) = web
+            .as_deref()
+            .and_then(crate::github::ci::github_repository)
+        else {
+            return Reply::json(&json!({ "error": format!("{} isn't on GitHub", repo.name) }));
+        };
+        picks.push(crate::features::pr::review::Pick {
+            project: None,
+            repo: repo.name.clone(),
+            main: repo.main.clone(),
+            host,
+            slug,
+            number: picked.number,
+            head_ref: picked.head_ref,
+        });
+    }
+    let reads: Vec<(PathBuf, String, u64)> = (picks.iter())
+        .map(|p| {
+            (
+                p.main.clone(),
+                crate::feature::pr::repo_arg(&p.host, &p.slug),
+                p.number,
+            )
+        })
+        .collect();
+    if let Some(why) = crate::feature::pr::ci_refusals(&reads) {
+        return Reply::json(&json!({ "error": why }));
+    }
+    let reviewer = ask.reviewer.filter(|r| !r.trim().is_empty());
+    let act = crate::flow::Act::StartReview {
+        root: Box::new(root),
+        links: Vec::new(),
+        picks,
+        title: ask.title.trim().to_owned(),
+        reviewer,
+    };
+    match flow_link::command(&p.id, "", act) {
+        Ok(crate::flow::Reply::Done { value, .. }) => {
+            let said = [json!({ "text": "Starting the review", "level": "success" })];
+            Reply::json(&json!({ "slug": value, "said": said }))
+        }
+        Ok(crate::flow::Reply::Refused { why, .. } | crate::flow::Reply::Error { why }) => {
+            Reply::json(&json!({ "error": why }))
+        }
+        Ok(other) => Reply::error(502, &format!("The flow daemon answered {other:?}")),
+        Err(why) => Reply::error(502, &why),
+    }
+}
+
+/// The open issues assigned to the user that a feature of `project` can
+/// start from, as its inbox reads them: on GitHub in its repositories, its
+/// ticket boards, Linear, and its team's ready ones. Read now: it takes as
+/// long as the trackers do.
+fn issues(project: &str) -> Reply {
+    use crate::inbox::issues::{self, GhRepo, IssuesState};
+    let store = projects::Store::load().0;
+    let Some(p) = store.project(project) else {
+        return Reply::error(404, "gerdr has no such project");
+    };
+    let (dirs, ignore, bases) = crate::features::root_search(p);
+    let found = match dirs.first() {
+        None => Err("It has no workspace folder".to_owned()),
+        Some(from) => layout::find_project_root(from, &dirs, &[], &ignore, &bases),
+    };
+    let mut github: Vec<GhRepo> = Vec::new();
+    for repo in found.map(|root| root.repos).unwrap_or_default() {
+        let web = crate::git::web_url(&repo.main);
+        let Some((host, slug)) = web
+            .as_deref()
+            .and_then(crate::github::ci::github_repository)
+        else {
+            continue;
+        };
+        if !github.iter().any(|r| r.host == host && r.slug == slug) {
+            github.push(GhRepo {
+                root: repo.main,
+                host,
+                slug,
+            });
+        }
+    }
+    let home = crate::projects::home::of(p).map(|h| crate::projects::home::team_dir(&h));
+    let linear = crate::config::load().linear;
+    let read = issues::read_all(github, p.tickets.clone(), linear, home);
+    let errors: Vec<String> = (read.github.iter().map(|(_, r)| r))
+        .chain(read.tickets.iter().map(|(_, r)| r))
+        .chain(read.linear.iter())
+        .chain(read.ready.iter())
+        .filter_map(|r| r.as_ref().err().cloned())
+        .collect();
+    let state = IssuesState {
+        last: read,
+        ..Default::default()
+    };
+    let listed: Vec<&issues::Issue> = (state.issues().into_iter())
+        .filter(|i| !i.umbrella())
+        .collect();
+    Reply::json(&json!({ "issues": listed, "errors": errors }))
 }
 
 /// The projects gerdr keeps, as saved.
@@ -2319,9 +2426,19 @@ fn pane(project: &str, slug: &str, pane: &str, lines: &str) -> Reply {
         .and(facts.suggestion.clone());
     // The user's last words in its chat: the page keeps the last of them
     // scrolled past on top.
-    // Its models are read from its CLI: gerdr reads them for the phone.
+    // Its models are read from its CLI: this server reads them once.
     let read = agent_kind.is_some_and(crate::chat::model::read);
-    let (ask, working, sides, listed, answer) = pane_ask(&project.id, pane, read);
+    let listed = match read {
+        true => listed_models(),
+        false => json!([]),
+    };
+    // Its ask, side questions, a reply held, its tools running: as the
+    // flow daemon holds them, or the desktop running the project's flow.
+    let answer = flow_link::chat_of(&project.id, pane).unwrap_or_else(|why| {
+        tracing::debug!("web: the chat of pane {pane}: {why}");
+        Value::Null
+    });
+    let (ask, sides) = (answer["ask"].clone(), answer["sides"].clone());
     // Its chat: the one gerdr's chat found (its hook may have named it),
     // else the one of the session gerdr takes for it, else the one herdr
     // names, else one guessed by folder and time.
@@ -2341,6 +2458,8 @@ fn pane(project: &str, slug: &str, pane: &str, lines: &str) -> Reply {
     let items = source
         .clone()
         .and_then(|source| chat::pane_chat(pane, source));
+    let status = agent.as_ref().map(|a| a.agent_status);
+    let working = turn_took(&project.id, pane, status, ask.is_null(), items.as_deref());
     let said = items.as_deref().map(chat::said_in).unwrap_or_default();
     let said = json!(said[said.len().saturating_sub(chat::SAID)..]);
     // Its chat drawn as gerdr's chat view has it: the page shows that in
@@ -2479,19 +2598,30 @@ fn pane(project: &str, slug: &str, pane: &str, lines: &str) -> Reply {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Instant;
 
     #[test]
-    fn a_socket_holds_the_lock_its_gerdr_has_open() {
-        let dir = std::env::temp_dir().join(format!("gerdr-socket-holds-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("dir");
-        let lock = dir.join("p.lock");
-        let _open = std::fs::File::create(&lock).expect("lock");
-        let mine = dir.join(format!("phone-{}.sock", std::process::id()));
-        assert!(socket_holds(&mine, &lock));
-        assert!(!socket_holds(&mine, &dir.join("q.lock")));
-        assert!(!socket_holds(&dir.join("phone-.sock"), &lock));
-        assert!(!socket_holds(&dir.join("phone-../1.sock"), &lock));
-        let _ = std::fs::remove_dir_all(&dir);
+    fn no_press_or_chat_goes_to_a_desktop_any_more() {
+        // The web view asks the flow daemon only (ADR 0018): no desktop
+        // socket is listened on or asked.
+        let sources = [
+            include_str!("mod.rs"),
+            include_str!("control.rs"),
+            include_str!("../features/phone_page.rs"),
+        ];
+        // Each in two parts: whole, this test would find itself.
+        let gone = [
+            ["phone-", "{}.sock"],
+            ["WebPress::", "Desk"],
+            ["fn answer_", "phone"],
+            ["fn de", "sk("],
+        ];
+        for source in sources {
+            for parts in gone {
+                let needle = parts.concat();
+                assert!(!source.contains(&needle), "{needle} is back");
+            }
+        }
     }
 
     #[test]

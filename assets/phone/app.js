@@ -795,57 +795,152 @@ function actions(offer) {
 }
 
 // A new feature: its project, title, the repositories it changes when the
-// project has several, the agent its Discover runs on and what it is for.
-// gerdr makes it and starts Discover; its page opens at once, showing the
-// start's steps until it is made.
+// project has several, the base each starts from, linked projects' repositories,
+// the agent its Discover runs on and what it is for; or the tracker issue it
+// starts from. gerdr makes it and starts Discover; its page opens at once,
+// showing the start's steps until it is made.
 let lastProject = "";
 try { lastProject = localStorage.getItem("newProject") || ""; } catch {}
+// The issue picked to start from, by project: its title and text are read.
+let newIssue = null;
+// The projects the form offers, as the server read them.
+let newOffer = [];
 async function newForm() {
   const d = await get("/api/new");
   const ok = d.projects.filter((x) => !x.error);
   const pick = (ok.find((x) => x.id === lastProject) || ok[0])?.id;
-  let html = d.error ? `<p class="error small">Starting a feature needs gerdr running: ${esc(d.error)}</p>` : "";
+  let html = d.error ? `<p class="error small">Starting a feature needs gerdr's flow: ${esc(d.error)}</p>` : "";
   if (!ok.length) {
     html += `<p class="quiet">No project can take a feature: each needs a workspace with a folder.</p>`;
     return { title: "New feature", back: "#/", html };
   }
+  newIssue = null;
+  newOffer = ok;
   const opts = d.projects.map((x) => `<option value="${esc(x.id)}"${x.id === pick ? " selected" : ""}${x.error ? " disabled" : ""}>
     ${esc(x.name)}${x.error ? ` (${esc(x.error)})` : ""}</option>`).join("");
   const parts = ok.map((x) => {
     const repos = x.multi ? `<div class="checks"><div class="caption">Repositories it changes</div>
       ${x.repos.map((r) => `<label><input type="checkbox" name="repo" value="${esc(r)}">${esc(r)}</label>`).join("")}</div>` : "";
+    // Where each starts from, as the dialog's base column: picked from its branches.
+    const bases = Object.entries(x.bases || {}).map(([r, b]) => {
+      const branches = b.branches.includes(b.base) ? b.branches : [b.base, ...b.branches];
+      return `<label>${esc(r)}<select name="base" data-repo="${esc(r)}" data-found="${esc(b.base)}">${branches.map((n) =>
+        `<option${n === b.base ? " selected" : ""}>${esc(n)}</option>`).join("")}</select></label>`;
+    }).join("");
+    const base = bases ? `<details class="checks"><summary class="caption">Starts from</summary>${bases}</details>` : "";
+    // Other projects' repositories it changes too, as the dialog links them.
+    const others = ok.filter((o) => o.id !== x.id && o.repos?.length);
+    const links = others.length ? `<details class="checks"><summary class="caption">Also changes, in linked projects</summary>
+      ${others.map((o) => o.repos.map((r) => `<label><input type="checkbox" name="link" data-project="${esc(o.id)}" value="${esc(r)}">${esc(o.name)} · ${esc(r)}</label>`).join("")).join("")}</details>` : "";
     const agents = x.agents?.agents || [];
     const agent = agents.length
       ? `<label>Discover runs on<select name="agent">${agents.map((a) =>
           `<option${a === x.agents.default ? " selected" : ""}>${esc(a)}</option>`).join("")}</select></label>`
       : `<p class="quiet small">${d.error ? "" : "No agent gerdr can start Discover on is installed."}</p>`;
-    return `<div class="for" data-for="${esc(x.id)}"${x.id === pick ? "" : " hidden"}>${repos}${agent}</div>`;
+    return `<div class="for" data-for="${esc(x.id)}"${x.id === pick ? "" : " hidden"}>${repos}${base}${links}${agent}</div>`;
   }).join("");
   html += `<form id="newf" class="form card">
     <label>Project<select name="project">${opts}</select></label>
+    <div class="issue-pick"><button type="button" data-issues>Start from an issue…</button>
+      <button type="button" data-pulls>Review pull requests…</button><div id="issues"></div></div>
     <label>Title<input name="title" autocomplete="off" enterkeyhint="next" placeholder="Bulk edit"></label>
     ${parts}
     <label>What it is for <span class="quiet">(optional)</span>
       <textarea name="idea" rows="1" placeholder="Discover's agent starts from this"></textarea></label>
-    <div class="buttons"><button class="primary" ${d.error ? "disabled" : ""}>Start feature</button></div>
+    <div class="buttons"><button class="primary" data-start ${d.error ? "disabled" : ""}>Start feature</button></div>
   </form>`;
   return { title: "New feature", back: "#/", html };
 }
+
+// The issues assigned to you a feature of the picked project can start from,
+// read now; a tap picks one, and its title and text take the form's place.
+let issuesRead = [];
+async function issuesShow(form) {
+  const box = form.querySelector("#issues");
+  const p = form.elements.project.value;
+  box.innerHTML = `<p class="quiet small">Reading the issues…</p>`;
+  let d;
+  try { d = await get(`/api/issues?${q({ p })}`); } catch (e) { box.innerHTML = `<p class="error small">${esc(e.message)}</p>`; return; }
+  issuesRead = d.issues;
+  const errors = d.errors.length ? `<p class="error small">${d.errors.map(esc).join("<br>")}</p>` : "";
+  box.innerHTML = errors + (d.issues.length ? `<div class="group">${d.issues.map((x, i) =>
+    `<button type="button" class="row" data-issue="${i}"><span><b>${esc(x.key)}</b> ${esc(x.title)}</span><span class="quiet small">${esc(x.state)}</span></button>`).join("")}</div>`
+    : `<p class="quiet small">No open issue is assigned to you here.</p>`);
+}
+// A pull request review, as the desktop's review dialog starts one: the open
+// pull requests of the project's repositories, one per repository, the AI
+// review's agent and a title (empty: after the first).
+async function pullsShow(form) {
+  const box = form.querySelector("#issues");
+  const p = form.elements.project.value;
+  const x = newOffer.find((o) => o.id === p);
+  box.innerHTML = `<p class="quiet small">Reading the pull requests…</p>`;
+  let d;
+  try { d = await get(`/api/pulls?${q({ p })}`); } catch (e) { box.innerHTML = `<p class="error small">${esc(e.message)}</p>`; return; }
+  const repos = d.repos.map((r) => `<div class="checks"><div class="caption">${esc(r.repo)}</div>
+    ${r.error ? `<p class="error small">${esc(r.error)}</p>` : ""}
+    ${r.pulls.map((pr) => `<label><input type="radio" name="pull-${esc(r.repo)}" data-repo="${esc(r.repo)}" data-head="${esc(pr.head_ref)}" value="${pr.number}"${pr.failed.length ? " disabled" : ""}>
+      #${pr.number} ${esc(pr.title)} <span class="quiet small">${esc(pr.author)}${pr.draft ? " · draft" : ""}${pr.failed.length ? ` · checks failed: ${esc(pr.failed.join(", "))}` : ""}</span></label>`).join("")
+      || `<p class="quiet small">No open pull request.</p>`}</div>`).join("");
+  const reviewers = x?.agents?.reviewers?.agents || [];
+  const reviewer = reviewers.length ? `<label>AI review runs on<select name="reviewer">${reviewers.map((a) =>
+    `<option${a === x.agents.reviewers.default ? " selected" : ""}>${esc(a)}</option>`).join("")}</select></label>` : "";
+  box.innerHTML = `${d.error ? `<p class="error small">${esc(d.error)}</p>` : ""}${repos}${reviewer}
+    <label>Title <span class="quiet">(optional)</span><input name="reviewTitle" autocomplete="off"></label>
+    <div class="buttons"><button type="button" class="primary" data-review>Start review</button><button type="button" data-issue-drop>Cancel</button></div>`;
+}
+async function startReview(form, button) {
+  const p = form.elements.project.value;
+  const picks = [...form.querySelectorAll("#issues input[type=radio]:checked")]
+    .map((x) => ({ repo: x.dataset.repo, number: Number(x.value), head_ref: x.dataset.head }));
+  if (!picks.length) return say([{ text: "Pick a pull request to review" }], true);
+  button.disabled = true;
+  const a = await post("/api/review", { p, picks, title: form.elements.reviewTitle?.value || "", reviewer: form.elements.reviewer?.value || null });
+  button.disabled = false;
+  if (a.error) return say([{ text: a.error }], true);
+  say(a.said || []);
+  // Made off the thread: it shows in the list once its worktrees are.
+  location.hash = "#/";
+}
+function issuePicked(form, issue) {
+  newIssue = issue;
+  const box = form.querySelector("#issues");
+  box.innerHTML = issue ? `<p class="small">From <b>${esc(issue.key)}</b> ${esc(issue.title)}: it is read, taken and its text goes to Discover.
+    <button type="button" class="quiet-chip" data-issue-drop>Not from an issue</button></p>` : "";
+  form.elements.title.closest("label").hidden = !!issue;
+  form.elements.idea.closest("label").hidden = !!issue;
+}
+document.addEventListener("click", (e) => {
+  const form = e.target.closest?.("#newf");
+  if (!form) return;
+  const b = e.target.closest("button");
+  if (b?.dataset.issues !== undefined) issuesShow(form);
+  else if (b?.dataset.pulls !== undefined) pullsShow(form);
+  else if (b?.dataset.review !== undefined) startReview(form, b);
+  else if (b?.dataset.issue !== undefined) issuePicked(form, issuesRead[Number(b.dataset.issue)]);
+  else if (b?.dataset.issueDrop !== undefined) issuePicked(form, null);
+});
 
 async function startFeature(form) {
   const f = form.elements;
   const p = f.project.value;
   const part = form.querySelector(`.for[data-for="${CSS.escape(p)}"]`);
+  const issue = newIssue;
   const title = f.title.value.trim();
-  if (!title) return say([{ text: "Give it a title" }], true);
+  if (!title && !issue) return say([{ text: "Give it a title" }], true);
   const boxes = [...(part?.querySelectorAll("input[name=repo]") || [])];
   const repos = boxes.filter((b) => b.checked).map((b) => b.value);
   if (boxes.length && !repos.length) return say([{ text: "Pick a repository it changes" }], true);
+  // Only a base picked goes: the rest start where they would.
+  const bases = Object.fromEntries([...(part?.querySelectorAll("select[name=base]") || [])]
+    .filter((x) => x.value !== x.dataset.found).map((x) => [x.dataset.repo, x.value]));
+  const links = {};
+  for (const x of part?.querySelectorAll("input[name=link]:checked") || []) (links[x.dataset.project] ||= []).push(x.value);
   const agent = part?.querySelector("select[name=agent]")?.value || null;
-  const button = form.querySelector("button");
+  const button = form.querySelector("button[data-start]");
   button.disabled = true;
   button.textContent = "Creating…";
-  const a = await post("/api/new", { p, title, repos, idea: f.idea.value, agent });
+  const a = await post("/api/new", { p, title, repos, bases, links, idea: f.idea.value, agent, issue });
   button.disabled = false;
   button.textContent = "Start feature";
   if (a.error) return say([{ text: a.error }], true);
@@ -853,6 +948,7 @@ async function startFeature(form) {
   lastProject = p;
   say(a.said || []);
   form.reset();
+  issuePicked(form, null);
   location.hash = href("f", p, a.slug);
 }
 
@@ -868,6 +964,8 @@ document.addEventListener("keydown", (e) => {
 document.addEventListener("change", (e) => {
   if (e.target.name !== "project" || e.target.form?.id !== "newf") return;
   e.target.form.querySelectorAll(".for").forEach((x) => { x.hidden = x.dataset.for !== e.target.value; });
+  // An issue is of a project: another's isn't offered.
+  issuePicked(e.target.form, null);
 });
 
 async function doc(p, s, name) {
@@ -1245,7 +1343,7 @@ async function pane(p, s, id) {
       : `<div class="term-box"><pre class="term">${text}</pre>${working}</div>`}`, pane: true, since,
     screen: !asChat, said: d.said || [], ask, askId: a?.ask || "", asking: !!a?.questions?.length, suggestion: d.suggestion || "",
     modes, modesKey: JSON.stringify([d.modes, d.mode, d.models, d.model, d.model_id, d.menu, d.context, d.efforts, d.effort, d.compact, d.compact_first, d.held, d.context_over, d.auto_approve]),
-    compactFirst: !!d.compact_first, held: !!d.held, givenBack: d.given_back || "",
+    compactFirst: !!d.compact_first, held: !!d.held, givenBack: d.given_back || "", told: d.told || [], write: !!d.write,
     picker: d.picker || listMenu(), pickerKey: JSON.stringify(d.picker || listMenu()),
     sides: sideCard(id, d.sides),
     bar: `<div id="picker"></div><div id="asked"></div><div id="sides"></div><button type="button" id="suggest" hidden></button><div id="files" hidden></div><form id="say"><ul id="slash" hidden></ul>
@@ -1611,6 +1709,10 @@ async function render(fresh, force, keepBottom) {
         giveBack(v.givenBack);
         say([{ text: "Couldn't send the reply after the compact; it is back in the box" }], true);
       }
+      // What came of what was typed to it, said once: the flow daemon types it.
+      if (v.told.length) say(v.told.map((text) => ({ text })), true);
+      // Its menu's own-answer row was picked: the answer goes in the reply box.
+      if (v.write) document.getElementById("line")?.focus();
     }
     // The agent's model menu shows while its screen does; its keys and
     // replies would land in it.

@@ -537,6 +537,39 @@ impl Gerdr {
         }
     }
 
+    /// Do `op`, sent by a web client, to the agent in pane `pane`, as this
+    /// desktop's chat does: its asks and replies held are this desktop's.
+    /// A reply held that can't go comes back to this desktop's chat.
+    fn web_chat(&mut self, pane: &str, op: super::ChatOp) {
+        use super::ChatOp;
+        match op {
+            ChatOp::Drive(act) => {
+                let facts = self.chat_facts(pane);
+                if let Err(why) = self.drive(pane, facts, act, crate::chat::LineFor::Chat) {
+                    self.show_error(format!("Couldn't type to the agent: {why}"));
+                }
+            }
+            ChatOp::Answer {
+                ask,
+                reply,
+                answers,
+            } => {
+                if !self.phone_answer(pane, &ask, reply, answers) {
+                    tracing::info!("a web client's answer to {ask}: it was answered already");
+                }
+            }
+            ChatOp::CompactSend { text } => {
+                let held =
+                    crate::chat::compact_send::Held::new(text.clone(), text, Vec::new(), false);
+                if let Err(why) = self.compact_and_send(pane, held) {
+                    tracing::warn!("a web client's compact and send to pane {pane}: {why}");
+                    self.show_error(format!("Couldn't compact: {why}"));
+                }
+            }
+            ChatOp::TakeBack => drop(self.held_take_back(pane, false)),
+        }
+    }
+
     /// Do what the flow daemon asked of this desktop (`Desktop::said`).
     pub(crate) fn engine_said(&mut self) {
         for effect in std::mem::take(&mut self.desktop.said) {
@@ -572,12 +605,17 @@ impl Gerdr {
                     summary,
                 } => self.notify_feature(&project, &slug, pane, &summary),
                 super::engine::Effect::Drive { pane, act, then } => {
-                    let facts = crate::chat::drive::Facts::default();
+                    // A web client's chat: guarded as this desktop's chat is.
+                    let facts = match then {
+                        crate::chat::LineFor::Chat => self.chat_facts(&pane),
+                        _ => crate::chat::drive::Facts::default(),
+                    };
                     if let Err(why) = self.drive(&pane, facts, act, then) {
                         tracing::warn!("typing to {pane}: {why}");
                         self.show_error(format!("Couldn't type to the agent: {why}"));
                     }
                 }
+                super::engine::Effect::Chat { pane, op } => self.web_chat(&pane, op),
                 super::engine::Effect::ClosePane(pane) => self.close_herdr_pane(&pane),
                 super::engine::Effect::CloseDoneDocs {
                     project,

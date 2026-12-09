@@ -18,7 +18,7 @@ use super::{outcome_facts::Phone, *};
 use crate::features::stages::{agents::PickKind, manual_test::ManualChange};
 use crate::{
     features::stages::doc_review::DocFile, features::stages::manual_test::Outcome as Manual,
-    features::stages::review_cards::ItemAct, ui::confirm::Outcome, ui::toast::Level,
+    features::stages::review_cards::ItemAct,
 };
 
 /// A button as the phone has it: what it says and does, how it stands, and
@@ -677,17 +677,30 @@ pub(crate) fn begun(project: &str, slug: &str) -> Value {
     json!({ "slug": slug, "project": project, "starting": true })
 }
 
-/// What the phone asks a feature: its page's buttons, or a press.
-#[derive(Debug, PartialEq)]
-pub(crate) enum PhoneAct {
-    /// Press button `id` (see `PhoneButton::id`) of the page of stage
-    /// `stage` (its place in `Stage::ALL`; none: the one the desktop
-    /// shows), with the text it asked for, if it asks.
-    Press {
-        stage: Option<usize>,
-        id: String,
-        text: Option<String>,
-    },
+/// A new feature as a web client's form asks for it (`View::phone_make`).
+#[derive(Debug, Default, serde::Deserialize)]
+pub(crate) struct WebNew {
+    #[serde(default)]
+    pub title: String,
+    /// The repositories of the project it changes, by name.
+    #[serde(default)]
+    pub repos: Vec<String>,
+    /// What it is for, Discover's agent starting from it.
+    #[serde(default)]
+    pub idea: String,
+    #[serde(default)]
+    pub agent: Option<String>,
+    /// The base picked for repositories of the project, by name: the rest
+    /// start where the new feature dialog would.
+    #[serde(default)]
+    pub bases: std::collections::BTreeMap<String, String>,
+    /// The repositories of linked projects it changes too, by project id.
+    #[serde(default)]
+    pub links: std::collections::BTreeMap<String, Vec<String>>,
+    /// The tracker issue it starts from: its title and text are read, and
+    /// the issue taken, before its worktrees are made.
+    #[serde(default)]
+    pub issue: Option<crate::inbox::issues::Issue>,
 }
 
 impl crate::flow::view::View {
@@ -705,37 +718,46 @@ impl crate::flow::view::View {
                     workflow,
                     &self.cli_agents,
                 );
-                (id.clone(), json!({ "agents": names, "default": default }))
+                let (chips, reviewer) =
+                    crate::features::stages::agents::new_review_chips(workflow, &self.cli_agents);
+                let reviewers: Vec<&str> = (chips.iter())
+                    .filter(|c| !c.off)
+                    .map(|c| c.name.as_str())
+                    .collect();
+                let reviewers = json!({ "agents": reviewers, "default": reviewer });
+                let entry = json!({ "agents": names, "default": default, "reviewers": reviewers });
+                (id.clone(), entry)
             })
             .collect();
         json!({ "agents": agents })
     }
 
-    /// The command that starts feature `title` of `project` for the phone,
-    /// on the repositories it `named`: its worktrees made off the thread,
-    /// then its Discover agent started on `idea` (`agent`, if picked). Its
-    /// Starting page opens behind on a desktop; the phone shows the start's
+    /// The command that starts the feature `ask` says of `project` for a
+    /// web client, on the repositories it names (with the bases picked, and
+    /// linked projects' too): its worktrees made off the thread, then its
+    /// Discover agent started on what it is for (`agent`, if picked). One
+    /// from an issue reads it first, takes it, and starts on its text. Its
+    /// Starting page opens behind on a desktop; the web shows the start's
     /// steps itself. Sent with no slug; it answers the slug.
     pub(crate) fn phone_make(
         &self,
         store: &crate::projects::Store,
         project: &str,
-        title: &str,
-        named: Vec<String>,
-        idea: String,
-        agent: Option<String>,
+        ask: WebNew,
     ) -> Result<crate::flow::Act, String> {
-        let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
-        if title.is_empty() {
+        let title = ask.title.split_whitespace().collect::<Vec<_>>().join(" ");
+        if title.is_empty() && ask.issue.is_none() {
             return Err("Give it a title".into());
         }
         let Some(p) = store.project(project) else {
             return Err("gerdr has no such project".into());
         };
-        let Some(from) = p.workspaces.first().map(|w| w.dir.clone()) else {
-            return Err(format!("Add a workspace with a folder to {} first", p.name));
+        let from_of = |p: &crate::projects::Project| {
+            let from = p.workspaces.first().map(|w| w.dir.clone());
+            from.ok_or_else(|| format!("Add a workspace with a folder to {} first", p.name))
         };
-        let agent = agent.filter(|a| !a.trim().is_empty());
+        let from = from_of(p)?;
+        let agent = ask.agent.filter(|a| !a.trim().is_empty());
         if let Some(name) = &agent {
             let (names, _) = crate::features::stages::agents::new_discover_agents(
                 Some(&p.workflow),
@@ -745,16 +767,52 @@ impl crate::flow::view::View {
                 return Err(format!("{name} can't run Discover here"));
             }
         }
+        // A base picked stands as one the project's settings set.
+        let mut search = root_search(p);
+        let picked: Vec<(String, String)> = (ask.bases.into_iter())
+            .map(|(repo, base)| (repo, base.trim().to_owned()))
+            .filter(|(_, base)| !base.is_empty())
+            .collect();
+        search
+            .2
+            .retain(|(repo, _)| !picked.iter().any(|(r, _)| r == repo));
+        search.2.extend(picked);
+        let mut links = Vec::new();
+        for (id, named) in ask.links.into_iter().filter(|(_, n)| !n.is_empty()) {
+            let Some(lp) = store.project(&id).filter(|_| id != project) else {
+                return Err(format!("gerdr has no other project {id}"));
+            };
+            links.push(starting::NamedLink {
+                project: id.clone(),
+                name: lp.name.clone(),
+                root: from_of(lp)?,
+                search: root_search(lp),
+                others: store.other_projects_dirs(&id),
+                named,
+            });
+        }
         let work = starting::Work::Named {
             from,
-            search: root_search(p),
+            search,
             others: store.other_projects_dirs(project),
-            named,
-            links: Vec::new(),
+            named: ask.repos,
+            links,
         };
+        if let Some(issue) = ask.issue {
+            let home = crate::projects::home::of(p);
+            return Ok(crate::flow::Act::StartFromIssue {
+                from: home.map(|h| crate::projects::home::team_dir(&h)),
+                issue: Box::new(issue),
+                web: Some(Box::new(starting::WebIssue { work, agent })),
+            });
+        }
         Ok(crate::flow::Act::MakeFeature {
             title,
-            then: starting::Then::Phone { idea, agent },
+            then: starting::Then::Phone {
+                idea: ask.idea,
+                agent,
+                issue: None,
+            },
             focus: false,
             work: Box::new(work),
             was: None,
@@ -1175,8 +1233,13 @@ pub(crate) enum WebPress {
     },
     /// Say this, and do nothing.
     Refused(String),
-    /// Only a desktop does it: what it reads or asks first is a desktop's.
-    Desk,
+    /// Read the checks of these pull requests (`pr::ci_reads`) first, as a
+    /// desktop does off its thread: failing, refused (`pr::ci_refusals`);
+    /// else `then`.
+    CiFirst {
+        reads: Vec<(std::path::PathBuf, String, u64)>,
+        then: Box<WebPress>,
+    },
 }
 
 impl crate::flow::view::View {
@@ -1672,13 +1735,8 @@ impl crate::flow::view::View {
                 if let Some(why) = self.stage_lock_warning(project, slug, *stage) {
                     return WebPress::Refused(why);
                 }
-                // A review reopened reads its pull requests' CI first, off a
-                // desktop's thread (ADR 0012).
-                if *stage == Stage::Ship && feature.pull().is_some() {
-                    return WebPress::Desk;
-                }
                 let act = Act::Reopen { stage: *stage };
-                return match stage.next().filter(|next| live(next)) {
+                let then = match stage.next().filter(|next| live(next)) {
                     Some(next) => {
                         let (title, body) =
                             crate::features::stages::lock::reopen_words(*stage, next);
@@ -1692,6 +1750,14 @@ impl crate::flow::view::View {
                     }
                     None => WebPress::Acts(vec![act]),
                 };
+                // A review reopened reads its pull requests' CI first (ADR 0012).
+                return match *stage == Stage::Ship && feature.pull().is_some() {
+                    true => WebPress::CiFirst {
+                        reads: crate::feature::pr::ci_reads(feature),
+                        then: Box::new(then),
+                    },
+                    false => then,
+                };
             }
             PanelOutcome::UpdateAllBases => vec![ship(ShipRun::UpdateBase {
                 repos: Vec::new(),
@@ -1703,8 +1769,50 @@ impl crate::flow::view::View {
                     planning: *planning,
                 })]
             }
+            // A pull request's review posts, pushes and finishes as the
+            // desktop's confirm does, asked the same.
+            PanelOutcome::SubmitReview(event) => {
+                return match self.submit_ask(projects, project, slug, *event) {
+                    Err(why) => WebPress::Refused(why),
+                    Ok((title, body)) => WebPress::Asks {
+                        title,
+                        body,
+                        go: "Submit".into(),
+                        acts: vec![ship(ShipRun::SubmitReview { event: *event })],
+                        first: Vec::new(),
+                    },
+                };
+            }
+            PanelOutcome::PushPr(only) => {
+                return match self.push_ask(project, slug, only.as_deref()) {
+                    Err(why) => WebPress::Refused(why),
+                    Ok((title, body)) => WebPress::Asks {
+                        title,
+                        body,
+                        go: "Push".into(),
+                        acts: vec![ship(ShipRun::PushPr { only: only.clone() })],
+                        first: Vec::new(),
+                    },
+                };
+            }
+            PanelOutcome::FinishReview => {
+                // Its other tabs are a desktop's: the web says what the flow ends.
+                let ending = (self.retro_due(projects, project, slug)).then(|| {
+                    super::workspace::capitalized(&super::workspace::ending_text(true, &[]))
+                });
+                return match self.finish_review_ask(project, slug, ending) {
+                    Err(why) => WebPress::Refused(why),
+                    Ok((title, body)) => WebPress::Asks {
+                        title,
+                        body,
+                        go: "Finish".into(),
+                        acts: vec![Act::FinishReview],
+                        first: Vec::new(),
+                    },
+                };
+            }
             // What shows or opens something is the desk's (`Phone::Hidden`).
-            _ => return WebPress::Desk,
+            _ => return WebPress::Refused("Only gerdr on the desktop shows that".into()),
         };
         WebPress::Acts(acts)
     }
@@ -1984,106 +2092,6 @@ fn doc_comments(project: &str, slug: &str, file: DocFile) -> crate::git::repos::
     crate::git::repos::review::load_file(&file.comments(&dir))
 }
 
-impl Gerdr {
-    /// Do `act` to feature `slug`, for the phone. `confirm`: answer a
-    /// confirm it asks so (Go, or its other button), as the phone asked the
-    /// user first.
-    pub(crate) fn phone_act(
-        &mut self,
-        project: &str,
-        slug: &str,
-        act: PhoneAct,
-        confirm: Option<Outcome>,
-    ) -> Value {
-        if let Some(machine) = self.feature_writer(project, slug) {
-            let why = format!("{machine} writes it: act there, or take it over on the desktop");
-            return json!({ "error": why });
-        }
-        // Its answer would be taken for the one this asks.
-        if self.ui.overlays.confirm.is_some() {
-            return json!({ "error": "A dialog is open on the desktop: answer it there first" });
-        }
-        let (project, slug) = (project.to_owned(), slug.to_owned());
-        match act {
-            PhoneAct::Press { stage, id, .. } => {
-                let Some(page) = self.desk_phone_page(&project, &slug, stage) else {
-                    return json!({ "error": "gerdr has no such feature" });
-                };
-                // Off with a reason, it presses all the same: gerdr says why.
-                let pressable = |b: &&PhoneButton| !b.off || b.why.is_some();
-                let Some(button) = page.all().filter(pressable).find(|b| b.id() == id).cloned()
-                else {
-                    return json!({ "error": "That button isn't on its page any more" });
-                };
-                // What asks for words, a web client sends as commands
-                // (`View::web_press`): none comes here.
-                match button.asks {
-                    None => self.phone_said(confirm, move |g| {
-                        g.apply_feature_outcome(project, slug, button.outcome);
-                    }),
-                    Some(_) => json!({ "error": "The web view sends that as a command" }),
-                }
-            }
-        }
-    }
-
-    /// The phone's page of feature `slug` as this desktop has it.
-    fn desk_phone_page(
-        &self,
-        project: &str,
-        slug: &str,
-        stage: Option<usize>,
-    ) -> Option<PhonePage> {
-        let feature = self.feature(project, slug)?;
-        let panel = FeaturePanel {
-            project: project.to_owned(),
-            slug: slug.to_owned(),
-            ..FeaturePanel::default()
-        };
-        let client = self.client_page(&panel, feature);
-        (self.view).phone_page(&self.projects, project, slug, stage, client)
-    }
-
-    /// Run `act`, and say what gerdr said while it did: its toasts, and
-    /// the confirm it asked, answered `confirm` if given, else cancelled and
-    /// put to the phone.
-    fn phone_said(&mut self, confirm: Option<Outcome>, act: impl FnOnce(&mut Self)) -> Value {
-        let last = self.ui.toasts.iter().map(|t| t.id).max().unwrap_or(0);
-        let asking = self.ui.overlays.confirm.is_some();
-        act(self);
-        let mut asks = Value::Null;
-        // One open before was the desk's own, not this act's.
-        let asked = (self.ui.overlays.confirm.as_ref())
-            .filter(|_| !asking)
-            .map(|d| {
-                let other = d.other.as_ref().map(|(label, _)| *label);
-                json!({ "title": d.title, "body": d.body, "go": d.go, "other": other })
-            });
-        if let Some(question) = asked {
-            match confirm {
-                Some(outcome) => self.apply_confirm(outcome),
-                None => {
-                    asks = question;
-                    self.apply_confirm(Outcome::Cancel);
-                }
-            }
-        }
-        let said: Vec<Value> = (self.ui.toasts.iter())
-            .filter(|t| t.id > last)
-            .map(|t| {
-                let level = match t.level {
-                    Level::Info => "info",
-                    Level::Success => "success",
-                    Level::Warning => "warning",
-                    Level::Error => "error",
-                };
-                json!({ "text": t.text, "level": level })
-            })
-            .collect();
-        json!({ "said": said, "asks": asks })
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2264,6 +2272,87 @@ mod tests {
         s.fail("no network".into());
         assert_eq!(starting_press(&s, "Retry"), Some(starting::Act::Retry));
         assert_eq!(starting_press(&s, "Stop"), None);
+    }
+
+    #[test]
+    fn a_web_start_takes_its_bases_linked_projects_and_issue() {
+        use crate::flow::Act;
+        let project = |id: &str| {
+            let workspace = json!({ "label": "w", "kind": "project", "dir": format!("/w/{id}") });
+            serde_json::from_value::<crate::projects::Project>(json!({
+                "id": id, "name": id.to_uppercase(), "session": id, "created": 0, "last_used": 0,
+                "state": "kept", "workspaces": [workspace],
+            }))
+            .unwrap()
+        };
+        let mut store = crate::projects::Store::default();
+        store.projects = vec![project("p"), project("q")];
+        let view = crate::flow::view::View::default();
+        let ask = |v: Value| serde_json::from_value::<WebNew>(v).unwrap();
+        assert!(
+            view.phone_make(&store, "p", ask(json!({}))).is_err(),
+            "no title"
+        );
+        let made = view.phone_make(
+            &store,
+            "p",
+            ask(json!({ "title": " Dark  mode ", "repos": ["api"], "bases": { "api": "dev", "web": " " },
+                "links": { "q": ["lib"], "p": [] }, "idea": "for night" })),
+        );
+        let Ok(Act::MakeFeature {
+            title, then, work, ..
+        }) = made
+        else {
+            panic!("{made:?}");
+        };
+        assert_eq!(title, "Dark mode");
+        assert!(
+            matches!(then, starting::Then::Phone { idea, issue: None, .. } if idea == "for night")
+        );
+        let starting::Work::Named {
+            search,
+            named,
+            links,
+            ..
+        } = *work
+        else {
+            panic!();
+        };
+        assert_eq!(named, ["api"]);
+        assert!(
+            search.2.contains(&("api".into(), "dev".into())),
+            "{:?}",
+            search.2
+        );
+        assert!(
+            !search.2.iter().any(|(r, _)| r == "web"),
+            "an empty pick is none"
+        );
+        assert_eq!(links.len(), 1);
+        assert_eq!(
+            (links[0].project.as_str(), &links[0].named[..]),
+            ("q", &["lib".to_owned()][..])
+        );
+        let no_link = ask(json!({ "title": "x", "links": { "nope": ["a"] } }));
+        assert!(view.phone_make(&store, "p", no_link).is_err());
+        // From an issue: no title needed, read first, then made at once.
+        let issue = json!({ "source": "GitHub", "id": "github.com/o/r#3", "key": "#3", "title": "Fix it",
+            "url": "https://github.com/o/r/issues/3", "state": "open", "labels": [], "updated": "", "place": "o/r" });
+        let made = view.phone_make(
+            &store,
+            "p",
+            ask(json!({ "issue": issue, "repos": ["api"] })),
+        );
+        let Ok(Act::StartFromIssue {
+            issue,
+            web: Some(web),
+            ..
+        }) = made
+        else {
+            panic!("{made:?}");
+        };
+        assert_eq!(issue.key, "#3");
+        assert!(matches!(web.work, starting::Work::Named { ref named, .. } if named == &["api"]));
     }
 
     #[test]

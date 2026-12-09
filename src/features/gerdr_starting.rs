@@ -268,7 +268,7 @@ impl Gerdr {
 }
 
 impl crate::flow::engine::Engine {
-    fn starting_mut(&mut self, project: &str, slug: &str) -> Option<&mut Starting> {
+    pub(super) fn starting_mut(&mut self, project: &str, slug: &str) -> Option<&mut Starting> {
         (self.jobs.starting).get_mut(&(project.to_owned(), slug.to_owned()))
     }
 
@@ -528,15 +528,18 @@ impl crate::flow::engine::Engine {
         project: String,
         from: Option<PathBuf>,
         issue: crate::inbox::issues::Issue,
-    ) {
+        web: Option<Box<starting::WebIssue>>,
+    ) -> String {
         let slug = self.new_feature_slug(&project, &issue.key);
         let steps = [Step::ReadIssue, Step::Worktrees];
         self.begin_starting(&project, &slug, &issue.key, &steps, Then::Plain, true);
         if let Some(s) = self.starting_mut(&project, &slug) {
             s.from = from;
             s.issue = Some(issue.clone());
+            s.web = web;
         }
         self.read_issue_for(&project, &slug, issue);
+        slug
     }
 
     /// Make a new feature of `project` titled `title` with `work`
@@ -613,6 +616,14 @@ impl crate::flow::engine::Engine {
         };
         let seeded = match &then {
             // A run's proposal brings the skills it was written by.
+            // A web client's start from an issue keeps it, as a seeded one does.
+            Then::Phone {
+                issue: Some(issue), ..
+            } => super::gerdr_dialog::Seeded {
+                from: Some(issue.key.clone()),
+                issue: Some(issue.clone()),
+                skills: Vec::new(),
+            },
             Then::Seeded(seed) => super::gerdr_dialog::Seeded {
                 from: Some(seed.from.clone()),
                 issue: seed.issue.clone(),
@@ -646,7 +657,7 @@ impl crate::flow::engine::Engine {
         match then {
             Then::Retro(from) => self.retro_created(from, project, title, slug),
             // The phone's: its Discover agent starts on what it gave.
-            Then::Phone { idea, agent } => {
+            Then::Phone { idea, agent, .. } => {
                 let idea = idea.trim();
                 if !idea.is_empty() {
                     let path = store::dir(None, &project, &slug).join(feature::artifacts::IDEA);

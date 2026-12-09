@@ -8,7 +8,7 @@
 //! counts as asking while it is open (`keep`), and a minute with none
 //! drops it, so an idle server doesn't keep the daemon up.
 //!
-//! It forwards only `Load`, `Subscribe`, `Command` and `DiffOf` (after its
+//! It forwards only `Load`, `Subscribe`, `Command`, `DiffOf` and `Chat` (after its
 //! `Hello`): `forwarded` is the one place that says so.
 
 use std::{
@@ -46,6 +46,7 @@ pub(crate) fn forwarded(request: &Request) -> bool {
             | Request::Subscribe { .. }
             | Request::Command { .. }
             | Request::DiffOf { .. }
+            | Request::Chat { .. }
     )
 }
 
@@ -368,12 +369,33 @@ pub(crate) fn diff_of(
     }
 }
 
+/// What agent pane `pane` of `project` says for its chat, as the flow
+/// daemon holds it, or the desktop running the project's flow
+/// (`Request::Chat`).
+pub(crate) fn chat_of(project: &str, pane: &str) -> Result<serde_json::Value, String> {
+    let link = link()?;
+    let request = Request::Chat {
+        project: project.to_owned(),
+        pane: pane.to_owned(),
+    };
+    let reply =
+        (link.conn.lock().unwrap_or_else(PoisonError::into_inner)).call(&request, HELLO_TIME);
+    match reply {
+        Ok(Reply::Chat { chat }) => Ok(chat),
+        Ok(other) => Err(format!("The flow daemon answered {other:?}")),
+        Err(why) => {
+            link.lost.store(true, Ordering::Relaxed);
+            Err(format!("The flow daemon didn't answer: {why}"))
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn only_load_subscribe_command_and_diff_of_are_forwarded() {
+    fn only_load_subscribe_command_diff_of_and_chat_are_forwarded() {
         let hello = Request::Hello {
             protocol: crate::flow::PROTOCOL,
             display: None,
@@ -396,6 +418,10 @@ mod tests {
             slug: "s".into(),
             repo: None,
             file: None,
+        }));
+        assert!(forwarded(&Request::Chat {
+            project: "p".into(),
+            pane: "w1:p2".into(),
         }));
         let never = [
             Request::Quit,

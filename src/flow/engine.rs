@@ -115,6 +115,12 @@ pub enum Effect {
         act: crate::chat::drive::Act,
         then: crate::chat::LineFor,
     },
+    /// Do `op` to the agent in herdr pane `pane`, as its chat would
+    /// (`Act::Chat`; a `Drive` goes as `Drive`).
+    Chat {
+        pane: String,
+        op: super::ChatOp,
+    },
     /// Close the pane, and whatever shows it.
     ClosePane(String),
     /// Close feature `slug`'s doc tabs of `stage`, which is done.
@@ -456,6 +462,11 @@ pub struct PaneFacts {
     /// of, by project and slug: their code comes here (`views_tick`).
     #[serde(default)]
     pub code_wanted: BTreeSet<(String, String)>,
+    /// What the desktop's chat holds of each agent pane, for a web client
+    /// (`Request::Chat`): its ask, side questions, a reply held, its tools
+    /// running, its chat as found. Only panes with any of it.
+    #[serde(default)]
+    pub chats: BTreeMap<String, serde_json::Value>,
 }
 
 /// How often the engine asks the sessions what runs.
@@ -1150,7 +1161,19 @@ impl Engine {
             Act::ManualFixesGo { unplanned } => self.send_manual_fixes(p, s, unplanned),
             Act::Ship { change } => return self.change_ship(p, s, *change),
             Act::ShipRun { run } => self.ship_run(p, s, *run),
+            Act::FinishReview => {
+                use crate::features::pr::change::PrChange;
+                let finished: Option<String> = self.pr_changed(p, s, PrChange::Finish);
+                if let Some(text) = finished {
+                    let run = crate::features::shipping::run::ShipRun::Finished { text };
+                    self.ship_run(p, s, run);
+                }
+            }
             Act::TabClosed { pane } => self.held_tab_closed(&pane),
+            // The daemon does a chat's acts itself (`Daemon::chat`).
+            Act::Chat { pane, .. } => {
+                tracing::warn!("flow: a chat act on {pane} reached the engine")
+            }
             Act::Touch { repo } => self.touch_repo(p, s, repo),
             Act::LinkRepos { adds } => self.link_repos(p.to_owned(), s.to_owned(), adds),
             Act::UpdatePrHead => self.update_pr_head(p, s),
@@ -1160,7 +1183,10 @@ impl Engine {
                 picks,
                 title,
                 reviewer,
-            } => self.start_review_of(p.to_owned(), *root, links, picks, title, reviewer),
+            } => {
+                let slug = self.start_review_of(p.to_owned(), *root, links, picks, title, reviewer);
+                return json!(slug);
+            }
             Act::AddPulls {
                 root,
                 links,
@@ -1204,7 +1230,9 @@ impl Engine {
                 work,
                 was,
             } => return json!(self.make_feature(p, &title, (then, focus), *work, was.as_deref())),
-            Act::StartFromIssue { from, issue } => self.start_from_issue(p.to_owned(), from, issue),
+            Act::StartFromIssue { from, issue, web } => {
+                return json!(self.start_from_issue(p.to_owned(), from, *issue, web));
+            }
             Act::Starting { act } => self.starting_act(p, s, act),
             Act::RetroFeature => self.retro_feature(p, s),
             Act::Linked { made, repos } => return json!(self.link_feature(p, s, made, repos)),
@@ -1322,7 +1350,7 @@ impl Engine {
     }
 }
 
-fn refused(why: String, level: Level) -> Reply {
+pub(super) fn refused(why: String, level: Level) -> Reply {
     Reply::Refused { why, level }
 }
 

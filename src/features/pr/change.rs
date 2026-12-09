@@ -32,24 +32,6 @@ pub enum PrChange {
     },
 }
 
-impl crate::Gerdr {
-    /// Have the flow daemon make `change` to review `slug`: its answer.
-    pub(crate) fn pr_change<T: serde::de::DeserializeOwned + Default>(
-        &mut self,
-        project: &str,
-        slug: &str,
-        change: PrChange,
-    ) -> T {
-        self.flow_act(
-            project,
-            slug,
-            crate::flow::Act::Pr {
-                change: Box::new(change),
-            },
-        )
-    }
-}
-
 /// Title `f` `title`, logged: its title before.
 fn retitle(f: &mut Feature, title: &str) -> String {
     let old = std::mem::replace(&mut f.title, title.to_owned());

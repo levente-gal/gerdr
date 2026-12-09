@@ -124,10 +124,41 @@ impl crate::flow::engine::Engine {
 }
 
 impl Gerdr {
-    /// Ask before finishing review `slug`, whose pull request ended.
+    /// Ask before finishing review `slug`, whose pull request ended
+    /// (`View::finish_review_ask`).
     pub(crate) fn ask_finish_pr_review(&mut self, project: &str, slug: &str) {
+        let ending = self.ending_said(project, slug);
+        match self.view.finish_review_ask(project, slug, ending) {
+            Err(why) => self.show_warning(why),
+            Ok((title, body)) => {
+                let then = Then::FinishPrReview {
+                    project: project.to_owned(),
+                    slug: slug.to_owned(),
+                };
+                self.ask(title, body, "Finish", then);
+            }
+        }
+    }
+
+    /// Finish review `slug`, its pull request ended: done, its workspace
+    /// closed unless its Ship page keeps it.
+    pub(crate) fn finish_pr_review(&mut self, project: &str, slug: &str) {
+        self.flow_act::<()>(project, slug, crate::flow::Act::FinishReview);
+    }
+}
+
+impl crate::flow::view::View {
+    /// What is asked before finishing review `slug`, whose pull request
+    /// ended, by a desktop and a web client alike: its title and words,
+    /// `ending` saying what closes with it; why not, while it is open.
+    pub(crate) fn finish_review_ask(
+        &self,
+        project: &str,
+        slug: &str,
+        ending: Option<String>,
+    ) -> Result<(String, String), String> {
         let Some(f) = self.feature(project, slug) else {
-            return;
+            return Err("gerdr has no such feature".into());
         };
         let submitted = (f.shipping.reviews.last()).map(|r| r.event.done());
         let ended = f.pr_ended();
@@ -141,37 +172,17 @@ impl Gerdr {
             }
             (None, None) if own_at_ship => "The pull request stays open on GitHub".to_owned(),
             (None, None) => {
-                return self.show_warning(format!(
-                    "“{}” is still open on GitHub: submit its review first",
+                return Err(format!(
+                    "\u{201c}{}\u{201d} is still open on GitHub: submit its review first",
                     f.title
                 ));
             }
         };
-        let title = f.title.clone();
-        let body = match self.ending_said(project, slug) {
+        let body = match ending {
             Some(then) => format!("{how}\n{then}; its worktree stays"),
             None => format!("{how}\nIts workspace and worktree stay"),
         };
-        let then = Then::FinishPrReview {
-            project: project.to_owned(),
-            slug: slug.to_owned(),
-        };
-        self.ask(format!("Finish “{title}”?"), body, "Finish", then);
-    }
-
-    /// Finish review `slug`, its pull request ended: done, its workspace
-    /// closed unless its Ship page keeps it.
-    pub(crate) fn finish_pr_review(&mut self, project: &str, slug: &str) {
-        let finished: Option<String> = self.pr_change(project, slug, PrChange::Finish);
-        let Some(text) = finished else {
-            return;
-        };
-        let run = crate::features::shipping::run::ShipRun::Finished { text };
-        self.flow_act::<()>(
-            project,
-            slug,
-            crate::flow::Act::ShipRun { run: Box::new(run) },
-        );
+        Ok((format!("Finish \u{201c}{}\u{201d}?", f.title), body))
     }
 }
 

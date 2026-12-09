@@ -18,6 +18,7 @@ pub mod button;
 pub mod client;
 pub mod engine;
 mod lines;
+mod live;
 pub mod view;
 
 use std::{
@@ -37,7 +38,7 @@ use crate::sys::ipc::{Listener, Stream};
 
 /// What a desktop and the daemon must both speak; a daemon of another is
 /// told to quit.
-pub const PROTOCOL: u32 = 9;
+pub const PROTOCOL: u32 = 10;
 
 /// The command line option that runs the daemon.
 pub const COMMAND: &str = "--flow";
@@ -97,6 +98,14 @@ pub enum Request {
         repo: Option<String>,
         #[serde(default)]
         file: Option<String>,
+    },
+    /// What agent pane `pane` of `project`'s session says for a web
+    /// client's chat, beside its screen and transcript (`live::chat_of`):
+    /// the ask it waits on, its side questions, a reply held for its
+    /// compact, the tools its hooks say run. Answered `Chat`.
+    Chat {
+        project: String,
+        pane: String,
     },
     /// What this desktop knows of the panes of the project it shows, sent
     /// on its subscription: the daemon runs that project's flow with them,
@@ -356,6 +365,13 @@ pub enum Act {
         stage: Stage,
         sent: Vec<crate::feature::fix_round::Asked>,
     },
+    /// Do `op` to the agent in herdr pane `pane` of the project's session,
+    /// as its chat would: by the desktop running the project's flow, else
+    /// by the daemon (`live`). Sent with no slug.
+    Chat {
+        pane: String,
+        op: ChatOp,
+    },
     /// Make a new feature of the project titled `title` with `work`, its
     /// Starting page shown (`focus`) or behind; `was`: the start of an
     /// issue begun before its dialog. Answers its slug, or none. Sent with
@@ -372,7 +388,10 @@ pub enum Act {
     /// Sent with no slug.
     StartFromIssue {
         from: Option<std::path::PathBuf>,
-        issue: crate::inbox::issues::Issue,
+        issue: Box<crate::inbox::issues::Issue>,
+        /// A web client's: made at once once read, with no dialog.
+        #[serde(default)]
+        web: Option<Box<crate::features::starting::WebIssue>>,
     },
     /// Retry, stop or discard the start of the feature, asked already.
     Starting {
@@ -453,6 +472,9 @@ pub enum Act {
         picks: Vec<crate::features::pr::review::Pick>,
         title: String,
     },
+    /// Finish the review, its pull request ended: done, what it ends
+    /// said (`PrChange::Finish`, then `ShipRun::Finished`).
+    FinishReview,
     /// Ship's git work, run by the daemon.
     ShipRun {
         run: Box<crate::features::shipping::run::ShipRun>,
@@ -533,6 +555,28 @@ pub enum Act {
     },
 }
 
+/// What a client's chat does to its agent (`Act::Chat`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChatOp {
+    /// Through the agent driver: a line typed (a side question is
+    /// followed for its answer), a mode, model or effort switched, a
+    /// compact, a menu answered.
+    Drive(crate::chat::drive::Act),
+    /// Answer its ask `ask`; with `answers`, its questions.
+    Answer {
+        ask: String,
+        reply: crate::chat::live::AskReply,
+        #[serde(default)]
+        answers: Option<crate::chat::live::Answers>,
+    },
+    /// Have it compact its context, then send `text` once it did
+    /// (`chat::compact_send`): held meanwhile.
+    CompactSend { text: String },
+    /// Take back the reply held for its compact: answers its words.
+    TakeBack,
+}
+
 /// How a piece of news is shown.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -609,6 +653,10 @@ pub enum Reply {
     },
     Error {
         why: String,
+    },
+    /// What an agent pane says for a web client's chat (`Request::Chat`).
+    Chat {
+        chat: serde_json::Value,
     },
     /// What the flow asks of the desktop running a project's flow (one that
     /// shows it: see `Request::Facts`).
@@ -1062,6 +1110,7 @@ fn serve(path: &Path) -> std::io::Result<()> {
         kept_read: BTreeSet::new(),
         idle_since: None,
         lines: None,
+        live: Default::default(),
     }));
     let typed = state.clone();
     let lines = lines::start(move |went| {
@@ -1122,6 +1171,9 @@ struct Daemon {
     idle_since: Option<std::time::Instant>,
     /// What it types to agents while no desktop runs their flow.
     lines: Option<lines::Lines>,
+    /// What its chat holds for a web client while no desktop runs a
+    /// project: the agents' asks, side questions, replies held.
+    live: live::Live,
 }
 
 /// How long the daemon runs with nothing to do before it ends.
@@ -1278,9 +1330,36 @@ impl Daemon {
             .collect();
         self.engine.views_tick();
         self.engine.lease_tick();
+        self.live_tick();
         self.said_anywhere();
         self.mirror();
         self.end_if_idle();
+    }
+
+    /// Hear the agents of the projects no desktop runs, and send the
+    /// replies held for a compact that is done.
+    fn live_tick(&mut self) {
+        let projects: Vec<String> = self.state.held.keys().cloned().collect();
+        let sockets: Vec<(String, PathBuf, bool)> = (projects.iter())
+            .filter_map(|project| {
+                let socket = live::socket_of(&self.engine.session(project)?)?;
+                let desktop = self.state.runner(project).is_some();
+                Some((project.clone(), socket, desktop))
+            })
+            .collect();
+        self.live.tick(&sockets);
+        let mut status = BTreeMap::new();
+        for project in projects {
+            if let Some(facts) = self.facts(&project) {
+                status.insert(project, facts.agents);
+            }
+        }
+        let of = |(project, pane): &live::Key| status.get(project)?.get(pane).copied();
+        let send = self.live.heard().held_step(of, std::time::Instant::now());
+        for ((project, pane), line) in send {
+            let act = crate::chat::drive::Act::Line(line);
+            self.type_here(&project, &pane, act, crate::chat::LineFor::Chat);
+        }
     }
 
     /// End once it has had nothing to do for `IDLE`: no feature unfinished,
@@ -1417,6 +1496,9 @@ impl Daemon {
     /// gets back only what is for its user's eyes (`Effect::for_caller`); the
     /// rest is done as if no one had asked (`route`).
     fn command(&mut self, project: &str, slug: &str, act: Act, kind: ClientKind) -> Reply {
+        if let Act::Chat { pane, op } = act {
+            return self.chat(project, pane, op);
+        }
         let new = matches!(
             act,
             Act::Create { .. }
@@ -1607,11 +1689,18 @@ impl Daemon {
         let Some(session) = self.engine.session(project) else {
             return;
         };
+        // Its pause is a desktop's to know.
+        let key = (project.to_owned(), pane.to_owned());
+        let facts = crate::chat::drive::Facts {
+            paused: None,
+            aside: Some(self.live.heard().aside(&key)),
+        };
         let job = lines::Job {
             socket: crate::panes::herdr::socket_path(&session),
             pane: pane.to_owned(),
             act,
             then,
+            facts,
         };
         let Some(lines) = &mut self.lines else {
             return;
@@ -1628,7 +1717,10 @@ impl Daemon {
         use crate::chat::LineFor;
         use crate::features::record_change::RecordChange;
         let lines::Went::Acted {
-            pane, then, sent, ..
+            pane,
+            act,
+            then,
+            sent,
         } = went
         else {
             if let lines::Went::Ignored(pane) = went {
@@ -1645,6 +1737,10 @@ impl Daemon {
             return;
         };
         self.sync();
+        if matches!(then, LineFor::Chat) {
+            return self.chat_went(&pane, act, sent);
+        }
+        let sent = sent.map(drop);
         let (project, slug, line) = match (then, sent) {
             (
                 LineFor::Said {
@@ -1677,6 +1773,150 @@ impl Daemon {
             .change_record(&project, &slug, RecordChange::Log { line });
         self.said(&project);
         self.mirror();
+    }
+}
+
+impl Daemon {
+    /// Do `op` to the agent in pane `pane` of project `project`, for a
+    /// client's chat: by the desktop running the project's flow, which
+    /// holds its chat, else here.
+    fn chat(&mut self, project: &str, pane: String, op: ChatOp) -> Reply {
+        use crate::chat::drive::{self, Act as Drive};
+        use crate::panes::herdr::AgentStatus;
+        use engine::refused;
+        if let ChatOp::Drive(act) = &op
+            && let Err(refusal) = drive::given(act)
+        {
+            return refused(refusal.said, Level::Warning);
+        }
+        let done = |value| Reply::Done {
+            value,
+            said: Vec::new(),
+            changed: Vec::new(),
+        };
+        if let Some((id, _)) = self.state.runner(project) {
+            let effect = match op {
+                ChatOp::Drive(act) => engine::Effect::Drive {
+                    pane,
+                    act,
+                    then: crate::chat::LineFor::Chat,
+                },
+                op => engine::Effect::Chat { pane, op },
+            };
+            self.state.say(id, effect);
+            return done(serde_json::Value::Null);
+        }
+        if self.lines.is_none() {
+            return refused("The flow daemon can't type to agents".into(), Level::Error);
+        }
+        let key = (project.to_owned(), pane.clone());
+        match op {
+            ChatOp::Drive(act) => self.type_here(project, &pane, act, crate::chat::LineFor::Chat),
+            ChatOp::Answer {
+                ask,
+                reply,
+                answers,
+            } => {
+                if !self.live.heard().answer(&key, &ask, reply, answers) {
+                    return refused("It was answered already".into(), Level::Warning);
+                }
+            }
+            ChatOp::CompactSend { text } => {
+                let text = text.trim().to_owned();
+                if text.is_empty() {
+                    return refused("Nothing to send".into(), Level::Warning);
+                }
+                let status = (self.facts(project)).and_then(|f| f.agents.get(&pane).copied());
+                let why = match status {
+                    None => Some("its agent is gone"),
+                    Some(AgentStatus::Working) => {
+                        Some("the agent is still working; compact once it is done")
+                    }
+                    Some(AgentStatus::Blocked) => Some("the agent waits on an answer first"),
+                    Some(_) => None,
+                };
+                if let Some(why) = why {
+                    return refused(format!("Couldn't compact: {why}"), Level::Warning);
+                }
+                let held =
+                    crate::chat::compact_send::Held::new(text.clone(), text, Vec::new(), true);
+                if let Err(why) = self.live.heard().hold(key, held) {
+                    return refused(format!("Couldn't compact: {why}"), Level::Warning);
+                }
+                self.type_here(project, &pane, Drive::Compact, crate::chat::LineFor::Chat);
+            }
+            ChatOp::TakeBack => {
+                return match self.live.heard().take_back(&key) {
+                    Some(words) => done(words.into()),
+                    None => refused("No reply waits for the compact".into(), Level::Warning),
+                };
+            }
+        }
+        done(serde_json::Value::Null)
+    }
+
+    /// What pane `pane` of project `project` says for a web client's chat:
+    /// what the daemon holds of it, with what the desktop running the
+    /// project's flow holds over it.
+    fn chat_of(&mut self, project: String, pane: String) -> Reply {
+        let mut chat = self.live.heard().chat_of(&(project.clone(), pane.clone()));
+        let desktop = (self.state.runner(&project)).and_then(|(_, facts)| facts.chats.get(&pane));
+        if let Some(serde_json::Value::Object(desktop)) = desktop {
+            for (name, value) in desktop {
+                chat[name] = value.clone();
+            }
+        }
+        Reply::Chat { chat }
+    }
+
+    /// What came of `act`, typed by the daemon to pane `pane` for a
+    /// client's chat: a side question followed, what failed said.
+    fn chat_went(
+        &mut self,
+        pane: &str,
+        act: crate::chat::drive::Act,
+        sent: Result<crate::chat::drive::Done, String>,
+    ) {
+        use crate::chat::drive::{Act as Drive, Done};
+        let Some(project) = (self.lines.as_ref())
+            .and_then(|l| l.projects.get(pane))
+            .cloned()
+        else {
+            return;
+        };
+        let key = (project.clone(), pane.to_owned());
+        let why = match (act, sent) {
+            (Drive::Line(line), Ok(_)) => {
+                let question = crate::chat::btw::question(&line).map(str::to_owned);
+                let session = self.engine.session(&project);
+                if let (Some(question), Some(session)) = (question, session) {
+                    let socket = crate::panes::herdr::socket_path(&session);
+                    self.live.follow_side(key, socket, question);
+                }
+                return;
+            }
+            (_, Ok(Done::WriteIt)) => return self.live.heard().write_it(key),
+            (_, Ok(Done::Sent)) => return,
+            (Drive::Line(_), Err(why)) => format!("Not sent: {why}"),
+            (Drive::Compact, Err(why)) => {
+                let held = self.live.heard().take_back(&key);
+                match held {
+                    Some(words) => format!("Couldn't compact: {why}; your reply was: {words}"),
+                    None => format!("Couldn't compact: {why}"),
+                }
+            }
+            (Drive::Mode { want }, Err(why)) => {
+                format!("Couldn't switch the agent to {want}: {why}")
+            }
+            (Drive::Model(to), Err(why)) => format!("Couldn't switch the agent to {to}: {why}"),
+            (Drive::Effort(_), Err(why)) => format!("Couldn't set the effort: {why}"),
+            (Drive::AutoApprove(_), Err(why)) => format!("Couldn't switch auto-approve: {why}"),
+            (Drive::Pick(row), Err(why)) => format!("Couldn't pick {row}: {why}"),
+            (Drive::Search { .. }, Err(why)) => format!("Couldn't search: {why}"),
+            (Drive::Open(_) | Drive::Answer(_), Err(why)) => format!("Not sent: {why}"),
+        };
+        tracing::warn!("flow: pane {pane}: {why}");
+        self.live.heard().tell(key, why);
     }
 }
 
@@ -1885,6 +2125,7 @@ fn connection(id: u64, stream: Stream, state: &Mutex<Daemon>, path: &Path) {
                         daemon.command(&project, &slug, act, kind)
                     }
                     Request::View { project, known } => daemon.view(&project, known),
+                    Request::Chat { project, pane } => daemon.chat_of(project, pane),
                     Request::RetryMachine { name } => {
                         daemon.engine.retry_flow_link(&name);
                         Reply::Subscribed
@@ -1997,6 +2238,7 @@ mod tests {
             kept_read: BTreeSet::new(),
             idle_since: None,
             lines: None,
+            live: Default::default(),
         };
         let (a, a_read) = Stream::pair().unwrap();
         daemon.state.subscribe(1, &a, vec!["p".into()]);
@@ -2049,6 +2291,7 @@ mod tests {
             kept_read: BTreeSet::new(),
             idle_since: None,
             lines: None,
+            live: Default::default(),
         };
         let mut f = feature("p", "a");
         f.fresh_fixes = false;
@@ -2141,6 +2384,7 @@ mod tests {
             kept_read: BTreeSet::new(),
             idle_since: None,
             lines: None,
+            live: Default::default(),
         };
         let Reply::Accepted { version } = daemon.state.put(feature("p", "a"), None) else {
             panic!("new feature refused");
@@ -2170,6 +2414,7 @@ mod tests {
             kept_read: BTreeSet::new(),
             idle_since: None,
             lines: None,
+            live: Default::default(),
         };
         let retro = Feature {
             retro_into: Some("b".into()),
@@ -2264,6 +2509,7 @@ mod tests {
             kept_read: BTreeSet::new(),
             idle_since: None,
             lines: None,
+            live: Default::default(),
         };
         daemon
             .engine
@@ -2296,6 +2542,7 @@ mod tests {
         // A line it typed is logged with its feature, as a desktop logs it.
         daemon.line_went(lines::Went::Acted {
             pane: "p1".into(),
+            act: crate::chat::drive::Act::Line("ok".into()),
             then: crate::chat::LineFor::Said {
                 log: Some(("p".into(), "a".into())),
                 done: "Comments sent".into(),
@@ -2324,6 +2571,131 @@ mod tests {
     }
 
     #[test]
+    fn a_web_clients_chat_goes_to_the_desktop_running_the_flow_else_the_daemon() {
+        use crate::chat::drive::{Act as Drive, Done};
+        use crate::chat::live::AskReply;
+        let mut daemon = Daemon {
+            state: State::new(Some(root()), 1),
+            engine: engine::Engine::new(Box::new(engine::Fake::default())),
+            synced: None,
+            settings_at: settings_changed(),
+            listed: None,
+            notifier: None,
+            pusher: None,
+            kept_read: BTreeSet::new(),
+            idle_since: None,
+            lines: None,
+            live: Default::default(),
+        };
+        daemon
+            .engine
+            .projects
+            .projects
+            .push(crate::projects::Project {
+                id: "p".into(),
+                name: "P".into(),
+                session: "gerdr-p".into(),
+                created: 0,
+                last_used: 0,
+                state: crate::projects::RunState::Kept,
+                workspaces: Vec::new(),
+                before_start: String::new(),
+                after_stop: String::new(),
+                tickets: Vec::new(),
+                workflow: Default::default(),
+                shared_base: None,
+            });
+        let chat = |op| Act::Chat {
+            pane: "w1:p2".into(),
+            op,
+        };
+        let model = || ChatOp::Drive(Drive::Model("opus".into()));
+        // Nothing types with no lines thread; a bad act is refused first.
+        let reply = daemon.command("p", "", chat(model()), ClientKind::Web);
+        assert!(matches!(reply, Reply::Refused { .. }), "{reply:?}");
+        let bad = ChatOp::Drive(Drive::Model("two words".into()));
+        let reply = daemon.command("p", "", chat(bad), ClientKind::Web);
+        assert!(matches!(reply, Reply::Refused { .. }), "{reply:?}");
+        // With no desktop: a model switch typed by the daemon's lines.
+        let (tx, rx) = std::sync::mpsc::channel();
+        daemon.lines = Some(lines::Lines {
+            tx,
+            watched: Default::default(),
+            projects: Default::default(),
+        });
+        let reply = daemon.command("p", "", chat(model()), ClientKind::Web);
+        assert!(matches!(reply, Reply::Done { .. }), "{reply:?}");
+        let job = rx.try_recv().unwrap();
+        assert_eq!(
+            (job.pane.as_str(), &job.act),
+            ("w1:p2", &Drive::Model("opus".into()))
+        );
+        assert!(matches!(job.then, crate::chat::LineFor::Chat));
+        // An answer to no ask waiting, and a take-back of nothing held.
+        let answer = ChatOp::Answer {
+            ask: "a1".into(),
+            reply: AskReply::Allow,
+            answers: None,
+        };
+        let reply = daemon.command("p", "", chat(answer.clone()), ClientKind::Web);
+        assert!(matches!(&reply, Reply::Refused { why, .. } if why.contains("answered")));
+        let reply = daemon.command("p", "", chat(ChatOp::TakeBack), ClientKind::Web);
+        assert!(matches!(reply, Reply::Refused { .. }), "{reply:?}");
+        // What it came to is the web's next read: a side question followed,
+        // a failure told, the free-answer row picked.
+        daemon.line_went(lines::Went::Acted {
+            pane: "w1:p2".into(),
+            act: Drive::Model("opus".into()),
+            then: crate::chat::LineFor::Chat,
+            sent: Err("no agent whose model gerdr can switch runs there".into()),
+        });
+        daemon.line_went(lines::Went::Acted {
+            pane: "w1:p2".into(),
+            act: Drive::Answer(crate::chat::drive::key_named("1").unwrap()),
+            then: crate::chat::LineFor::Chat,
+            sent: Ok(Done::WriteIt),
+        });
+        let Reply::Chat { chat: read } = daemon.chat_of("p".into(), "w1:p2".into()) else {
+            panic!();
+        };
+        assert_eq!(read["write"], true);
+        let told = read["told"][0].as_str().unwrap();
+        assert!(
+            told.starts_with("Couldn't switch the agent to opus"),
+            "{told}"
+        );
+        // A desktop running the flow does it: it holds the chat.
+        let (desk, desk_read) = Stream::pair().unwrap();
+        daemon.state.subscribe(1, &desk, vec!["p".into()]);
+        let mut facts = engine::PaneFacts {
+            shown: Some("p".into()),
+            ..Default::default()
+        };
+        facts
+            .chats
+            .insert("w1:p2".into(), serde_json::json!({ "held": true }));
+        daemon.state.subscribers[0].facts = Some(facts);
+        let reply = daemon.command("p", "", chat(answer), ClientKind::Web);
+        assert!(matches!(reply, Reply::Done { .. }), "{reply:?}");
+        let reply = daemon.command("p", "", chat(model()), ClientKind::Web);
+        assert!(matches!(reply, Reply::Done { .. }), "{reply:?}");
+        assert!(rx.try_recv().is_err(), "the daemon typed nothing");
+        let Reply::Chat { chat: read } = daemon.chat_of("p".into(), "w1:p2".into()) else {
+            panic!();
+        };
+        assert_eq!(read["held"], true, "the desktop's");
+        drop((daemon, desk));
+        let said: Vec<Reply> = (BufReader::new(desk_read).lines())
+            .map(|l| serde_json::from_str(&l.unwrap()).unwrap())
+            .collect();
+        assert!(matches!(&said[..], [
+            Reply::Said { effect: a },
+            Reply::Said { effect: b },
+        ] if matches!(**a, engine::Effect::Chat { op: ChatOp::Answer { .. }, .. })
+            && matches!(**b, engine::Effect::Drive { then: crate::chat::LineFor::Chat, .. })));
+    }
+
+    #[test]
     fn a_web_clients_command_has_the_daemon_do_what_it_cant() {
         let herdr = engine::Fake::default();
         let sessions = herdr.sessions.clone();
@@ -2338,6 +2710,7 @@ mod tests {
             kept_read: BTreeSet::new(),
             idle_since: None,
             lines: None,
+            live: Default::default(),
         };
         daemon
             .engine
@@ -2412,6 +2785,7 @@ mod tests {
             kept_read: BTreeSet::new(),
             idle_since: None,
             lines: None,
+            live: Default::default(),
         };
         daemon
             .engine
@@ -2466,6 +2840,7 @@ mod tests {
             kept_read: BTreeSet::new(),
             idle_since: None,
             lines: None,
+            live: Default::default(),
         };
         daemon
             .engine

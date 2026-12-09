@@ -510,6 +510,21 @@ fn side_items(n: usize, side: &Side) -> Vec<Item> {
     }]
 }
 
+/// Side questions `sides` as a web client's card lists them: each answer
+/// as HTML, by when it was asked (a new one is asked later).
+pub fn sides_json(sides: &[Side]) -> serde_json::Value {
+    (sides.iter())
+        .map(|side| {
+            let html = crate::text::markdown_html::render(&answer_md(&side.lines));
+            let mut entry = serde_json::to_value(&side.state).unwrap_or_default();
+            entry["question"] = side.question.clone().into();
+            entry["at"] = side.at.into();
+            entry["html"] = html.into();
+            entry
+        })
+        .collect()
+}
+
 /// The answer's lines as markdown: its tables as tables (`table`), the
 /// rest as `prose`.
 pub fn answer_md(lines: &[String]) -> String {

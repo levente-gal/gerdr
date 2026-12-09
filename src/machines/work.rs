@@ -1157,6 +1157,7 @@ impl Gerdr {
             lines_watched: self.chat_jobs.lines_watched.iter().cloned().collect(),
             watching: self.features_shown(),
             code_wanted: self.code_wanted(),
+            chats: self.web_chats(),
         }
     }
 
