@@ -370,8 +370,8 @@ impl Gerdr {
     }
 
     /// Each workspace's group in the sidebar, in the order they show: 0
-    /// the project's own, 1 a side, 2 a feature's. Each workspace's `side`
-    /// is set to match.
+    /// the project's own, 1 a side, 2 a feature's, one being made or whose
+    /// start failed too. Each workspace's `side` is set to match.
     fn groups(&mut self) -> Vec<u8> {
         let home = self.sides_home();
         let project = self.project.clone();
@@ -379,7 +379,9 @@ impl Gerdr {
             .map(|w| {
                 let record = (project.as_deref())
                     .and_then(|p| self.projects.record(p, &self.workspaces[w].record));
-                let group = if self.workspace_feature(w).is_some() {
+                let feature = self.workspace_feature(w).is_some()
+                    || self.workspaces[w].starting.is_some();
+                let group = if feature {
                     2
                 } else if record
                     .is_some_and(|r| crate::projects::shared::is_side(r, home.as_deref()))
