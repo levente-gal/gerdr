@@ -444,8 +444,8 @@ fn decode(text: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// A press from the page: `/api/new`, `/api/press` and `/api/button` go to
-/// the flow daemon as commands, `/api/send-back` and `/api/answer` to the
+/// A press from the page: `/api/new`, `/api/press`, `/api/button` and
+/// `/api/send-back` go to the flow daemon as commands, `/api/answer` to the
 /// gerdr on the desktop, `/api/agent` to the agent's pane.
 fn act(target: &str, body: &[u8], host: &str, from: &str) -> Reply {
     if target == "/api/push" {
@@ -495,7 +495,7 @@ fn act(target: &str, body: &[u8], host: &str, from: &str) -> Reply {
                 Err(_) => Reply::error(400, "Bad request"),
             };
         }
-        "/api/send-back" => "send-back",
+        "/api/send-back" => return send_back(&project, &slug, &text("text")),
         "/api/answer" => "answer",
         "/api/agent" => {
             let (pane, line, key) = (text("pane"), text("text"), text("key"));
@@ -536,8 +536,7 @@ fn act(target: &str, body: &[u8], host: &str, from: &str) -> Reply {
     for (name, value) in args {
         request[name] = value;
     }
-    // shortcut: sending a file back and answering an agent's ask are the
-    // desktop's (its review tab's comments, its chat's asks); W6 moves them.
+    // shortcut: answering an agent's ask is the desktop chat's; W6 moves it.
     desk(&project, &request)
 }
 
@@ -620,15 +619,19 @@ fn encode(text: &str) -> String {
         .collect()
 }
 
-/// Have the flow do `acts` to feature `slug` of `project`, in turn: what
-/// it said, the question it asks (`confirm`: answered by its button, Go or
-/// `other`, as the phone asked the user first), or why not.
+/// Have the flow do `acts` to feature `slug` of `project`, in turn, the
+/// next only once the one before was done (not refused, not answering
+/// false, nor warning): what it said, the question it asks (`confirm`:
+/// answered by its button, Go or `other`, as the phone asked the user
+/// first), or why not.
 fn run_acts(project: &str, slug: &str, acts: Vec<crate::flow::Act>, confirm: Option<bool>) -> Went {
-    use crate::flow::{Reply as Flow, engine::Effect};
+    use crate::flow::{Act, Reply as Flow, engine::Effect};
     let mut out = Went::default();
     for act in acts {
-        let said = match flow_link::command(project, slug, act) {
-            Ok(Flow::Done { said, .. }) => said,
+        // These answer why not, if not.
+        let answers_why = matches!(act, Act::Research { .. } | Act::StopResearch { .. });
+        let (said, value) = match flow_link::command(project, slug, act) {
+            Ok(Flow::Done { said, value, .. }) => (said, value),
             Ok(Flow::Refused { why, level }) => {
                 let level = match level {
                     crate::flow::Level::Success => "success",
@@ -649,6 +652,11 @@ fn run_acts(project: &str, slug: &str, acts: Vec<crate::flow::Act>, confirm: Opt
                 return out;
             }
         };
+        let mut stop = value == Value::Bool(false);
+        if answers_why && let Some(why) = value.as_str() {
+            out.said.push(json!({ "text": why, "level": "warning" }));
+            stop = true;
+        }
         for effect in said {
             let (text, level, button) = match effect {
                 Effect::Say {
@@ -683,9 +691,17 @@ fn run_acts(project: &str, slug: &str, acts: Vec<crate::flow::Act>, confirm: Opt
                 // What shows a desktop's tab or page has nothing to show here.
                 _ => continue,
             };
+            // Not done, as it says: what comes after it isn't either.
+            stop |= matches!(
+                level,
+                crate::ui::toast::Level::Warning | crate::ui::toast::Level::Error
+            );
             let button = button.and_then(|(label, b)| button_json(&label, &b));
             out.said
                 .push(json!({ "text": text, "level": level_word(level), "button": button }));
+        }
+        if stop {
+            break;
         }
     }
     out
@@ -694,10 +710,7 @@ fn run_acts(project: &str, slug: &str, acts: Vec<crate::flow::Act>, confirm: Opt
 /// Do flow button `button`, pressed on the page: its command, or the fix
 /// round's agent picked and the round started again.
 fn do_button(button: crate::flow::button::Button) -> Went {
-    use crate::{
-        features::stages::fix::FixStart,
-        flow::{Act, button::Button},
-    };
+    use crate::flow::{Act, button::Button};
     match button {
         Button::Act { project, slug, act } => run_acts(&project, &slug, vec![act], None),
         Button::FixAgent {
@@ -706,17 +719,13 @@ fn do_button(button: crate::flow::button::Button) -> Went {
             fresh,
             again,
         } => {
-            let go = match again {
-                FixStart::Findings { unplanned } => Act::FindingsGo { unplanned },
-                FixStart::Verify { unplanned } => Act::VerifyFixesGo { unplanned },
-                // shortcut: Manual test's, Code review's and Ship's fixes are
-                // started by the desktop (what it sends is read there); W6.
-                _ => {
-                    return Went {
-                        error: Some("Start these fixes on the desktop".into()),
-                        ..Went::default()
-                    };
-                }
+            // shortcut: Code review's comments are the desk's diff review's
+            // until W4 moves them: its fixes start there.
+            let Some(go) = again.act() else {
+                return Went {
+                    error: Some("Start these fixes on the desktop".into()),
+                    ..Went::default()
+                };
             };
             let picked = Act::FreshFixes {
                 fresh,
@@ -735,7 +744,7 @@ fn do_button(button: crate::flow::button::Button) -> Went {
 enum Pressed {
     Acts(Vec<crate::flow::Act>),
     /// Asked first: these words, then `.1` once the user said Go.
-    Asks(Value, Box<crate::flow::Act>),
+    Asks(Value, Vec<crate::flow::Act>),
     Refused(String),
     Desk,
 }
@@ -749,6 +758,7 @@ fn press(project: &str, slug: &str, args: &Value) -> Reply {
     let stage = args["stage"].as_u64().and_then(|n| usize::try_from(n).ok());
     let confirm = args["confirm"].as_bool().unwrap_or(false);
     let other = args["other"].as_bool().unwrap_or(false);
+    let text = args["text"].as_str().unwrap_or_default().trim();
     let store = projects::Store::load().0;
     let found = flow_link::with_view(|view| {
         let feature = view.feature(project, slug);
@@ -768,26 +778,40 @@ fn press(project: &str, slug: &str, args: &Value) -> Reply {
                 Some((title, body, go)) => {
                     let asks = json!({ "title": title, "body": body, "go": go, "other": null });
                     // Ending a start stops it, as the desktop's confirm does.
-                    Pressed::Asks(asks, Box::new(start(crate::features::starting::Act::Stop)))
+                    Pressed::Asks(asks, vec![start(crate::features::starting::Act::Stop)])
                 }
             };
         }
-        match view.phone_button(&store, project, slug, stage, id) {
-            Err(why) => Pressed::Refused(why),
-            // What is written for a field is the desktop's to take.
-            Ok((_, Some(_), _)) => Pressed::Desk,
-            Ok((outcome, None, _)) => match view.web_press(project, slug, &outcome) {
-                WebPress::Acts(acts) => Pressed::Acts(acts),
-                WebPress::Refused(why) => Pressed::Refused(why),
-                WebPress::Desk => Pressed::Desk,
-            },
+        let (outcome, asks) = match view.phone_button(&store, project, slug, stage, id) {
+            Err(why) => return Pressed::Refused(why),
+            Ok((outcome, asks, _)) => (outcome, asks),
+        };
+        // A pick's empty answer is the agent's own default.
+        use crate::features::PanelOutcome as O;
+        let picks = matches!(outcome, O::PickModel(_) | O::PickEffort(_));
+        if asks.is_some() && text.is_empty() && !picks {
+            return Pressed::Refused("Write what it asks for first".into());
+        }
+        match view.web_press(&store, project, slug, &outcome, text) {
+            WebPress::Acts(acts) => Pressed::Acts(acts),
+            WebPress::Asks {
+                title,
+                body,
+                go,
+                acts,
+            } => {
+                let asks = json!({ "title": title, "body": body, "go": go, "other": null });
+                Pressed::Asks(asks, acts)
+            }
+            WebPress::Refused(why) => Pressed::Refused(why),
+            WebPress::Desk => Pressed::Desk,
         }
     });
     match found {
         Err(why) => Reply::error(502, &why),
         Ok(Pressed::Refused(why)) => Reply::json(&json!({ "error": why })),
         Ok(Pressed::Asks(asks, _)) if !confirm => Reply::json(&json!({ "said": [], "asks": asks })),
-        Ok(Pressed::Asks(_, act)) => said_reply(run_acts(project, slug, vec![*act], None)),
+        Ok(Pressed::Asks(_, acts)) => said_reply(run_acts(project, slug, acts, None)),
         Ok(Pressed::Acts(acts)) => {
             said_reply(run_acts(project, slug, acts, confirm.then_some(other)))
         }
@@ -798,6 +822,25 @@ fn press(project: &str, slug: &str, args: &Value) -> Reply {
             request["slug"] = slug.into();
             desk(project, &request)
         }
+    }
+}
+
+/// Send feature `slug`'s file waiting for review back to its agent, with
+/// `text` and the line comments saved on it.
+fn send_back(project: &str, slug: &str, text: &str) -> Reply {
+    let found = flow_link::with_view(|view| {
+        let feature = view.feature(project, slug);
+        if let Some(machine) = feature.and_then(|f| f.writer.as_deref()) {
+            return Err(format!(
+                "{machine} writes it: act there, or take it over on the desktop"
+            ));
+        }
+        view.web_send_back(project, slug, text)
+    });
+    match found {
+        Err(why) => Reply::error(502, &why),
+        Ok(Err(why)) => Reply::json(&json!({ "error": why })),
+        Ok(Ok(acts)) => said_reply(run_acts(project, slug, acts, None)),
     }
 }
 
@@ -985,7 +1028,8 @@ fn socket_holds(socket: &Path, lock: &Path) -> bool {
     let Some(pid) = pid.filter(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit())) else {
         return false;
     };
-    pid.parse().is_ok_and(|pid| crate::sys::process::holds_open(crate::sys::process::Pid(pid), lock))
+    pid.parse()
+        .is_ok_and(|pid| crate::sys::process::holds_open(crate::sys::process::Pid(pid), lock))
 }
 
 /// The agent driver of each herdr session, shared by the requests: each

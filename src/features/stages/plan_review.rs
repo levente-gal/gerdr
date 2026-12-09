@@ -1264,6 +1264,70 @@ impl crate::flow::view::View {
             .filter(|pane| self.pane_there(project, pane))
             .collect()
     }
+
+    /// The commands a client with no desk of its own sends for `act` on
+    /// suggestion `id` of feature `slug`, `text` written for it (a reason,
+    /// a comment, an answer), as the page's card does them; why not.
+    pub(crate) fn suggestion_acts(
+        &self,
+        project: &str,
+        slug: &str,
+        id: &str,
+        act: ItemAct,
+        text: &str,
+    ) -> Result<Vec<crate::flow::Act>, String> {
+        let s = (self.feature(project, slug))
+            .and_then(|f| f.plan_review.as_ref()?.suggestion(id))
+            .ok_or_else(|| format!("There's no suggestion {id}"))?;
+        let change = |change| crate::flow::Act::PlanReview { change };
+        let note = |note: &str| {
+            change(PlanChange::Note {
+                id: id.to_owned(),
+                note: note.to_owned(),
+            })
+        };
+        let decide = |decision: Decision| {
+            let done = decided_text(id, s.state, &decision);
+            let logged = match &decision {
+                Decision::Reject(why) => format!("{done}: {}", why.trim()),
+                _ => done,
+            };
+            change(PlanChange::Decide {
+                id: id.to_owned(),
+                decision,
+                logged,
+            })
+        };
+        // A question is accepted by answering it.
+        let question = s.kind == plan_review::Kind::Question && s.state == State::Open;
+        Ok(match act {
+            ItemAct::Decide(decision) => match Decision::from_item(decision) {
+                Decision::Accept if s.unanswered() && text.is_empty() => {
+                    return Err(format!("Answer {id} first: it is a question"));
+                }
+                Decision::Accept if s.unanswered() => vec![note(text), decide(Decision::Accept)],
+                decision => vec![decide(decision)],
+            },
+            ItemAct::AskRefuse => vec![decide(Decision::Reject(text.to_owned()))],
+            ItemAct::Comment if question && !text.is_empty() => {
+                vec![note(text), decide(Decision::Accept)]
+            }
+            ItemAct::Comment => vec![note(text)],
+            ItemAct::Answer => vec![note(text), decide(Decision::Accept)],
+            ItemAct::DeleteComment
+                if s.kind == plan_review::Kind::Question && s.state == State::Accepted =>
+            {
+                return Err(
+                    "An accepted question keeps its answer: take the decision back first".into(),
+                );
+            }
+            ItemAct::DeleteComment => vec![note("")],
+            ItemAct::DeleteOwn => vec![change(PlanChange::DeleteOwn { id: id.to_owned() })],
+            ItemAct::Edit | ItemAct::Show | ItemAct::OpenCode => {
+                return Err("Not from the phone".into());
+            }
+        })
+    }
 }
 
 #[cfg(test)]

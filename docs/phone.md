@@ -34,9 +34,9 @@ From a new feature to Code review, every step can be done on the phone. Code rev
 
 Every text box grows with what is written in it, up to five rows. Past that it scrolls, and a shade along its top or bottom edge shows there is more that way.
 
-The phone asks before a stage button, in a sheet whose button says what it does, and before Close. Picks (an agent, a model, an effort, one agent or a fresh one each milestone) and marks (Pass, Fail, Done) go at once, as they are undone as easily. Start over… is asked by gerdr itself, once. A feature another machine writes shows no buttons: act there. gerdr does the press as if you clicked on the desktop and its messages show on the phone. If gerdr asks for a confirmation, the phone asks you instead. The desktop dialog closes again, so nothing waits on an empty desk. While a dialog is open on the desktop, the phone's presses are refused: answer it there first.
+The phone asks before a stage button, in a sheet whose button says what it does, and before Close. Picks (an agent, a model, an effort, one agent or a fresh one each milestone) and marks (Pass, Fail, Done) go at once, as they are undone as easily. Start over… is asked by gerdr itself, once. A feature another machine writes shows no buttons: act there. gerdr does the press as the desktop's click would and its messages show on the phone. If gerdr asks for a confirmation, the phone asks you instead.
 
-Presses need a running gerdr. The phone view finds it through a socket in `$XDG_RUNTIME_DIR/gerdr/`. Without gerdr the page still shows everything, with no buttons. Typing to an agent goes straight to herdr.
+Presses go to the flow daemon (see How it is reached). The few that still need gerdr on the desktop find it through a socket in `$XDG_RUNTIME_DIR/gerdr/`. Typing to an agent goes straight to herdr.
 
 ## Notifications
 
@@ -73,7 +73,7 @@ A device is known by the address `tailscale serve` passes on. Requests made on t
 
 `gerdr --web [port]` serves the page on `127.0.0.1:8390` (or the given port); `gerdr --phone` is the same. It runs on its own and opens no window.
 
-It needs no gerdr open on the desktop. It reads the features from the flow daemon, and starts the daemon if none runs. A press goes to the daemon as the same command the desktop sends. A few presses still need gerdr open on the desktop: a button that asks you to write something, a pick of an agent, model or effort, a fresh agent, the AI review's, Manual test's and Plan review's marks, Start over, sending a file back, and an agent's asks and side questions. Without a desktop, the page says so. After you update gerdr, restart the web view too: it won't use a flow daemon of another build. Nothing outside the machine can reach that address. `tailscale serve` puts it on your tailnet over HTTPS, so only your own devices reach it.
+It needs no gerdr open on the desktop. It reads the features from the flow daemon, and starts the daemon if none runs. A press goes to the daemon as the same command the desktop sends. Every stage page button works without it, picks, marks, the text a button asks for and sending a file back included. What a desktop asks first (Start over, a fresh agent while one works, approving with comments unsent) the page asks. A few things still need gerdr open on the desktop: a comment added at Code review and its fixes, and an agent's asks, side questions and the models read from its CLI. Without a desktop, the page says so. After you update gerdr, restart the web view too: it won't use a flow daemon of another build. Nothing outside the machine can reach that address. `tailscale serve` puts it on your tailnet over HTTPS, so only your own devices reach it.
 
 The server answers only requests for `localhost`, `127.0.0.1` or a `*.ts.net` name. A web page that points a name of its own at your machine gets `421`. A press must carry the `X-Gerdr: phone` header, which only the phone view's own page sends. A form on another site can't, so it gets `403`.
 

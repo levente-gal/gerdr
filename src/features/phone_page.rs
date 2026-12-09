@@ -15,7 +15,7 @@
 use serde_json::{Value, json};
 
 use super::{outcome_facts::Phone, *};
-use crate::features::stages::agents::PickKind;
+use crate::features::stages::{agents::PickKind, manual_test::ManualChange};
 use crate::{
     features::stages::doc_review::DocFile, features::stages::manual_test::Outcome as Manual,
     features::stages::review_cards::ItemAct, ui::confirm::Outcome, ui::toast::Level,
@@ -475,8 +475,6 @@ pub(crate) enum PhoneAct {
         id: String,
         text: Option<String>,
     },
-    /// Send the current stage's file back to its agent, with these words.
-    SendBack(String),
 }
 
 impl crate::flow::view::View {
@@ -615,7 +613,7 @@ impl crate::flow::view::View {
                 _ => None,
             })
             .collect();
-        let criteria = self.features.criteria(project, slug);
+        let criteria = self.criteria_of(project, slug);
         let buttons: Vec<Option<PhoneButton>> = (actions.into_iter().enumerate())
             .map(|(i, (b, outcome))| {
                 let mut button = PhoneButton::new(
@@ -849,6 +847,14 @@ impl crate::flow::view::View {
 pub(crate) enum WebPress {
     /// Send these commands, in turn, the next only if the one before was done.
     Acts(Vec<crate::flow::Act>),
+    /// Ask first, as a desktop's confirm does: `title`, `body`, and its `go`
+    /// button, which sends `acts`.
+    Asks {
+        title: String,
+        body: String,
+        go: String,
+        acts: Vec<crate::flow::Act>,
+    },
     /// Say this, and do nothing.
     Refused(String),
     /// Only a desktop does it: what it reads or asks first is a desktop's.
@@ -880,16 +886,72 @@ impl crate::flow::view::View {
     }
 
     /// What a web client does for `outcome` pressed on feature `slug`'s
-    /// page: the commands a desktop sends for it, when it sends only those
-    /// and asks nothing a desktop alone can read.
-    pub(crate) fn web_press(&self, project: &str, slug: &str, outcome: &PanelOutcome) -> WebPress {
-        use crate::flow::Act;
+    /// page, `text` written for it if it asks (`PhoneButton::asks`): the
+    /// commands a desktop sends for it, what a desktop's confirm asks first.
+    pub(crate) fn web_press(
+        &self,
+        projects: &crate::projects::Store,
+        project: &str,
+        slug: &str,
+        outcome: &PanelOutcome,
+        text: &str,
+    ) -> WebPress {
+        use crate::{
+            features::{shipping::run::ShipRun, stages::review::ReviewChange},
+            flow::Act,
+        };
         let Some(feature) = self.feature(project, slug) else {
             return WebPress::Refused("gerdr has no such feature".into());
         };
         if let Some(act) = outcome.plain_act() {
             return WebPress::Acts(vec![act]);
         }
+        let review = |change| Act::Review { change };
+        let ship = |run| Act::ShipRun { run: Box::new(run) };
+        // A decision on a finding, then what comes of it, `done` saying which.
+        let decided = |id: &str, decision: Decision, done: String| {
+            let id = id.to_owned();
+            vec![
+                review(ReviewChange::Decide { id, decision }),
+                Act::AfterDecision { done },
+            ]
+        };
+        // Whose tab is there, as the flow daemon last saw it.
+        let live = |stage: &Stage| {
+            (feature.runs.get(stage)).is_some_and(|r| self.stage_run_state(project, r).1)
+        };
+        // A pick, then what it does to the agent open, asked first as a
+        // fresh start is.
+        let picked = |act: Act| {
+            let Some(after) = self.after_pick(projects, project, slug, &act) else {
+                return WebPress::Acts(vec![act]);
+            };
+            let stage = Stage::AiReview;
+            match self.fresh_ask(projects, project, slug, stage, live(&stage)) {
+                Some((title, body)) => WebPress::Asks {
+                    title,
+                    body,
+                    go: "Start fresh".into(),
+                    acts: vec![act, after],
+                },
+                None => WebPress::Acts(vec![act, after]),
+            }
+        };
+        let marks = || match crate::features::marks_criteria(feature, Stage::ManualTest) {
+            true => None,
+            false => {
+                let why = match feature.status {
+                    Status::Open => "hasn't got to Manual test yet",
+                    _ => "isn't open",
+                };
+                Some(format!("\u{201c}{}\u{201d} {why}", feature.title))
+            }
+        };
+        let criterion = |i: &usize| self.criteria_of(project, slug).get(*i).cloned();
+        let mark = |change| match marks() {
+            Some(why) => WebPress::Refused(why),
+            None => WebPress::Acts(vec![Act::Manual { change }]),
+        };
         let acts = match outcome {
             PanelOutcome::Tick => match feature.tick_step() {
                 Some(TickStep::ReadAndTick(stage)) => vec![Act::ReadAndTick { stage }],
@@ -906,10 +968,54 @@ impl crate::flow::view::View {
                 ],
                 None => return WebPress::Refused("Nothing left to mark done".into()),
             },
-            PanelOutcome::StartAgent(stage, false) => vec![Act::Start {
-                stage: *stage,
-                fresh: false,
-            }],
+            PanelOutcome::StartAgent(stage, fresh) => {
+                let act = Act::Start {
+                    stage: *stage,
+                    fresh: *fresh,
+                };
+                let asked = (*fresh)
+                    .then(|| self.fresh_ask(projects, project, slug, *stage, live(stage)))
+                    .flatten();
+                return match asked {
+                    Some((title, body)) => WebPress::Asks {
+                        title,
+                        body,
+                        go: "Start fresh".into(),
+                        acts: vec![act],
+                    },
+                    None => WebPress::Acts(vec![act]),
+                };
+            }
+            PanelOutcome::PickAgent(stage, name) => {
+                return match self.pick_agent_act(projects, project, slug, *stage, name) {
+                    Some(act) => picked(act),
+                    None => WebPress::Refused(format!("{name} isn't offered there now")),
+                };
+            }
+            PanelOutcome::PickModel(stage) | PanelOutcome::PickEffort(stage) => {
+                let kind = match outcome {
+                    PanelOutcome::PickModel(_) => PickKind::Model,
+                    _ => PickKind::Effort,
+                };
+                return match self.stage_pick_act(projects, project, slug, *stage, kind, text) {
+                    Ok(act) => picked(act),
+                    Err(why) => WebPress::Refused(why),
+                };
+            }
+            PanelOutcome::CycleMachine(stage) => {
+                if let Some(why) = self.next_place_refusal(projects, feature, *stage) {
+                    return WebPress::Refused(why);
+                }
+                vec![Act::NextPlace { stage: *stage }]
+            }
+            PanelOutcome::StopOnMachine(stage) => {
+                let run = feature.runs.get(stage);
+                if !run.is_some_and(|r| r.machine.is_some() && r.pane.is_some()) {
+                    let why = format!("{} has no agent on another machine", stage.label());
+                    return WebPress::Refused(why);
+                }
+                vec![Act::StopOnMachine { stage: *stage }]
+            }
             PanelOutcome::RunChecks if self.checks_busy(project, slug) => {
                 let text = format!(
                     "The checks of \u{201c}{}\u{201d} run already",
@@ -918,6 +1024,14 @@ impl crate::flow::view::View {
                 return WebPress::Refused(text);
             }
             PanelOutcome::RunChecks => vec![Act::RunVerify],
+            PanelOutcome::SkipCheck {
+                repo,
+                command,
+                skip,
+            } => {
+                let change = crate::projects::commands::skip_change(feature, repo, command, *skip);
+                vec![Act::Record { change }]
+            }
             PanelOutcome::SendFixes => vec![Act::FindingsGo { unplanned: false }],
             PanelOutcome::MakeFindingFixes => vec![Act::FindingsGo { unplanned: true }],
             PanelOutcome::ResendFixes => vec![Act::FixesGo {
@@ -927,6 +1041,7 @@ impl crate::flow::view::View {
                 Some(why) => return WebPress::Refused(why),
                 None => vec![Act::MakeFixes],
             },
+            PanelOutcome::DropFixPlan => vec![Act::DropFixPlan],
             PanelOutcome::NotYet(first) => {
                 return WebPress::Refused(format!("Mark {} done first", first.label()));
             }
@@ -934,20 +1049,204 @@ impl crate::flow::view::View {
                 if let Some(why) = self.approve_refusal(project, slug, *stage) {
                     return WebPress::Refused(why);
                 }
-                // Comments not sent are asked about on the desk.
-                let file = DocFile::Stage(*stage);
-                if !doc_comments(project, slug, file).comments.is_empty() {
-                    return WebPress::Desk;
+                let acts = vec![Act::Approve { stage: *stage }];
+                // Comments not sent are deleted: asked first.
+                let count = doc_comments(project, slug, DocFile::Stage(*stage))
+                    .comments
+                    .len();
+                if count > 0 {
+                    let name = crate::feature::artifacts::name(*stage).unwrap_or("its file");
+                    let (title, body) = crate::ui::confirm::approve_unsent_words(name, count);
+                    let go = "Approve".into();
+                    return WebPress::Asks {
+                        title,
+                        body,
+                        go,
+                        acts,
+                    };
                 }
-                vec![Act::Approve { stage: *stage }]
+                acts
             }
-            // shortcut: picks, a fresh agent, the findings' and criteria's
-            // marks, plan review's suggestions, research, start over, the
-            // sandbox's fix and Ship's fixes read or ask on the desk first:
-            // they go through a desktop until W6 moves them.
+            PanelOutcome::StartOver(stage) => {
+                return match self.start_over_ask(project, slug, *stage, live(stage)) {
+                    Ok((title, body)) => WebPress::Asks {
+                        title,
+                        body,
+                        go: "Start over".into(),
+                        acts: vec![Act::StartOver { stage: *stage }],
+                    },
+                    Err(why) => WebPress::Refused(why),
+                };
+            }
+            PanelOutcome::RerunResearch(id) => {
+                let change =
+                    crate::features::stages::research_change::ResearchChange::Rerun { id: *id };
+                vec![Act::Research { change }]
+            }
+            PanelOutcome::FixSandbox => vec![Act::SandboxRun {
+                run: crate::features::stages::gerdr_sandbox::SandboxAct::Fix,
+            }],
+
+            // AI review's findings.
+            PanelOutcome::DecideFinding(id, decision) => {
+                let word = match decision {
+                    Decision::Fix if feature.posts_review() => "marked to comment on GitHub",
+                    Decision::Fix => "marked to fix",
+                    Decision::Dismiss(_) => "dismissed",
+                    Decision::Reopen => "reopened",
+                };
+                decided(id, decision.clone(), format!("Finding {id} {word}"))
+            }
+            PanelOutcome::AskDismiss(id) => {
+                let why = Decision::Dismiss(text.to_owned());
+                decided(id, why, format!("Finding {id} dismissed"))
+            }
+            PanelOutcome::FixAllFindings => vec![
+                review(ReviewChange::FixAll),
+                Act::AfterDecision {
+                    done: "Open findings marked to fix".into(),
+                },
+            ],
+            PanelOutcome::CommentFinding(id) => vec![review(ReviewChange::Note {
+                id: id.clone(),
+                note: text.to_owned(),
+            })],
+            PanelOutcome::DeleteFindingComment(id) => vec![review(ReviewChange::Note {
+                id: id.clone(),
+                note: String::new(),
+            })],
+            PanelOutcome::DeleteOwnFinding(id) => vec![
+                review(ReviewChange::DeleteOwn { id: id.clone() }),
+                Act::AfterDecision {
+                    done: format!("Comment {id} deleted"),
+                },
+            ],
+            PanelOutcome::AddComment => match feature.current() {
+                Some(Stage::PlanReview) => {
+                    let change = crate::features::stages::plan_review::PlanChange::Add {
+                        text: text.to_owned(),
+                    };
+                    vec![Act::PlanReview { change }]
+                }
+                Some(Stage::ManualTest) => {
+                    return mark(ManualChange::AddComment {
+                        text: text.to_owned(),
+                        patch: String::new(),
+                    });
+                }
+                // shortcut: a Code review comment joins the desk's diff
+                // review: through a desktop until W4 moves its drafts.
+                Some(Stage::CodeReview) => return WebPress::Desk,
+                _ => vec![review(ReviewChange::Add {
+                    text: text.to_owned(),
+                })],
+            },
+
+            // Plan review's suggestions.
+            PanelOutcome::OnSuggestion(id, act) => {
+                match self.suggestion_acts(project, slug, id, act.clone(), text) {
+                    Ok(acts) => acts,
+                    Err(why) => return WebPress::Refused(why),
+                }
+            }
+            PanelOutcome::AcceptAllSuggestions => vec![Act::PlanReview {
+                change: crate::features::stages::plan_review::PlanChange::AcceptAll,
+            }],
+            PanelOutcome::SkipPlanReview => vec![Act::SkipPlanReview],
+            PanelOutcome::ChangeDecisions => vec![Act::ChangeDecisions],
+
+            // Manual test's criteria.
+            PanelOutcome::Manual(m) => match m {
+                Manual::Toggle(i) | Manual::Fail(i, _) | Manual::Write(i) => {
+                    let Some(c) = criterion(i) else {
+                        return WebPress::Refused("That criterion changed: try again".into());
+                    };
+                    let note = match m {
+                        Manual::Fail(_, note) => Some(note.clone()),
+                        Manual::Write(_) => Some(text.to_owned()),
+                        _ => None,
+                    };
+                    return mark(ManualChange::Mark {
+                        id: c.id,
+                        patch: String::new(),
+                        note,
+                    });
+                }
+                Manual::Clear(i) => match criterion(i) {
+                    Some(c) => vec![Act::Manual {
+                        change: ManualChange::Clear { id: c.id },
+                    }],
+                    None => return WebPress::Refused("That criterion changed: try again".into()),
+                },
+                Manual::DeleteComment(i) => match criterion(i).filter(|c| c.comment) {
+                    Some(c) => vec![Act::Manual {
+                        change: ManualChange::DeleteComment { id: c.id },
+                    }],
+                    None => return WebPress::Refused("That comment is gone already".into()),
+                },
+                Manual::MarkPassed => vec![Act::ManualPassed],
+                Manual::SendFailures => vec![Act::ManualFixesGo { unplanned: false }],
+                Manual::MakeFixes => vec![Act::ManualFixesGo { unplanned: true }],
+                Manual::EditComment(_) => return WebPress::Desk,
+            },
+
+            // Ship.
+            PanelOutcome::UpdateAllBases => vec![ship(ShipRun::UpdateBase {
+                repos: Vec::new(),
+                way: crate::feature::UpdateWay::Merge,
+            })],
+            PanelOutcome::StopResolving(_) => vec![ship(ShipRun::StopResolving)],
+            PanelOutcome::FixShipProblem(planning) => {
+                vec![ship(ShipRun::FixProblem {
+                    planning: *planning,
+                })]
+            }
+            // What shows or opens something is the desk's (`Phone::Hidden`).
             _ => return WebPress::Desk,
         };
         WebPress::Acts(acts)
+    }
+
+    /// What a web client sends to send feature `slug`'s file waiting for
+    /// review back to its agent, with `text` and the line comments saved
+    /// on it; why not.
+    pub(crate) fn web_send_back(
+        &self,
+        project: &str,
+        slug: &str,
+        text: &str,
+    ) -> Result<Vec<crate::flow::Act>, String> {
+        use crate::flow::Act;
+        let file = (self.feature(project, slug))
+            .and_then(review_waiting)
+            .ok_or("None of its files waits for review now")?;
+        let review = doc_comments(project, slug, file);
+        // The line comments go after what was typed, as the desk sends them.
+        let name = file.name().unwrap_or("its file");
+        // shortcut: none counts as outdated (the desk checks each against
+        // the file's diff); their quoted lines go with them.
+        let lines = (!review.comments.is_empty())
+            .then(|| crate::git::repos::review::doc_markdown(&review, name, |_| false));
+        let all: Vec<&str> = [Some(text.trim()), lines.as_deref()]
+            .into_iter()
+            .flatten()
+            .filter(|t| !t.is_empty())
+            .collect();
+        if all.is_empty() {
+            return Err("Say what should change".into());
+        }
+        let comments = all.join("\n\n");
+        Ok(match file {
+            DocFile::FixPlan => vec![Act::FixPlanSendBack { comments }],
+            file => {
+                let stage = file.stage();
+                let sent = crate::features::stages::doc_review::drafts_comments(&review);
+                vec![
+                    Act::SendBack { stage, comments },
+                    Act::SentBackComments { stage, sent },
+                ]
+            }
+        })
     }
 }
 
@@ -979,16 +1278,6 @@ impl Gerdr {
         let (project, slug) = (project.to_owned(), slug.to_owned());
         match act {
             PhoneAct::Press { stage, id, text } => {
-                if self.feature(&project, &slug).is_none()
-                    && let Some(s) = self.view.starting(&project, &slug)
-                {
-                    let Some(act) = starting_press(s, &id) else {
-                        return json!({ "error": "That button isn't on its page any more" });
-                    };
-                    // Stop and Discard ask on the desk: put to the phone, as
-                    // other confirms are.
-                    return self.phone_said(confirm, move |g| g.starting_act(&project, &slug, act));
-                }
                 let Some(page) = self.desk_phone_page(&project, &slug, stage) else {
                     return json!({ "error": "gerdr has no such feature" });
                 };
@@ -1003,47 +1292,13 @@ impl Gerdr {
                     (None, _) => self.phone_said(confirm, move |g| {
                         g.apply_feature_outcome(project, slug, button.outcome);
                     }),
-                    (Some(_), Some(text))
-                        if !text.trim().is_empty()
-                            || matches!(
-                                button.outcome,
-                                PanelOutcome::PickModel(_) | PanelOutcome::PickEffort(_)
-                            ) =>
-                    {
+                    (Some(_), Some(text)) if !text.trim().is_empty() => {
                         self.phone_said(confirm, move |g| {
                             g.phone_wrote(&project, &slug, shown, button.outcome, text.trim());
                         })
                     }
                     (Some(_), _) => json!({ "error": "Write what it asks for first" }),
                 }
-            }
-            PhoneAct::SendBack(text) => {
-                let Some(file) = self.feature(&project, &slug).and_then(review_waiting) else {
-                    return json!({ "error": "None of its files waits for review now" });
-                };
-                let review = match self.doc_comments(&project, &slug, file) {
-                    Ok(review) => review,
-                    Err(why) => return json!({ "error": why }),
-                };
-                // The line comments go after what was typed, as the desk sends them.
-                let name = file.name().unwrap_or("its file");
-                // shortcut: none counts as outdated (the desk checks each
-                // against the file's diff); their quoted lines go with them.
-                let lines = (!review.comments.is_empty())
-                    .then(|| crate::git::repos::review::doc_markdown(&review, name, |_| false));
-                let all: Vec<&str> = [Some(text.trim()), lines.as_deref()]
-                    .into_iter()
-                    .flatten()
-                    .filter(|t| !t.is_empty())
-                    .collect();
-                if all.is_empty() {
-                    return json!({ "error": "Say what should change" });
-                }
-                let comments = all.join("\n\n");
-                let sent = crate::features::stages::doc_review::drafts_comments(&review);
-                self.phone_said(confirm, move |g| {
-                    g.send_back_doc(&project, &slug, file, comments, sent);
-                })
             }
         }
     }
@@ -1067,6 +1322,8 @@ impl Gerdr {
 
     /// Do what the field `outcome` opens on the desktop does once `text` is
     /// written in it, on page `shown` of feature `slug`.
+    // shortcut: only a Code review comment comes here (a web client does the
+    // rest by commands, `View::web_press`); W4 moves it.
     fn phone_wrote(
         &mut self,
         project: &str,
@@ -1075,68 +1332,8 @@ impl Gerdr {
         outcome: PanelOutcome,
         text: &str,
     ) {
-        use PanelOutcome as O;
         match outcome {
-            O::OnSuggestion(id, ItemAct::AskRefuse) => {
-                self.reject_suggestion(project, slug, &id, text);
-            }
-            O::OnSuggestion(id, ItemAct::Comment) => {
-                self.keep_suggestion_note(project, slug, &id, text, false);
-            }
-            O::OnSuggestion(id, ItemAct::Answer | ItemAct::Decide(_)) => {
-                self.keep_suggestion_note(project, slug, &id, text, true);
-            }
-            O::AskDismiss(id) => {
-                let why = Decision::Dismiss(text.to_owned());
-                self.decide_finding(project, slug, &id, why);
-                self.feature_findings_changed(project, slug);
-            }
-            O::CommentFinding(id) => {
-                self.note_finding(project, slug, &id, text);
-            }
-            O::AddComment => match self.feature(project, slug).and_then(Feature::current) {
-                Some(Stage::PlanReview) => {
-                    self.add_suggestion(project, slug, text);
-                }
-                Some(Stage::ManualTest) => {
-                    self.add_manual_comment(project, slug, text);
-                }
-                _ => self.add_finding_comment(project, slug, text),
-            },
-            O::Manual(Manual::Write(i)) => {
-                self.apply_manual_test_on(project, slug, Manual::Fail(i, text.to_owned()));
-            }
-            O::PickModel(stage) => {
-                let Some(slot) = self.slot_of(project, slug, stage, PickKind::Model) else {
-                    return self.show_warning(format!(
-                        "gerdr can't start {}'s agent on a model",
-                        stage.label()
-                    ));
-                };
-                let model = (!text.is_empty()).then(|| text.to_owned());
-                self.set_stage_pick(project, slug, stage, &slot.agent, PickKind::Model, model);
-            }
-            O::PickEffort(stage) => {
-                let Some(slot) = self.slot_of(project, slug, stage, PickKind::Effort) else {
-                    return self.show_warning(format!(
-                        "gerdr can't start {}'s agent on an effort",
-                        stage.label()
-                    ));
-                };
-                let model = self.slot_of(project, slug, stage, PickKind::Model);
-                let model = model.as_ref().and_then(|m| m.picked.as_deref());
-                let levels = crate::agents::integrations::by_command(&slot.base).efforts(model);
-                let effort = text.to_lowercase();
-                if !effort.is_empty() && !levels.contains(&effort.as_str()) {
-                    return self.show_warning(format!(
-                        "{} takes none of that: {}",
-                        slot.agent,
-                        levels.join(", ")
-                    ));
-                }
-                let effort = (!effort.is_empty()).then_some(effort);
-                self.set_stage_pick(project, slug, stage, &slot.agent, PickKind::Effort, effort);
-            }
+            PanelOutcome::AddComment => self.add_finding_comment(project, slug, text),
             other => tracing::warn!("the phone wrote for {other:?} on {}", shown.label()),
         }
     }

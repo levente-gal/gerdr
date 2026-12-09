@@ -68,14 +68,6 @@ pub enum Request {
         #[serde(default)]
         other: bool,
     },
-    /// Send the stage's file back to its agent.
-    SendBack {
-        project: String,
-        slug: String,
-        text: String,
-        #[serde(default)]
-        confirm: bool,
-    },
     /// The phone shows agent pane `pane` of `project`: the permission its
     /// agent asks for, if it waits on one (see `chat::live`). Its asks wait
     /// on the phone's card while it shows the pane.
@@ -383,16 +375,6 @@ impl Gerdr {
                 };
                 self.phone_act(&project, &slug, act, confirm.then_some(answer))
             }
-            Request::SendBack {
-                project,
-                slug,
-                text,
-                confirm,
-            } => {
-                // Empty, it may still have line comments to send.
-                let answer = confirm.then_some(crate::ui::confirm::Outcome::Go);
-                self.phone_act(&project, &slug, PhoneAct::SendBack(text), answer)
-            }
         };
         // The phone may have given up on it.
         let _ = answer.send(reply);
@@ -456,11 +438,6 @@ mod tests {
                 other: false,
             }
         );
-        let back: Request = serde_json::from_str(
-            r#"{"op":"send-back","project":"p","slug":"s","text":"x","confirm":true}"#,
-        )
-        .expect("send back");
-        assert!(matches!(back, Request::SendBack { confirm: true, .. }));
         // The phone sends the feature's slug too: not needed for an ask.
         let ask: Request =
             serde_json::from_str(r#"{"op":"ask","project":"p","slug":"s","pane":"w1:p2"}"#)

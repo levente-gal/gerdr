@@ -3455,17 +3455,33 @@ fn the_phones_page_and_card_come_from_the_flow_view() {
 }
 
 /// A press on the phone's page goes to the flow daemon as the command a
-/// desktop sends for it; what a desktop reads or asks first stays one's.
+/// desktop sends for it, with no desktop: what a desktop asks first is
+/// asked on the page, what it reads is read from the view.
 #[test]
 fn a_phone_press_is_the_command_a_desktop_sends() {
+    use crate::agents::{cli::CliAgent, icons::AgentIcon};
     use crate::features::WebPress;
+    use crate::features::stages::{
+        agents::PickKind, manual_test::Outcome as Manual, plan_review::PlanChange,
+        review::ReviewChange, review_cards::ItemAct,
+    };
     use crate::flow::{Act, view::View};
     let mut web = View::default();
+    let cli = |name: &str, command: &str| CliAgent {
+        name: name.into(),
+        command: command.into(),
+        icon: AgentIcon::Claude,
+    };
+    web.cli_agents = vec![cli("Claude Code", "claude"), cli("Grok", "grok")];
     web.features.all.insert(
         "acme".into(),
         vec![feature("b", vec![repo("api", true)], 3)],
     );
-    let press = |web: &View, outcome: PanelOutcome| web.web_press("acme", "b", &outcome);
+    let projects = crate::projects::Store::default();
+    let write = |web: &View, outcome: PanelOutcome, text: &str| {
+        web.web_press(&projects, "acme", "b", &outcome, text)
+    };
+    let press = |web: &View, outcome: PanelOutcome| write(web, outcome, "");
     assert_eq!(
         press(&web, PanelOutcome::RerunCheck(2)),
         WebPress::Acts(vec![Act::RerunCheck { index: 2 }])
@@ -3477,9 +3493,13 @@ fn a_phone_press_is_the_command_a_desktop_sends() {
             fresh: false
         }])
     );
+    // A fresh agent with none at work asks nothing.
     assert_eq!(
         press(&web, PanelOutcome::StartAgent(Stage::Build, true)),
-        WebPress::Desk
+        WebPress::Acts(vec![Act::Start {
+            stage: Stage::Build,
+            fresh: true
+        }])
     );
     assert_eq!(
         press(&web, PanelOutcome::NotYet(Stage::Plan)),
@@ -3489,23 +3509,131 @@ fn a_phone_press_is_the_command_a_desktop_sends() {
         press(&web, PanelOutcome::SendFixes),
         WebPress::Acts(vec![Act::FindingsGo { unplanned: false }])
     );
+    // Picks: the agent's chip, its effort typed; the one it runs anyway is
+    // no pick, one it can't run refused.
     assert_eq!(
-        press(&web, PanelOutcome::PickAgent(Stage::Plan, "Codex".into())),
-        WebPress::Desk
+        press(&web, PanelOutcome::PickAgent(Stage::Build, "Grok".into())),
+        WebPress::Acts(vec![Act::PickAgent {
+            stage: Stage::Build,
+            name: Some("Grok".into())
+        }])
     );
+    assert!(matches!(
+        press(
+            &web,
+            PanelOutcome::PickAgent(Stage::Build, "Claude Code".into())
+        ),
+        WebPress::Refused(_)
+    ));
+    assert_eq!(
+        write(&web, PanelOutcome::PickEffort(Stage::Build), "HIGH"),
+        WebPress::Acts(vec![Act::StagePick {
+            stage: Stage::Build,
+            agent: "Claude Code".into(),
+            kind: PickKind::Effort,
+            value: Some("high".into()),
+        }])
+    );
+    assert!(matches!(
+        write(&web, PanelOutcome::PickEffort(Stage::Build), "loud"),
+        WebPress::Refused(why) if why.starts_with("Claude Code takes none of that")
+    ));
     assert_eq!(
         press(&web, PanelOutcome::RunChecks),
         WebPress::Acts(vec![Act::RunVerify])
     );
+    // Start over and other confirms of the desk's are asked on the page.
+    assert!(matches!(
+        press(&web, PanelOutcome::StartOver(Stage::Build)),
+        WebPress::Asks { title, acts, .. }
+            if title == "Start Build over?" && acts == [Act::StartOver { stage: Stage::Build }]
+    ));
+    // A finding's mark, and one asking why: what comes of it after.
+    let decided = |decision: Decision, done: &str| {
+        WebPress::Acts(vec![
+            Act::Review {
+                change: ReviewChange::Decide {
+                    id: "r1-1".into(),
+                    decision,
+                },
+            },
+            Act::AfterDecision { done: done.into() },
+        ])
+    };
+    assert_eq!(
+        press(
+            &web,
+            PanelOutcome::DecideFinding("r1-1".into(), Decision::Fix)
+        ),
+        decided(Decision::Fix, "Finding r1-1 marked to fix")
+    );
+    assert_eq!(
+        write(&web, PanelOutcome::AskDismiss("r1-1".into()), "by design"),
+        decided(
+            Decision::Dismiss("by design".into()),
+            "Finding r1-1 dismissed"
+        )
+    );
+    // Text asked for goes in its command: a comment on the stage it is at.
+    assert_eq!(
+        write(&web, PanelOutcome::AddComment, "rename it"),
+        WebPress::Acts(vec![Act::Review {
+            change: ReviewChange::Add {
+                text: "rename it".into()
+            }
+        }])
+    );
+    assert_eq!(
+        press(&web, PanelOutcome::Manual(Manual::MarkPassed)),
+        WebPress::Acts(vec![Act::ManualPassed])
+    );
+    assert_eq!(
+        press(&web, PanelOutcome::AcceptAllSuggestions),
+        WebPress::Acts(vec![Act::PlanReview {
+            change: PlanChange::AcceptAll
+        }])
+    );
+    // A suggestion none has is refused, not sent.
+    assert!(matches!(
+        press(
+            &web,
+            PanelOutcome::OnSuggestion("s1-1".into(), ItemAct::DeleteOwn)
+        ),
+        WebPress::Refused(_)
+    ));
     web.mirror.verifying.push(("acme".into(), "b".into()));
     assert!(matches!(
         press(&web, PanelOutcome::RunChecks),
         WebPress::Refused(_)
     ));
     assert!(matches!(
-        web.web_press("acme", "nope", &PanelOutcome::RunFailed),
+        web.web_press(&projects, "acme", "nope", &PanelOutcome::RunFailed, ""),
         WebPress::Refused(_)
     ));
+    // Sent back, the file waiting for review goes with what was written.
+    assert!(web.web_send_back("acme", "b", "more").is_err());
+    let f = web.features.all.get_mut("acme").unwrap();
+    f[0] = feature("b", vec![repo("api", true)], 1);
+    f[0].runs
+        .insert(Stage::Plan, crate::feature::agents::StageRun::default());
+    f[0].runs.get_mut(&Stage::Plan).unwrap().phase = crate::feature::run::Phase::Gate { at: 1 };
+    assert_eq!(
+        web.web_send_back("acme", "b", " shorter "),
+        Ok(vec![
+            Act::SendBack {
+                stage: Stage::Plan,
+                comments: "shorter".into()
+            },
+            Act::SentBackComments {
+                stage: Stage::Plan,
+                sent: Vec::new()
+            },
+        ])
+    );
+    assert_eq!(
+        web.web_send_back("acme", "b", " "),
+        Err("Say what should change".into())
+    );
     // Every outcome sent as one command alike is one, on any client.
     for outcome in [
         PanelOutcome::SetUp,
@@ -3528,8 +3656,22 @@ fn a_phone_press_is_the_command_a_desktop_sends() {
         PanelOutcome::FreshMilestones(true),
         PanelOutcome::FreshFixes(false),
         PanelOutcome::Touch("api".into()),
+        PanelOutcome::FixCi("api".into(), true),
+        PanelOutcome::RerunShipCi("api".into()),
     ] {
         assert!(outcome.plain_act().is_some(), "{outcome:?}");
     }
     assert_eq!(PanelOutcome::ShowAgent(Stage::Build).plain_act(), None);
+    // A fix round's agent picked on a toast starts it again by a command,
+    // but Code review's, whose comments a desktop holds.
+    use crate::features::stages::fix::FixStart;
+    assert_eq!(
+        FixStart::ManualTest { unplanned: true }.act(),
+        Some(crate::flow::Act::ManualFixesGo { unplanned: true })
+    );
+    let review = FixStart::CodeReview {
+        text: String::new(),
+        unplanned: false,
+    };
+    assert_eq!(review.act(), None);
 }
