@@ -37,6 +37,9 @@ pub enum MenuAction {
     ReposAction(ReposButton),
     /// The dialog raising the inotify limit (see `sys::watch::limit`).
     RaiseInotifyLimit,
+    /// Put the staged copy of these files of the checkout at `.0` back to
+    /// HEAD's: a commit toast's Unstage (see `Gerdr::unstage`).
+    Unstage(std::path::PathBuf, Vec<String>),
     /// The name and email git wants, asked for the panel's batch that
     /// failed for want of them (see `Gerdr::open_identity`).
     SetGitIdentity,
@@ -694,6 +697,7 @@ impl Gerdr {
             MenuAction::GoToVisited(id, back) => self.go_to_visited(id, back),
             MenuAction::ReposAction(button) => self.repos_press(button),
             MenuAction::SetGitIdentity => self.open_identity(),
+            MenuAction::Unstage(root, files) => self.unstage(root, files),
             MenuAction::RaiseInotifyLimit => self.ask_raise_inotify(),
             MenuAction::Theme(mode) => self.set_theme_mode(mode),
             MenuAction::RetryExpected(pane) => self.retry_expected(pane),

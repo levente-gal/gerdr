@@ -2302,17 +2302,18 @@ impl Gerdr {
                         root.display(),
                         staged_apart.join(", ")
                     );
-                    let files = if n == 1 {
-                        "1 file".to_owned()
-                    } else {
-                        format!("{n} files")
-                    };
                     let name = root.file_name().unwrap_or_default().to_string_lossy();
-                    self.toast(
+                    let unstage = (
+                        "Unstage".to_owned(),
+                        MenuAction::Unstage(root.clone(), staged_apart),
+                    );
+                    self.toast_with(
                         format!(
-                            "{name}: committed, but {files} still staged differently: a commit hook changed them; git restore --staged clears it"
+                            "{name}: committed, but {} still staged differently: a commit hook changed them",
+                            chrome::files_text(n)
                         ),
                         Level::Warning,
+                        Some(unstage),
                     );
                 }
                 if let Some(run) = self.repos.batch_run_mut(batch, &root) {
@@ -2403,6 +2404,20 @@ impl Gerdr {
                 let env = self.repos_step_env();
                 let effects = self.repos.diffs_read(&env, root, ticket, got);
                 self.run_repo_effects(effects);
+            }
+            RepoEvent::Unstaged { root, n, result } => {
+                let name = root.file_name().unwrap_or_default().to_string_lossy();
+                match result {
+                    Ok(_) => self.toast(
+                        format!("{name}: unstaged {}", chrome::files_text(n)),
+                        Level::Success,
+                    ),
+                    Err(failed) => {
+                        tracing::warn!("unstaging in {}: {failed}", root.display());
+                        self.toast(format!("{name}: couldn't unstage: {failed}"), Level::Error);
+                    }
+                }
+                self.refresh_git();
             }
             RepoEvent::Fetched => {
                 self.repo_jobs.fetches = self.repo_jobs.fetches.saturating_sub(1);
@@ -2499,6 +2514,20 @@ impl Gerdr {
         } else if self.repos.panel.is_none() || long {
             self.toast(summary, level(tone));
         }
+    }
+
+    /// Put the staged copy of `files` of the checkout at `root` back to
+    /// HEAD's, off the event loop; said in a toast.
+    pub fn unstage(&mut self, root: PathBuf, files: Vec<String>) {
+        let Some(tx) = self.repos_sender() else {
+            self.toast("Couldn't unstage: see the log".to_owned(), Level::Error);
+            return;
+        };
+        std::thread::spawn(move || {
+            let result = runner::unstage(&root, &files);
+            let n = files.len();
+            let _ = tx.send(RepoEvent::Unstaged { root, n, result });
+        });
     }
 
     /// Open `paths` of the checkout at `root` (the first at `at`) in the

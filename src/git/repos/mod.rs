@@ -1108,6 +1108,12 @@ pub enum RepoEvent {
     },
     /// The fetch on opening the panel is done.
     Fetched,
+    /// Files at `root` put back to HEAD's in the index (`runner::unstage`).
+    Unstaged {
+        root: PathBuf,
+        n: usize,
+        result: OpResult,
+    },
     /// The check before batch `kind` over `jobs`.
     Checked {
         id: u64,

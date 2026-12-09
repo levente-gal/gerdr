@@ -1266,7 +1266,7 @@ fn repos_text(n: usize) -> String {
 }
 
 /// `1 file`, `3 files`.
-fn files_text(n: usize) -> String {
+pub fn files_text(n: usize) -> String {
     match n {
         1 => "1 file".to_string(),
         n => format!("{n} files"),

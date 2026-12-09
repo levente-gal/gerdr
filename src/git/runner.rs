@@ -1231,6 +1231,20 @@ pub fn staged_apart(dir: &Path, paths: &[String]) -> Vec<String> {
         .collect()
 }
 
+/// Put the staged copy of `paths` (from the worktree's top folder) back
+/// to HEAD's: `restore --staged`. The files on disk stay as they are.
+pub fn unstage(dir: &Path, paths: &[String]) -> OpResult {
+    if paths.is_empty() {
+        return Err(blocked("nothing to unstage", Vec::new()));
+    }
+    let top = top(dir);
+    let mut op = Op::new(&top);
+    let mut args = vec!["--literal-pathspecs", "restore", "--staged", "--"];
+    args.extend(paths.iter().map(String::as_str));
+    op.run(&args)?;
+    op.done()
+}
+
 /// Amend the last commit with `paths` (as `commit_paths` takes them; none
 /// to only reword it), and only them: its message replaced by `msg`, or
 /// kept without one. Other files already staged stay staged, out of it.
@@ -3383,6 +3397,9 @@ pub(crate) mod tests {
         write(dir, "a", "changed");
         assert_eq!(staged_apart(dir, &paths), ["a"]);
         assert!(staged_apart(dir, &[]).is_empty());
+        unstage(dir, &paths).unwrap();
+        assert!(staged_apart(dir, &paths).is_empty());
+        assert_eq!(std::fs::read_to_string(dir.join("a")).unwrap(), "changed");
     }
 
     #[test]
