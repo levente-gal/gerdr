@@ -219,6 +219,12 @@ pub(crate) fn diff_json(fe: &FeatureOf, own: &Review, only: Option<(&str, &str)>
         .filter(|(_, c)| review::is_general(c))
         .map(|(at, c)| json!({ "at": at, "text": c.text }))
         .collect();
+    // The user's own findings on no file, listed with the general comments
+    // as a desktop's review lists them.
+    let general_findings: Vec<Value> = (findings.iter())
+        .filter(|f| review::is_general(&f.at))
+        .map(|f| finding_json(f, Value::Null))
+        .collect();
     let repos: Vec<Value> = (fe.repos.iter())
         .map(|r| {
             let files: Vec<Value> = (r.since.changes.iter())
@@ -278,6 +284,7 @@ pub(crate) fn diff_json(fe: &FeatureOf, own: &Review, only: Option<(&str, &str)>
             "comments": counts.comments,
         },
         "general": general,
+        "general_findings": general_findings,
         "repos": repos,
         "posts": fe.posts,
     })
@@ -313,6 +320,24 @@ fn findings_of(
         });
     }
     out
+}
+
+/// Finding `f` as a browser shows it, `on` the place in its file's hunks:
+/// `who` raised it in a desktop review's words ("AI review", "Your comment").
+fn finding_json(f: &Finding, on: Value) -> Value {
+    let flag = f.at.flag.as_ref();
+    let words = flag.map(|f| crate::feature::review_items::words(f.of));
+    let yours = flag.is_some_and(|f| f.yours);
+    json!({
+        "who": words.map(|w| if yours { w.own_head } else { w.by }),
+        "id": flag.map(|f| f.id.clone()),
+        "severity": flag.map(|f| f.severity.label()),
+        "state": flag.map(|f| f.state),
+        "yours": yours,
+        "on": on,
+        "text": f.at.text,
+        "note": f.note,
+    })
 }
 
 /// Whether `file`'s diff is of a binary file: listed, not shown.
@@ -366,18 +391,7 @@ fn file_json(
         .collect::<Vec<_>>()
         .into();
     out["findings"] = (theirs.iter())
-        .map(|f| {
-            let flag = f.at.flag.as_ref();
-            json!({
-                "id": flag.map(|f| f.id.clone()),
-                "severity": flag.map(|f| f.severity.label()),
-                "state": flag.map(|f| f.state),
-                "yours": flag.is_some_and(|f| f.yours),
-                "on": at(&f.at),
-                "text": f.at.text,
-                "note": f.note,
-            })
-        })
+        .map(|f| finding_json(f, at(&f.at)))
         .collect::<Vec<_>>()
         .into();
     if big || binary(diff) {
@@ -730,5 +744,44 @@ mod tests {
             (json!(1), json!(true))
         );
         assert_eq!(all["refusal"], Value::Null);
+    }
+
+    /// The user's own finding on no file is listed with the general
+    /// comments, as a desktop's review lists it, in its words.
+    #[test]
+    fn a_finding_of_the_users_on_no_file_is_a_general_comment_on_the_web() {
+        use crate::feature::review_import::{Finding, FindingState};
+        use crate::features::stages::code_review::RepoOf;
+        let fe = FeatureOf {
+            stage: Some(Stage::CodeReview),
+            repos: vec![RepoOf {
+                name: "api".into(),
+                root: "/w/api".into(),
+                ..RepoOf::default()
+            }],
+            findings: vec![Finding {
+                id: "u1".into(),
+                title: "Name the file in errors".into(),
+                state: FindingState::Fixed,
+                yours: true,
+                ..Finding::default()
+            }],
+            ..FeatureOf::default()
+        };
+        let all = diff_json(&fe, &Review::default(), None);
+        let got = &all["general_findings"];
+        assert_eq!(got.as_array().map(Vec::len), Some(1), "{all}");
+        assert_eq!(
+            (
+                got[0]["who"].clone(),
+                got[0]["id"].clone(),
+                got[0]["text"].clone()
+            ),
+            (
+                json!("Your comment"),
+                json!("u1"),
+                json!("Name the file in errors")
+            )
+        );
     }
 }

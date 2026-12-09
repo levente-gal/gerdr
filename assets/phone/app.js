@@ -904,7 +904,7 @@ async function codeReview(p, s) {
       ${extra}<div>${esc(x.text)}</div>
       <div class="buttons"><button data-rc-edit="${x.at}">${esc(w.edit)}…</button><button data-rc-delete="${x.at}">${esc(w.delete)}</button></div></div>`;
   const finding = (x) => `<div class="line-comment finding sev-${esc(x.severity)}">
-      <div class="where">${esc(x.id)} · ${esc(x.yours ? "yours" : x.severity)} · ${esc(x.state)}</div>
+      <div class="where"><b>${esc(x.who)}</b> ${x.yours ? esc(x.id) : `${esc(x.severity)} · ${esc(x.state)} · ${esc(x.id)}`}</div>
       <div>${esc(x.text)}</div>${x.note ? `<div class="quiet small">Your comment: ${esc(x.note)}</div>` : ""}</div>`;
   const where = (x) => x.first == null ? "" : `<div class="where">${x.first === x.last ? `line ${x.first}` : `lines ${x.first}–${x.last}`}${x.quote ? ` · ${esc(x.quote)}` : ""}</div>`;
   const body = (repo, f) => {
@@ -976,7 +976,7 @@ async function codeReview(p, s) {
       ${c.comments ? `<button data-rc="clear">${esc(w.clear)}…</button>` : ""}
     </div>
     ${c.comments && !d.posts ? `<div class="small quiet">Fixes go to</div><div class="buttons picks">${pick(false, "Same agent")}${pick(true, "Fresh agent")}</div>` : ""}
-    ${d.general.length ? `<h3>General comments</h3>${d.general.map((x) => comment(x)).join("")}` : ""}
+    ${d.general.length || d.general_findings.length ? `<h3>General comments</h3>${d.general.map((x) => comment(x)).join("")}${d.general_findings.map(finding).join("")}` : ""}
     <h3>Files <span class="count">${c.viewed} of ${c.files} files viewed</span></h3>
     <div class="group review-files" data-clear-ask="${esc(w.clearAsk)}">${files}</div>`;
   return { title: d.title, back: href("f", p, s), html, keep: true };

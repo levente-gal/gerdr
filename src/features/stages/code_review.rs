@@ -1565,15 +1565,23 @@ impl Gerdr {
     }
 
     /// The record of `project`'s `slug` changed: its open diff, if any,
-    /// goes by where the feature stands now, with no reading.
+    /// goes by where the feature stands now, and ticks the files viewed as
+    /// the record has them (a browser's ticks too), with no reading.
     pub(crate) fn feature_diff_stands(&mut self, project: &str, slug: &str) {
-        let Some(standing) = self.feature(project, slug).map(Standing::of) else {
+        let Some(feature) = self.feature(project, slug) else {
             return;
         };
-        if let Some(fe) = (self.wd_mut().and_then(|wd| wd.feature_mut()))
+        let (standing, viewed) = (Standing::of(feature), feature.viewed.clone());
+        let Some(fe) = (self.wd_mut().and_then(|wd| wd.feature_mut()))
             .filter(|fe| fe.project == project && fe.slug == slug)
-        {
-            fe.stands(standing);
+        else {
+            return;
+        };
+        fe.stands(standing);
+        // A fix round's diff has no ticks.
+        if fe.span.is_none() && fe.viewed != viewed {
+            fe.viewed = viewed;
+            self.code_review_counted();
         }
     }
 
@@ -2219,7 +2227,9 @@ impl Gerdr {
             (wd.feature()).is_some_and(|fe| fe.project == project && fe.slug == slug)
         };
         let popup = self.repos.worktree.as_mut().map(|wd| (wd, popup_env));
-        let page = (self.ui.overlays.feature_tab.panel.as_mut())
+        // Its tab's review too while another tab shows (its panel parked).
+        let page = (self.ui.overlays.feature_tab)
+            .panel_of_mut(project, slug)
             .and_then(|p| p.review_mut())
             .map(|wd| (wd, page_env));
         for (wd, env) in popup.into_iter().chain(page).filter(|(wd, _)| of(wd)) {
@@ -2512,6 +2522,63 @@ mod tests {
         let mut fe = fe;
         fe.findings[1].state = FindingState::Dismissed;
         assert_eq!(fe.finding_comments(&HashMap::new()).len(), 2);
+    }
+
+    /// A line comment a browser wrote (`web_code_comment`, through the
+    /// daemon) shows at its line in a desktop's open review once the
+    /// daemon says they changed (`code_comments_saved`).
+    #[test]
+    fn a_browsers_line_comment_shows_at_its_line_on_the_desktop() {
+        let dir = std::env::temp_dir().join(format!("gerdr-web-line-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let mut wd = popup(Stage::CodeReview, Vec::new(), Review::default());
+        wd.feature_mut().unwrap().comments = dir.join(COMMENTS);
+        let f = crate::feature::Feature {
+            project: "acme".into(),
+            slug: "b".into(),
+            repos: vec![crate::feature::Repo {
+                name: "api".into(),
+                worktree: "/w/api".into(),
+                main: "/m/api".into(),
+                base: "main".into(),
+                base_commit: String::new(),
+                touched: true,
+                branch: None,
+                project: None,
+            }],
+            ..crate::feature::Feature::default()
+        };
+        let mut web = crate::flow::view::View::default();
+        web.features.all.insert("acme".into(), vec![f]);
+        let args = serde_json::json!({
+            "op": "add", "repo": "api", "path": "a.rs", "text": "Name it",
+            "lines": [{ "kind": "added", "number": 1, "text": "let x = 1;" }],
+        });
+        let Ok(crate::flow::Act::CodeComment {
+            change: DocCommentChange::Insert { comment },
+        }) = web.web_code_comment("acme", "b", &args)
+        else {
+            panic!("not a comment");
+        };
+        let review = Review {
+            comments: vec![comment],
+            ..Review::default()
+        };
+        review::save_file(&dir.join(COMMENTS), &review).expect("save");
+        wd.take_saved_review();
+        wd.place_findings(POPUP_ENV);
+        std::fs::remove_dir_all(&dir).ok();
+        assert_eq!(wd.diff.review.own(), 1);
+        let file = wd.feature().unwrap().repos[0].files[0].clone();
+        assert!(review::locate(&file, &wd.diff.review.comments[0]).is_some());
+        let rows = &wd.diff.rows;
+        assert!(
+            rows.iter().any(|r| matches!(
+                r,
+                crate::git::diff_view::DiffRow::CommentHead { at: Some(_), c: 0 }
+            )),
+            "{rows:?}"
+        );
     }
 
     /// `wd` after the record's comment on its first finding became `note`.
