@@ -92,6 +92,9 @@ pub struct WorktreeDiff {
     /// A feature's code review's list of its files, beside the diff when
     /// there is room for it (`Env::tree_share`).
     pub tree: Option<FileTree>,
+    /// A feature's file's: the user's comments on it as the flow daemon
+    /// last had them, what a change here is sent against.
+    pub saved: Vec<crate::git::repos::review::Comment>,
 }
 
 /// What a diff shows: each kind says once what its keys and clicks may do
@@ -885,6 +888,7 @@ impl WorktreeDiff {
     /// from when it was shown last. Its text is shown once `set_doc` has
     /// it.
     pub fn of_doc(doc: DocOf, workspace: usize, review: Review) -> Self {
+        let saved = review.without_findings().comments;
         let mut diff = DiffView::default();
         diff.review = review;
         // Changes show as changes; a file under review reads as a page.
@@ -896,6 +900,7 @@ impl WorktreeDiff {
             workspace,
             diff,
             kind: Kind::Doc(doc),
+            saved,
             ..WorktreeDiff::default()
         }
     }
@@ -1182,27 +1187,29 @@ impl WorktreeDiff {
     }
 
     /// The comments saved on the feature's file under review in place of
-    /// those shown, when they differ and none is being written here: a
-    /// browser's, through the flow daemon. A review holding flagged items
-    /// (findings, suggestions) keeps its own.
-    /// shortcut: a comment saved elsewhere between a change here and its save
-    /// is lost to it; send each change as its own command if that bites.
+    /// the user's shown, when they differ and none is being changed here:
+    /// a browser's, through the flow daemon. Flagged items (suggestions)
+    /// stay, after them.
     pub fn take_saved_review(&mut self) {
         let Some(doc) = self.doc().filter(|d| !d.slug.is_empty()) else {
             return;
         };
-        let review = &self.diff.review;
-        if self.diff.review_dirty
-            || self.diff.editing.is_some()
-            || review.comments.iter().any(|c| c.flag.is_some())
-        {
+        if self.diff.review_dirty || self.diff.editing.as_ref().is_some_and(|e| e.at.is_some()) {
             return;
         }
-        let saved = crate::git::repos::review::load_file(&doc.comments);
-        if saved == *review {
+        let saved = crate::git::repos::review::load_file(&doc.comments).comments;
+        self.saved.clone_from(&saved);
+        let review = &mut self.diff.review;
+        let own = review.comments.iter().filter(|c| c.flag.is_none());
+        if own.eq(saved.iter()) {
             return;
         }
-        self.diff.review = saved;
+        let flagged: Vec<_> = review
+            .comments
+            .drain(..)
+            .filter(|c| c.flag.is_some())
+            .collect();
+        review.comments = saved.into_iter().chain(flagged).collect();
         let branch = self.branch.as_deref();
         let feature = self.kind.feature();
         let sections = sections(&self.root, &self.label, branch, &self.since, feature);

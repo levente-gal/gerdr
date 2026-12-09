@@ -220,6 +220,7 @@ impl Gerdr {
             if wd.doc().is_some_and(is_it) {
                 wd.diff.review = Review::default();
                 wd.diff.review_dirty = false;
+                wd.saved.clear();
             }
         }
         let Some(ws) = self.workspace() else {

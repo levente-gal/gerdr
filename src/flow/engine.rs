@@ -410,6 +410,7 @@ impl Effect {
                 | Self::StartingMade { .. }
                 | Self::RefreshGit
                 | Self::ReviewRetitled { .. }
+                | Self::Doc { done: false, .. }
         )
     }
 }

@@ -11,7 +11,8 @@ A desktop held the line comments on a feature's file under review (the brief, a 
 The flow daemon is the one writer of a feature file's line comments, as it is of the records (ADR 0013).
 
 - A browser changes them by command (`Act::DocComment`): add a comment on lines of the file as it is now (the daemon quotes them as a desktop's review does), edit or delete one by its place, if it still says what the browser saw.
-- A desktop's review sends its comments whole with the same command (`Put`) where it wrote the file, and takes the file's comments into its open tab when it reads the file again and has none being written.
+- A desktop's review sends each change of the user's as its own command, at once: `Insert` (its comment as written, quoting the lines it shows), `Edit` and `Delete` as a browser's. A file done with (approved, sent back) is `Clear`ed. Nothing sends the comments whole.
+- After each change the daemon has every desktop showing the file read it again, and the open tab takes the daemon's comments in, its flagged items (suggestions) kept, unless it has one being edited.
 - The comments of no feature (a chat's plan, a project run's proposals) stay a desktop's own.
 
 ## Why
@@ -21,6 +22,7 @@ The flow daemon is the one writer of a feature file's line comments, as it is of
 
 ## Consequences
 
-- A desktop's save is still its whole list: a browser's comment made between a desktop's change and its save is lost to it. Sending each desktop change as its own command would close that.
+- A desktop's edit or delete of a comment a browser changed or deleted first is refused ("That comment changed since"), and its tab shows the daemon's comments again: the desktop's words for it are lost, the browser's change kept.
+- `PROTOCOL` went to 7 (`Put` gone, `Insert` and `Clear` new).
 - Line comments on a file take a socket round trip per change on the desktop.
 - Code review's comments are still the desktop's (ADR 0018).
