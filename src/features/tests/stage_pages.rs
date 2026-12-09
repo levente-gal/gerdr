@@ -3882,3 +3882,222 @@ fn a_code_review_comment_from_a_browser_is_a_command() {
     let elsewhere = serde_json::json!({ "op": "add", "repo": "web", "text": "x" });
     assert!(web.web_code_comment("acme", "b", &elsewhere).is_err());
 }
+
+/// A web view at Ship, as the flow daemon's view has it: feature `f` and
+/// its latest probe finding `check`.
+fn web_at_ship(f: Feature, check: Option<ShipCheck>) -> crate::flow::view::View {
+    let mut web = crate::flow::view::View::default();
+    let key = (f.project.clone(), f.slug.clone());
+    web.features.all.insert(f.project.clone(), vec![f]);
+    web.features.took_probe(&key, probe(check));
+    web
+}
+
+/// Ship from a browser asks with the desktop's Ship sheet: its steps, the
+/// squash's message as `squash_message` starts it, then sends the command a
+/// desktop's sheet sends, the message as edited.
+#[test]
+fn a_browsers_ship_sheet_sends_what_the_desktops_does() {
+    use crate::features::{WebPress, shipping::run::ShipRun};
+    use crate::flow::Act;
+    let mut f = feature("s", vec![repo("api", true)], 8);
+    f.project = "acme".into();
+    f.title = "Dark mode".into();
+    let mut c = check(&[], &["api"], &[]);
+    if let Some(c) = c.as_mut() {
+        c.repos[0].route = Route::Merge;
+    }
+    let web = web_at_ship(f.clone(), c);
+    let projects = crate::projects::Store::default();
+    let (title, body, message, asked) =
+        match web.web_press(&projects, "acme", "s", &PanelOutcome::Ship, "") {
+            WebPress::Ship {
+                title,
+                body,
+                message,
+                asked,
+                first,
+            } => {
+                assert!(first.is_empty());
+                (title, body, message, asked)
+            }
+            other => panic!("{other:?}"),
+        };
+    assert_eq!(title, "Ship \u{201c}Dark mode\u{201d}?");
+    assert!(!body.is_empty());
+    assert_eq!(message.as_deref(), Some(ship::squash_message(&f).as_str()));
+    assert!(
+        (asked.actions.iter()).any(|a| matches!(a, Action::Squash { .. })),
+        "{asked:?}"
+    );
+    // Sent with the message as edited, the sheet's own steps.
+    let went = web.web_ship_go(&projects, "acme", "s", &asked, " Dark mode\n\nEdited ");
+    let want = Act::ShipRun {
+        run: Box::new(ShipRun::Ship {
+            asked: asked.clone(),
+            message: "Dark mode\n\nEdited".into(),
+        }),
+    };
+    assert_eq!(went, Ok(want));
+    assert!(
+        web.web_ship_go(&projects, "acme", "s", &asked, "  ")
+            .is_err()
+    );
+    // What Ship does changed since the sheet asked: refused.
+    let other = Asked {
+        actions: Vec::new(),
+        patch: None,
+    };
+    assert!(
+        web.web_ship_go(&projects, "acme", "s", &other, "x")
+            .is_err()
+    );
+    // A page's Ship and Push base are the browser's to press.
+    assert!(PanelOutcome::Ship.facts().phone.quick());
+    let push_base = PanelOutcome::PushBase("api".into());
+    assert_ne!(
+        push_base.facts().phone,
+        crate::features::outcome_facts::Phone::Hidden
+    );
+}
+
+/// Push base ticks the step, then asks with the Ship sheet as it ships once
+/// ticked; Reopen is the daemon's command; the Ship page's tick boxes and
+/// ways press as their rows do.
+#[test]
+fn a_browser_pushes_a_merged_base_and_ticks_ships_rows() {
+    use crate::features::{WebPress, shipping::change::ShipChange};
+    use crate::flow::Act;
+    let mut f = feature("s", vec![repo("api", true)], 8);
+    f.project = "acme".into();
+    // Squashed into its base here, the base not pushed.
+    f.ship_ran(crate::feature::ShipDone {
+        at: 1_900,
+        repo: "api".into(),
+        step: ShipStep::Merge,
+        sha: Some("3f9c2a1".into()),
+        url: None,
+        undone: None,
+    });
+    f.ship_plan
+        .repos
+        .insert("api".into(), crate::feature::RepoPlan::new(Route::Merge));
+    let mut c = check(&[], &["api"], &[]);
+    if let Some(c) = c.as_mut() {
+        c.repos[0].route = Route::Merge;
+        c.repos[0].merged = true;
+        c.repos[0].unpushed = Some(1);
+    }
+    let web = web_at_ship(f, c);
+    let projects = crate::projects::Store::default();
+    let push = PanelOutcome::PushBase("api".into());
+    match web.web_press(&projects, "acme", "s", &push, "") {
+        WebPress::Ship { asked, first, .. } => {
+            let tick = Act::Ship {
+                change: Box::new(ShipChange::Step {
+                    repo: "api".into(),
+                    step: ShipStep::PushBase,
+                }),
+            };
+            assert_eq!(first, vec![tick]);
+            assert!(
+                (asked.actions.iter()).any(|a| matches!(a, Action::PushBase { .. })),
+                "{asked:?}"
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+    let route = PanelOutcome::ShipRoute("api".into(), Route::Nothing);
+    assert_eq!(
+        web.web_press(&projects, "acme", "s", &route, ""),
+        WebPress::Acts(vec![Act::Ship {
+            change: Box::new(ShipChange::Route {
+                repo: "api".into(),
+                route: Route::Nothing,
+            }),
+        }])
+    );
+    // Reopened as the daemon's command, locked as a desktop finds it.
+    let reopen = PanelOutcome::Untick(Stage::ManualTest);
+    assert!(matches!(
+        web.web_press(&projects, "acme", "s", &reopen, ""),
+        WebPress::Refused(why) if why.contains("locked")
+    ));
+    let mut fresh = feature("t", vec![repo("api", true)], 8);
+    fresh.project = "acme".into();
+    let web = web_at_ship(fresh, check(&[], &["api"], &[]));
+    assert_eq!(
+        web.web_press(&projects, "acme", "t", &reopen, ""),
+        WebPress::Acts(vec![Act::Reopen {
+            stage: Stage::ManualTest
+        }])
+    );
+}
+
+/// A sandbox's log is read for a browser only from its own folder, and its
+/// app's pages are links on the Manual test page; Stop asks as the desktop.
+#[test]
+fn a_browser_reads_a_sandbox_log_from_its_folder_and_gets_its_pages() {
+    use crate::feature::sandbox_run::{FailedStep, prepare_log};
+    use crate::features::{WebPress, stages::gerdr_sandbox::sandbox_dir};
+    use crate::flow::view::View;
+    let at = Stage::ALL
+        .iter()
+        .position(|s| *s == Stage::ManualTest)
+        .expect("stage");
+    let mut f = feature("m", vec![repo("api", true)], at);
+    f.project = "acme".into();
+    let step = |log: PathBuf| {
+        Some(Box::new(FailedStep {
+            shown: "npm ci".into(),
+            line: "npm ci".into(),
+            dir: "/w".into(),
+            excerpt: Vec::new(),
+            log,
+        }))
+    };
+    let view = |f: &Feature| {
+        let mut web = View::default();
+        web.features.all.insert("acme".into(), vec![f.clone()]);
+        web
+    };
+    assert!(view(&f).web_sandbox_log("acme", "m").is_err());
+    let own = prepare_log(&sandbox_dir("acme", "m"));
+    f.sandbox = Some(feature::sandbox_run::SandboxRun {
+        failed: Some("npm ci failed".into()),
+        failed_step: step("/etc/passwd".into()),
+        ..Default::default()
+    });
+    assert!(view(&f).web_sandbox_log("acme", "m").is_err());
+    if let Some(run) = f.sandbox.as_mut() {
+        run.failed_step = step(own.clone());
+    }
+    assert_eq!(
+        view(&f).web_sandbox_log("acme", "m"),
+        Ok((own, "npm ci".to_owned()))
+    );
+    // Running, its pages show as links.
+    let mut run = super::shipping::running_run();
+    run.pages = vec![feature::sandbox_pages::Page {
+        name: "App".into(),
+        url: "https://app.test/".into(),
+        guess: false,
+    }];
+    f.sandbox = Some(run);
+    let projects = crate::projects::Store::default();
+    let web = view(&f);
+    let offer = web.phone_offer(
+        &projects,
+        "acme",
+        "m",
+        Some(at),
+        crate::features::page_state::ClientPage::default(),
+    );
+    let sandbox = &offer["page"]["sandbox"];
+    assert_eq!(sandbox["pages"][0]["url"], "https://app.test/", "{offer}");
+    assert_eq!(sandbox["pages"][0]["name"], "Open app");
+    match web.web_press(&projects, "acme", "m", &PanelOutcome::StopSandbox, "") {
+        WebPress::Asks { go, .. } => assert_eq!(go, "Stop"),
+        other => panic!("{other:?}"),
+    }
+}

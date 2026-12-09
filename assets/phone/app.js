@@ -109,6 +109,16 @@ async function post(path, body) {
 // again to be answered there. True when it went.
 async function ask(path, body) {
   let answer = await post(path, body);
+  // The Ship sheet: its steps, and the squash's commit message to edit.
+  if (answer.ship) {
+    const sh = answer.ship;
+    say(answer.said || []);
+    const sheetArgs = { title: sh.title, body: sh.body, go: sh.go };
+    const message = sh.message == null ? ""
+      : await sheetAsk({ ...sheetArgs, field: true, label: sh.field, keep: true, value: sh.message, draft: `${location.hash} ship` });
+    if (message === null || (sh.message == null && !(await sheetAsk(sheetArgs)))) { render(false, true); return false; }
+    answer = await post("/api/ship", { p: body.p, s: body.s, asked: sh.asked, message });
+  }
   if (answer.asks) {
     const a = answer.asks;
     const picked = await sheetAsk({ title: a.title, body: a.body, go: a.go || "Go", other: a.other });
@@ -557,6 +567,11 @@ function section(x, f, p, s) {
         x.note && `<p class="quiet">${esc(x.note)}</p>`,
         x.comment && `<p><b>Your comment:</b> ${esc(x.comment)}</p>`,
         x.preview?.length && `<pre class="tail">${esc(stripAnsi(x.preview.join("\n")))}</pre>`,
+        // Its screenshots, as files of the feature's folder.
+        x.shots?.length && `<div class="shots">${x.shots.map((f) => {
+          const src = `/api/image?${q({ p, s, f })}`;
+          return `<a href="${esc(src)}" target="_blank" rel="noopener"><img src="${esc(src)}" alt="Screenshot" loading="lazy"></a>`;
+        }).join("")}</div>`,
       ].filter(Boolean).join("");
       const round = dt.round ? `round ${dt.round}` : "";
       const meta = [path ? path.split("/").pop() : x.place, x.state, round, x.clock].filter(Boolean).map(esc).join(" · ");
@@ -590,11 +605,19 @@ function section(x, f, p, s) {
            ${c.meta ? `<div class="meta">${esc(c.meta)}</div>` : ""}
            ${[c.base, c.ci].filter(Boolean).map((l) => `<div class="small">${toned(l)}</div>`).join("")}`
         : `<h3>${esc(x.head)}</h3>`;
+      // A tick box presses as its row does on the desktop; a step's Undo
+      // sits at its end.
+      const box = (st) => st.id && writable
+        ? `<button class="tick box quiet-press" data-press="${esc(st.id)}" role="checkbox" aria-checked="${!!st.ticked}" aria-label="${esc(st.label)}">${st.ticked ? "✓" : ""}</button>`
+        : `<span class="tick${st.done ? "" : " box"}">${st.done || st.ticked ? "✓" : ""}</span>`;
       const steps = x.steps.length ? `<ul class="ticks">${x.steps.map((st) =>
-        `<li class="${st.done ? "done" : ""}${st.off ? " off" : ""}"><span class="tick${st.done ? "" : " box"}">${st.done || st.ticked ? "✓" : ""}</span>
-          <span>${esc(st.label)}${st.detail ? `<div class="small">${toned(st.detail)}</div>` : ""}</span></li>`).join("")}</ul>` : "";
+        `<li class="${st.done ? "done" : ""}${st.off ? " off" : ""}">${box(st)}
+          <span>${esc(st.label)}${st.detail ? `<div class="small">${toned(st.detail)}</div>` : ""}${st.button ? row([st.button]) : ""}</span></li>`).join("")}</ul>` : "";
+      // Its way: Pull request, Merge only or Nothing, the one taken lit.
+      const routes = x.routes?.length && writable
+        ? `<div class="buttons picks">${x.routes.map((b) => btn({ ...b, primary: false }, `pick${b.primary ? " lit" : ""}`)).join("")}</div>` : "";
       const note = x.note ? `<div class="meta">${esc(x.note)}</div>` : "";
-      return c ? `<div class="card">${head}${note}${steps}</div>` : head + note + steps;
+      return c ? `<div class="card">${head}${note}${routes}${steps}${row(x.buttons)}</div>` : head + note + routes + steps + row(x.buttons);
     }
     case "recap": {
       const figs = x.figures.length ? `<div class="figures">${x.figures.map(([v, c]) =>
@@ -678,6 +701,15 @@ function stagePage(f, p, s) {
     if (i === last) addHere = true;
     if (rest[i + 1]?.kind !== x.kind) flush();
   });
+  // The sandbox's pages here, as links on this machine's addresses, and its
+  // failed step's log; its terminals and windows are the desktop's.
+  const sb = pg.sandbox;
+  if (sb && (sb.pages.length || sb.log)) {
+    html += `<div class="buttons">${sb.pages.map((x) =>
+      `<a class="button" href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.name)}</a>`).join("")}${sb.log
+      ? `<a class="button" href="${href("doc", p, s, sb.logName)}">Show log</a>` : ""}</div>`;
+    if (sb.pages.length) html += `<p class="quiet small">Pages are on this machine's addresses: from another device, put each port on your tailnet with <code>tailscale serve</code>. Terminals and app windows open on the desktop.</p>`;
+  }
   // Latest files, one list: those read here unfold in place, the others
   // open on their own page.
   if (pg.files?.length) {
@@ -1686,11 +1718,14 @@ const here = () => {
 // draft for the next time the same button asks. True, the text, or null.
 const sheet = document.getElementById("sheet");
 const drafts = new Map();
-function sheetAsk({ title, body, go, other, field, value = "", draft }) {
+// A field under a question (`label`) keeps its line breaks (`keep`): a
+// commit message.
+function sheetAsk({ title, body, go, other, field, label, keep, value = "", draft }) {
   const start = drafts.get(draft) ?? value;
-  sheet.innerHTML = `<form method="dialog">${field ? `<label for="sheetText">${esc(title)}</label>
+  const said = `<h3 class="ask">${esc(title)}</h3>${body ? `<p class="sheet-body">${esc(body)}</p>` : ""}`;
+  sheet.innerHTML = `<form method="dialog">${field ? `${label ? said : ""}<label for="sheetText">${esc(label || title)}</label>
       <textarea id="sheetText" rows="1">${esc(start)}</textarea>`
-    : `<h3 class="ask">${esc(title)}</h3>${body ? `<p>${esc(body)}</p>` : ""}`}
+    : said}
     <div class="buttons"><button value="">Cancel</button>${other ? `<button value="other">${esc(other)}</button>` : ""}<button class="primary" value="ok">${esc(go)}</button></div></form>`;
   const box = sheet.querySelector("textarea");
   sheet.returnValue = "";
@@ -1707,7 +1742,7 @@ function sheetAsk({ title, body, go, other, field, value = "", draft }) {
       if (ok || box.value === value) drafts.delete(draft);
       else drafts.set(draft, box.value);
     }
-    done(ok ? box.value.replace(/\s*\n\s*/g, " ").trim() : null);
+    done(ok ? (keep ? box.value.trim() : box.value.replace(/\s*\n\s*/g, " ").trim()) : null);
   }, { once: true }));
 }
 

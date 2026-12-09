@@ -84,6 +84,11 @@ struct PhonePage {
     buttons: Vec<Option<PhoneButton>>,
     extra: Vec<(Option<usize>, PhoneButton)>,
     panes: Vec<(usize, String)>,
+    /// The Ship page's rows, by their place (`ShipStepRow::row`).
+    ship_rows: Vec<ShipRow>,
+    /// The screenshots of each criterion's card, by the card's place: their
+    /// paths in the feature's folder.
+    shots: Vec<(usize, Vec<String>)>,
 }
 
 impl PhonePage {
@@ -124,6 +129,7 @@ impl PhonePage {
                 | S::Milestones { buttons, .. } => held.extend(buttons),
                 S::Finding(c) => held.extend(c.buttons.iter().chain(&c.comment_buttons)),
                 S::Round(r) => held.extend(&r.buttons),
+                S::ShipGroup(g) => held.extend(g.buttons()),
                 _ => {}
             }
         }
@@ -132,7 +138,7 @@ impl PhonePage {
             .filter(|(at, _)| at.is_none())
             .map(|(_, b)| b);
         let rest = (self.buttons.iter().enumerate())
-            .filter(|(i, _)| !held.contains(&i))
+            .filter(|(i, _)| !held.contains(i))
             .filter_map(|(_, b)| b.as_ref());
         approve.chain(rest).map(PhoneButton::json).collect()
     }
@@ -174,6 +180,26 @@ impl PhonePage {
             S::Finding(c) => {
                 value["buttons"] = self.at(&c.buttons).into();
                 value["commentButtons"] = self.at(&c.comment_buttons).into();
+                if let Some((_, shots)) = self.shots.iter().find(|(at, _)| *at == i) {
+                    value["shots"] = shots.clone().into();
+                }
+            }
+            // Each tick box and the way presses as its row does on the desktop.
+            S::ShipGroup(g) => {
+                let id =
+                    |row: usize| (self.ship_rows.get(row)).map(|r| format!("{:?}", r.outcome()));
+                for (step, row) in (g.steps.iter()).zip(value["steps"].as_array_mut()?) {
+                    if !step.done && !step.bare {
+                        row["id"] = id(step.row).into();
+                    }
+                    row["button"] = (step.button).and_then(|b| self.at(&[b]).pop()).into();
+                }
+                let routes = |b: &&PhoneButton| matches!(b.outcome, PanelOutcome::ShipRoute(..));
+                value["routes"] = (self.added(i).filter(routes).map(PhoneButton::json))
+                    .collect::<Vec<_>>()
+                    .into();
+                let card = g.card.as_ref().map_or(&[][..], |c| c.buttons.as_slice());
+                value["buttons"] = self.at(card).into();
             }
             S::Round(r) => value["buttons"] = self.at(&r.buttons).into(),
             S::MilestoneMode { .. } => {
@@ -822,6 +848,12 @@ impl crate::flow::view::View {
                 {
                     button.value.clone_from(&check.note);
                 }
+                // An issue is edited from what it says.
+                if let PanelOutcome::Manual(Manual::EditComment(i)) = &button.outcome
+                    && let Some(c) = criteria.get(*i)
+                {
+                    button.value.clone_from(&c.text);
+                }
                 // A question is accepted by answering it: the desk opens its field.
                 if let PanelOutcome::OnSuggestion(id, ItemAct::Decide(_)) = &button.outcome
                     && (feature.plan_review.as_ref())
@@ -834,7 +866,49 @@ impl crate::flow::view::View {
             })
             .collect();
         let mut extra = Vec::new();
+        let probe = self.features.last_probe(project, slug);
+        let ship_rows = ship_rows(feature, probe);
+        let mut shots = Vec::new();
         for (i, section) in view.page.sections.iter().enumerate() {
+            // A criterion's screenshots, as its card shows them on the desktop.
+            if let chrome::PageSection::Finding(c) = section {
+                let of =
+                    (c.buttons.iter()).find_map(|b| match &buttons.get(*b)?.as_ref()?.outcome {
+                        PanelOutcome::Manual(Manual::Toggle(n) | Manual::Write(n)) => {
+                            criteria.get(*n)
+                        }
+                        _ => None,
+                    });
+                let check =
+                    of.and_then(|c| crate::feature::manual::check(feature.manual.as_ref(), c));
+                let paths: Vec<String> = (check.iter().flat_map(|k| &k.shots))
+                    .map(|name| format!("{}/{name}", crate::feature::manual::SHOTS_DIR))
+                    .collect();
+                if !paths.is_empty() {
+                    shots.push((i, paths));
+                }
+                continue;
+            }
+            // Each of the Ship page's ticks and ways is pressed as its row.
+            if let chrome::PageSection::ShipGroup(g) = section {
+                for step in g.steps.iter().filter(|s| !s.done && !s.bare) {
+                    if let Some(row) = ship_rows.get(step.row) {
+                        extra.push((Some(i), PhoneButton::new(&step.label, row.outcome(), false)));
+                    }
+                }
+                if let Some(route) = &g.route
+                    && let Some(ShipRow::Route { repo, .. }) = ship_rows.get(route.row)
+                {
+                    for (k, way) in Route::ALL.iter().enumerate() {
+                        let outcome = PanelOutcome::ShipRoute(repo.clone(), *way);
+                        let mut pick =
+                            PhoneButton::new(chrome::SHIP_ROUTES[k], outcome, k == route.on);
+                        pick.off = k == route.on;
+                        extra.push((Some(i), pick));
+                    }
+                }
+                continue;
+            }
             // Build's choice is two segments to press on the desktop.
             if let chrome::PageSection::MilestoneMode { fresh, fixes } = section {
                 let picks = match fixes {
@@ -929,6 +1003,8 @@ impl crate::flow::view::View {
             buttons,
             extra,
             panes,
+            ship_rows,
+            shots,
         })
     }
 
@@ -1026,6 +1102,7 @@ impl crate::flow::view::View {
             "about": p.about,
             "status": p.status.as_ref().map(check_json),
             "sections": sections,
+            "sandbox": self.web_sandbox(projects, feature, shown),
         });
         json!({
             "buttons": page.loose(),
@@ -1085,6 +1162,17 @@ pub(crate) enum WebPress {
         acts: Vec<crate::flow::Act>,
         first: Vec<crate::flow::Act>,
     },
+    /// Ask with the Ship sheet: `title`, `body` (the steps), the squash's
+    /// commit `message` to edit when one is among them, and what it asked
+    /// (`asked`, the client's to send back with Ship). `first` is sent
+    /// before it asks (a tick Push base makes).
+    Ship {
+        title: String,
+        body: String,
+        message: Option<String>,
+        asked: Asked,
+        first: Vec<crate::flow::Act>,
+    },
     /// Say this, and do nothing.
     Refused(String),
     /// Only a desktop does it: what it reads or asks first is a desktop's.
@@ -1127,7 +1215,13 @@ impl crate::flow::view::View {
         text: &str,
     ) -> WebPress {
         use crate::{
-            features::{shipping::run::ShipRun, stages::review::ReviewChange},
+            features::{
+                shipping::{change::ShipChange, run::ShipRun},
+                stages::{
+                    gerdr_sandbox::{SandboxAct, StopFor},
+                    review::ReviewChange,
+                },
+            },
             flow::Act,
         };
         let Some(feature) = self.feature(project, slug) else {
@@ -1329,8 +1423,67 @@ impl crate::flow::view::View {
                 };
             }
             PanelOutcome::FixSandbox => vec![Act::SandboxRun {
-                run: crate::features::stages::gerdr_sandbox::SandboxAct::Fix,
+                run: SandboxAct::Fix,
             }],
+            PanelOutcome::StartSandbox => {
+                let stopping =
+                    (self.mirror.sandbox_stops).contains(&(project.to_owned(), slug.to_owned()));
+                let runs = projects.workflows(feature, |w| w.run.clone());
+                let has = crate::features::stages::gerdr_sandbox::has_commands(&runs);
+                use crate::features::stages::sandbox_model::{StartRefusal, sandbox_start_refusal};
+                return match sandbox_start_refusal(feature, stopping, has) {
+                    Some(StartRefusal::NoCommands) => WebPress::Refused(
+                        "Say what the sandbox runs: set its commands on the desktop".into(),
+                    ),
+                    Some(why) => WebPress::Refused(
+                        crate::features::stages::gerdr_sandbox::start_refusal_text(
+                            why,
+                            &feature.title,
+                        ),
+                    ),
+                    None => WebPress::Asks {
+                        title: format!("Start the sandbox of \u{201c}{}\u{201d}?", feature.title),
+                        body: sandbox_runs(projects, feature),
+                        go: "Start".into(),
+                        acts: vec![Act::SandboxRun {
+                            run: SandboxAct::Start,
+                        }],
+                        first: Vec::new(),
+                    },
+                };
+            }
+            PanelOutcome::RestartSandbox => vec![Act::SandboxRun {
+                run: SandboxAct::Stop {
+                    what: StopFor::Restart,
+                },
+            }],
+            PanelOutcome::StopSandbox
+            | PanelOutcome::ResetSandbox
+            | PanelOutcome::RemoveSandbox => {
+                let what = match outcome {
+                    PanelOutcome::ResetSandbox => StopFor::Reset,
+                    PanelOutcome::RemoveSandbox => StopFor::Remove,
+                    _ => StopFor::Stop,
+                };
+                let act = Act::SandboxRun {
+                    run: SandboxAct::Stop { what },
+                };
+                // What is still starting stops at once, as on the desktop.
+                let starting =
+                    (self.mirror.sandbox_stops).contains(&(project.to_owned(), slug.to_owned()));
+                if what == StopFor::Stop && starting {
+                    return WebPress::Acts(vec![act]);
+                }
+                let (title, body, go) =
+                    crate::features::stages::gerdr_sandbox::stop_words(what, &feature.title);
+                return WebPress::Asks {
+                    title,
+                    body,
+                    go: go.into(),
+                    acts: vec![act],
+                    first: Vec::new(),
+                };
+            }
 
             // AI review's findings.
             PanelOutcome::DecideFinding(id, decision) => {
@@ -1444,10 +1597,102 @@ impl crate::flow::view::View {
                 Manual::MarkPassed => vec![Act::ManualPassed],
                 Manual::SendFailures => vec![Act::ManualFixesGo { unplanned: false }],
                 Manual::MakeFixes => vec![Act::ManualFixesGo { unplanned: true }],
-                Manual::EditComment(_) => return WebPress::Desk,
+                Manual::EditComment(i) => match criterion(i).filter(|c| c.comment) {
+                    Some(c) => {
+                        return mark(ManualChange::EditComment {
+                            id: c.id,
+                            text: text.to_owned(),
+                            patch: String::new(),
+                        });
+                    }
+                    None => return WebPress::Refused("That issue is gone already".into()),
+                },
             },
 
             // Ship.
+            PanelOutcome::Ship | PanelOutcome::Finish => {
+                return self.web_ship(projects, feature, Vec::new());
+            }
+            PanelOutcome::PushBase(repo) => {
+                let ticked = (feature.ship_plan.repos.get(repo))
+                    .is_some_and(|plan| plan.ticked(ShipStep::PushBase));
+                if ticked {
+                    return self.web_ship(projects, feature, Vec::new());
+                }
+                // The sheet shows what Ship does once it is ticked, as the
+                // daemon ticks it (`ship_repo_plan`).
+                let check = (self.features.last_probe(project, slug)).and_then(|p| p.ship.as_ref());
+                let Some(default) = (check.into_iter().flat_map(|c| &c.repos))
+                    .find(|r| r.key == *repo)
+                    .map(ship::RepoCheck::plan)
+                else {
+                    return WebPress::Refused(checking_text(&feature.title));
+                };
+                let mut ticked = feature.clone();
+                let plans = &mut ticked.ship_plan.repos;
+                plans
+                    .entry(repo.clone())
+                    .or_insert(default)
+                    .toggle(ShipStep::PushBase);
+                let change = ShipChange::Step {
+                    repo: repo.clone(),
+                    step: ShipStep::PushBase,
+                };
+                let tick = Act::Ship {
+                    change: Box::new(change),
+                };
+                return self.web_ship(projects, &ticked, vec![tick]);
+            }
+            PanelOutcome::ShipRoute(..)
+            | PanelOutcome::ShipTick(..)
+            | PanelOutcome::ShipAfter(_)
+                if self.feature_busy(project, slug) =>
+            {
+                return WebPress::Refused(busy_text(&feature.title));
+            }
+            PanelOutcome::ShipRoute(repo, route) => vec![Act::Ship {
+                change: Box::new(ShipChange::Route {
+                    repo: repo.clone(),
+                    route: *route,
+                }),
+            }],
+            PanelOutcome::ShipTick(repo, step) => vec![Act::Ship {
+                change: Box::new(ShipChange::Step {
+                    repo: repo.clone(),
+                    step: *step,
+                }),
+            }],
+            PanelOutcome::ShipAfter(after) => vec![Act::Ship {
+                change: Box::new(ShipChange::After { after: *after }),
+            }],
+            PanelOutcome::Untick(stage) => {
+                if !feature.is_done(*stage) {
+                    return WebPress::Refused(format!("{} isn't done", stage.label()));
+                }
+                if let Some(why) = self.stage_lock_warning(project, slug, *stage) {
+                    return WebPress::Refused(why);
+                }
+                // A review reopened reads its pull requests' CI first, off a
+                // desktop's thread (ADR 0012).
+                if *stage == Stage::Ship && feature.pull().is_some() {
+                    return WebPress::Desk;
+                }
+                let act = Act::Reopen { stage: *stage };
+                return match stage.next().filter(|next| live(next)) {
+                    Some(next) => {
+                        let (title, body) =
+                            crate::features::stages::lock::reopen_words(*stage, next);
+                        WebPress::Asks {
+                            title,
+                            body,
+                            go: "Reopen".into(),
+                            acts: vec![act],
+                            first: Vec::new(),
+                        }
+                    }
+                    None => WebPress::Acts(vec![act]),
+                };
+            }
             PanelOutcome::UpdateAllBases => vec![ship(ShipRun::UpdateBase {
                 repos: Vec::new(),
                 way: crate::feature::UpdateWay::Merge,
@@ -1505,6 +1750,227 @@ impl crate::flow::view::View {
             }
         })
     }
+}
+
+impl crate::flow::view::View {
+    /// What a web client's Ship (or Finish, or Push base) on `feature` does,
+    /// as a desktop's `ask_ship_checked` asks it from the latest Ship check:
+    /// the Ship sheet with its steps and, for a squash, its commit message to
+    /// edit; or what finishing asks; or why not. `first` goes before it asks.
+    fn web_ship(
+        &self,
+        projects: &crate::projects::Store,
+        feature: &Feature,
+        first: Vec<crate::flow::Act>,
+    ) -> WebPress {
+        use crate::{features::shipping::run::ShipRun, flow::Act};
+        let (project, slug) = (feature.project.as_str(), feature.slug.as_str());
+        let (title, branch) = (feature.title.as_str(), feature.branch());
+        if self.feature_busy(project, slug) {
+            return WebPress::Refused(busy_text(title));
+        }
+        let ship = |run| Act::ShipRun { run: Box::new(run) };
+        let with_first = |act| first.iter().cloned().chain([act]).collect::<Vec<_>>();
+        let probe = self.features.last_probe(project, slug);
+        let check = probe.and_then(|p| p.ship.as_ref());
+        match ship_ask(feature, probe) {
+            ShipAsk::Checking => WebPress::Refused(checking_text(title)),
+            ShipAsk::Blocked(why) => match pull_first_of(feature, probe) {
+                Some((repo, base, said)) => {
+                    let (question, body) = pull_first_words(&repo, &base, &said);
+                    WebPress::Asks {
+                        title: question,
+                        body,
+                        go: "Pull".into(),
+                        acts: vec![ship(ShipRun::PullBase { repo })],
+                        first,
+                    }
+                }
+                None => WebPress::Refused(why),
+            },
+            ShipAsk::Finish(dirty) => {
+                let removing = feature.ship_plan.remove_worktrees
+                    && check.is_some_and(|c| ship::removable(feature, c));
+                let worktrees = (feature.repos.len(), removing);
+                let (question, body) =
+                    crate::ui::confirm::finish_question(title, &branch, worktrees, &dirty);
+                WebPress::Asks {
+                    title: question,
+                    body,
+                    go: "Finish".into(),
+                    acts: vec![ship(ShipRun::Finish { unshipped: true })],
+                    first,
+                }
+            }
+            ShipAsk::AllRan if feature.status == Status::Done => WebPress::Refused(format!(
+                "Every step ticked of \u{201c}{title}\u{201d} ran already"
+            )),
+            ShipAsk::AllRan => {
+                WebPress::Acts(with_first(ship(ShipRun::Finish { unshipped: false })))
+            }
+            ShipAsk::Ready(asked) => {
+                // What stops in its workspace is a desktop's to read: none here.
+                let retro_on = projects.retro_setting(feature) != crate::projects::Retro::Off;
+                let (steps, squashes) = ship_steps(feature, &asked, check, None, retro_on);
+                let (question, body) = crate::ui::confirm::ship_question(title, &branch, &steps);
+                WebPress::Ship {
+                    title: question,
+                    body,
+                    message: squashes.then(|| ship::squash_message(feature)),
+                    asked,
+                    first,
+                }
+            }
+        }
+    }
+
+    /// The command a web client's Ship sheet sends for feature `slug`, once
+    /// the user said Ship: what the sheet showed (`asked`) if Ship still
+    /// does that, the squash committed with `message` (its title and summary
+    /// with none asked); else why not.
+    pub(crate) fn web_ship_go(
+        &self,
+        projects: &crate::projects::Store,
+        project: &str,
+        slug: &str,
+        asked: &Asked,
+        message: &str,
+    ) -> Result<crate::flow::Act, String> {
+        use crate::features::shipping::run::ShipRun;
+        let feature = self
+            .feature(project, slug)
+            .ok_or("gerdr has no such feature")?;
+        if let Some(machine) = &feature.writer {
+            return Err(format!(
+                "{machine} writes it: act there, or take it over on the desktop"
+            ));
+        }
+        let message = match self.web_ship(projects, feature, Vec::new()) {
+            WebPress::Ship {
+                asked: now,
+                message: wanted,
+                ..
+            } if now == *asked => match wanted {
+                Some(_) if message.trim().is_empty() => {
+                    return Err("Write the commit message first".into());
+                }
+                Some(_) => message.trim().to_owned(),
+                None => ship::squash_message(feature),
+            },
+            WebPress::Refused(why) => return Err(why),
+            _ => return Err("What Ship does changed since it asked: press Ship again".into()),
+        };
+        let run = ShipRun::Ship {
+            asked: asked.clone(),
+            message,
+        };
+        Ok(crate::flow::Act::ShipRun { run: Box::new(run) })
+    }
+
+    /// Where the log of feature `slug`'s sandbox's failed Prepare step is,
+    /// and the line that ran it, as the desktop's Show log reads it: only in
+    /// its own sandbox folder here, never a path the record names elsewhere.
+    pub(crate) fn web_sandbox_log(
+        &self,
+        project: &str,
+        slug: &str,
+    ) -> Result<(std::path::PathBuf, String), String> {
+        let feature = self
+            .feature(project, slug)
+            .ok_or("gerdr has no such feature")?;
+        let run = feature
+            .sandbox
+            .as_ref()
+            .filter(|_| !sandbox_elsewhere(feature));
+        let step = (run.and_then(|r| r.failed_step.as_deref()))
+            .ok_or("The sandbox has no failed step to show")?;
+        let dir = crate::features::stages::gerdr_sandbox::sandbox_dir(project, slug);
+        let log = crate::feature::sandbox_run::prepare_log(&dir);
+        if step.log != log {
+            tracing::warn!(
+                "web: a sandbox log outside its folder: {}",
+                step.log.display()
+            );
+            return Err("Its log isn't in the sandbox's folder: show it on the desktop".into());
+        }
+        Ok((log, step.line.clone()))
+    }
+
+    /// What the web shows of `feature`'s sandbox on `stage`'s page beside its
+    /// lines: its app's pages here as links (each a `localhost` address),
+    /// whether its failed step's log shows, and that its terminals and
+    /// windows are the desktop's. None where the page offers no sandbox.
+    fn web_sandbox(
+        &self,
+        projects: &crate::projects::Store,
+        feature: &Feature,
+        stage: Stage,
+    ) -> Option<Value> {
+        if !offers_sandbox(feature, stage) {
+            return None;
+        }
+        let run = feature.sandbox.as_ref();
+        let here = !sandbox_elsewhere(feature);
+        // shortcut: another machine's pages are relayed by a desktop only.
+        let pages: Vec<Value> = match run.filter(|r| here && r.alive()) {
+            Some(run) => {
+                let ports = run.listening();
+                let set = (projects.project(&feature.project))
+                    .and_then(|p| p.workflow.sandbox_url.as_deref());
+                (run.pages.iter().enumerate())
+                    .filter_map(|(i, page)| {
+                        let url = crate::features::stages::gerdr_sandbox::sandbox_url(
+                            run, i, &ports, set,
+                        )?;
+                        let name = if i == 0 {
+                            "Open app"
+                        } else {
+                            page.name.as_str()
+                        };
+                        Some(json!({ "name": name, "url": url }))
+                    })
+                    .collect()
+            }
+            None => Vec::new(),
+        };
+        Some(json!({
+            "pages": pages,
+            "log": here && sandbox_step_failed(feature),
+            "logName": SANDBOX_LOG,
+        }))
+    }
+}
+
+/// The name the web's doc page gives a sandbox's failed step's log.
+pub(crate) const SANDBOX_LOG: &str = "sandbox-prepare.log";
+
+/// What Ship on feature `title` says with no Ship check to go by, as a
+/// desktop's says once it waited for one.
+fn checking_text(title: &str) -> String {
+    format!("Couldn't check \u{201c}{title}\u{201d}; try again in a moment")
+}
+
+/// What a feature `title` that has work running says to a change of Ship.
+fn busy_text(title: &str) -> String {
+    format!("\u{201c}{title}\u{201d} is busy; try again once it is done")
+}
+
+/// The commands `feature`'s sandbox runs, as its start asks: those picked
+/// on, Prepare's first.
+fn sandbox_runs(projects: &crate::projects::Store, feature: &Feature) -> String {
+    use crate::features::stages::gerdr_sandbox::lines_of;
+    let prepares = projects.workflows(feature, |w| w.prepare.clone());
+    let runs = projects.workflows(feature, |w| w.run.clone());
+    let mut lines = lines_of(feature, &prepares, true);
+    lines.extend(lines_of(feature, &runs, false));
+    let on: Vec<String> = (lines.iter())
+        .filter(|l| l.on)
+        .map(|l| format!("{}: {}", l.name, l.words))
+        .collect();
+    format!(
+        "It runs, on a copy of the containers and data:\n{}\nWhat it runs is picked on the desktop",
+        on.join("\n")
+    )
 }
 
 /// What Clear review asks before it deletes `n` comments, as the desktop's.
@@ -1730,7 +2196,8 @@ mod tests {
         assert!(phone_may(&PanelOutcome::PlanFixes));
         assert!(!phone_may(&PanelOutcome::OpenDoc(Stage::Plan)));
         assert!(!phone_may(&PanelOutcome::ShowAgent(Stage::Build)));
-        assert!(!phone_may(&PanelOutcome::Ship));
+        // Ship asks with the web view's own sheet, at once.
+        assert!(phone_quick(&PanelOutcome::Ship));
         assert!(!phone_may(&PanelOutcome::TakeOver));
         assert!(!phone_may(&PanelOutcome::Remove));
         assert!(!phone_may(&PanelOutcome::EditCommands(Default::default())));
@@ -1750,7 +2217,7 @@ mod tests {
         assert!(phone_may(&pass) && phone_quick(&pass));
         assert!(phone_may(&PanelOutcome::Manual(Manual::MarkPassed)));
         assert!(!phone_quick(&PanelOutcome::Manual(Manual::MarkPassed)));
-        assert!(!phone_may(&PanelOutcome::Manual(Manual::EditComment(0))));
+        assert!(phone_asks(&PanelOutcome::Manual(Manual::EditComment(0))).is_some());
         assert!(phone_asks(&PanelOutcome::Manual(Manual::Write(0))).is_some());
         // Picks press at once; Start over is confirmed by gerdr alone.
         assert!(phone_quick(&PanelOutcome::PickAgent(

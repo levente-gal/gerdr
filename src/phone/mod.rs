@@ -576,6 +576,7 @@ fn act(target: &str, body: &[u8], host: &str, from: &str) -> Reply {
     let Ok(Value::Object(mut args)) = serde_json::from_slice::<Value>(body) else {
         return Reply::error(400, "Bad request");
     };
+    let asked = args.remove("asked").unwrap_or_default();
     // How many letters of a model menu's search go before what is typed.
     let erase = args.get("erase").and_then(Value::as_u64).unwrap_or(0);
     let mut text = |name: &str| match args.remove(name) {
@@ -600,6 +601,12 @@ fn act(target: &str, body: &[u8], host: &str, from: &str) -> Reply {
             return doc_approve(&project, &slug, &name, confirm);
         }
         "/api/code-review" => return code_review(&project, &slug, &Value::Object(args)),
+        "/api/ship" => {
+            let Ok(asked) = serde_json::from_value(asked) else {
+                return Reply::error(400, "Bad request");
+            };
+            return ship(&project, &slug, &asked, &text("message"));
+        }
         "/api/answer" => "answer",
         "/api/agent" => {
             let (pane, line, key) = (text("pane"), text("text"), text("key"));
@@ -702,11 +709,13 @@ fn button_json(label: &str, button: &crate::flow::button::Button) -> Option<Valu
         Button::Open(Target::SetupLog { project, slug }) => {
             json!({ "label": label, "href": link(&["doc", project, slug, setup::LOG]) })
         }
-        Button::Open(
-            Target::Feature { project, slug }
-            | Target::SandboxLog { project, slug }
-            | Target::Checks { project, slug },
-        ) => json!({ "label": label, "href": link(&["f", project, slug]) }),
+        Button::Open(Target::SandboxLog { project, slug }) => {
+            let name = crate::features::SANDBOX_LOG;
+            json!({ "label": label, "href": link(&["doc", project, slug, name]) })
+        }
+        Button::Open(Target::Feature { project, slug } | Target::Checks { project, slug }) => {
+            json!({ "label": label, "href": link(&["f", project, slug]) })
+        }
         Button::PauseAgents => return None,
     })
 }
@@ -844,9 +853,22 @@ fn do_button(button: crate::flow::button::Button) -> Went {
     }
 }
 
+/// Ship feature `slug` as its Ship sheet on the page showed it (`asked`),
+/// the squash committed with `message`: the command a desktop's sheet sends.
+fn ship(project: &str, slug: &str, asked: &crate::features::Asked, message: &str) -> Reply {
+    let store = projects::Store::load().0;
+    match flow_link::with_view(|v| v.web_ship_go(&store, project, slug, asked, message)) {
+        Err(why) => Reply::error(502, &why),
+        Ok(Err(why)) => Reply::json(&json!({ "error": why })),
+        Ok(Ok(act)) => said_reply(run_acts(project, slug, vec![act], None)),
+    }
+}
+
 /// What a press of the page's button names, as found on its feature's page.
 enum Pressed {
     Acts(Vec<crate::flow::Act>),
+    /// The Ship sheet to ask with, `.1` sent before it asks.
+    Ship(Value, Vec<crate::flow::Act>),
     /// Asked first: these words, then `.1` once the user said Go; `.2`
     /// goes before it asks.
     Asks(Value, Vec<crate::flow::Act>, Vec<crate::flow::Act>),
@@ -918,6 +940,23 @@ fn press(project: &str, slug: &str, args: &Value) -> Reply {
                 let asks = json!({ "title": title, "body": body, "go": go, "other": null });
                 Pressed::Asks(asks, acts, first)
             }
+            WebPress::Ship {
+                title,
+                body,
+                message,
+                asked,
+                first,
+            } => {
+                let sheet = json!({
+                    "title": title,
+                    "body": body,
+                    "message": message,
+                    "field": "Commit message",
+                    "go": "Ship",
+                    "asked": asked,
+                });
+                Pressed::Ship(sheet, first)
+            }
             WebPress::Refused(why) => Pressed::Refused(why),
             WebPress::Desk => Pressed::Desk,
         }
@@ -930,6 +969,13 @@ fn press(project: &str, slug: &str, args: &Value) -> Reply {
             match went.error {
                 Some(why) => Reply::json(&json!({ "error": why })),
                 None => Reply::json(&json!({ "said": went.said, "asks": asks })),
+            }
+        }
+        Ok(Pressed::Ship(sheet, first)) => {
+            let went = run_acts(project, slug, first, None);
+            match went.error {
+                Some(why) => Reply::json(&json!({ "error": why })),
+                None => Reply::json(&json!({ "said": went.said, "ship": sheet })),
             }
         }
         Ok(Pressed::Asks(_, acts, _)) => {
@@ -1078,7 +1124,9 @@ fn doc_approve(project: &str, slug: &str, name: &str, confirm: bool) -> Reply {
     let acts = match pressed {
         Err(why) => return Reply::error(502, &why),
         Ok(WebPress::Refused(why)) => return Reply::json(&json!({ "error": why })),
-        Ok(WebPress::Desk) => return Reply::json(&json!({ "error": "Approve it on the desktop" })),
+        Ok(WebPress::Desk | WebPress::Ship { .. }) => {
+            return Reply::json(&json!({ "error": "Approve it on the desktop" }));
+        }
         Ok(WebPress::Acts(acts)) => acts,
         Ok(WebPress::Asks {
             title,
@@ -2171,6 +2219,9 @@ fn doc_comment(project: &str, slug: &str, args: &Value) -> Reply {
 /// Markdown file `name` of a feature, rendered, with its line comments if
 /// it takes them now; its setup log, as code.
 fn doc(project: &str, slug: &str, name: &str) -> Reply {
+    if name == crate::features::SANDBOX_LOG {
+        return sandbox_log(project, slug);
+    }
     if !doc_name_ok(name) && name != setup::LOG {
         return Reply::error(404, "No such file");
     }
@@ -2188,6 +2239,27 @@ fn doc(project: &str, slug: &str, name: &str) -> Reply {
             Reply::json(&json!({ "html": html, "review": review.ok().flatten() }))
         }
         Err(err) => Reply::error(404, &format!("Couldn't read {name}: {err}")),
+    }
+}
+
+/// The output of feature `slug`'s sandbox's failed Prepare step, as the
+/// desktop's Show log has it: read only from its own sandbox folder.
+fn sandbox_log(project: &str, slug: &str) -> Reply {
+    let (path, line) = match flow_link::with_view(|v| v.web_sandbox_log(project, slug)) {
+        Err(why) => return Reply::error(502, &why),
+        Ok(Err(why)) => return Reply::error(404, &why),
+        Ok(Ok(found)) => found,
+    };
+    match std::fs::read(&path) {
+        Ok(raw) => {
+            let text = String::from_utf8_lossy(&raw);
+            let text = crate::feature::sandbox_run::last_step_output(&text, &line);
+            Reply::json(&json!({ "html": markdown_html::render(&log_block(text)) }))
+        }
+        Err(err) => {
+            tracing::warn!("reading {}: {err}", path.display());
+            Reply::error(404, &format!("Couldn't read the sandbox's log: {err}"))
+        }
     }
 }
 
@@ -2498,6 +2570,9 @@ mod tests {
     fn a_press_needs_a_body_and_a_known_route() {
         assert_eq!(act("/api/press", b"nope", "localhost", "").status, 400);
         assert_eq!(act("/api/nope", b"{}", "localhost", "").status, 404);
+        // Ship takes back only what its sheet showed.
+        let ship = br#"{"p":"a","s":"b","asked":5,"message":"m"}"#;
+        assert_eq!(act("/api/ship", ship, "localhost", "").status, 400);
         assert_eq!(
             act("/api/agent", br#"{"p":"no-such","s":"x"}"#, "localhost", "").status,
             404
