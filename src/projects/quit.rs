@@ -16,7 +16,7 @@
 //! presses Quit (N and S, Open in new gerdr and Switch, when switching),
 //! Esc cancels. The dialog says these keys by its buttons.
 
-use std::{os::unix::process::CommandExt, path::PathBuf, process::Stdio};
+use std::{path::PathBuf, process::Stdio};
 
 use smithay::{
     input::keyboard::{Keysym, ModifiersState},
@@ -403,8 +403,8 @@ impl Gerdr {
             .arg("--")
             .args(folders)
             .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .process_group(0);
+            .stdout(Stdio::null());
+        crate::sys::process::new_group(&mut cmd);
         if let Some(log) = launch::log_file("gerdr") {
             cmd.stderr(Stdio::from(log));
         }

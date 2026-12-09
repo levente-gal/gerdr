@@ -26,7 +26,6 @@
 
 use std::{
     collections::HashMap,
-    os::fd::{AsFd, AsRawFd},
     path::PathBuf,
     sync::mpsc,
     time::{Duration, Instant},
@@ -36,6 +35,7 @@ use crate::{
     panes::herdr::{Herdr, OutputWatch, ProcessInfo},
     projects::services::errors::{self, Anchor, Patterns, ServiceError},
     projects::{self, Foreground},
+    sys::tty::{self, Waitable},
 };
 
 /// How many of a pane's last lines herdr watches for errors.
@@ -197,26 +197,14 @@ fn wait(watches: &mut HashMap<String, Watch>, timeout: Duration) -> Vec<String> 
         .filter(|(_, w)| w.doorbell.is_some())
         .map(|(id, _)| id.clone())
         .collect();
-    let mut fds: Vec<libc::pollfd> = ids
-        .iter()
-        .map(|id| libc::pollfd {
-            fd: watches[id]
-                .doorbell
-                .as_ref()
-                .map_or(-1, |d| d.as_fd().as_raw_fd()),
-            events: libc::POLLIN,
-            revents: 0,
-        })
+    let doorbells: Vec<&dyn Waitable> = (ids.iter())
+        .filter_map(|id| watches[id].doorbell.as_ref())
+        .map(|d| d as &dyn Waitable)
         .collect();
-    let ms = timeout.as_millis() as libc::c_int;
-    // Safety: `fds` is a live array of `fds.len()` pollfds.
-    let ready = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, ms) };
-    if ready <= 0 {
-        return Vec::new();
-    }
+    let ready = tty::wait_readable(&doorbells, timeout);
     let mut rung = Vec::new();
-    for (id, fd) in ids.iter().zip(&fds) {
-        if fd.revents == 0 {
+    for (id, ready) in ids.iter().zip(ready) {
+        if !ready {
             continue;
         }
         let Some(watch) = watches.get_mut(id) else {

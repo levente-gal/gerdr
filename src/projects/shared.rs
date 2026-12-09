@@ -697,9 +697,7 @@ pub(crate) fn with_look<R>(
     f: impl FnOnce(&Look) -> R,
 ) -> R {
     let executable = |path: &Path| {
-        use std::os::unix::fs::PermissionsExt;
-        path.metadata()
-            .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        (path.metadata()).is_ok_and(|m| m.is_file() && crate::sys::fs::is_executable(&m))
     };
     let on_path = |name: &str| {
         std::env::split_paths(&std::env::var_os("PATH")?)

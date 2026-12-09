@@ -490,25 +490,24 @@ pub fn redo(done: &Done, back: bool) -> Result<Spot, String> {
 /// disk can't cut the user's file short: to a file beside it with its
 /// mode, then renamed over it.
 fn write_whole(full: &Path, text: &str) -> std::io::Result<()> {
-    use std::{
-        io::Write as _,
-        os::unix::fs::{MetadataExt as _, OpenOptionsExt as _},
-    };
+    use crate::sys::fs;
+    use std::io::Write as _;
     // Through a link, what it points to changes.
     let full = std::fs::canonicalize(full)?;
     let meta = std::fs::metadata(&full)?;
     // A rename would part this name from the file's other hard links.
-    let linked = meta.nlink() > 1;
+    let linked = fs::links(&meta) > 1;
     let name = full.file_name().unwrap_or_default().to_string_lossy();
     let tmp = full.with_file_name(format!(".{name}.{}.tmp", std::process::id()));
     let written = (|| {
         // 0600 until it has the file's mode: the text may be private.
-        let mut file = std::fs::OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(&tmp)?;
+        let mut file = fs::private(
+            std::fs::OpenOptions::new()
+                .create(true)
+                .write(true)
+                .truncate(true),
+        )
+        .open(&tmp)?;
         file.write_all(text.as_bytes())?;
         file.sync_all()?;
         if linked {
@@ -516,13 +515,10 @@ fn write_whole(full: &Path, text: &str) -> std::io::Result<()> {
         }
         file.set_permissions(meta.permissions())?;
         // Not root, another's file can't stay theirs: it becomes ours.
-        match std::os::unix::fs::fchown(&file, Some(meta.uid()), Some(meta.gid())) {
-            Err(err) if err.raw_os_error() != Some(libc::EPERM) => {
-                tracing::warn!("keeping the owner of {}: {err}", full.display());
-            }
-            _ => {}
+        if let Err(err) = fs::keep_owner(&file, &meta) {
+            tracing::warn!("keeping the owner of {}: {err}", full.display());
         }
-        crate::sys::fs::copy_attrs(&full, &file);
+        fs::copy_attrs(&full, &file);
         std::fs::rename(&tmp, &full)
     })();
     if written.is_err() {
