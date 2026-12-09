@@ -496,6 +496,11 @@ impl Engine {
             panes: was.panes.clone(),
             machine_panes: was.machine_panes.clone(),
             places: self.places(),
+            criteria: (self.view.features.criteria.iter())
+                .filter(|((p, s), c)| !c.is_empty() && self.view.feature(p, s).is_some())
+                .map(|(k, c)| (k.clone(), c.clone()))
+                .collect(),
+            machines_saved: !self.machines.saved.is_empty(),
             ..self.run_state(was)
         }
     }

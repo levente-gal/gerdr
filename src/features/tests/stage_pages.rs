@@ -3318,3 +3318,83 @@ fn a_feature_from_an_issue_opens_it_from_every_page() {
         assert_eq!(outcome, PanelOutcome::OpenPr(url.into()));
     }
 }
+
+/// A client with only the flow view (a web client: no herdr, no brief read
+/// of its own) builds the same stage pages as the desktop, the agent's state,
+/// the work running and the brief's criteria coming in the mirror.
+#[test]
+fn a_page_from_the_flow_view_alone_is_the_desktops() {
+    use crate::features::page_state::ClientPage;
+    use crate::flow::view::View;
+    let mut build = feature("b", vec![repo("api", true)], 3);
+    build.runs.insert(Stage::Build, agent_run(Some("p1"), None));
+    let manual = feature("m", vec![repo("api", true)], 7);
+    let criterion = crate::feature::manual::Criterion {
+        id: "AC-1".into(),
+        title: "Exports".into(),
+        text: "Given a list, when exported, then a file comes".into(),
+        comment: false,
+    };
+    let mut web = View::default();
+    web.features
+        .all
+        .insert("acme".into(), vec![build.clone(), manual.clone()]);
+    web.mirror.panes.insert(
+        "acme".into(),
+        crate::features::Panes {
+            agents: [("p1".to_owned(), AgentStatus::Working)].into(),
+            here: ["p1".to_owned()].into(),
+        },
+    );
+    let key = ("acme".to_owned(), "m".to_owned());
+    web.mirror.criteria = vec![(key.clone(), vec![criterion.clone()])];
+    let setup = Busy {
+        project: "acme".into(),
+        slug: "b".into(),
+        job: Job::Setup,
+        repo: Some("api".into()),
+        what: "Setting up".into(),
+    };
+    web.mirror.busy = vec![(setup, 0)];
+    // The desktop reads the brief itself as well.
+    let mut desktop = View {
+        features: Features {
+            all: web.features.all.clone(),
+            ..Features::default()
+        },
+        mirror: web.mirror.clone(),
+        ..View::default()
+    };
+    desktop.features.criteria.insert(key, vec![criterion]);
+    let projects = crate::projects::Store::default();
+    for (f, stage) in [(&build, Stage::Build), (&manual, Stage::ManualTest)] {
+        let page = |view: &View| {
+            let ctx = view.row_ctx(&projects, f, 0, false);
+            let actions = view.page_buttons(&projects, f, stage, ctx);
+            let state = view.panel_state(&projects, f, stage, ClientPage::default(), 2_000);
+            stage_page(f, stage, &state, &actions, 2_000)
+        };
+        assert_eq!(page(&web), page(&desktop), "{stage:?}");
+        let actions = page_actions(f, stage, RowCtx::default());
+        let bare = stage_page(f, stage, &PanelState::default(), &actions, 2_000);
+        assert_ne!(page(&web), bare, "the view's facts show on {stage:?}");
+    }
+    let state = web.panel_state(
+        &projects,
+        &build,
+        Stage::Build,
+        ClientPage::default(),
+        2_000,
+    );
+    assert_eq!(state.agent_status, Some(AgentStatus::Working));
+    assert_eq!((state.busy, state.setup), (vec!["api"], Some("Setting up")));
+    let state = web.panel_state(
+        &projects,
+        &manual,
+        Stage::ManualTest,
+        ClientPage::default(),
+        0,
+    );
+    assert_eq!(state.manual_gate, Some((0, 1)));
+    assert_eq!(state.criteria.len(), 1);
+}

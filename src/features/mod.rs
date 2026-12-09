@@ -95,6 +95,7 @@ mod keys;
 mod link_model;
 mod outcome_facts;
 mod page_actions;
+pub(crate) mod page_state;
 mod page_view;
 mod panel;
 mod panel_model;
@@ -240,7 +241,7 @@ pub struct Features {
     /// `link_feature_docs` goes once for each.
     pub(crate) docs_linked: BTreeSet<PathBuf>,
     /// The acceptance criteria of each open feature's brief, by project
-    /// and slug, as last read: none kept for a brief without.
+    /// and slug, as last read here: empty for a brief without.
     pub(crate) criteria: BTreeMap<(String, String), Vec<feature::manual::Criterion>>,
 }
 
@@ -451,6 +452,13 @@ pub struct Mirror {
     /// The features being made (Starting), by project and slug.
     #[serde(default)]
     pub(crate) starting: Vec<((String, String), starting::Starting)>,
+    /// The acceptance criteria of each open feature's brief, its comments
+    /// after them, as the flow daemon last read them (`View::criteria_of`).
+    #[serde(default)]
+    pub(crate) criteria: Vec<((String, String), Vec<feature::manual::Criterion>)>,
+    /// The settings name a machine: placing an agent is offered.
+    #[serde(default)]
+    pub(crate) machines_saved: bool,
 }
 
 /// What herdr says of the panes of a project's session (see `Mirror::panes`).

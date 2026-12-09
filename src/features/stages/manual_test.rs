@@ -518,45 +518,14 @@ impl Gerdr {
         self.feature_reading(project, slug).map(|r| r.patch.clone())
     }
 
-    /// How far feature `f`'s manual test went; `None` when its brief has no
-    /// criteria.
+    /// See `View::manual_counts`.
     pub(crate) fn manual_counts(&self, f: &Feature) -> Option<manual::Counts> {
-        let criteria = self.view.features.criteria(&f.project, &f.slug);
-        if criteria.is_empty() {
-            return None;
-        }
-        let mut n = manual::counts(f.manual.as_ref(), criteria);
-        n.planning = feature::fix_round::planning(f.fix_round.as_ref(), Stage::ManualTest);
-        Some(n)
+        self.view.manual_counts(f)
     }
 
-    /// The cards of feature `f`'s criteria, telling the ones tried on other
-    /// code than its own as last read; once Manual test is done, as recorded:
-    /// its page says if the code changed.
+    /// See `View::criterion_rows`.
     pub(crate) fn criterion_rows(&self, f: &Feature) -> Vec<Row> {
-        let patch = match f.is_done(Stage::ManualTest) {
-            true => None,
-            false => self.manual_patch(&f.project, &f.slug),
-        };
-        let planning = feature::fix_round::planning(f.fix_round.as_ref(), Stage::ManualTest);
-        let mut rows = rows(
-            f.manual.as_ref(),
-            self.view.features.criteria(&f.project, &f.slug),
-            patch.as_deref(),
-            self.projects
-                .criteria_folds
-                .get(&folds_key(&f.project, &f.slug)),
-        );
-        let shots = store::dir(None, &f.project, &f.slug).join(manual::SHOTS_DIR);
-        for row in &mut rows {
-            if row.sent {
-                row.planning = planning;
-            }
-            for shot in &mut row.shots {
-                *shot = shots.join(&*shot);
-            }
-        }
-        rows
+        self.view.criterion_rows(&self.projects, f)
     }
 
     /// Change the folds of feature `slug`'s criteria by `change`, which
@@ -1395,12 +1364,64 @@ impl crate::flow::view::View {
         let mut criteria = read_criteria(project, slug);
         let manual = self.feature(project, slug).and_then(|f| f.manual.as_ref());
         criteria.extend(manual::comment_criteria(manual));
+        // Kept when none: read here, the mirror's (`criteria_of`) are older.
         let key = (project.to_owned(), slug.to_owned());
-        if criteria.is_empty() {
-            self.features.criteria.remove(&key);
-        } else {
-            self.features.criteria.insert(key, criteria);
+        self.features.criteria.insert(key, criteria);
+    }
+
+    /// The criteria of feature `slug` of `project`: as read here, else as
+    /// the flow daemon read them (a client reading no brief of its own).
+    pub(crate) fn criteria_of(&self, project: &str, slug: &str) -> &[Criterion] {
+        let key = (project.to_owned(), slug.to_owned());
+        match self.features.criteria.get(&key) {
+            Some(read) => read,
+            None => (self.mirror.criteria.iter())
+                .find(|(k, _)| *k == key)
+                .map_or(&[], |(_, c)| c.as_slice()),
         }
+    }
+
+    /// How far feature `f`'s manual test went; `None` when its brief has no
+    /// criteria.
+    pub(crate) fn manual_counts(&self, f: &Feature) -> Option<manual::Counts> {
+        let criteria = self.criteria_of(&f.project, &f.slug);
+        if criteria.is_empty() {
+            return None;
+        }
+        let mut n = manual::counts(f.manual.as_ref(), criteria);
+        n.planning = feature::fix_round::planning(f.fix_round.as_ref(), Stage::ManualTest);
+        Some(n)
+    }
+
+    /// The cards of feature `f`'s criteria, telling the ones tried on other
+    /// code than its own as last read; once Manual test is done, as recorded:
+    /// its page says if the code changed. Folded as `projects` keeps them.
+    pub(crate) fn criterion_rows(
+        &self,
+        projects: &crate::projects::Store,
+        f: &Feature,
+    ) -> Vec<Row> {
+        let patch = match f.is_done(Stage::ManualTest) {
+            true => None,
+            false => (self.features.feature_reading(&f.project, &f.slug)).map(|r| r.patch.clone()),
+        };
+        let planning = feature::fix_round::planning(f.fix_round.as_ref(), Stage::ManualTest);
+        let mut rows = rows(
+            f.manual.as_ref(),
+            self.criteria_of(&f.project, &f.slug),
+            patch.as_deref(),
+            projects.criteria_folds.get(&folds_key(&f.project, &f.slug)),
+        );
+        let shots = store::dir(None, &f.project, &f.slug).join(manual::SHOTS_DIR);
+        for row in &mut rows {
+            if row.sent {
+                row.planning = planning;
+            }
+            for shot in &mut row.shots {
+                *shot = shots.join(&*shot);
+            }
+        }
+        rows
     }
 }
 

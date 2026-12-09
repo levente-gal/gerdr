@@ -10,7 +10,7 @@ pub(super) struct PanelState<'a> {
     /// whether something is wrong.
     pub(super) seen_note: Option<(String, bool)>,
     /// The repositories being touched, by `Repo::key`.
-    pub(super) busy: &'a [&'a str],
+    pub(super) busy: Vec<&'a str>,
     /// The feature's projects' names, for its repositories' labels.
     pub(super) names: feature::PerProject<String>,
     /// Its latest probe.

@@ -1,7 +1,6 @@
 //! `Gerdr`'s side of the feature tab: pointer, menus, scrolling, its view and sidebar rows.
 
 use super::*;
-use crate::features::stages::agents::PickKind;
 
 impl Gerdr {
     /// The feature tab as the last frame drew it, while it shows: its
@@ -432,24 +431,7 @@ impl Gerdr {
         stage: Stage,
         ctx: RowCtx,
     ) -> Vec<(PageButton, PanelOutcome)> {
-        let plan = self.planned_checks(feature);
-        let rows = self.criterion_rows(feature);
-        let key = (feature.project.clone(), feature.slug.clone());
-        let probe = (self.view.features.probes.get(&key)).and_then(|p| p.last.as_ref());
-        let notes = notes_of(probe);
-        let mut actions = stage_actions(feature, stage, ctx, &plan, &rows, notes);
-        actions.retain(|(_, o)| !undoes_merged(o, probe));
-        actions.extend(round_plan_actions(feature, stage, probe));
-        let place = self.place_label(feature, stage);
-        let fix_place = self.place_label(feature, Stage::Build);
-        actions.extend(agent_card_actions(
-            feature,
-            stage,
-            ctx,
-            place.as_deref(),
-            fix_place.as_deref(),
-        ));
-        with_pull_actions(&mut actions, feature, stage, ctx, probe);
+        let mut actions = (self.view).page_buttons(&self.projects, feature, stage, ctx);
         let writing = (self.ui.overlays.feature_tab.panel.as_ref())
             .is_some_and(|p| p.note.is_some() && !p.keys);
         actions.extend(editing_actions(writing));
@@ -624,126 +606,30 @@ impl Gerdr {
             return self.starting_view(&panel.project, &panel.slug);
         };
         let slugs = self.listed_slugs(&panel.project);
-        let mine = || {
-            (self.view.all_busy()).filter(|b| b.project == panel.project && b.slug == panel.slug)
-        };
-        let busy: Vec<&str> = mine().filter_map(|b| b.repo.as_deref()).collect();
-        let shipping = mine().any(|b| b.job == Job::Ship);
-        let doing = |job: Job| mine().find(|b| b.job == job).map(|b| b.what.as_str());
         let key = (panel.project.clone(), panel.slug.clone());
-        let probe = self
-            .view
-            .features
-            .probes
-            .get(&key)
-            .and_then(|p| p.last.as_ref());
         let now = feature::now();
-        let current = feature.current().filter(|s| needs(*s).is_some());
-        let run = current.and_then(|stage| Some((stage, feature.runs.get(&stage)?)));
-        let agent_status =
-            run.and_then(|(_, run)| self.view.stage_run_state(&feature.project, run).0);
-        let mut agent_read = false;
-        let agent = run.map(|(stage, run)| {
-            let watch_key = (panel.project.clone(), panel.slug.clone(), stage);
-            let watch = self.view.watch_view(&watch_key);
-            let run = crate::features::stages::agents::as_read(feature, stage, run);
-            agent_read = crate::features::stages::agents::gerdr_reads(watch.as_ref(), &run);
-            crate::features::stages::agents::agent_line(
-                &run,
-                stage,
-                agent_status,
-                watch.as_ref(),
-                now,
-            )
-        });
-        let manual_counts = self.manual_counts(feature);
-        let pane = run.and_then(|(_, run)| run.pane.as_deref());
+        let pane = (feature.current().filter(|s| needs(*s).is_some()))
+            .and_then(|stage| feature.runs.get(&stage)?.pane.as_deref());
         let tail = (self.desktop.tail.as_ref())
             .filter(|t| Some(t.pane.as_str()) == pane)
             .map_or(&[][..], |t| t.lines.as_slice());
-        let state = PanelState {
-            busy: &busy,
-            names: self.projects.names(feature),
-            probe,
-            fixes: self.settings.fixes,
-            shipping,
-            agent,
-            agent_status,
-            agent_standing: self.view.agent_standing_of(feature),
-            own_status: (feature.own_agents.iter())
-                .filter_map(|a| {
-                    let key = crate::agents::AgentKey::Herdr(a.pane.clone()?);
-                    Some((a.n, self.view.agent_key_state(&feature.project, &key).0))
-                })
-                .collect(),
-            research_status: (feature.research.iter())
-                .filter_map(|r| {
-                    let key = crate::agents::AgentKey::Herdr(r.pane.clone()?);
-                    Some((r.id, self.view.agent_key_state(&feature.project, &key).0))
-                })
-                .collect(),
-            resolving_status: (feature.shipping.resolving.as_ref())
-                .and_then(|r| r.pane.clone())
-                .map_or((None, false), |pane| {
-                    self.view
-                        .agent_key_state(&feature.project, &crate::agents::AgentKey::Herdr(pane))
-                }),
-            agent_read,
+        // The open diff's may not be saved yet (see `row_ctx`).
+        let open = (self.diff_open_of(&panel.project, &panel.slug))
+            .then(|| self.code_reviews.get(&key))
+            .flatten();
+        let client = super::page_state::ClientPage {
             tail,
-            ctx: self.row_ctx(feature),
-            setup: doing(Job::Setup),
-            sandbox: doing(Job::Sandbox),
-            verify: doing(Job::Verify),
-            plan: self.planned_checks(feature),
             check_tails: Some(&self.desktop.check_tails),
             code_review: self.code_review_line(&panel.project, &panel.slug),
-            code_counts: self
-                .code_reviews
-                .get(&(panel.project.clone(), panel.slug.clone()))
-                .copied(),
-            picks: self.chips_of(&panel.project, &panel.slug, panel.page_stage(feature)),
-            model: self
-                .slot_of(
-                    &panel.project,
-                    &panel.slug,
-                    panel.page_stage(feature),
-                    PickKind::Model,
-                )
-                .map(|slot| model_label(slot.picked.as_deref())),
-            fix_picks: match keys::fix_page(feature, panel.page_stage(feature)) {
-                true => self.chips_of(&panel.project, &panel.slug, Stage::Build),
-                false => Vec::new(),
-            },
-            fix_model: (self.slot_of(&panel.project, &panel.slug, Stage::Build, PickKind::Model))
-                .filter(|_| keys::fix_page(feature, panel.page_stage(feature)))
-                .map(|slot| model_label(slot.picked.as_deref())),
-            effort: self
-                .slot_of(
-                    &panel.project,
-                    &panel.slug,
-                    panel.page_stage(feature),
-                    PickKind::Effort,
-                )
-                .map(|slot| effort_label(slot.picked.as_deref())),
-            fix_effort: (self.slot_of(&panel.project, &panel.slug, Stage::Build, PickKind::Effort))
-                .filter(|_| keys::fix_page(feature, panel.page_stage(feature)))
-                .map(|slot| effort_label(slot.picked.as_deref())),
-            place: self.place_label(feature, panel.page_stage(feature)),
-            machine_line: self.machine_line(feature, panel.page_stage(feature)),
-            fix_place: self.place_label(feature, Stage::Build),
-            fix_machine_line: self.machine_line(feature, Stage::Build),
-            seen_note: self.seen_note(feature),
-            setup_on: (feature.setup.as_ref())
-                .and_then(|s| s.machine.as_deref())
-                .map(|id| self.machine_name(id)),
-            sandbox_seen: self.sandbox_seen(feature),
-            sandbox_lan: self.sandbox_lan(&feature.project, &feature.slug),
-            manual: manual_counts.map(crate::features::stages::manual_test::counts_text),
-            criteria: self.criterion_rows(feature),
-            manual_gate: manual_counts.map(manual_gate),
+            code_counts: self.code_reviews.get(&key).copied(),
+            open_comments: open.map_or(0, |c| c.comments),
             rounds_open: panel.rounds_open.clone(),
             fix_rounds_flipped: panel.fix_rounds_flipped.clone(),
+            sandbox_ports: self.sandbox_ports(feature),
+            sandbox_lan: self.sandbox_lan(&panel.project, &panel.slug),
         };
+        let stage = panel.page_stage(feature);
+        let state = (self.view).panel_state(&self.projects, feature, stage, client, now);
         let mut view = tab_view(panel, feature, &slugs, &state, now);
         let (running, more) = self
             .view
