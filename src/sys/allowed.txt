@@ -6,9 +6,6 @@
 # docs/os-seams-wave1.md). "frontend" is the window, not the OS: out of
 # scope until the desktop is a cargo feature.
 
-src/chat/commands.rs                        # wave 1: D
-src/chat/live.rs                            # wave 1: D
-src/chat/live/serve.rs                      # wave 1: D
 src/chat/tail.rs                            # wave 1: D
 src/config.rs                               # wave 1: F
 src/git/repos/diff_edit.rs                  # wave 1: E

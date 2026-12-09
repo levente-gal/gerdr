@@ -121,13 +121,14 @@ fn settled_by(held: &HeldAsk, what: &What) -> bool {
 mod tests {
     use super::*;
     use crate::chat::live::Question;
-    use std::{os::unix::net::UnixStream, time::Duration};
+    use crate::sys::ipc::Stream;
+    use std::time::Duration;
 
     fn held(ask: &str, pane: &str, conn: u64, since: Instant) -> HeldAsk {
         HeldAsk {
             pane: pane.into(),
             conn,
-            stream: UnixStream::pair().unwrap().0,
+            stream: Stream::pair().unwrap().0,
             call: None,
             asked: PendingAsk {
                 ask: ask.into(),

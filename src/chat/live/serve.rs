@@ -1,7 +1,7 @@
 //! gerdr's side of live word (see `super`): the socket, what each event
 //! changes, the asks and their answers, and adding the hooks.
 
-use std::{io::Read, os::unix::net::UnixStream, path::Path};
+use std::{io::Read, path::Path};
 
 use smithay::reexports::calloop::{
     Interest, Mode, PostAction,
@@ -17,6 +17,7 @@ use crate::{
     chat::view::chat_mut,
     panes::herdr::AgentInfo,
     panes::herdr::AgentSession,
+    sys::ipc::Stream,
     ui::menu::MenuAction,
 };
 
@@ -42,7 +43,7 @@ impl Gerdr {
             );
         }
         let Some(path) = super::socket_for(herdr_socket) else {
-            return tracing::warn!("agent live: no XDG_RUNTIME_DIR");
+            return tracing::warn!("agent live: no {}", crate::sys::dirs::RUNTIME_VAR);
         };
         let listener = match super::bind(&path) {
             Ok(listener) => listener,
@@ -52,7 +53,7 @@ impl Gerdr {
         let inserted = self
             .loop_handle
             .insert_source(source, |_, listener, state| {
-                while let Ok((stream, _)) = listener.accept() {
+                while let Ok(stream) = listener.accept() {
                     state.live_connection(stream);
                 }
                 Ok(PostAction::Continue)
@@ -67,7 +68,7 @@ impl Gerdr {
     }
 
     /// Read connection `stream`'s lines as they come, till it closes.
-    fn live_connection(&mut self, stream: UnixStream) {
+    fn live_connection(&mut self, stream: Stream) {
         if let Err(err) = stream.set_nonblocking(true) {
             return tracing::debug!("agent live: {err}");
         }
@@ -78,7 +79,7 @@ impl Gerdr {
         let inserted = self
             .loop_handle
             .insert_source(source, move |_, stream, state| {
-                let mut stream: &UnixStream = stream;
+                let mut stream: &Stream = stream;
                 let mut chunk = [0u8; 16 << 10];
                 let closed = loop {
                     match stream.read(&mut chunk) {
@@ -109,7 +110,7 @@ impl Gerdr {
         &mut self,
         mut event: LiveEvent,
         conn: u64,
-        stream: Option<UnixStream>,
+        stream: Option<Stream>,
     ) {
         let now = super::now_ms();
         if event.at_ms <= 0 || event.at_ms > now {
