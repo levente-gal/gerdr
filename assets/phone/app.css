@@ -644,3 +644,35 @@ button.failed { border-color: var(--bad); color: var(--bad); background: color-m
   #note { left: auto; right: var(--toast-margin); bottom: var(--toast-margin); width: var(--toast-w); }
   body.with-bar #note { bottom: calc(var(--bar-h, 104px) + var(--toast-margin)); }
 }
+
+/* A link that does what a button does: Review code. */
+.buttons a.button {
+  display: inline-flex; align-items: center; box-sizing: border-box; min-height: 42px; padding: 9px 16px;
+  border-radius: 10px; font-size: 15px; font-weight: 650; text-decoration: none;
+  background: var(--accent); color: var(--on-accent);
+}
+
+/* Code review: its files, each with its viewed tick, unfolding to its diff. */
+.rfile > summary { list-style: none; cursor: pointer; flex-wrap: wrap; justify-content: flex-start; }
+.rfile > summary::-webkit-details-marker { display: none; }
+.rfile .path { flex: 1; min-width: 0; overflow-wrap: anywhere; font-family: ui-monospace, monospace; font-size: 14px; }
+.rfile input.viewed { width: 20px; height: 20px; flex: none; margin: 0; }
+.rfile[open] > summary { border-bottom: 1px solid var(--line-soft); }
+.rfile > :not(summary) { margin-left: 10px; margin-right: 10px; }
+.line-comment { border-left: 3px solid var(--wait); background: var(--raised); border-radius: 6px; padding: 6px 10px; margin: 6px 0; font-size: 14px; white-space: normal; }
+.line-comment .where { color: var(--quiet); font-size: 12px; }
+.line-comment .buttons { margin-top: 4px; }
+.line-comment.finding { border-left-color: var(--medium); }
+.line-comment.finding.sev-high { border-left-color: var(--bad); }
+.line-comment.finding.sev-low { border-left-color: var(--quiet); }
+table.diff { width: 100%; border-collapse: collapse; font: 13px/1.45 ui-monospace, monospace; margin: 8px 0; }
+table.diff td { padding: 0 6px; vertical-align: top; }
+table.diff td.ln { color: var(--dim); text-align: right; user-select: none; width: 1%; white-space: nowrap; }
+table.diff td.code { white-space: pre-wrap; overflow-wrap: anywhere; cursor: pointer; }
+table.diff .sign { user-select: none; color: var(--quiet); padding-right: 4px; }
+table.diff tr.a td { background: color-mix(in srgb, var(--ok) 14%, transparent); }
+table.diff tr.r td { background: color-mix(in srgb, var(--bad) 14%, transparent); }
+table.diff tr.hunk td { color: var(--quiet); background: var(--raised); padding: 2px 6px; }
+table.diff tr.picked td { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+table.diff tr.said td { padding: 2px 6px 4px; font-family: system-ui, sans-serif; }
+table.diff tr.fold-row button { min-height: 28px; padding: 2px 10px; font-size: 13px; }
