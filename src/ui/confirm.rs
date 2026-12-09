@@ -307,6 +307,18 @@ impl Then {
     }
 }
 
+/// What approving `name` asks while `count` comments on it are unsent: its
+/// title and body.
+pub(crate) fn approve_unsent_words(name: &str, count: usize) -> (String, String) {
+    let title = match count {
+        1 => "Approve with 1 comment unsent?".to_owned(),
+        n => format!("Approve with {n} comments unsent?"),
+    };
+    let body =
+        format!("The comments on {name} are deleted, not sent to its agent. Send back sends them.");
+    (title, body)
+}
+
 /// What the confirm dialog asks gerdr to do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Outcome {
@@ -775,14 +787,7 @@ impl Gerdr {
         name: &str,
         count: usize,
     ) {
-        let title = match count {
-            1 => "Approve with 1 comment unsent?".to_owned(),
-            n => format!("Approve with {n} comments unsent?"),
-        };
-        let body = format!(
-            "The comments on {name} are deleted, not sent to its agent. \
-             Send back sends them."
-        );
+        let (title, body) = approve_unsent_words(name, count);
         let then = Then::ApproveStage {
             project,
             slug,

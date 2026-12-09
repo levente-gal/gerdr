@@ -1340,29 +1340,9 @@ impl Gerdr {
             return false;
         };
         let live = run.pane.as_deref().is_some_and(|p| self.pane_there(p));
-        // Only one at work is lost by it: an idle chat's tab just goes. At
-        // work as its card says, herdr not seeing it yet just after its start.
-        let card = (self.feature(project, slug)).and_then(|f| self.view.stage_standing(f, stage));
-        let asks = self.view.stage_run_state(project, run).0 == Some(AgentStatus::Blocked);
-        if !live || !(asks || card == Some(crate::chrome::Standing::Working)) {
+        let Some((title, body)) = (self.view).fresh_ask(&self.projects, project, slug, stage, live)
+        else {
             return false;
-        }
-        let body = match run.machine.as_deref() {
-            Some(id) => format!(
-                "The one on {} is working: the new one takes its place and it stops",
-                self.machines.machine_name(id)
-            ),
-            None => "The one working now stops and its tab closes: the new one takes its place"
-                .to_owned(),
-        };
-        // Another agent picked takes its place: say which.
-        let next = (self.feature(project, slug))
-            .and_then(|f| self.view.next_stage_agent(&self.projects, f, stage));
-        let title = match next {
-            Some(next) if !next.eq_ignore_ascii_case(&run.agent) => {
-                format!("Start {next} in {}'s place?", run.agent)
-            }
-            _ => format!("Start {} afresh?", run.agent),
         };
         self.ask(
             title,
@@ -1388,11 +1368,6 @@ impl Gerdr {
         self.same_repos_tick();
     }
 
-    /// See `View::place_label`.
-    pub(crate) fn place_label(&self, feature: &Feature, stage: Stage) -> Option<String> {
-        self.view.place_label(&self.projects, feature, stage)
-    }
-
     /// Run `stage`'s next agent on the next machine that is up, then on whichever
     /// is least busy, then here again (Ctrl+Shift+W, the button on its agent
     /// card). One that runs goes on where it is.
@@ -1400,25 +1375,8 @@ impl Gerdr {
         let Some(feature) = self.feature(project, slug) else {
             return;
         };
-        if stage == Stage::Verify && crate::features::stages::checks::checks_running(feature) {
-            return self.show_warning(
-                "Its checks are running: pick their machine once they ended".to_owned(),
-            );
-        }
-        if stage == Stage::ManualTest
-            && let Some(run) = &feature.sandbox
-        {
-            let on = run.machine.as_deref().map_or("here".to_owned(), |id| {
-                format!("on {}", self.machines.machine_name(id))
-            });
-            return self.show_warning(format!(
-                "Its sandbox is {on}, and its data with it: remove it to start one elsewhere"
-            ));
-        }
-        if self.place_label(feature, stage).is_none() {
-            return self.show_warning(
-                "Connect a machine first, from the launcher: Connect a machine\u{2026}".to_owned(),
-            );
+        if let Some(why) = self.view.next_place_refusal(&self.projects, feature, stage) {
+            return self.show_warning(why);
         }
         let running = (feature.runs.get(&stage))
             .filter(|r| r.live())
@@ -1442,6 +1400,35 @@ impl Gerdr {
 }
 
 impl crate::flow::view::View {
+    /// Why `stage`'s next agent of `feature` can't move to the next place
+    /// now (`Act::NextPlace`), in words.
+    pub(crate) fn next_place_refusal(
+        &self,
+        projects: &crate::projects::Store,
+        feature: &Feature,
+        stage: Stage,
+    ) -> Option<String> {
+        if stage == Stage::Verify && crate::features::stages::checks::checks_running(feature) {
+            return Some("Its checks are running: pick their machine once they ended".to_owned());
+        }
+        if stage == Stage::ManualTest
+            && let Some(run) = &feature.sandbox
+        {
+            let on = (run.machine.as_deref()).map_or("here".to_owned(), |id| {
+                format!("on {}", self.machine_name(id))
+            });
+            return Some(format!(
+                "Its sandbox is {on}, and its data with it: remove it to start one elsewhere"
+            ));
+        }
+        if self.place_label(projects, feature, stage).is_none() {
+            return Some(
+                "Connect a machine first, from the launcher: Connect a machine\u{2026}".to_owned(),
+            );
+        }
+        None
+    }
+
     /// What the user calls machine `id`, as the flow daemon names them.
     /// This one is "this machine", whatever others call it.
     pub(crate) fn machine_name(&self, id: &str) -> String {

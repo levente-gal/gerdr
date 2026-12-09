@@ -46,7 +46,7 @@ impl crate::features::Features {
     }
 }
 
-impl Gerdr {
+impl crate::flow::engine::Engine {
     /// Run the failed jobs of `runs` again on GitHub, off the thread: each
     /// what ran them as the toast names it ("#12", "main"), its `--repo`, a
     /// folder of its repository, and its runs' ids.
@@ -114,12 +114,16 @@ impl Gerdr {
             self.show_success(format!(
                 "{number}: {ran} failed {runs} going again on GitHub"
             ));
-            self.flow_act::<()>(project, "", crate::flow::Act::ReadPrReviews);
+            self.refresh_pr_reviews();
             // A shipped feature's pull requests: read again at once too.
-            self.read_prs_now(project, slug);
+            let key = (project.to_owned(), slug.to_owned());
+            self.view.features.due_now(&key, true, false);
+            self.probe_feature(project, slug);
         }
     }
+}
 
+impl Gerdr {
     /// Ask before finishing review `slug`, whose pull request ended.
     pub(crate) fn ask_finish_pr_review(&mut self, project: &str, slug: &str) {
         let Some(f) = self.feature(project, slug) else {

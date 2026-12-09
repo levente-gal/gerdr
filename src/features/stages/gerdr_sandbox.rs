@@ -63,8 +63,12 @@ pub(crate) const SHELL_LABEL: &str = "Sandbox shell";
 #[serde(rename_all = "snake_case")]
 pub enum SandboxAct {
     Start,
-    Stop { what: StopFor },
+    Stop {
+        what: StopFor,
+    },
     Shell,
+    /// Have an agent of the feature's own fix the Prepare step that failed.
+    Fix,
 }
 
 impl Gerdr {
@@ -610,61 +614,13 @@ impl Gerdr {
 
     /// The Remove button: its containers and data go.
     /// Have an agent of feature `slug`'s own fix what failed its sandbox's
-    /// Prepare step: told the step and what it printed, in a tab of the
-    /// feature's workspace, its card on the page. It is the fix agent picked
-    /// on the page, apart from any fix round: Start sandbox is the user's to
-    /// press again.
+    /// Prepare step (see the flow's own): its tab opens in the feature's
+    /// workspace.
     pub(crate) fn fix_sandbox(&mut self, project: &str, slug: &str) {
-        let Some(feature) = self.feature(project, slug).cloned() else {
-            return;
-        };
-        if feature.posts_review() {
-            return self.show_warning(
-                "On someone else's pull request, nothing goes to an agent: fix it here first"
-                    .into(),
-            );
-        }
-        let Some(run) = feature.sandbox.as_ref() else {
-            return;
-        };
-        let Some(step) = run.failed_step.as_deref().cloned() else {
-            return self.show_warning(
-                "The sandbox failed before its Prepare steps: no agent can fix that".into(),
-            );
-        };
-        let (_, command) =
-            match self
-                .view
-                .picked_cli(&self.projects, &feature, feature::Stage::Build)
-            {
-                Ok(picked) => picked,
-                Err(why) => return self.show_warning(why),
-            };
-        let log = match run.machine.as_deref() {
-            Some(id) => format!("{} on {}", step.log.display(), self.machine_name(id)),
-            None => step.log.display().to_string(),
-        };
-        let vars = [
-            ("sandbox.step", step.shown),
-            ("sandbox.dir", step.dir.display().to_string()),
-            ("sandbox.line", step.line),
-            ("sandbox.excerpt", step.excerpt.join("\n")),
-            ("sandbox.log", log),
-        ];
-        let task = crate::features::stages::agents::OwnTask {
-            template: "sandbox-fix".into(),
-            dirs: Vec::new(),
-            vars: vars.into_iter().map(|(k, v)| (k.to_owned(), v)).collect(),
-            called: "Sandbox fix agent".into(),
-            picked: "fix agent".into(),
-        };
         if self.ensure_feature_workspace(project, slug).is_none() {
             return;
         }
-        // Its tab opens in front, the feature's log saying so.
-        let task = Some(Box::new(task));
-        let act = crate::flow::Act::OwnAgent { command, task };
-        self.flow_act::<bool>(project, slug, act);
+        self.sandbox_act(project, slug, SandboxAct::Fix);
     }
 
     pub(crate) fn ask_remove_sandbox(&mut self, project: &str, slug: &str) {
@@ -1619,6 +1575,61 @@ impl crate::flow::engine::Engine {
         } else {
             self.show_success("Sandbox stopped, its data kept".into());
         }
+    }
+}
+
+impl crate::flow::engine::Engine {
+    /// Have an agent of feature `slug`'s own fix what failed its sandbox's
+    /// Prepare step: told the step and what it printed, in a tab of the
+    /// feature's workspace, its card on the page. It is the fix agent picked
+    /// on the page, apart from any fix round: Start sandbox is the user's to
+    /// press again.
+    pub(crate) fn fix_sandbox(&mut self, project: &str, slug: &str) {
+        let Some(feature) = self.feature(project, slug).cloned() else {
+            return;
+        };
+        if feature.posts_review() {
+            return self.show_warning(
+                "On someone else's pull request, nothing goes to an agent: fix it here first"
+                    .into(),
+            );
+        }
+        let Some(run) = feature.sandbox.as_ref() else {
+            return;
+        };
+        let Some(step) = run.failed_step.as_deref().cloned() else {
+            return self.show_warning(
+                "The sandbox failed before its Prepare steps: no agent can fix that".into(),
+            );
+        };
+        let (_, command) =
+            match self
+                .view
+                .picked_cli(&self.projects, &feature, feature::Stage::Build)
+            {
+                Ok(picked) => picked,
+                Err(why) => return self.show_warning(why),
+            };
+        let log = match run.machine.as_deref() {
+            Some(id) => format!("{} on {}", step.log.display(), self.view.machine_name(id)),
+            None => step.log.display().to_string(),
+        };
+        let vars = [
+            ("sandbox.step", step.shown),
+            ("sandbox.dir", step.dir.display().to_string()),
+            ("sandbox.line", step.line),
+            ("sandbox.excerpt", step.excerpt.join("\n")),
+            ("sandbox.log", log),
+        ];
+        let task = crate::features::stages::agents::OwnTask {
+            template: "sandbox-fix".into(),
+            dirs: Vec::new(),
+            vars: vars.into_iter().map(|(k, v)| (k.to_owned(), v)).collect(),
+            called: "Sandbox fix agent".into(),
+            picked: "fix agent".into(),
+        };
+        // Its tab opens in front, the feature's log saying so.
+        self.start_own_agent(project, slug, &command, Some(task));
     }
 }
 

@@ -480,6 +480,13 @@ pub enum Act {
     Manual {
         change: crate::features::stages::manual_test::ManualChange,
     },
+    /// Mark the feature's manual test passed, once every criterion is.
+    ManualPassed,
+    /// Send its manual test's failures and issues to Build: planned
+    /// first, or made at once (`unplanned`).
+    ManualFixesGo {
+        unplanned: bool,
+    },
     /// A change the user makes to the feature's plan review suggestions.
     PlanReview {
         change: crate::features::stages::plan_review::PlanChange,

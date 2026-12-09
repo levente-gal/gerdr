@@ -1138,6 +1138,8 @@ impl Engine {
             Act::DeleteShot { id, name } => return json!(self.delete_shot(p, s, &id, &name)),
             Act::SentBackComments { stage, sent } => self.sent_back_comments(p, s, stage, sent),
             Act::Manual { change } => return self.change_manual(p, s, change),
+            Act::ManualPassed => self.manual_passed(p, s),
+            Act::ManualFixesGo { unplanned } => self.send_manual_fixes(p, s, unplanned),
             Act::Ship { change } => return self.change_ship(p, s, *change),
             Act::ShipRun { run } => self.ship_run(p, s, *run),
             Act::TabClosed { pane } => self.held_tab_closed(&pane),
@@ -1164,6 +1166,7 @@ impl Engine {
                     SandboxAct::Start => self.start_sandbox(p, s),
                     SandboxAct::Stop { what } => self.finish_stop(p, s, what),
                     SandboxAct::Shell => self.open_sandbox_shell(p, s),
+                    SandboxAct::Fix => self.fix_sandbox(p, s),
                 }
             }
             Act::Sandbox { change } => return self.change_sandbox(p, s, *change),
@@ -2061,6 +2064,38 @@ mod tests {
         };
         assert_eq!(set(&mut engine, ("dev", "c2")), json!(["main", "abc123"]));
         assert_eq!(set(&mut engine, ("main", "abc123")), json!(["dev", "c2"]));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_mark_sent_with_no_patch_waits_for_the_code_read() {
+        use crate::features::stages::manual_test::ManualChange;
+        let root = root("mark");
+        let (mut engine, _) = engine(&root);
+        let f = Feature {
+            project: "p".into(),
+            slug: "a".into(),
+            title: "A".into(),
+            ..Default::default()
+        };
+        engine.view.features.all.insert("p".into(), vec![f]);
+        engine.out.clear();
+        let mark = ManualChange::Mark {
+            id: "c1".into(),
+            patch: String::new(),
+            note: None,
+        };
+        assert_eq!(
+            engine.act("p", "a", Act::Manual { change: mark }),
+            serde_json::Value::Null
+        );
+        assert!(
+            (engine.out.iter()).any(|e| matches!(e, Effect::Say { text, .. }
+                if text.starts_with("Still reading the code"))),
+            "{:?}",
+            engine.out
+        );
+        assert!(engine.feature("p", "a").unwrap().manual.is_none());
         let _ = std::fs::remove_dir_all(&root);
     }
 

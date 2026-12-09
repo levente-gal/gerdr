@@ -177,29 +177,19 @@ impl Gerdr {
         self.flow_act::<()>(project, slug, crate::flow::Act::Reopen { stage });
     }
 
-    /// Why current `stage` of feature `slug` can't start over now.
-    fn start_over_refused(&self, project: &str, slug: &str, stage: Stage) -> Option<String> {
-        let busy = || self.feature_busy(project, slug);
-        start_over_refused(self.feature(project, slug), stage, busy)
-    }
-
     /// Ask before starting current `stage` of feature `slug` over.
     pub(crate) fn ask_start_over(&mut self, project: &str, slug: &str, stage: Stage) {
-        if let Some(why) = self.start_over_refused(project, slug, stage) {
-            return self.show_warning(why);
-        }
         let live = self.live_stage_pane(project, slug, stage).is_some();
+        let (title, body) = match self.view.start_over_ask(project, slug, stage, live) {
+            Ok(asked) => asked,
+            Err(why) => return self.show_warning(why),
+        };
         let then = Then::StartOverStage {
             project: project.to_owned(),
             slug: slug.to_owned(),
             stage,
         };
-        self.ask(
-            format!("Start {} over?", stage.label()),
-            start_over_body(stage, live),
-            "Start over",
-            then,
-        );
+        self.ask(title, body, "Start over", then);
     }
 
     /// Start current `stage` of feature `slug` over: what it wrote moved
@@ -381,6 +371,25 @@ impl crate::flow::engine::Engine {
 }
 
 impl crate::flow::view::View {
+    /// What starting current `stage` of feature `slug` over asks first, its
+    /// agent's tab there (`live`): its title and body; why not, if refused.
+    pub(crate) fn start_over_ask(
+        &self,
+        project: &str,
+        slug: &str,
+        stage: Stage,
+        live: bool,
+    ) -> Result<(String, String), String> {
+        let busy = || self.feature_busy(project, slug);
+        if let Some(why) = start_over_refused(self.feature(project, slug), stage, busy) {
+            return Err(why);
+        }
+        Ok((
+            format!("Start {} over?", stage.label()),
+            start_over_body(stage, live),
+        ))
+    }
+
     /// What refusing to change `stage` of feature `slug` says, when it is
     /// locked.
     pub(crate) fn stage_lock_warning(

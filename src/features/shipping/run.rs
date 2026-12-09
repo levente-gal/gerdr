@@ -24,7 +24,8 @@ pub enum ShipRun {
     /// It was finished another way (a pull request's review, its pull
     /// request ended): what follows shipping runs, and `text` says so.
     Finished { text: String },
-    /// Take the bases of `repos` into its branch, `way`, once asked.
+    /// Take the bases of `repos` into its branch, `way`, once asked; none:
+    /// of each behind with no conflict, as its last check read them.
     UpdateBase {
         repos: Vec<String>,
         way: feature::UpdateWay,
@@ -44,6 +45,13 @@ pub enum ShipRun {
     },
     /// Stop taking the conflicts on, once asked: the merge is aborted.
     StopResolving,
+    /// Send the checks failing on its pull requests to Build: planned
+    /// first (`planning`), or fixed at once.
+    FixCi { planning: bool },
+    /// Run `repo`'s failed GitHub Actions runs again.
+    RerunCi { repo: String },
+    /// Have an agent fix why shipping stopped, planned first or not.
+    FixProblem { planning: bool },
     /// Bring its worktrees back as they were when they went.
     Restore,
     /// Take repositories `keys` out of it, as `how` says.
@@ -90,6 +98,9 @@ impl crate::flow::engine::Engine {
                 self.resolve_conflicts(project, slug, planning, only.as_deref())
             }
             ShipRun::StopResolving => self.stop_resolving(project, slug),
+            ShipRun::FixCi { planning } => self.fix_ship_ci(project, slug, planning),
+            ShipRun::RerunCi { repo } => self.rerun_ship_ci(project, slug, &repo),
+            ShipRun::FixProblem { planning } => self.fix_ship_problem(project, slug, planning),
             ShipRun::Restore => self.restore_worktrees(project, slug),
             ShipRun::SubmitReview { event } => self.submit_review(project, slug, event),
             ShipRun::PushPr { only } => self.push_pr(project, slug, only.as_deref()),

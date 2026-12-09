@@ -625,8 +625,6 @@ impl Gerdr {
             PanelOutcome::CloseShipped => self.ask_close_shipped(&project, &slug),
             PanelOutcome::ReviewConflictPlan(_) => self.review_conflict_plan(&project, &slug),
             PanelOutcome::StopResolving(_) => self.ask_stop_resolving(&project, &slug),
-            PanelOutcome::FixCi(_, planning) => self.fix_ship_ci(&project, &slug, planning),
-            PanelOutcome::RerunShipCi(repo) => self.rerun_ship_ci(&project, &slug, &repo),
             PanelOutcome::PushBase(repo) => self.push_merged_base(&project, &slug, &repo),
             PanelOutcome::FixShipProblem(planning) => {
                 self.fix_ship_problem(&project, &slug, planning);
@@ -702,6 +700,8 @@ impl Gerdr {
             | PanelOutcome::ResolveAllConflicts(_)
             | PanelOutcome::FreshMilestones(_)
             | PanelOutcome::FreshFixes(_)
+            | PanelOutcome::FixCi(..)
+            | PanelOutcome::RerunShipCi(_)
             | PanelOutcome::Touch(_) => {}
         }
     }
@@ -835,6 +835,14 @@ impl PanelOutcome {
                     planning: *planning,
                     only: None,
                 }),
+            },
+            Self::FixCi(_, planning) => Act::ShipRun {
+                run: Box::new(ShipRun::FixCi {
+                    planning: *planning,
+                }),
+            },
+            Self::RerunShipCi(repo) => Act::ShipRun {
+                run: Box::new(ShipRun::RerunCi { repo: repo.clone() }),
             },
             _ => return None,
         })

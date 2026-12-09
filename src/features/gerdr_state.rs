@@ -348,13 +348,6 @@ impl Gerdr {
                 slug,
                 results,
             } => self.push_access_read(&project, &slug, results),
-            Done::CiRerun {
-                project,
-                slug,
-                number,
-                ran,
-                failed,
-            } => self.ci_rerun(&project, &slug, number, ran, failed),
             Done::ReopenChecked {
                 project,
                 slug,
@@ -436,6 +429,7 @@ impl Gerdr {
             | Done::ShippedLosses { .. }
             | Done::Removed { .. }
             | Done::BaseUpdated { .. }
+            | Done::CiRerun { .. }
             | Done::BasePulled { .. }
             | Done::ShipUndone { .. }
             | Done::ConflictsBegun { .. }
@@ -1154,6 +1148,16 @@ impl crate::flow::engine::Engine {
             Done::AiWork(crate::ai_work::Report::Failed { at, what, why }) => {
                 tracing::warn!("ai-work: {at}: {what}: {why}");
                 Ok(String::new())
+            }
+            Done::CiRerun {
+                project,
+                slug,
+                number,
+                ran,
+                failed,
+            } => {
+                self.ci_rerun(&project, &slug, number, ran, failed);
+                Ok(project)
             }
             other => Err(Box::new(other)),
         }

@@ -268,9 +268,9 @@ impl PanelOutcome {
             O::UpdateAllBases => phone("merge the base into all\u{2026}", CONFIRM),
             O::ReviewConflictPlan(_) => desk("review the plan"),
             O::StopResolving(_) => phone("stop\u{2026}", CONFIRM),
-            O::FixCi(..) | O::RerunShipCi(_) | O::PushBase(_) | O::FixShipProblem(_) => {
-                phone("", CONFIRM)
-            }
+            O::FixCi(..) | O::RerunShipCi(_) | O::FixShipProblem(_) => phone("", CONFIRM),
+            // It asks what to ship next, in the Ship sheet: the desk's.
+            O::PushBase(_) => desk(""),
             O::EditSummary => desk("edit the summary"),
 
             // Stages.
