@@ -58,6 +58,14 @@ impl Conn {
     /// Connect, and say whether the daemon is this gerdr's own (`Ok`), or
     /// why not: another protocol, another build.
     fn open(display: Option<&Display>) -> std::io::Result<(Self, Result<(), String>)> {
+        Self::open_as(display, super::ClientKind::Desktop)
+    }
+
+    /// `open`, saying hello as a client of `kind`.
+    pub(crate) fn open_as(
+        display: Option<&Display>,
+        kind: super::ClientKind,
+    ) -> std::io::Result<(Self, Result<(), String>)> {
         let path = super::socket().ok_or_else(|| std::io::Error::other("no runtime folder"))?;
         let write = Stream::connect(&path)?;
         let read = BufReader::new(write.try_clone()?);
@@ -65,6 +73,7 @@ impl Conn {
         let hello = Request::Hello {
             protocol: PROTOCOL,
             display: display.cloned(),
+            kind,
         };
         match conn.call(&hello, PUT_TIME)? {
             Reply::Hello { protocol, .. } if protocol != PROTOCOL => {
@@ -87,6 +96,7 @@ impl Conn {
         let hello = Request::Hello {
             protocol: PROTOCOL,
             display: None,
+            kind: super::ClientKind::Desktop,
         };
         let reply = conn.call(&hello, PUT_TIME)?;
         Ok((conn, reply))

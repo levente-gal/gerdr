@@ -37,7 +37,7 @@ use crate::sys::ipc::{Listener, Stream};
 
 /// What a desktop and the daemon must both speak; a daemon of another is
 /// told to quit.
-pub const PROTOCOL: u32 = 5;
+pub const PROTOCOL: u32 = 6;
 
 /// The command line option that runs the daemon.
 pub const COMMAND: &str = "--flow";
@@ -68,6 +68,9 @@ pub enum Request {
         /// (`Herdr::pane_env`): the last one told is used.
         #[serde(default)]
         display: Option<Display>,
+        /// What kind of client this connection is: none said, a desktop.
+        #[serde(default)]
+        kind: ClientKind,
     },
     /// Read project `project`'s features from disk again, and answer them.
     Load {
@@ -109,6 +112,18 @@ pub enum Request {
         ask: crate::feature::lease::LeaseAsk,
     },
     Quit,
+}
+
+/// What kind of client a connection is (ADR 0018). A desktop has herdr and
+/// a window: it does what the flow asks of it. A web client has neither:
+/// what its commands ask of herdr or a desktop is done by the daemon or the
+/// desktop running the project's flow, and it is never asked anything.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ClientKind {
+    #[default]
+    Desktop,
+    Web,
 }
 
 /// A desktop's display, as a pane the daemon makes takes it.
@@ -655,6 +670,8 @@ struct Subscriber {
     facts: Option<engine::PaneFacts>,
     /// It was sent `State::mirror` as it is now.
     mirrored: bool,
+    /// A web client is never asked to do what the flow says (`Said`).
+    kind: ClientKind,
 }
 
 /// What the daemon holds.
@@ -847,14 +864,16 @@ impl State {
     /// it, and what it knows of its panes.
     fn runner(&self, project: &str) -> Option<(u64, &engine::PaneFacts)> {
         (self.subscribers.iter()).find_map(|s| {
-            let facts = s.facts.as_ref()?;
+            let facts = s.facts.as_ref().filter(|_| s.kind == ClientKind::Desktop)?;
             (facts.shown.as_deref() == Some(project)).then_some((s.id, facts))
         })
     }
 
     /// A desktop, the first there: any tells the user of any feature.
     fn any_desktop(&self) -> Option<u64> {
-        self.subscribers.first().map(|s| s.id)
+        (self.subscribers.iter())
+            .find(|s| s.kind == ClientKind::Desktop)
+            .map(|s| s.id)
     }
 
     /// Have desktop `id` do `effect`; one that can't take it is let go.
@@ -875,7 +894,10 @@ impl State {
 
     /// Have every desktop do `effect`.
     fn say_all(&mut self, effect: engine::Effect) {
-        let ids: Vec<u64> = self.subscribers.iter().map(|s| s.id).collect();
+        let ids: Vec<u64> = (self.subscribers.iter())
+            .filter(|s| s.kind == ClientKind::Desktop)
+            .map(|s| s.id)
+            .collect();
         for id in ids {
             self.say(id, effect.clone());
         }
@@ -923,6 +945,7 @@ impl State {
                     projects,
                     facts: None,
                     mirrored: false,
+                    kind: ClientKind::Desktop,
                 });
                 Reply::Subscribed
             }
@@ -1352,9 +1375,11 @@ impl Daemon {
         Reply::Leased { refused }
     }
 
-    /// Do `act` to feature `slug` of `project`, for the desktop that asked:
-    /// what the flow says, but a save, goes back to it.
-    fn command(&mut self, project: &str, slug: &str, act: Act) -> Reply {
+    /// Do `act` to feature `slug` of `project`, for the client that asked:
+    /// what the flow says, but a save, goes back to a desktop. A web client
+    /// gets back only what is for its user's eyes (`Effect::for_caller`); the
+    /// rest is done as if no one had asked (`route`).
+    fn command(&mut self, project: &str, slug: &str, act: Act, kind: ClientKind) -> Reply {
         let new = matches!(
             act,
             Act::Create { .. }
@@ -1387,6 +1412,16 @@ impl Daemon {
         for effect in every {
             self.state.say_all(effect);
         }
+        let said = match kind {
+            ClientKind::Desktop => said,
+            ClientKind::Web => {
+                let (mine, rest): (Vec<_>, Vec<_>) = said.into_iter().partition(|e| e.for_caller());
+                for effect in rest {
+                    self.route(project, effect);
+                }
+                mine
+            }
+        };
         self.mirror();
         Reply::Done {
             value,
@@ -1463,46 +1498,50 @@ impl Daemon {
     /// rest by the desktop running its flow.
     fn said(&mut self, project: &str) {
         for effect in self.saved().0 {
-            if effect.to_every_desktop() {
-                self.state.say_all(effect);
-                continue;
-            }
-            match (self.state.runner(project), &effect) {
-                (Some((id, _)), _) => self.state.say(id, effect),
-                // Any desktop tells the user; with none, the daemon does.
-                (None, engine::Effect::Notify { slug, summary, .. }) => {
-                    match self.state.any_desktop() {
-                        Some(id) => self.state.say(id, effect),
-                        None => {
-                            let (slug, summary) = (slug.clone(), summary.clone());
-                            tracing::info!(
-                                "flow: no desktop: notifying {project}/{slug}: {summary}"
-                            );
-                            self.notify(project, &slug, &summary);
-                        }
+            self.route(project, effect);
+        }
+    }
+
+    /// Have `effect`, said at project `project`, done: by every desktop, by
+    /// the desktop running its flow, else by the daemon itself, else kept
+    /// for a desktop, else dropped.
+    fn route(&mut self, project: &str, effect: engine::Effect) {
+        if effect.to_every_desktop() {
+            return self.state.say_all(effect);
+        }
+        match (self.state.runner(project), &effect) {
+            (Some((id, _)), _) => self.state.say(id, effect),
+            // Any desktop tells the user; with none, the daemon does.
+            (None, engine::Effect::Notify { slug, summary, .. }) => {
+                match self.state.any_desktop() {
+                    Some(id) => self.state.say(id, effect),
+                    None => {
+                        let (slug, summary) = (slug.clone(), summary.clone());
+                        tracing::info!("flow: no desktop: notifying {project}/{slug}: {summary}");
+                        self.notify(project, &slug, &summary);
                     }
                 }
-                // With no desktop, the daemon types and closes itself.
-                (None, engine::Effect::ClosePane(pane)) => self.close_pane(project, pane),
-                (None, engine::Effect::Drive { pane, act, then }) if self.lines.is_some() => {
-                    self.type_here(project, pane, act.clone(), then.clone());
-                }
-                // A line waits for a desktop when the daemon can't type, and
-                // what it tells the user, who wasn't there; the rest is for
-                // eyes on it now.
-                (
-                    None,
-                    engine::Effect::Drive { .. }
-                    | engine::Effect::Say { .. }
-                    | engine::Effect::RemoveAfterShip { .. }
-                    | engine::Effect::FeatureRemoved { .. },
-                ) => {
-                    tracing::info!("flow: no desktop runs {project}: {effect:?} waits");
-                    let waiting = self.state.waiting.entry(project.to_owned()).or_default();
-                    waiting.push(effect);
-                }
-                (None, _) => tracing::info!("flow: no desktop runs {project}: {effect:?} dropped"),
             }
+            // With no desktop, the daemon types and closes itself.
+            (None, engine::Effect::ClosePane(pane)) => self.close_pane(project, pane),
+            (None, engine::Effect::Drive { pane, act, then }) if self.lines.is_some() => {
+                self.type_here(project, pane, act.clone(), then.clone());
+            }
+            // A line waits for a desktop when the daemon can't type, and
+            // what it tells the user, who wasn't there; the rest is for
+            // eyes on it now.
+            (
+                None,
+                engine::Effect::Drive { .. }
+                | engine::Effect::Say { .. }
+                | engine::Effect::RemoveAfterShip { .. }
+                | engine::Effect::FeatureRemoved { .. },
+            ) => {
+                tracing::info!("flow: no desktop runs {project}: {effect:?} waits");
+                let waiting = self.state.waiting.entry(project.to_owned()).or_default();
+                waiting.push(effect);
+            }
+            (None, _) => tracing::info!("flow: no desktop runs {project}: {effect:?} dropped"),
         }
     }
 }
@@ -1721,6 +1760,7 @@ fn connection(id: u64, stream: Stream, state: &Mutex<Daemon>, path: &Path) {
         return;
     };
     let mut out = stream;
+    let mut kind = ClientKind::Desktop;
     for line in BufReader::new(read).lines() {
         let Ok(line) = line else { break };
         let reply = match serde_json::from_str::<Request>(&line) {
@@ -1736,7 +1776,12 @@ fn connection(id: u64, stream: Stream, state: &Mutex<Daemon>, path: &Path) {
             Ok(request) => {
                 let Ok(mut daemon) = state.lock() else { break };
                 match request {
-                    Request::Hello { protocol, display } => {
+                    Request::Hello {
+                        protocol,
+                        display,
+                        kind: said,
+                    } => {
+                        kind = said;
                         if protocol != PROTOCOL {
                             tracing::info!("flow: a desktop speaks protocol {protocol}");
                         }
@@ -1766,8 +1811,16 @@ fn connection(id: u64, stream: Stream, state: &Mutex<Daemon>, path: &Path) {
                         },
                         Err(why) => Reply::Error { why },
                     },
-                    Request::Subscribe { projects } => daemon.state.subscribe(id, &out, projects),
-                    Request::Command { project, slug, act } => daemon.command(&project, &slug, act),
+                    Request::Subscribe { projects } => {
+                        let reply = daemon.state.subscribe(id, &out, projects);
+                        if let Some(s) = daemon.state.subscribers.iter_mut().find(|s| s.id == id) {
+                            s.kind = kind;
+                        }
+                        reply
+                    }
+                    Request::Command { project, slug, act } => {
+                        daemon.command(&project, &slug, act, kind)
+                    }
                     Request::View { project, known } => daemon.view(&project, known),
                     Request::RetryMachine { name } => {
                         daemon.engine.retry_flow_link(&name);
@@ -1944,7 +1997,8 @@ mod tests {
             fresh: true,
             picked: false,
         };
-        let Reply::Done { changed, said, .. } = daemon.command("p", "a", act) else {
+        let Reply::Done { changed, said, .. } = daemon.command("p", "a", act, ClientKind::Desktop)
+        else {
             panic!();
         };
         assert!(said.is_empty(), "{said:?}");
@@ -1959,7 +2013,8 @@ mod tests {
         let act = Act::Approve {
             stage: Stage::Discover,
         };
-        let Reply::Done { value, said, .. } = daemon.command("p", "a", act) else {
+        let Reply::Done { value, said, .. } = daemon.command("p", "a", act, ClientKind::Desktop)
+        else {
             panic!();
         };
         assert_eq!(value, serde_json::json!(false));
@@ -2003,7 +2058,7 @@ mod tests {
             picked: false,
         };
         assert!(matches!(
-            daemon.command("p", "nope", act),
+            daemon.command("p", "nope", act, ClientKind::Desktop),
             Reply::Refused { .. }
         ));
     }
@@ -2203,6 +2258,80 @@ mod tests {
             "{:?}",
             daemon.state.waiting
         );
+    }
+
+    #[test]
+    fn a_web_clients_command_has_the_daemon_do_what_it_cant() {
+        let herdr = engine::Fake::default();
+        let sessions = herdr.sessions.clone();
+        let mut daemon = Daemon {
+            state: State::new(Some(root()), 1),
+            engine: engine::Engine::new(Box::new(herdr)),
+            synced: None,
+            settings_at: settings_changed(),
+            listed: None,
+            notifier: None,
+            pusher: None,
+            kept_read: BTreeSet::new(),
+            idle_since: None,
+            lines: None,
+        };
+        daemon
+            .engine
+            .projects
+            .projects
+            .push(crate::projects::Project {
+                id: "p".into(),
+                name: "P".into(),
+                session: "gerdr-p".into(),
+                created: 0,
+                last_used: 0,
+                state: crate::projects::RunState::Kept,
+                workspaces: Vec::new(),
+                before_start: String::new(),
+                after_stop: String::new(),
+                tickets: Vec::new(),
+                workflow: Default::default(),
+                shared_base: None,
+            });
+        let Reply::Accepted { .. } = daemon.state.put(feature("p", "a"), None) else {
+            panic!("new feature refused");
+        };
+        // A web client hears the changes, but is never asked to do anything.
+        let (web, web_read) = Stream::pair().unwrap();
+        daemon.state.subscribe(1, &web, vec!["p".into()]);
+        daemon.state.subscribers[0].kind = ClientKind::Web;
+        assert_eq!(daemon.state.any_desktop(), None);
+        let mut seen = engine::Seen::default();
+        seen.panes.insert("p9".into());
+        sessions.lock().unwrap().insert("gerdr-p".into(), seen);
+        let say = engine::Effect::Say {
+            text: "Stopped".into(),
+            level: crate::ui::toast::Level::Success,
+            button: None,
+        };
+        let act = || Act::FreshFixes {
+            fresh: true,
+            picked: false,
+        };
+        // As a command's act said them: the pane is the daemon's to close.
+        daemon.engine.out = vec![engine::Effect::ClosePane("p9".into()), say.clone()];
+        let Reply::Done { said, .. } = daemon.command("p", "a", act(), ClientKind::Web) else {
+            panic!();
+        };
+        assert!(matches!(said[..], [engine::Effect::Say { .. }]), "{said:?}");
+        assert!(sessions.lock().unwrap()["gerdr-p"].panes.is_empty());
+        // A desktop gets them all back, to do itself.
+        daemon.engine.out = vec![engine::Effect::ClosePane("p9".into()), say];
+        let Reply::Done { said, .. } = daemon.command("p", "a", act(), ClientKind::Desktop) else {
+            panic!();
+        };
+        assert_eq!(said.len(), 2, "{said:?}");
+        drop((daemon, web));
+        let lines: Vec<String> = (BufReader::new(web_read).lines())
+            .map(Result::unwrap)
+            .collect();
+        assert!(lines.iter().all(|l| !l.contains("\"said\"")), "{lines:?}");
     }
 
     #[test]

@@ -371,6 +371,33 @@ pub enum Effect {
 }
 
 impl Effect {
+    /// Whether it is for the eyes of the user who asked, and nothing else:
+    /// it goes back to a web client's command (`Daemon::command`), as it
+    /// shows or asks something and changes nothing. The rest (panes to close
+    /// or type to, a desktop's tabs and pages, notifications) is done as if
+    /// no one had asked.
+    pub fn for_caller(&self) -> bool {
+        matches!(
+            self,
+            Self::Say { .. }
+                | Self::Ask(_)
+                | Self::AskShip { .. }
+                | Self::Shipped { .. }
+                | Self::ShipFailed { .. }
+                | Self::ReviewPosted { .. }
+                | Self::StartFailed { .. }
+                | Self::Focus(_)
+                | Self::CursorToCurrent { .. }
+                | Self::ShowStagePage { .. }
+                | Self::ShowBuildAgent { .. }
+                | Self::ShowMachinePane(_)
+                | Self::DropToasts(_)
+                | Self::DropToastsSaying(_)
+                | Self::SeededMade { .. }
+                | Self::IssueRead { .. }
+        )
+    }
+
     /// Whether every desktop does it, not only the one running the flow.
     pub fn to_every_desktop(&self) -> bool {
         matches!(
