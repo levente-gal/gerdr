@@ -51,6 +51,8 @@ Tap one to open its feature or agent; a CI one opens the pull request. Turn them
 
 Away means no key or pointer on the desktop for 2 minutes, as niri (or another host with ext-idle-notify) tells gerdr; a host that can't tell counts input to gerdr only. While you're away, an agent on screen counts as unseen, so the desktop notifies of it too. Something that happens after your last key or pointer, before the 2 minutes are up, reaches the phone once they are. An agent that still needs you is reminded of on the phone at most every 15 minutes.
 
+Each notification is pushed once. With gerdr open on the desktop, the desktop pushes it, as it knows whether you're away. With none open, the flow daemon pushes it, whether the web view runs or not. The web view itself never pushes a feature's notification.
+
 gerdr sends the notifications itself, through `curl` to the push service of the phone's browser (Apple's, Google's or Mozilla's). Each is encrypted for that phone; the push service sees only where it goes. It keeps a note for up to 4 hours while the phone is off. A phone's address and gerdr's key are in `~/.local/share/gerdr/phone/`. A notification that couldn't go shows on the "!" badge.
 
 ## Phone connections in gerdr
@@ -69,7 +71,9 @@ A device is known by the address `tailscale serve` passes on. Requests made on t
 
 ## How it is reached
 
-`gerdr --phone [port]` serves the page on `127.0.0.1:8390` (or the given port). It runs on its own and opens no window. Nothing outside the machine can reach that address. `tailscale serve` puts it on your tailnet over HTTPS, so only your own devices reach it.
+`gerdr --web [port]` serves the page on `127.0.0.1:8390` (or the given port); `gerdr --phone` is the same. It runs on its own and opens no window.
+
+It needs no gerdr open on the desktop. It reads the features from the flow daemon, and starts the daemon if none runs. A press goes to the daemon as the same command the desktop sends. A few presses still need gerdr open on the desktop: a button that asks you to write something, a pick of an agent, model or effort, a fresh agent, the AI review's, Manual test's and Plan review's marks, Start over, sending a file back, and an agent's asks and side questions. Without a desktop, the page says so. After you update gerdr, restart the web view too: it won't use a flow daemon of another build. Nothing outside the machine can reach that address. `tailscale serve` puts it on your tailnet over HTTPS, so only your own devices reach it.
 
 The server answers only requests for `localhost`, `127.0.0.1` or a `*.ts.net` name. A web page that points a name of its own at your machine gets `421`. A press must carry the `X-Gerdr: phone` header, which only the phone view's own page sends. A form on another site can't, so it gets `403`.
 
@@ -95,7 +99,7 @@ Anyone on your tailnet can press buttons and type to your agents, and an agent c
    Description=gerdr phone view
 
    [Service]
-   ExecStart=%h/.local/bin/gerdr --phone
+   ExecStart=%h/.local/bin/gerdr --web
    Restart=on-failure
 
    [Install]

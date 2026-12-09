@@ -1,5 +1,5 @@
 // The phone view: features, their stages and agents, read from gerdr's
-// `--phone` server, which it polls while shown. Its presses go back there:
+// `--web` server, which it polls while shown. Its presses go back there:
 // a new feature, a stage page's buttons and send-backs to gerdr,
 // lines and keys to an agent's pane.
 
@@ -65,13 +65,28 @@ let noteTimer = null;
 function say(lines, bad) {
   if (!lines.length) return;
   const level = (l) => l.level || (bad ? "error" : "");
-  note.innerHTML = lines.map((l) => `<div class="${esc(level(l))}">${esc(l.text)}</div>`).join("");
+  note.innerHTML = lines.map((l) => `<div class="${esc(level(l))}">${esc(l.text)}${noteButton(l.button)}</div>`).join("");
   note.hidden = false;
   clearTimeout(noteTimer);
   const worst = lines.some((l) => level(l) === "error") ? 10000 : lines.some((l) => level(l) === "warning") ? 7000 : 6000;
   noteTimer = setTimeout(() => { note.hidden = true; }, worst);
 }
-note.addEventListener("click", () => { note.hidden = true; });
+note.addEventListener("click", async (e) => {
+  note.hidden = true;
+  const b = e.target.closest("[data-flow]");
+  if (!b) return;
+  const a = await post("/api/button", { button: JSON.parse(b.dataset.flow) });
+  if (a.error) return say([{ text: a.error }], true);
+  say(a.said || []);
+  render(false, true);
+});
+
+// A toast's button: a link to what it shows, or what it does, pressed.
+function noteButton(b) {
+  if (!b) return "";
+  if (b.href) return ` <a class="note-go" href="${esc(b.href)}">${esc(b.label)}</a>`;
+  return ` <button class="note-go" data-flow="${esc(JSON.stringify(b.flow))}">${esc(b.label)}</button>`;
+}
 
 async function post(path, body) {
   let res;

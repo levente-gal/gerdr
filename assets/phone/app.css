@@ -612,3 +612,6 @@ button.failed { border-color: var(--bad); color: var(--bad); background: color-m
 #sheet .buttons { justify-content: flex-end; }
 #sheet h3.ask { font-size: 17px; color: var(--text); margin: 0 0 6px; }
 #sheet p { margin: 0 0 4px; color: var(--quiet); overflow-wrap: anywhere; }
+
+/* A toast's button: what it shows or does. */
+#note .note-go { margin-left: 0.5em; font: inherit; color: inherit; text-decoration: underline; background: none; border: 0; padding: 0; }
