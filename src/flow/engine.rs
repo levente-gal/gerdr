@@ -1175,6 +1175,9 @@ impl Engine {
             } => return json!(self.rerun_research(p, s, id)),
             Act::Research { change } => return self.change_research(p, s, change),
             Act::StopResearch { id } => return json!(self.stop_research(p, s, id)),
+            Act::DocComment { file, change } => {
+                return json!(self.change_doc_comments(p, s, file, change));
+            }
             Act::Record { change } => return self.change_record(p, s, change),
             Act::Pr { change } => return self.change_pr(p, s, *change),
             Act::CreateReview { feature } => return json!(self.create_review(p, *feature)),

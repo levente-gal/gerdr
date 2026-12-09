@@ -159,6 +159,7 @@ _Avoid_: doc page, doc mode (the code says "file's tab").
 **File's owner**: the feature, agent chat's plan card or project run a file's tab belongs to (`DocOf::owner`), and where a shown file's tab gives way to as it closes or is done with: the feature's tab, the agent's pane, or the tab the user came from (`FileOwner::gives_way`). A shipped feature's retro is the feature's.
 _Avoid_: doc owner.
 
+**Line comment**: a comment on lines of a feature's file under review (the brief, a plan, the fix plan), made in its review tab or in the web view, sent with Send back and deleted once the file is approved or sent back. Kept in the feature's folder (`<stage>-comments.json`) and written only by the flow daemon (`Act::DocComment`). See ADR 0019.
 **Page card**: a review comment drawn under its block on a file's page, with the review's own rows and buttons. In Preview every comment gets one; in Split only those written on the page do, and the review's own show as dots.
 _Avoid_: comment bubble, inline comment.
 

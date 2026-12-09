@@ -1084,6 +1084,8 @@ impl Gerdr {
             return;
         };
         wd.set_doc(read, env);
+        // A comment made in a browser shows here too.
+        wd.take_saved_review();
     }
 
     /// Save the review comments on the file under review, if they
@@ -1096,16 +1098,42 @@ impl Gerdr {
             return;
         };
         wd.diff.review_dirty = false;
-        let path = wd.doc().map(|d| d.comments.clone());
+        let doc = wd.doc().map(|d| {
+            (
+                d.project.clone(),
+                d.slug.clone(),
+                d.file,
+                d.comments.clone(),
+            )
+        });
         let review = wd.diff.review.clone();
-        if let Some(path) = path {
-            self.doc_write_review(&path, &review);
+        if let Some((project, slug, file, path)) = doc {
+            self.doc_write_review(&project, &slug, file, &path, &review);
         }
     }
 
-    /// Write `review` to `path` (an empty one deletes it), saying so when
-    /// that fails.
-    fn doc_write_review(&mut self, path: &Path, review: &Review) {
+    /// Keep `review` as the comments on `file` of feature `slug`, at `path`
+    /// (an empty one deletes it), saying so when that fails. A feature's
+    /// go to the flow daemon, which writes them (`Act::DocComment`); those of
+    /// no feature (a chat's plan, a run's proposals) are written here.
+    fn doc_write_review(
+        &mut self,
+        project: &str,
+        slug: &str,
+        file: DocFile,
+        path: &Path,
+        review: &Review,
+    ) {
+        if !slug.is_empty() && !matches!(file, DocFile::ChatPlan(_) | DocFile::Proposal(_)) {
+            let change = DocCommentChange::Put {
+                review: review.clone(),
+            };
+            let act = crate::flow::Act::DocComment { file, change };
+            if let Some(why) = self.flow_act::<Option<String>>(project, slug, act) {
+                self.toast(why, Level::Error);
+            }
+            return;
+        }
         if let Err(err) = review::save_file(path, review) {
             tracing::warn!("saving {}: {err}", path.display());
             let what = match review.is_empty() {
@@ -1348,7 +1376,13 @@ impl Gerdr {
     /// look at the file; a run's proposals, of no feature, close theirs.
     pub(crate) fn doc_done(&mut self, project: &str, slug: &str, file: DocFile) {
         let dir = store::dir(None, project, slug);
-        self.doc_write_review(&file.comments(&dir), &Review::default());
+        self.doc_write_review(
+            project,
+            slug,
+            file,
+            &file.comments(&dir),
+            &Review::default(),
+        );
         let is_it = |d: &DocOf| d.project == project && d.slug == slug && d.file == file;
         let tabs = self.workspaces.iter_mut().flat_map(|ws| &mut ws.tabs);
         for wd in tabs.filter_map(|tab| tab.review_mut()).map(|r| &mut r.wd) {
@@ -1387,7 +1421,136 @@ impl Gerdr {
     }
 }
 
+/// A change to the line comments on one of a feature's files
+/// (`Act::DocComment`): the flow daemon writes them, for every client.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DocCommentChange {
+    /// A comment on lines `first` to `last` (from 1) of the file as it is now.
+    Add {
+        first: usize,
+        last: usize,
+        text: String,
+    },
+    /// Comment `at` says `text` now, if it still says `was`.
+    Edit {
+        at: usize,
+        was: String,
+        text: String,
+    },
+    /// Comment `at` goes, if it still says `was`.
+    Delete { at: usize, was: String },
+    /// A desktop's review of the file holds these now, whole.
+    Put { review: Review },
+}
+
+/// Why a comment wasn't changed: another client changed it first.
+pub const COMMENT_CHANGED: &str = "That comment changed since: look again";
+
+/// `file` of feature dir `dir`, as a comment on its lines names it: its
+/// review's top folder and its name there, as a desktop's review has them.
+fn comment_place(file: DocFile, dir: &Path) -> Option<(PathBuf, String)> {
+    let path = file.path(dir)?;
+    let root = path.parent()?.to_path_buf();
+    let name = match file.name() {
+        Some(name) => name.to_owned(),
+        None => path.file_name()?.to_string_lossy().into_owned(),
+    };
+    Some((root, name))
+}
+
+/// `review` changed by `change`, `file` of feature dir `dir` read for the
+/// lines a new comment quotes; why not, if not.
+pub(crate) fn changed_doc_comments(
+    mut review: Review,
+    file: DocFile,
+    dir: &Path,
+    change: DocCommentChange,
+) -> Result<Review, String> {
+    let same = |review: &Review, at: usize, was: &str| {
+        (review.comments.get(at)).is_some_and(|c| c.flag.is_none() && c.text == was)
+    };
+    match change {
+        DocCommentChange::Put { review } => return Ok(review),
+        DocCommentChange::Add { first, last, text } => {
+            let (root, name) = comment_place(file, dir).ok_or("It has no file to comment on")?;
+            if text.trim().is_empty() {
+                return Err("Write the comment first".into());
+            }
+            let read = read(&root.join(&name), &name)?;
+            let lines: Vec<&str> = read.lines().collect();
+            if first == 0 || first > last || last > lines.len() {
+                return Err(format!("{name} has no such lines now: look again"));
+            }
+            let quoted = (first..=last)
+                .map(|n| review::Quoted {
+                    kind: LineKind::Added,
+                    number: n,
+                    text: diff::expand(lines[n - 1]),
+                })
+                .collect();
+            // Before the findings, as a desktop's review puts them.
+            let at = (review.comments.iter().position(|c| c.flag.is_some()))
+                .unwrap_or(review.comments.len());
+            let comment = review::Comment {
+                root,
+                path: name,
+                lines: quoted,
+                text: text.trim_end().to_owned(),
+                ..review::Comment::default()
+            };
+            review.comments.insert(at, comment);
+        }
+        DocCommentChange::Edit { at, was, text } => {
+            if !same(&review, at, &was) {
+                return Err(COMMENT_CHANGED.into());
+            }
+            if text.trim().is_empty() {
+                return Err("Write the comment first".into());
+            }
+            review.comments[at].text = text.trim_end().to_owned();
+        }
+        DocCommentChange::Delete { at, was } => {
+            if !same(&review, at, &was) {
+                return Err(COMMENT_CHANGED.into());
+            }
+            review.comments.remove(at);
+        }
+    }
+    Ok(review)
+}
+
 impl crate::flow::engine::Engine {
+    /// Change the line comments on `file` of feature `slug` (see
+    /// `DocCommentChange`): the daemon is the one that writes them, so a
+    /// desktop and a browser see the same. Why not, if not.
+    pub(crate) fn change_doc_comments(
+        &mut self,
+        project: &str,
+        slug: &str,
+        file: DocFile,
+        change: DocCommentChange,
+    ) -> Option<String> {
+        if self.feature(project, slug).is_none() {
+            return Some(format!("No feature {slug} in {project}"));
+        }
+        // Of no feature: a desktop keeps those itself.
+        if matches!(file, DocFile::ChatPlan(_) | DocFile::Proposal(_)) {
+            return Some("Not a feature's file".into());
+        }
+        let dir = store::dir(None, project, slug);
+        let path = file.comments(&dir);
+        let review = match changed_doc_comments(review::load_file(&path), file, &dir, change) {
+            Ok(review) => review,
+            Err(why) => return Some(why),
+        };
+        if let Err(err) = review::save_file(&path, &review) {
+            tracing::warn!("saving {}: {err}", path.display());
+            return Some(format!("Couldn't save the comments: {err}"));
+        }
+        None
+    }
+
     /// `stage`'s file of feature `slug` is approved or sent back: the line
     /// comments saved on it go, as a desktop's review deletes them, for a
     /// client that has none.
@@ -1442,6 +1605,60 @@ impl crate::flow::view::View {
 mod tests {
     use super::*;
     use crate::feature::agents::StageRun;
+
+    #[test]
+    fn line_comments_are_added_edited_and_deleted_with_no_desktop() {
+        let dir = std::env::temp_dir().join(format!("gerdr-doc-comments-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        std::fs::write(dir.join("brief.md"), "# Goal\n\nOne\n\tTwo\n").expect("file");
+        let file = DocFile::Stage(Stage::Discover);
+        let change = |review, change| changed_doc_comments(review, file, &dir, change);
+        let add = |first, last, text: &str| DocCommentChange::Add {
+            first,
+            last,
+            text: text.into(),
+        };
+        let review = change(Review::default(), add(3, 4, "Say why")).expect("added");
+        let c = &review.comments[0];
+        // As a desktop's review quotes a doc: its lines all added, tabs expanded.
+        assert_eq!(
+            (c.root.as_path(), c.path.as_str()),
+            (dir.as_path(), "brief.md")
+        );
+        let lines: Vec<(usize, &str)> = c
+            .lines
+            .iter()
+            .map(|q| (q.number, q.text.as_str()))
+            .collect();
+        assert_eq!(lines, [(3, "One"), (4, &diff::expand("\tTwo"))]);
+        assert!(c.lines.iter().all(|q| q.kind == LineKind::Added));
+        assert!(change(review.clone(), add(4, 9, "x")).is_err());
+        assert!(change(review.clone(), add(1, 1, "  ")).is_err());
+        let edit = |was: &str| DocCommentChange::Edit {
+            at: 0,
+            was: was.into(),
+            text: "Say why, with a case".into(),
+        };
+        // Changed elsewhere first: refused, nothing lost.
+        assert_eq!(
+            change(review.clone(), edit("other")),
+            Err(COMMENT_CHANGED.into())
+        );
+        let review = change(review, edit("Say why")).expect("edited");
+        assert_eq!(review.comments[0].text, "Say why, with a case");
+        let gone = DocCommentChange::Delete {
+            at: 0,
+            was: "Say why, with a case".into(),
+        };
+        let review = change(review, gone).expect("deleted");
+        assert!(review.comments.is_empty());
+        // A desktop's review comes whole.
+        let put = DocCommentChange::Put {
+            review: Review::default(),
+        };
+        assert_eq!(change(review, put), Ok(Review::default()));
+        std::fs::remove_dir_all(&dir).expect("clean");
+    }
 
     #[test]
     fn the_suggestions_show_on_the_plan_only_read_decided_while_they_can_be() {

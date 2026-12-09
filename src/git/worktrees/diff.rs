@@ -1181,6 +1181,34 @@ impl WorktreeDiff {
         at.is_some_and(|at| self.with_diff(env, |diff, ctx| diff.show_comment(at, ctx)))
     }
 
+    /// The comments saved on the feature's file under review in place of
+    /// those shown, when they differ and none is being written here: a
+    /// browser's, through the flow daemon. A review holding flagged items
+    /// (findings, suggestions) keeps its own.
+    /// shortcut: a comment saved elsewhere between a change here and its save
+    /// is lost to it; send each change as its own command if that bites.
+    pub fn take_saved_review(&mut self) {
+        let Some(doc) = self.doc().filter(|d| !d.slug.is_empty()) else {
+            return;
+        };
+        let review = &self.diff.review;
+        if self.diff.review_dirty
+            || self.diff.editing.is_some()
+            || review.comments.iter().any(|c| c.flag.is_some())
+        {
+            return;
+        }
+        let saved = crate::git::repos::review::load_file(&doc.comments);
+        if saved == *review {
+            return;
+        }
+        self.diff.review = saved;
+        let branch = self.branch.as_deref();
+        let feature = self.kind.feature();
+        let sections = sections(&self.root, &self.label, branch, &self.since, feature);
+        self.diff.rebuild(&sections);
+    }
+
     /// The file under review as the diff has it, if read.
     pub(crate) fn doc_file(&self) -> Option<&FileDiff> {
         self.diff.diffs.get(&self.root)?.1.first()

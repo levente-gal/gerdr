@@ -461,6 +461,12 @@ pub enum Act {
     Research {
         change: crate::features::stages::research_change::ResearchChange,
     },
+    /// Change the line comments on `file` (see `DocCommentChange`): the
+    /// daemon writes them. Answers why not, if not.
+    DocComment {
+        file: crate::features::stages::doc_review::DocFile,
+        change: crate::features::stages::doc_review::DocCommentChange,
+    },
     /// Stop research `id`'s agent: its tab closes, and the watch takes it
     /// as stopped. Answers why not, if not.
     StopResearch {
