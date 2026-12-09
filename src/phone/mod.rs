@@ -123,6 +123,93 @@ pub fn run(port: Option<&str>) {
     }
 }
 
+/// The most event streams open at once: each holds a thread.
+const STREAMS: usize = 16;
+/// How often an open stream says it is there: within `devices::CONNECTED`,
+/// so a page open keeps its phone connected.
+const BEAT: Duration = Duration::from_secs(10);
+/// The event streams open now.
+static OPEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// One of at most `most` streams counted in `open`, given back when dropped.
+struct Slot<'a>(&'a std::sync::atomic::AtomicUsize);
+
+impl<'a> Slot<'a> {
+    fn take(open: &'a std::sync::atomic::AtomicUsize, most: usize) -> Option<Self> {
+        use std::sync::atomic::Ordering;
+        (open.fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+            (n < most).then_some(n + 1)
+        }))
+        .ok()
+        .map(|_| Self(open))
+    }
+}
+
+impl Drop for Slot<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+    }
+}
+
+/// `GET /api/events`: an event each time the flow view changes, so the page
+/// reads again what it shows, and a beat when nothing does. The flow link
+/// stays up while it is open; a phone blocked meanwhile is cut off.
+fn events(mut stream: TcpStream, request: &Request) {
+    let Some(_slot) = Slot::take(&OPEN, STREAMS) else {
+        tracing::warn!("Refused an event stream: {STREAMS} are open");
+        return send(stream, &Reply::error(503, "Too many pages open"));
+    };
+    let mut down = false;
+    let still = || {
+        match flow_link::keep() {
+            Ok(()) => down = false,
+            Err(why) if !down => {
+                tracing::warn!("web: an event stream can't link to the flow daemon: {why}");
+                down = true;
+            }
+            Err(_) => {}
+        }
+        refuse(request).is_none()
+    };
+    if let Err(err) = stream_events(&mut stream, &flow_link::CHANGES, BEAT, still) {
+        tracing::debug!("An event stream ended: {err}");
+    }
+}
+
+const EVENTS_HEAD: &str = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\
+    Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n\
+    X-Accel-Buffering: no\r\nConnection: close\r\n\r\n";
+
+/// Write an event stream to `out`: its head and an event at once, then an
+/// event each time the flow view changes, and a beat after `beat` with
+/// none, while `still` says to go on and `out` takes it.
+fn stream_events(
+    out: &mut impl Write,
+    changes: &flow_link::Changes,
+    beat: Duration,
+    mut still: impl FnMut() -> bool,
+) -> std::io::Result<()> {
+    if !still() {
+        return Ok(());
+    }
+    let mut seen = changes.now();
+    write!(out, "{EVENTS_HEAD}retry: 3000\ndata: {seen}\n\n")?;
+    out.flush()?;
+    loop {
+        let n = changes.wait_past(seen, beat);
+        if !still() {
+            return Ok(());
+        }
+        if n > seen {
+            seen = n;
+            write!(out, "data: {n}\n\n")?;
+        } else {
+            out.write_all(b": beat\n\n")?;
+        }
+        out.flush()?;
+    }
+}
+
 /// The app's icon drawn for the home screens that want a picture.
 #[derive(Clone, Default)]
 struct Icons {
@@ -200,19 +287,26 @@ fn serve(stream: TcpStream, icons: &Icons) {
                 Reply::error(421, "This host isn't served")
             } else if let Some(refused) = refuse(&request) {
                 refused
+            } else if request.method == "GET" && request.target == "/api/events" {
+                return events(stream, &request);
             } else if request.method == "GET" {
                 answer(&request.target, icons, &request.from)
             } else if request.method == "POST" && request.from_page {
                 act(&request.target, &request.body, &request.host, &request.from)
             } else if request.method == "POST" {
                 // A form of another site can't set the header: only our page does.
-                Reply::error(403, "Not from the phone view")
+                Reply::error(403, "Not from the web view")
             } else {
                 Reply::error(405, "Only GET and POST")
             }
         }
         None => Reply::error(400, "Bad request"),
     };
+    send(stream, &reply);
+}
+
+/// Answer with `reply`, and close.
+fn send(stream: TcpStream, reply: &Reply) {
     let reason = match reply.status {
         200 => "OK",
         400 => "Bad Request",
@@ -353,6 +447,7 @@ fn answer(target: &str, icons: &Icons, from: &str) -> Reply {
         "/" => Reply::ok("text/html; charset=utf-8", INDEX),
         "/app.js" => Reply::ok("text/javascript; charset=utf-8", APP_JS),
         "/app.css" => Reply::ok("text/css; charset=utf-8", APP_CSS),
+        "/theme.css" => Reply::ok("text/css; charset=utf-8", crate::chrome::web_css()),
         "/ansi_up.js" => Reply::ok("text/javascript; charset=utf-8", ANSI_UP),
         "/icon.svg" => Reply::ok("image/svg+xml", ICON),
         "/icon-180.png" => Reply::ok("image/png", icons.touch.clone()),
@@ -2342,5 +2437,107 @@ mod tests {
     #[test]
     fn the_icon_draws() {
         assert!(png(32).is_some_and(|png| png.starts_with(b"\x89PNG")));
+    }
+
+    #[test]
+    fn an_event_stream_says_so_at_once_then_beats() {
+        let changes = flow_link::Changes::new();
+        let mut out = Vec::new();
+        let mut wakes = 0;
+        let started = Instant::now();
+        let still = || {
+            wakes += 1;
+            wakes <= 3
+        };
+        stream_events(&mut out, &changes, Duration::from_millis(10), still).unwrap();
+        assert!(started.elapsed() < Duration::from_secs(2));
+        let out = String::from_utf8(out).unwrap();
+        assert!(out.starts_with("HTTP/1.1 200 OK\r\n"), "{out}");
+        assert!(out.contains("Content-Type: text/event-stream\r\n"));
+        assert!(out.contains("Cache-Control: no-store\r\n"));
+        // The first event at once, then a beat at each wake with no change.
+        let body = out.split("\r\n\r\n").nth(1).unwrap();
+        assert_eq!(body, "retry: 3000\ndata: 0\n\n: beat\n\n: beat\n\n");
+    }
+
+    #[test]
+    fn an_event_stream_tells_a_change_without_waiting_for_the_beat() {
+        let changes = std::sync::Arc::new(flow_link::Changes::new());
+        let bumps = changes.clone();
+        let bumper = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(20));
+            bumps.bump();
+        });
+        let mut out = Vec::new();
+        let mut wakes = 0;
+        let started = Instant::now();
+        let still = || {
+            wakes += 1;
+            wakes <= 2
+        };
+        stream_events(&mut out, &changes, Duration::from_millis(300), still).unwrap();
+        bumper.join().unwrap();
+        assert!(started.elapsed() < Duration::from_secs(5));
+        let out = String::from_utf8(out).unwrap();
+        assert!(out.ends_with("data: 0\n\ndata: 1\n\n"), "{out}");
+    }
+
+    #[test]
+    fn a_stream_refused_says_nothing_and_one_failing_ends() {
+        let changes = flow_link::Changes::new();
+        let mut out = Vec::new();
+        stream_events(&mut out, &changes, Duration::from_millis(1), || false).unwrap();
+        assert!(out.is_empty());
+        struct Gone;
+        impl Write for Gone {
+            fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+                Err(std::io::ErrorKind::BrokenPipe.into())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        assert!(stream_events(&mut Gone, &changes, Duration::from_millis(1), || true).is_err());
+    }
+
+    #[test]
+    fn event_streams_are_capped_and_give_their_place_back() {
+        let open = std::sync::atomic::AtomicUsize::new(0);
+        let held: Vec<Slot> = (0..STREAMS)
+            .map_while(|_| Slot::take(&open, STREAMS))
+            .collect();
+        assert_eq!(held.len(), STREAMS);
+        assert!(Slot::take(&open, STREAMS).is_none());
+        drop(held);
+        assert!(Slot::take(&open, STREAMS).is_some());
+    }
+
+    #[test]
+    fn the_theme_gives_every_colour_the_page_uses() {
+        let theme = crate::chrome::web_css();
+        // Those the page sets itself, as it measures.
+        let set: Vec<&str> = APP_JS
+            .split("setProperty(\"--")
+            .skip(1)
+            .filter_map(|s| s.split('"').next())
+            .collect();
+        let used: std::collections::BTreeSet<&str> = APP_CSS
+            .split("var(--")
+            .skip(1)
+            .filter_map(|s| s.split([')', ',']).next())
+            .collect();
+        assert!(used.len() > 10);
+        for name in used {
+            let given = theme.contains(&format!("--{name}:"))
+                || set.contains(&name)
+                || APP_CSS.contains(&format!("--{name}:"));
+            assert!(given, "--{name} isn't in /theme.css");
+        }
+        // Dark too, where the browser prefers it; the page's own palette
+        // is gone, so it can't drift.
+        assert!(theme.contains("@media (prefers-color-scheme: dark)"));
+        assert!(!APP_CSS.contains("--bg:") && !APP_CSS.contains("--accent:"));
+        assert!(INDEX.contains("/theme.css"));
+        assert_eq!(answer("/theme.css", &Icons::default(), "").status, 200);
     }
 }

@@ -4,7 +4,8 @@
 //! the flow only by commands.
 //!
 //! It is linked only while pages ask: the first request links it (starting
-//! the daemon when none runs, as a desktop does), and a minute with none
+//! the daemon when none runs, as a desktop does), a page's event stream
+//! counts as asking while it is open (`keep`), and a minute with none
 //! drops it, so an idle server doesn't keep the daemon up.
 //!
 //! It forwards only `Load`, `Subscribe` and `Command` (after its `Hello`):
@@ -13,7 +14,7 @@
 use std::{
     io::BufRead,
     sync::{
-        Arc, LazyLock, Mutex, PoisonError,
+        Arc, Condvar, LazyLock, Mutex, PoisonError,
         atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant},
@@ -79,6 +80,47 @@ impl Drop for Link {
 
 static LINK: LazyLock<Mutex<Option<Arc<Link>>>> = LazyLock::new(Mutex::default);
 
+/// How many times the flow view changed: a page's event stream waits on it
+/// (`/api/events`), and tells the page to read again.
+pub(crate) struct Changes {
+    n: Mutex<u64>,
+    rung: Condvar,
+}
+
+pub(crate) static CHANGES: Changes = Changes::new();
+
+impl Changes {
+    pub(crate) const fn new() -> Self {
+        Self {
+            n: Mutex::new(0),
+            rung: Condvar::new(),
+        }
+    }
+
+    pub(crate) fn bump(&self) {
+        *self.n.lock().unwrap_or_else(PoisonError::into_inner) += 1;
+        self.rung.notify_all();
+    }
+
+    pub(crate) fn now(&self) -> u64 {
+        *self.n.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The count once it passes `seen`, or as it is after `wait` with none.
+    pub(crate) fn wait_past(&self, seen: u64, wait: Duration) -> u64 {
+        let n = self.n.lock().unwrap_or_else(PoisonError::into_inner);
+        let (n, _) = (self.rung.wait_timeout_while(n, wait, |n| *n <= seen))
+            .unwrap_or_else(PoisonError::into_inner);
+        *n
+    }
+}
+
+/// Keep the link up for a page that listens for changes (its event
+/// stream counts as a page asking), linked again if it was lost.
+pub(crate) fn keep() -> Result<(), String> {
+    link().map(drop)
+}
+
 /// The link, made now if there is none or it was lost.
 fn link() -> Result<Arc<Link>, String> {
     let mut held = LINK.lock().unwrap_or_else(PoisonError::into_inner);
@@ -91,6 +133,8 @@ fn link() -> Result<Arc<Link>, String> {
     *held = Some(link.clone());
     drop(held);
     reap_when_idle();
+    // A new view: what pages show may have changed while there was none.
+    CHANGES.bump();
     Ok(link)
 }
 
@@ -250,8 +294,9 @@ fn took(view: &mut View, reply: Reply) {
         } => view.features.took_probe(&(project, slug), *probe),
         // What the flow did on its own, and what it asks of desktops, aren't
         // a web client's: the daemon pushes its notifications itself.
-        _ => {}
+        _ => return,
     }
+    CHANGES.bump();
 }
 
 /// Read the flow view, linked first if need be.

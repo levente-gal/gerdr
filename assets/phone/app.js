@@ -1,7 +1,10 @@
-// The phone view: features, their stages and agents, read from gerdr's
-// `--web` server, which it polls while shown. Its presses go back there:
-// a new feature, a stage page's buttons and send-backs to gerdr,
-// lines and keys to an agent's pane.
+// The web view: features, their stages and agents, read from gerdr's
+// `--web` server. It reads again what it shows when the server's event
+// stream says the flow changed (slowly polling while that is down), and an
+// agent's pane every 2 s. Its presses go back there: a new feature, a
+// stage page's buttons and send-backs to gerdr, lines and keys to an
+// agent's pane. Narrow, it is the phone's pages stacked; wide (900 px and
+// more), the desktop's look: the features down the left (`sideRender`).
 
 const main = document.getElementById("main");
 const titleEl = document.getElementById("title");
@@ -47,7 +50,7 @@ async function get(url) {
   try {
     res = await fetch(url, { cache: "no-store" });
   } catch {
-    offline.textContent = "Can't reach gerdr. Is Tailscale on, and the phone view running?";
+    offline.textContent = "Can't reach gerdr. Is Tailscale on, and the web view running?";
     offline.hidden = false;
     throw new Error("offline");
   }
@@ -159,8 +162,8 @@ function waitsLink(f, p, s) {
 
 // A sidebar card: its line says what it waits for, its page says more;
 // only agents at work or waiting show.
-function card(f, now) {
-  return `<a class="card tone-${esc(toneOf(f))}" href="${href("f", f.project, f.slug)}">
+function card(f, now, here = false) {
+  return `<a class="card tone-${esc(toneOf(f))}${here ? " here" : ""}" data-key="${esc(f.project)}/${esc(f.slug)}" href="${href("f", f.project, f.slug)}"${here ? ` aria-current="page"` : ""}>
     <div class="top"><span class="name">${esc(f.title)}</span><span class="ago">${ago(f.updated, now)}</span></div>
     <div class="meta">${esc(f.projectName)}</div>
     <div class="status">${dots(f)}<span class="line">${esc(f.card?.line || f.stage)}</span></div>
@@ -224,26 +227,100 @@ async function push(what) {
 
 // A note's tap on an agent: its feature's page of it.
 async function go(pane) {
-  const d = await get("/api/features");
+  const d = await features();
   const f = d.features.find((f) => f.agents.some((a) => a.pane === pane));
   const w = d.agents.find((w) => w.agents.some((a) => a.pane === pane));
   location.replace(f ? href("pane", f.project, f.slug, pane) : w ? href("agent", w.project, pane) : "#/");
   return { title: "gerdr", html: "" };
 }
 
-async function list() {
-  const d = await get("/api/features");
+// The features, those waiting for you first, as cards; `at` the one shown.
+function featureCards(d, at = "") {
   const waiting = d.features.filter((f) => f.waits);
   const rest = d.features.filter((f) => !f.waits);
-  let html = d.problems.map((p) => `<p class="error">${esc(p)}</p>`).join("");
-  if (!d.features.length) html += `<p class="quiet">No open features.</p>`;
   const group = (name, fs) => fs.length
-    ? `<h2>${name} <span class="count">${fs.length}</span></h2>` + fs.map((f) => card(f, d.now)).join("") : "";
-  html += group("Waiting for you", waiting) + group("In progress", rest);
+    ? `<h2>${name} <span class="count">${fs.length}</span></h2>` +
+      fs.map((f) => card(f, d.now, `${f.project}/${f.slug}` === at)).join("") : "";
+  const none = d.features.length ? "" : `<p class="quiet">No open features.</p>`;
+  return none + group("Waiting for you", waiting) + group("In progress", rest) +
+    `<a class="new-link" href="#/new">New feature</a>`;
+}
+
+// The list: wide, its features are the sidebar's, so the page has the rest.
+async function list() {
+  const d = await features();
+  let html = d.problems.map((p) => `<p class="error">${esc(p)}</p>`).join("");
+  html += wide()
+    ? (d.features.length ? `<p class="quiet">Open a feature on the left.</p>` : `<p class="quiet">No open features.</p>`)
+    : featureCards(d);
   html += d.agents.map(workspaceAgents).join("");
-  html += `<a class="new-link" href="#/new">New feature</a>`;
   html += await pushCard();
   return { title: "gerdr", html };
+}
+
+// The features, read once for the list and the sidebar alike.
+let featuresRead = null;
+function features() {
+  if (featuresRead && Date.now() - featuresRead.at < 500) return featuresRead.p;
+  const p = get("/api/features");
+  featuresRead = { at: Date.now(), p };
+  p.catch(() => { featuresRead = null; });
+  return p;
+}
+
+// Wide, the sidebar: the features as the desktop's sidebar shows them, the
+// one open lit. Drawn again only when it changes, its focus kept.
+const side = document.getElementById("side");
+const wideQ = matchMedia("(min-width: 900px)");
+const wide = () => wideQ.matches;
+async function sideRender() {
+  if (!wide()) return;
+  const d = await features().catch(() => null);
+  if (!d) return;
+  const [kind, p, s] = here();
+  const at = ["f", "pane"].includes(kind) && s ? `${p}/${s}` : "";
+  const html = `<div class="brand"><img src="/icon.svg" alt="">gerdr</div>` + featureCards(d, at);
+  if (side.dataset.html === html) return;
+  const focused = document.activeElement?.closest?.("#side [data-key]")?.dataset.key;
+  side.innerHTML = html;
+  side.dataset.html = html;
+  if (focused) side.querySelector(`[data-key="${CSS.escape(focused)}"]`)?.focus();
+}
+wideQ.addEventListener("change", () => { side.dataset.html = ""; sideRender(); render(false, true); });
+let sideTimer = null;
+function sideLoop() {
+  clearTimeout(sideTimer);
+  sideRender();
+  sideTimer = setTimeout(sideLoop, live ? SLOW : 5000);
+}
+
+// The server's event stream: an event when the flow changes, read again
+// then, a moment after the last of a burst. While it is down, pages poll.
+const SLOW = 30000;
+let live = false;
+let events = null;
+let eventTimer = null;
+function listen() {
+  if (!window.EventSource || events) return;
+  events = new EventSource("/api/events");
+  events.onopen = () => { live = true; };
+  events.onmessage = () => {
+    live = true;
+    clearTimeout(eventTimer);
+    eventTimer = setTimeout(() => {
+      featuresRead = null;
+      sideLoop();
+      // An agent's pane is read every 2 s anyway: from herdr, not the flow.
+      if (here()[0] !== "pane") render(false);
+    }, 150);
+  };
+  // It tries again by itself; till then, pages poll.
+  events.onerror = () => { live = false; };
+}
+function unlisten() {
+  events?.close();
+  events = null;
+  live = false;
 }
 
 // A project's agents in workspaces of no feature, one group per workspace:
@@ -1218,7 +1295,7 @@ async function render(fresh, force, keepBottom) {
       shown = "";
     }
   }
-  if (r.every && !document.hidden) timer = setTimeout(() => render(false), r.every);
+  if (r.every && !document.hidden) timer = setTimeout(() => render(false), r.every < 5000 || !live ? r.every : SLOW);
 }
 
 // The route's feature and pane: `#/f/<p>/<s>` or `#/pane/<p>/<s>/<pane>`;
@@ -1735,6 +1812,86 @@ window.addEventListener("hashchange", () => {
   saids = [];
   saidKey = "";
   render(true);
+  sideRender();
 });
-document.addEventListener("visibilitychange", () => { if (!document.hidden) render(false); });
+// Hidden, the stream closes: the server's link to the flow may go.
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) return unlisten();
+  listen();
+  render(false);
+  sideLoop();
+});
+
+// Keys for the main moves, never while typing in a field: features up and
+// down (the sidebar's, else the list's), Enter opens the one in focus, the
+// stages left and right, Esc closes a menu (a sheet closes itself), and ?
+// lists them. Buttons have none: they show their labels only.
+const KEYS_HELP = [
+  ["j  ↓", "Go to the next feature"],
+  ["k  ↑", "Go to the previous feature"],
+  ["Enter", "Open the feature"],
+  ["←  →", "Go to the stage before or after"],
+  ["Esc", "Close the sheet or menu"],
+  ["?", "Show these keys"],
+];
+// What a key does, from plain facts: a move, or nothing. ↑ and ↓ move only
+// from a feature's card, so they still scroll the page.
+function keyMove({ key, mods, typing, onCard }) {
+  if (mods || typing) return null;
+  switch (key) {
+    case "j": return "next";
+    case "k": return "prev";
+    case "ArrowDown": return onCard ? "next" : null;
+    case "ArrowUp": return onCard ? "prev" : null;
+    case "ArrowLeft": return "stage-before";
+    case "ArrowRight": return "stage-after";
+    case "Escape": return "close";
+    case "?": return "help";
+    default: return null;
+  }
+}
+const cardsHere = () => [...(wide() ? side : main).querySelectorAll(".card[data-key]")];
+function keysSheet() {
+  sheet.innerHTML = `<form method="dialog"><h3 class="ask">Keys</h3><dl class="keys-help">${KEYS_HELP.map(([k, what]) =>
+    `<dt>${esc(k)}</dt><dd>${esc(what)}</dd>`).join("")}</dl>
+    <div class="buttons"><button class="primary" value="">Close</button></div></form>`;
+  sheet.showModal();
+}
+document.getElementById("keysBtn").addEventListener("click", keysSheet);
+document.addEventListener("keydown", (e) => {
+  if (sheet.open || e.defaultPrevented) return;
+  const move = keyMove({
+    key: e.key,
+    mods: e.ctrlKey || e.metaKey || e.altKey,
+    typing: !!e.target.closest?.("input:not([type=checkbox]):not([type=radio]), textarea, select, [contenteditable]"),
+    onCard: !!e.target.closest?.(".card[data-key]"),
+  });
+  if (!move) return;
+  if (move === "help") { e.preventDefault(); return keysSheet(); }
+  if (move === "close") {
+    const open = document.querySelectorAll("details.menu[open]");
+    open.forEach((m) => m.removeAttribute("open"));
+    return;
+  }
+  if (move === "next" || move === "prev") {
+    const cards = cardsHere();
+    if (!cards.length) return;
+    e.preventDefault();
+    const at = cards.indexOf(e.target.closest?.(".card[data-key]") ?? cards.find((c) => c.classList.contains("here")));
+    const to = at < 0 ? (move === "next" ? 0 : cards.length - 1)
+      : Math.max(0, Math.min(cards.length - 1, at + (move === "next" ? 1 : -1)));
+    cards[to].focus();
+    cards[to].scrollIntoView({ block: "nearest" });
+    return;
+  }
+  const nodes = [...main.querySelectorAll(".rail .node")];
+  const at = nodes.findIndex((n) => n.classList.contains("selected"));
+  const to = nodes[at + (move === "stage-after" ? 1 : -1)];
+  if (at < 0 || !to) return;
+  e.preventDefault();
+  location.hash = to.getAttribute("href");
+});
+
+listen();
 render(true);
+sideLoop();

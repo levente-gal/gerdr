@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#f2f2f3" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#fafafa" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#282c33" media="(prefers-color-scheme: dark)">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -13,15 +13,18 @@
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/icon-180.png">
+<link rel="stylesheet" href="/theme.css">
 <link rel="stylesheet" href="/app.css">
 <script type="module" src="/app.js"></script>
 </head>
 <body>
+<aside id="side" aria-label="Features"></aside>
 <header>
   <a id="back" href="#/" hidden aria-label="Back">‹</a>
   <h1 id="title">gerdr</h1>
   <span id="seen"></span>
   <span id="work" hidden><span class="sdot blink"></span>working <span class="clock"></span></span>
+  <button id="keysBtn" type="button" class="quiet-chip">Keys</button>
   <span id="headMenu"></span>
 </header>
 <button id="said" type="button" hidden title="Go to your message"><span></span></button>

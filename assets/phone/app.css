@@ -1,45 +1,4 @@
-/* gerdr's own palettes (chrome/theme.rs): One Light, and One Dark. */
-:root {
-  --bg: #f2f2f3;
-  --card: #fafafa;
-  --raised: #ebebec;
-  --text: #242529;
-  --quiet: #58585a;
-  --dim: #646569;
-  --line: #c9c9ca;
-  --line-soft: #dfdfe0;
-  --accent: #3f5ccc;
-  --on-accent: #fafafa;
-  --ok: #3a7531;
-  --wait: #725800;
-  --bad: #b03e30;
-  --tint: 12%;
-  --term-bg: #fafafa;
-  --term-text: #2a2c33;
-  --shadow: 0 1px 2px rgba(0,0,0,.06), 0 2px 8px rgba(0,0,0,.05);
-  color-scheme: light dark;
-}
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #282c33;
-    --card: #2f343e;
-    --raised: #3b414d;
-    --text: #dce0e5;
-    --quiet: #a9afbc;
-    --dim: #9da3b0;
-    --line: #464b57;
-    --line-soft: #363c46;
-    --accent: #74ade8;
-    --on-accent: #282c33;
-    --ok: #a1c181;
-    --wait: #dec184;
-    --bad: #e08a8e;
-    --tint: 16%;
-    --term-bg: #282c34;
-    --term-text: #abb2bf;
-    --shadow: 0 1px 2px rgba(0,0,0,.3);
-  }
-}
+/* Colours and sizes come from gerdr's own theme, in /theme.css. */
 * { box-sizing: border-box; }
 html, body { margin: 0; background: var(--bg); color: var(--text); }
 body {
@@ -305,13 +264,23 @@ textarea.more-above.more-below { box-shadow: inset 0 12px 10px -10px rgba(0,0,0,
 .sev { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; }
 .sev.high { color: var(--bad); }
 .sev.medium { color: var(--wait); }
+/* Toasts, as the desktop's: each on a popup, a bar in its level's colour. */
 #note {
   position: fixed; left: 12px; right: 12px; bottom: calc(16px + env(safe-area-inset-bottom)); z-index: 3;
-  background: #282c34; color: #dce0e5; border: 1px solid #464b57; border-radius: 12px;
-  padding: 10px 14px; font-size: 14px; box-shadow: 0 4px 16px rgba(0,0,0,.25);
+  display: flex; flex-direction: column; gap: var(--toast-gap);
 }
-#note .error { color: #ff8787; }
-#note .warning { color: #ffc078; }
+#note[hidden] { display: none; }
+#note > div {
+  position: relative; background: var(--popup); color: var(--text); border: 1px solid var(--line);
+  border-radius: var(--popup-radius); padding: 10px 14px 10px 20px; font-size: 14px; box-shadow: var(--popup-shadow);
+  overflow-wrap: anywhere;
+}
+#note > div::before {
+  content: ""; position: absolute; left: 6px; top: 6px; bottom: 6px; width: 4px; border-radius: 2px; background: var(--accent);
+}
+#note > .success::before { background: var(--ok); }
+#note > .warning::before { background: var(--wait); }
+#note > .error::before { background: var(--bad); }
 body.with-bar #note { bottom: calc(var(--kb, 0px) + var(--bar-h, calc(104px + env(safe-area-inset-bottom))) + 16px); }
 #bar {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 2; background: var(--bg);
@@ -589,7 +558,7 @@ button.failed { border-color: var(--bad); color: var(--bad); background: color-m
 .menu > summary::-webkit-details-marker { display: none; }
 .menu-list {
   position: absolute; right: 0; top: 46px; min-width: 190px; display: flex; flex-direction: column; gap: 6px;
-  padding: 8px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 4px 16px rgba(0,0,0,.2);
+  padding: 8px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--popup-shadow);
 }
 .menu-list button { text-align: left; }
 /* A side question in the agent page's menu: its words, cut to one line. */
@@ -607,11 +576,49 @@ button.failed { border-color: var(--bad); color: var(--bad); background: color-m
   width: min(100vw - 24px, 560px); max-width: none; margin: 10vh auto auto; padding: 16px; color: var(--text); background: var(--card);
   border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 8px 32px rgba(0,0,0,.3);
 }
-#sheet::backdrop { background: rgba(0,0,0,.45); }
+#sheet::backdrop { background: var(--scrim); }
 #sheet label { display: block; font-weight: 600; margin-bottom: 8px; }
 #sheet .buttons { justify-content: flex-end; }
 #sheet h3.ask { font-size: 17px; color: var(--text); margin: 0 0 6px; }
 #sheet p { margin: 0 0 4px; color: var(--quiet); overflow-wrap: anywhere; }
 
 /* A toast's button: what it shows or does. */
-#note .note-go { margin-left: 0.5em; font: inherit; color: inherit; text-decoration: underline; background: none; border: 0; padding: 0; }
+#note .note-go { margin-left: 0.5em; font: inherit; color: var(--accent); text-decoration: underline; background: none; border: 0; padding: 0; min-height: 0; }
+
+/* The keys, in a sheet: each key and what it does. */
+#sheet dl.keys-help { display: grid; grid-template-columns: auto 1fr; gap: 6px 16px; margin: 4px 0 12px; }
+#sheet dl.keys-help dt { font-family: ui-monospace, monospace; font-size: 13px; color: var(--text); white-space: nowrap; }
+#sheet dl.keys-help dd { margin: 0; color: var(--quiet); }
+
+/* Narrow, the features are the list's page; wide, the sidebar's. */
+#side, #keysBtn { display: none; }
+
+/* Wide: the desktop's look. The features down the left as its sidebar's
+   cards, the page beside them with the rail across its top, the toasts
+   bottom right. */
+@media (min-width: 900px) {
+  :root { --side-w: 300px; }
+  body { padding-left: var(--side-w); }
+  #side {
+    display: block; position: fixed; top: 0; bottom: 0; left: 0; width: var(--side-w); overflow-y: auto; z-index: 2;
+    background: var(--sidebar); border-right: 1px solid var(--line-soft); padding: 10px 10px 24px;
+  }
+  #side .brand { display: flex; align-items: center; gap: 8px; font-weight: 650; padding: 4px 6px 6px; color: var(--text); }
+  #side .brand img { width: 20px; height: 20px; }
+  #side h2 { font-size: 13px; color: var(--quiet); margin: 14px 6px 6px; }
+  #side .card {
+    padding: 9px 10px 9px 14px; margin-bottom: 6px; border-radius: var(--card-radius); box-shadow: none;
+    background: var(--card);
+  }
+  #side .card.here { background: var(--selected); border-color: var(--line); }
+  #side .card:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  #side .status { margin-top: 6px; font-size: 13px; }
+  #side .new-link { margin: 12px 0 0; }
+  #side .quiet { padding: 0 6px; }
+  #keysBtn { display: inline-flex; font-size: 13px; padding: 4px 10px; min-height: 0; }
+  main { max-width: 1100px; padding: 8px 28px 40px; }
+  .rail-wrap { margin: 6px 0 0; border-bottom: 1px solid var(--line-soft); }
+  #bar { left: var(--side-w); }
+  #note { left: auto; right: var(--toast-margin); bottom: var(--toast-margin); width: var(--toast-w); }
+  body.with-bar #note { bottom: calc(var(--bar-h, 104px) + var(--toast-margin)); }
+}

@@ -1,6 +1,8 @@
-# Phone view
+# Web view
 
-A web page of your features, for a phone. It shows:
+A web page of your features, for a phone or a browser on another computer. On a narrow screen (a phone) its pages stack: the list, then a feature's page. On a wide one (900 px and more) it has the desktop's look: the features down the left as the sidebar's cards, the open feature's rail across the top of the page, its stage page under it, and the toasts at the bottom right with their buttons. Its colours and sizes are gerdr's own theme, light or dark as the browser prefers.
+
+It shows:
 
 - every open feature, those waiting for you first, as its sidebar card shows it: stage dots, the stage's line, and a coloured edge for working, waiting or failed
 - each feature's rail as its feature tab draws it (each stage's mark, short line and agent, and the line back to Build), and, from another stage's page, what it waits for: a tap goes to that stage
@@ -55,19 +57,36 @@ Each notification is pushed once. With gerdr open on the desktop, the desktop pu
 
 gerdr sends the notifications itself, through `curl` to the push service of the phone's browser (Apple's, Google's or Mozilla's). Each is encrypted for that phone; the push service sees only where it goes. It keeps a note for up to 4 hours while the phone is off. A phone's address and gerdr's key are in `~/.local/share/gerdr/phone/`. A notification that couldn't go shows on the "!" badge.
 
+## Keys
+
+On a computer, the page takes a few keys, never while you type in a field:
+
+- `j` or `↓`: the next feature (`↓` from a feature's card; elsewhere it scrolls)
+- `k` or `↑`: the previous feature
+- `Enter`: open the feature
+- `←` and `→`: the stage before or after, on a feature's rail
+- `Esc`: close the sheet or the ⋯ menu
+- `?`: list these keys (also the Keys button at the top, on a wide screen)
+
+Buttons have no keys: they show their labels.
+
+## Live
+
+The page hears from the server when the flow changes (`/api/events`, a server-sent event stream), and reads again then what it shows. While the stream is down it reads every 5 s, and every 30 s as a check while it is up. An agent's page is read every 2 s, as herdr says nothing of a change. The server holds at most 16 streams; a page past that polls. While a page listens, the server stays linked to the flow daemon; a minute after the last one closes, it lets go.
+
 ## Phone connections in gerdr
 
-While the phone view runs, gerdr's footer shows a phone chip. The chip says "Phone view" with a grey dot when no phone is connected, and the phone's name with a green dot when one is ("Phone: pixel-8"); with several, how many ("2 phones"). A phone counts as connected for 15 s after its last request. The page asks every 2 to 10 s while it shows, so a phone with gerdr open counts as connected, and one in a pocket doesn't.
+While the web view runs, gerdr's footer shows a phone chip. The chip says "Web view" with a grey dot when no phone is connected, and the phone's name with a green dot when one is ("Phone: pixel-8"); with several, how many ("2 phones"). A phone counts as connected for 15 s after its last request. A page that shows keeps its event stream open, which the server checks every 10 s, so a phone with gerdr open counts as connected, and one in a pocket doesn't.
 
 Click the chip, or pick Phone connections in the launcher, to open the Phone connections dialog:
 
-- **Phone view**: the server, its port and how long it has been up. Stop, Restart, or Start when it's stopped. Start and Restart go through the `gerdr-phone` user service. A server started by hand can only be stopped.
+- **Web view**: the server, its port and how long it has been up. Stop, Restart, or Start when it's stopped. Start and Restart go through the `gerdr-phone` user service. A server started by hand can only be stopped.
 - **One row per device** that has opened the page, the last to ask first. The row shows the device's tailnet name (`tailscale whois`), or what its browser runs on, whether it is connected or when it was last seen, whether it gets notifications, its tailnet address and its Tailscale login.
   - **Block** answers that device with 403 until you unblock it, and turns its notifications off.
   - **Notifications off**, while it gets them, stops sending it notifications. Its page shows Turn on again.
   - **Forget** takes the device off the list and turns its notifications off. It comes back if it opens the page again.
 
-A device is known by the address `tailscale serve` passes on. Requests made on this machine without Tailscale aren't listed. The list is kept in `~/.local/share/gerdr/phone/devices.json`. If gerdr can't read it, the dialog says so, and the phone view refuses every phone until the file is fixed or deleted, so that a blocked phone isn't let in.
+A device is known by the address `tailscale serve` passes on. Requests made on this machine without Tailscale aren't listed. The list is kept in `~/.local/share/gerdr/phone/devices.json`. If gerdr can't read it, the dialog says so, and the web view refuses every phone until the file is fixed or deleted, so that a blocked phone isn't let in.
 
 ## How it is reached
 
@@ -75,7 +94,7 @@ A device is known by the address `tailscale serve` passes on. Requests made on t
 
 It needs no gerdr open on the desktop. It reads the features from the flow daemon, and starts the daemon if none runs. A press goes to the daemon as the same command the desktop sends. Every stage page button works without it, picks, marks, the text a button asks for and sending a file back included. What a desktop asks first (Start over, a fresh agent while one works, approving with comments unsent) the page asks. A few things still need gerdr open on the desktop: a comment added at Code review and its fixes, and an agent's asks, side questions and the models read from its CLI. Without a desktop, the page says so. After you update gerdr, restart the web view too: it won't use a flow daemon of another build. Nothing outside the machine can reach that address. `tailscale serve` puts it on your tailnet over HTTPS, so only your own devices reach it.
 
-The server answers only requests for `localhost`, `127.0.0.1` or a `*.ts.net` name. A web page that points a name of its own at your machine gets `421`. A press must carry the `X-Gerdr: phone` header, which only the phone view's own page sends. A form on another site can't, so it gets `403`.
+The server answers only requests for `localhost`, `127.0.0.1` or a `*.ts.net` name. A web page that points a name of its own at your machine gets `421`. A press must carry the `X-Gerdr: phone` header, which only the web view's own page sends. A form on another site can't, so it gets `403`.
 
 Anyone on your tailnet can press buttons and type to your agents, and an agent can run commands on your machine. Keep the tailnet to your own devices.
 
@@ -92,11 +111,11 @@ Anyone on your tailnet can press buttons and type to your agents, and an agent c
 
 2. In the Tailscale admin console, under DNS, turn on MagicDNS and HTTPS certificates.
 
-3. Run the phone view as a user service. Save this as `~/.config/systemd/user/gerdr-phone.service`:
+3. Run the web view as a user service. Save this as `~/.config/systemd/user/gerdr-phone.service`:
 
    ```ini
    [Unit]
-   Description=gerdr phone view
+   Description=gerdr web view
 
    [Service]
    ExecStart=%h/.local/bin/gerdr --web
