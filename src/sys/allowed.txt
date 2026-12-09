@@ -2,9 +2,8 @@
 # why. The guard in src/sys/guard.rs fails on a file not listed here, and
 # on a listed file that makes none any more: this list only shrinks.
 #
-# "wave 1: X" is converted by wave 1 group X of the OS seams plan (see
-# docs/os-seams-wave1.md). "frontend" is the window, not the OS: out of
-# scope until the desktop is a cargo feature.
+# "frontend" is the window, not the OS: out of scope until the desktop is
+# a cargo feature. "by design" stays.
 
 src/handlers.rs                             # frontend: Wayland handlers hold the client fds
 src/panes/herdr.rs                          # by design: herdr is told XDG_CONFIG_HOME, its own interface on every OS; its event sockets give the event loop their AsFd (ADR 0017)
