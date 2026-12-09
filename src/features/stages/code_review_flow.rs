@@ -225,6 +225,22 @@ pub(crate) fn diff_json(fe: &FeatureOf, own: &Review, only: Option<(&str, &str)>
         .filter(|f| review::is_general(&f.at))
         .map(|f| finding_json(f, Value::Null))
         .collect();
+    // Findings on a file but on no line of its diff, under one heading as a
+    // desktop's review has them, each by its repository and place.
+    let off_diff: Vec<Value> = (findings.iter())
+        .filter(|f| !review::is_general(&f.at))
+        .filter_map(|f| {
+            let repo = fe.repos.iter().find(|r| r.root == f.at.root);
+            let diff = (repo.into_iter().flat_map(|r| &r.files)).find(|d| d.path == f.at.path);
+            if diff.is_some_and(|d| review::locate(d, &f.at).is_some()) {
+                return None;
+            }
+            let mut out = finding_json(f, Value::Null);
+            let label = repo.map_or("", |r| r.shown());
+            out["place"] = format!("{label} \u{203a} {}", review::place(&f.at)).into();
+            Some(out)
+        })
+        .collect();
     let repos: Vec<Value> = (fe.repos.iter())
         .map(|r| {
             let files: Vec<Value> = (r.since.changes.iter())
@@ -285,6 +301,8 @@ pub(crate) fn diff_json(fe: &FeatureOf, own: &Review, only: Option<(&str, &str)>
         },
         "general": general,
         "general_findings": general_findings,
+        "off_diff": off_diff,
+        "off_diff_head": crate::git::diff_view::OFF_DIFF,
         "repos": repos,
         "posts": fe.posts,
     })
@@ -783,5 +801,42 @@ mod tests {
                 json!("Name the file in errors")
             )
         );
+    }
+
+    /// A finding on a file the diff doesn't hold is listed under the
+    /// desktop's heading, by its repository and place.
+    #[test]
+    fn a_finding_on_no_line_of_the_diff_is_listed_apart_on_the_web() {
+        use crate::feature::review_import::Finding;
+        use crate::features::stages::code_review::RepoOf;
+        let fe = FeatureOf {
+            stage: Some(Stage::CodeReview),
+            repos: vec![RepoOf {
+                name: "api".into(),
+                root: "/w/api".into(),
+                ..RepoOf::default()
+            }],
+            findings: vec![Finding {
+                id: "r1-1".into(),
+                title: "Gone file".into(),
+                repo: "api".into(),
+                file: "src/gone.rs".into(),
+                line: Some(3),
+                ..Finding::default()
+            }],
+            ..FeatureOf::default()
+        };
+        let all = diff_json(&fe, &Review::default(), None);
+        assert_eq!(all["off_diff_head"], "Findings not on a line of the diff");
+        let got = &all["off_diff"];
+        assert_eq!(got.as_array().map(Vec::len), Some(1), "{all}");
+        assert_eq!(got[0]["id"], "r1-1");
+        assert!(
+            got[0]["place"]
+                .as_str()
+                .is_some_and(|p| p.starts_with("api \u{203a} src/gone.rs")),
+            "{all}"
+        );
+        assert_eq!(all["general_findings"], json!([]));
     }
 }

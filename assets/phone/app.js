@@ -914,7 +914,7 @@ async function codeReview(p, s) {
     let html = `<div class="buttons"><button data-rc-file>${esc(w.file)}…</button></div>`;
     // On the file, or on lines no longer in its diff.
     for (const y of x.comments.filter((y) => !y.on)) html += comment(y, y.lines ? `<div class="where">on lines no longer in the diff${y.quote ? ` · ${esc(y.quote)}` : ""}</div>` : `<div class="where">on the file</div>`);
-    for (const y of x.findings.filter((y) => !y.on)) html += finding(y);
+    // Findings on no line of it are listed apart, on top (`off_diff`).
     if (x.binary) return html + `<p class="quiet small">Binary file: not shown</p>`;
     if (x.too_big) return html + `<p class="quiet small">Too big to show here: ${x.lines} lines</p>`;
     html += `<table class="diff">`;
@@ -977,6 +977,7 @@ async function codeReview(p, s) {
     </div>
     ${c.comments && !d.posts ? `<div class="small quiet">Fixes go to</div><div class="buttons picks">${pick(false, "Same agent")}${pick(true, "Fresh agent")}</div>` : ""}
     ${d.general.length || d.general_findings.length ? `<h3>General comments</h3>${d.general.map((x) => comment(x)).join("")}${d.general_findings.map(finding).join("")}` : ""}
+    ${d.off_diff?.length ? `<h3>${esc(d.off_diff_head)}</h3>${d.off_diff.map((x) => `<div class="where">${esc(x.place)}</div>${finding(x)}`).join("")}` : ""}
     <h3>Files <span class="count">${c.viewed} of ${c.files} files viewed</span></h3>
     <div class="group review-files" data-clear-ask="${esc(w.clearAsk)}">${files}</div>`;
   return { title: d.title, back: href("f", p, s), html, keep: true };
