@@ -3336,6 +3336,23 @@ impl Gerdr {
                     taken.insert(i);
                     &saved[i]
                 });
+            if mirrored.is_none() && !saved.is_empty() {
+                // Splits after a restart had no trace in the log.
+                let mut panes: Vec<_> = live.iter().copied().collect();
+                panes.sort_unstable();
+                let ws = &self.workspaces[w].name;
+                match saved_tab {
+                    Some(r) if !same_panes(&r.layout, &live) => tracing::info!(
+                        "restore {ws}: herdr tab {tab_id} panes {panes:?} came back as saved tab {:?} with panes {:?}",
+                        r.herdr_tab,
+                        r.layout.herdr_panes()
+                    ),
+                    None => tracing::info!(
+                        "restore {ws}: herdr tab {tab_id} panes {panes:?} match no saved tab, laid out from herdr"
+                    ),
+                    Some(_) => {}
+                }
+            }
             let mut started = Vec::new();
             for pane in in_tab {
                 if let Some(pid) = self.attach(&pane, &dir) {
