@@ -349,7 +349,8 @@ fn doc_waiting(feature: &Feature) -> Option<Stage> {
 
 /// What the phone asked to start: the repositories it named of `root`, as
 /// `layout::create` takes them. A single repository is always in, a root
-/// of several needs one named.
+/// of several needs one named. A home repository is always in too, so its
+/// name (a retro of a feature that touched it names it) is dropped.
 fn phone_touched(root: &layout::Root, named: &[String]) -> Result<Vec<String>, String> {
     if !root.multi {
         return Ok(Vec::new());
@@ -357,12 +358,17 @@ fn phone_touched(root: &layout::Root, named: &[String]) -> Result<Vec<String>, S
     if named.is_empty() {
         return Err("Pick a repository it changes".into());
     }
+    let home = root.home.as_ref().map(|h| h.name.as_str());
+    let named: Vec<String> = (named.iter())
+        .filter(|n| Some(n.as_str()) != home)
+        .cloned()
+        .collect();
     match named
         .iter()
         .find(|n| !root.repos.iter().any(|r| &r.name == *n))
     {
         Some(name) => Err(format!("{} has no repository {name}", root.path.display())),
-        None => Ok(named.to_vec()),
+        None => Ok(named),
     }
 }
 
@@ -1179,5 +1185,14 @@ mod tests {
             phone_touched(&multi, &["web".into()]),
             Ok(vec!["web".into()])
         );
+        let homed = layout::Root {
+            home: Some(repo("w")),
+            ..multi
+        };
+        assert_eq!(
+            phone_touched(&homed, &["w".into(), "web".into()]),
+            Ok(vec!["web".into()])
+        );
+        assert_eq!(phone_touched(&homed, &["w".into()]), Ok(Vec::new()));
     }
 }
