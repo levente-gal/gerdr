@@ -271,11 +271,19 @@ fn says_home(dir: &Path) -> bool {
 /// now, holds none yet: there is nothing to build in. One that changes only
 /// a home holding repositories doesn't. Reads its folder's and its root's
 /// shared file; no git.
-#[allow(dead_code)] // Build asks it once Add repository is there.
 pub fn needs_repository(feature: &Feature) -> bool {
     feature.repos_of(None).any(|r| feature.is_home(r))
         && feature.repos.iter().all(|r| feature.is_home(r))
         && (says_home(&feature.dir) || says_home(&feature.root))
+}
+
+/// Why Build can't start on a feature there is nothing to build in.
+pub const NO_REPOSITORY: &str = "Add a repository first: this project has none yet";
+
+/// Whether `feature` needs a repository (`needs_repository`) and its home
+/// holds none to bring in: one is to be added to the project.
+pub fn none_to_link(feature: &Feature) -> bool {
+    needs_repository(feature) && child_repos(&feature.root).is_empty()
 }
 
 /// The repositories right under `dir`, by name: folders whose `.git` is a
@@ -1375,6 +1383,15 @@ pub fn add_repos(
     }
     for repo in &repos {
         guard_worktree(repo, &branch);
+        // Inside the home's worktree, whose `.gitignore` may not have it: one
+        // just added is in the main checkout's only, not committed.
+        if root.home.is_some() {
+            let line = crate::projects::home_setup::add::ignore_line(&repo.name);
+            if let Err(why) = exclude_line(&root.path, &format!("{line}/")) {
+                made.undo();
+                return Err(why);
+            }
+        }
     }
     Ok(repos)
 }
@@ -3497,6 +3514,7 @@ mod tests {
         assert!(created.links.is_empty());
         let mut feature = feature_of(&root, created, "x");
         assert!(feature.is_home(&feature.repos[0]) && needs_repository(&feature));
+        assert!(none_to_link(&feature));
         assert!(others_in_root(&feature).is_empty());
         assert_eq!(find_root(&feature.dir, &[], &[], &[]).unwrap(), root);
         // Abandoned and back, with the home alone.
@@ -3512,6 +3530,7 @@ mod tests {
         commit(&api, "a", "first");
         std::fs::write(home.join(shared::FILE), "name = \"app\"\n").unwrap();
         assert!(needs_repository(&feature), "the feature has none still");
+        assert!(!none_to_link(&feature), "there is one to bring in");
         let root = find_root(&home, &[], &[], &[]).unwrap();
         assert_eq!(names(&root), ["api"]);
         assert!(!root.none_yet());

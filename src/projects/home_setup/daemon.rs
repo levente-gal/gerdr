@@ -438,6 +438,9 @@ impl Worker {
             work.steps[at].1 = true;
             self.with(|d| d.home_stands(&self.project, Standing::Working(work.clone())));
         }
+        if work.add {
+            self.with(|d| d.link_new_repos(&self.project));
+        }
         let cloned = (work.plan.repos.iter()).any(|r| matches!(r.from, RepoFrom::Clone { .. }));
         let offer = match cloned || work.steps.is_empty() {
             true => self.offer(&work),

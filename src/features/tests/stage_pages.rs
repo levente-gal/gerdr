@@ -3536,6 +3536,10 @@ fn a_phone_press_is_the_command_a_desktop_sends() {
         WebPress::Acts(vec![Act::RerunCheck { index: 2 }])
     );
     assert_eq!(
+        press(&web, PanelOutcome::AddRepository),
+        WebPress::Refused(feature::layout::NO_REPOSITORY.into())
+    );
+    assert_eq!(
         press(&web, PanelOutcome::StartAgent(Stage::Build, false)),
         WebPress::Acts(vec![Act::Start {
             stage: Stage::Build,
