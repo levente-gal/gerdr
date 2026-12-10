@@ -94,6 +94,7 @@ impl crate::flow::view::View {
             lan_open,
             on_head: on_head(feature, last.map(|p| &p.reading)),
             decisions: docs.map_or(0, |d| d.decisions),
+            no_repository: self.mirror.no_repository.contains(&key),
             dirty: (self
                 .features
                 .feature_reading(&feature.project, &feature.slug))

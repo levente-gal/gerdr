@@ -108,6 +108,8 @@ impl PanelOutcome {
 
             // Agents.
             O::StartAgent(..) => phone("start agent", CONFIRM),
+            // The web view says why instead (`web_press`).
+            O::AddRepository => phone("add repository", QUICK),
             O::SendPrompt(_) => phone("send prompt", CONFIRM),
             O::ShowAgent(_) | O::ShowOwnAgent(_) | O::ShowResolvingAgent => {
                 desk("show agent").during()

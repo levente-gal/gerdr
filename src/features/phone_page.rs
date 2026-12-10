@@ -568,7 +568,7 @@ fn phone_touched(root: &layout::Root, named: &[String]) -> Result<Vec<String>, S
     if !root.multi {
         return Ok(Vec::new());
     }
-    if named.is_empty() {
+    if named.is_empty() && !root.none_yet() {
         return Err("Pick a repository it changes".into());
     }
     let home = root.home.as_ref().map(|h| h.name.as_str());
@@ -1374,6 +1374,10 @@ impl crate::flow::view::View {
                     },
                     None => WebPress::Acts(vec![act]),
                 };
+            }
+            // shortcut: the form is the desktop's only, until the web view has one.
+            PanelOutcome::AddRepository => {
+                return WebPress::Refused(layout::NO_REPOSITORY.into());
             }
             PanelOutcome::PickAgent(stage, name) => {
                 return match self.pick_agent_act(projects, project, slug, *stage, name) {
@@ -2396,5 +2400,10 @@ mod tests {
             Ok(vec!["web".into()])
         );
         assert_eq!(phone_touched(&homed, &["w".into()]), Ok(Vec::new()));
+        let none = layout::Root {
+            repos: Vec::new(),
+            ..homed
+        };
+        assert_eq!(phone_touched(&none, &[]), Ok(Vec::new()));
     }
 }

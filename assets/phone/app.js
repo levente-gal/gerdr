@@ -820,7 +820,7 @@ async function newForm() {
   const opts = d.projects.map((x) => `<option value="${esc(x.id)}"${x.id === pick ? " selected" : ""}${x.error ? " disabled" : ""}>
     ${esc(x.name)}${x.error ? ` (${esc(x.error)})` : ""}</option>`).join("");
   const parts = ok.map((x) => {
-    const repos = x.multi ? `<div class="checks"><div class="caption">Repositories it changes</div>
+    const repos = x.multi && x.repos.length ? `<div class="checks"><div class="caption">Repositories it changes</div>
       ${x.repos.map((r) => `<label><input type="checkbox" name="repo" value="${esc(r)}">${esc(r)}</label>`).join("")}</div>` : "";
     // Where each starts from, as the dialog's base column: picked from its branches.
     const bases = Object.entries(x.bases || {}).map(([r, b]) => {

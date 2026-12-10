@@ -203,6 +203,8 @@ pub struct RowCtx {
     /// probed (`Probe::skills`): the page of the stage it is at offers to
     /// install them.
     pub skills_missing: bool,
+    /// Its project has no repository for Build yet (`Mirror::no_repository`).
+    pub no_repository: bool,
     /// Its project's `retro` isn't off: a done feature's Ship page offers
     /// its retro.
     pub retro_offered: bool,
@@ -566,6 +568,7 @@ pub(super) fn agent_key(
 /// tab is there, review its file once ready. Build has no file to review:
 /// stopped after a milestone, it is let go on. A file written with no agent,
 /// as a retro's brief, is reviewed too: its agent is still a press away.
+/// With no repository to build in, Build's adds one in place of starting.
 fn agent_action(feature: &Feature, stage: Stage, ctx: RowCtx) -> Option<PanelOutcome> {
     let locked = chat_locked(feature, stage, ctx);
     match feature.runs.get(&stage) {
@@ -580,6 +583,12 @@ fn agent_action(feature: &Feature, stage: Stage, ctx: RowCtx) -> Option<PanelOut
         ),
         None => Some(PanelOutcome::StartAgent(stage, false)),
     }
+    .map(|outcome| match outcome {
+        PanelOutcome::StartAgent(Stage::Build, _) if ctx.no_repository => {
+            PanelOutcome::AddRepository
+        }
+        outcome => outcome,
+    })
 }
 
 /// Whether Discover's or Plan's file is there to review although no agent
@@ -1790,6 +1799,7 @@ pub(super) fn stage_button(feature: &Feature, stage: Stage, ctx: RowCtx) -> Opti
         PanelOutcome::FinishReview => Some("Finish\u{2026}"),
         PanelOutcome::Untick(_) => Some("Reopen"),
         PanelOutcome::StartAgent(..) => Some("Start agent"),
+        PanelOutcome::AddRepository => Some("Add repository\u{2026}"),
         PanelOutcome::SendPrompt(_) => Some("Send prompt"),
         PanelOutcome::ShowAgent(_) => Some("Show agent"),
         PanelOutcome::ResumeAgent(_) => Some("Resume agent"),

@@ -181,6 +181,13 @@ pub enum Outcome {
     /// List what of project `id`, the one shown, differs from its shared
     /// file, each to take or port.
     ReviewShared(String),
+    /// Set up project `id`'s home repository, or add to it.
+    SetUpHome(String),
+    /// Add a repository to project `id`'s home repository, the one shown.
+    AddRepository(String),
+    /// Set up a new project with a home repository, from what the form
+    /// has: its name, and its folder or repository.
+    NewHome { name: String, folder: String },
     /// Forget project `id`; not the shown one.
     Forget(String),
     /// Read the projects, and which of them run, again.
@@ -390,6 +397,10 @@ impl ProjectMenu {
             Some(Key::ProjectFile) => return self.project_file(self.selected),
             Some(Key::Share) => return self.share(self.selected),
             Some(Key::ReviewShared) => return self.review_shared(self.selected),
+            Some(Key::SetUpHome) => return self.of_project(self.selected, Outcome::SetUpHome),
+            Some(Key::AddRepository) => {
+                return self.of_project(self.selected, Outcome::AddRepository);
+            }
             Some(Key::Forget) => return self.forget(self.selected, armed),
             Some(_) => {}
             None => return self.move_key(mods, sym, page),
@@ -576,6 +587,14 @@ impl ProjectMenu {
             return None;
         };
         Some(Outcome::ProjectFile(self.projects[p].0.clone()))
+    }
+
+    /// Ask `what` of entry `i`'s project, if it is a project.
+    fn of_project(&self, i: usize, what: fn(String) -> Outcome) -> Option<Outcome> {
+        match *self.items.get(i)? {
+            Item::Project(p) => Some(what(self.projects[p].0.clone())),
+            _ => None,
+        }
     }
 
     /// Ask for entry `i`'s project's shared file, if it is a project.
@@ -793,6 +812,8 @@ impl ProjectMenu {
                     RowButton::Settings => self.edit_settings(i),
                     RowButton::ProjectFile => self.project_file(i),
                     RowButton::Share => self.share(i),
+                    RowButton::SetUpHome => self.of_project(i, Outcome::SetUpHome),
+                    RowButton::AddRepository => self.of_project(i, Outcome::AddRepository),
                     RowButton::Rename => {
                         self.start_renaming(i, Renamed::Name);
                         None
@@ -831,6 +852,7 @@ impl ProjectMenu {
                 return None;
             }
             Some(Key::Browse) => return Some(Outcome::Browse(form.start(self.home.as_deref()))),
+            Some(Key::SetUpHome) => return Some(form.set_up_home()),
             Some(Key::Next { back }) => {
                 form.tab(back);
                 return None;
@@ -842,6 +864,7 @@ impl ProjectMenu {
                 }
                 return match form.focus {
                     FormField::Browse => Some(Outcome::Browse(form.start(self.home.as_deref()))),
+                    FormField::Home => Some(form.set_up_home()),
                     FormField::Cancel => {
                         self.form = None;
                         None
@@ -898,6 +921,7 @@ impl ProjectMenu {
                 form.close_suggestions();
                 Some(Outcome::Browse(form.start(self.home.as_deref())))
             }
+            MenuHit::Field(FormField::Home) => Some(form.set_up_home()),
             MenuHit::Field(FormField::Cancel) => {
                 self.form = None;
                 None
@@ -1028,6 +1052,7 @@ impl ProjectMenu {
                 hints: hints(FORM_KEYS, |key| match key {
                     Key::Next { .. } => "next",
                     Key::Browse => "browse",
+                    Key::SetUpHome => "set up home",
                     Key::Enter => "create",
                     _ => "back",
                 }),
@@ -1154,11 +1179,12 @@ impl Form {
     /// Move the focus to the next field, or the one before if `back`; with
     /// no folder, past the choice of what it opens as.
     fn tab(&mut self, back: bool) {
-        const ORDER: [FormField; 6] = [
+        const ORDER: [FormField; 7] = [
             FormField::Name,
             FormField::Folder,
             FormField::Browse,
             FormField::Kind,
+            FormField::Home,
             FormField::Cancel,
             FormField::Create,
         ];
@@ -1175,6 +1201,14 @@ impl Form {
         }
         self.focus = ORDER[to];
         self.close_suggestions();
+    }
+
+    /// A home repository for the project it describes.
+    fn set_up_home(&self) -> Outcome {
+        Outcome::NewHome {
+            name: self.name.trim().to_owned(),
+            folder: self.folder.trim().to_owned(),
+        }
     }
 
     /// Open the folder as the other kind.
@@ -1263,7 +1297,7 @@ fn can_stop(row: &ProjectRow) -> bool {
 
 /// The folder `typed` names, `~` being `home`, and a relative one taken from
 /// `home`; `None` when nothing was typed.
-fn expand(typed: &str, home: Option<&Path>) -> Option<PathBuf> {
+pub(super) fn expand(typed: &str, home: Option<&Path>) -> Option<PathBuf> {
     let typed = typed.trim();
     if typed.is_empty() {
         return None;
@@ -1345,6 +1379,8 @@ enum Key {
     ProjectFile,
     Share,
     ReviewShared,
+    SetUpHome,
+    AddRepository,
     Stop,
     Forget,
     Refresh,
@@ -1414,6 +1450,18 @@ const MENU_KEYS: &[Binding<(), Key>] = &[
         does: |_| Some(Key::ReviewShared),
         footer: false,
         f1: "What of the project shown differs from its shared file, to take or port",
+    },
+    Binding {
+        chord: "Ctrl+Alt+H",
+        does: |_| Some(Key::SetUpHome),
+        footer: false,
+        f1: "Set up its home repository",
+    },
+    Binding {
+        chord: "Ctrl+Alt+R",
+        does: |_| Some(Key::AddRepository),
+        footer: false,
+        f1: "Add a repository to the home of the project shown",
     },
     Binding {
         chord: "Ctrl+Q",
@@ -1502,6 +1550,12 @@ const FORM_KEYS: &[Binding<(), Key>] = &[
         does: |_| Some(Key::Browse),
         footer: true,
         f1: "Pick the folder",
+    },
+    Binding {
+        chord: "Ctrl+Alt+H",
+        does: |_| Some(Key::SetUpHome),
+        footer: true,
+        f1: "Set it up with a home repository",
     },
     Binding {
         chord: "Enter",
@@ -1607,6 +1661,21 @@ impl Gerdr {
             Outcome::Share(id) => {
                 self.ui.overlays.project_menu = None;
                 self.share_project(&id);
+            }
+            Outcome::SetUpHome(id) => {
+                self.ui.overlays.project_menu = None;
+                self.set_up_home_of(&id);
+            }
+            Outcome::AddRepository(id) => {
+                self.ui.overlays.project_menu = None;
+                self.add_repository_to(&id);
+            }
+            Outcome::NewHome { name, folder } => {
+                self.ui.overlays.project_menu = None;
+                self.open_home_setup(None, &name);
+                if let Some(form) = &mut self.ui.overlays.home_setup.form {
+                    form.starts_on(&folder);
+                }
             }
             Outcome::ReviewShared(id) => {
                 self.ui.overlays.project_menu = None;
@@ -1884,6 +1953,7 @@ mod tests {
             ago: "2h".into(),
             running: None,
             current,
+            home: false,
         };
         (name.into(), row)
     }
@@ -2467,11 +2537,11 @@ mod tests {
         let mut m = menu(&[]);
         chord(&mut m, ctrl(), Keysym::n);
         let mut order = vec![form(&m).focus];
-        for _ in 0..5 {
+        for _ in 0..6 {
             press(&mut m, Keysym::Tab);
             order.push(form(&m).focus);
         }
-        assert_eq!(order, [Name, Folder, Browse, Cancel, Create, Name]);
+        assert_eq!(order, [Name, Folder, Browse, Home, Cancel, Create, Name]);
         press(&mut m, Keysym::ISO_Left_Tab);
         assert_eq!(form(&m).focus, Create);
         // Shift+Tab, as the key's own symbol gives it.
@@ -2492,6 +2562,19 @@ mod tests {
         assert_eq!(form(&m).kind, WorkspaceKind::Terminal);
         press(&mut m, Keysym::space);
         assert_eq!(form(&m).kind, WorkspaceKind::Project);
+        press(&mut m, Keysym::Tab);
+        assert_eq!(form(&m).focus, Home);
+        let setup = Some(Outcome::NewHome {
+            name: "src".into(),
+            folder: "~/src".into(),
+        });
+        assert_eq!(press(&mut m, Keysym::Return), setup);
+        let both = ModifiersState {
+            ctrl: true,
+            alt: true,
+            ..Default::default()
+        };
+        assert_eq!(chord(&mut m, both, Keysym::h), setup);
         press(&mut m, Keysym::Tab);
         assert_eq!(form(&m).focus, Cancel);
         assert_eq!(press(&mut m, Keysym::Return), None);

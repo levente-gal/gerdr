@@ -177,6 +177,11 @@ pub enum Push {
         project: String,
         settings: Box<crate::projects::settings::ProjectSettings>,
     },
+    /// Where project `project`'s home setup stands.
+    HomeSetup {
+        project: String,
+        standing: Box<crate::projects::home_setup::Standing>,
+    },
     /// The daemon went away from subscription `.0`.
     Lost(u64),
 }
@@ -410,6 +415,11 @@ fn subscribe(
                                 return;
                             }
                         }
+                        Ok(Reply::HomeSetup { project, standing }) => {
+                            if tx.send(Push::HomeSetup { project, standing }).is_err() {
+                                return;
+                            }
+                        }
                         Ok(_) => {}
                         Err(err) => tracing::warn!("flow: a change unread: {err}"),
                     },
@@ -535,6 +545,9 @@ impl Gerdr {
                 slug,
                 probe,
             } => self.probe_came(project, slug, *probe),
+            Push::HomeSetup { project, standing } => {
+                self.home_setup_came(&project, *standing);
+            }
             Push::Settings { project, settings } => {
                 self.project_settings_came(&project, *settings);
             }
@@ -1041,6 +1054,44 @@ impl Gerdr {
         }
     }
 
+    /// Ask the flow daemon `ask` of project `project`'s home setup: whether
+    /// it took it; the user is told why not. Where it stands comes later
+    /// (`home_setup_came`).
+    pub(crate) fn flow_home_setup(
+        &mut self,
+        project: &str,
+        ask: crate::projects::home_setup::Ask,
+    ) -> bool {
+        self.flow_home_ask(project, ask).is_some()
+    }
+
+    /// `flow_home_setup`, and what the daemon answers: none when it didn't
+    /// take it.
+    pub(crate) fn flow_home_ask(
+        &mut self,
+        project: &str,
+        ask: crate::projects::home_setup::Ask,
+    ) -> Option<serde_json::Value> {
+        let request = Request::HomeSetup {
+            project: project.to_owned(),
+            ask,
+        };
+        match self.flow.call(&request, COMMAND_TIME) {
+            Ok(Reply::Done { value, .. }) => return Some(value),
+            Ok(Reply::Refused { why, level }) => self.toast_with(why, toast_level(level), None),
+            Ok(Reply::Error { why }) => self.show_error(why),
+            Ok(other) => {
+                unexpected(&other);
+                self.show_error("The flow daemon answered something unexpected".into());
+            }
+            Err(err) => {
+                tracing::warn!("flow: {project}'s home setup: {err}");
+                self.flow_down();
+            }
+        }
+        None
+    }
+
     /// Take record `held` from the daemon in place of the one here, unless
     /// it is already the one here. `told`: what the user is told it changed.
     fn flow_take(&mut self, held: Held, told: Option<String>) {
@@ -1236,6 +1287,7 @@ impl Gerdr {
             }
         }
         self.flow_subscribe();
+        self.home_setups_again();
         // What still can't be saved says so again.
         crate::problems::clear(SETTINGS_PROBLEM);
         self.flow_take_settings();

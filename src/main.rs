@@ -5973,6 +5973,7 @@ impl Gerdr {
             return;
         }
         self.open_pending_shared(id);
+        self.home_draft_now(id);
         for folder in folders {
             self.open_project(folder);
         }
@@ -6323,22 +6324,7 @@ impl Gerdr {
     /// or project file left behind by a forgotten project isn't reused.
     fn add_project(&mut self, name: &str) -> String {
         let name = name.trim();
-        let mut taken: Vec<String> = self
-            .projects
-            .projects
-            .iter()
-            .map(|p| p.id.clone())
-            .collect();
-        let id = loop {
-            let refs: Vec<&str> = taken.iter().map(String::as_str).collect();
-            let id = projects::slugify(name, &refs);
-            let left_behind = panes::herdr::session_dir(&projects::session_name(&id)).exists()
-                || projects::project_file(&id).exists();
-            if !left_behind || taken.len() > 1000 {
-                break id;
-            }
-            taken.push(id);
-        };
+        let id = self.new_project_id(name);
         let now = crate::sys::clock::now_secs();
         self.projects.projects.push(projects::Project {
             id: id.clone(),
@@ -6356,6 +6342,26 @@ impl Gerdr {
         });
         self.projects.save();
         id
+    }
+
+    /// The id a new project called `name` gets.
+    fn new_project_id(&self, name: &str) -> String {
+        let mut taken: Vec<String> = self
+            .projects
+            .projects
+            .iter()
+            .map(|p| p.id.clone())
+            .collect();
+        loop {
+            let refs: Vec<&str> = taken.iter().map(String::as_str).collect();
+            let id = projects::slugify(name, &refs);
+            let left_behind = panes::herdr::session_dir(&projects::session_name(&id)).exists()
+                || projects::project_file(&id).exists();
+            if !left_behind || taken.len() > 1000 {
+                break id;
+            }
+            taken.push(id);
+        }
     }
 
     /// Start a new project called `name` and show it, opening `folder` in
@@ -6564,6 +6570,7 @@ impl Gerdr {
         if self.project.as_deref() == Some(id) {
             return tracing::warn!("not forgetting project {id}: it is the one shown");
         }
+        self.drop_home_setup(id);
         self.projects.projects.retain(|p| p.id != id);
         if self.projects.last_active.as_deref() == Some(id) {
             self.projects.last_active = None;
@@ -6596,6 +6603,8 @@ impl Gerdr {
                     ago: crate::sys::clock::ago(now, p.last_used),
                     running: None,
                     current: self.project.as_deref() == Some(p.id.as_str()),
+                    home: self.project.as_deref() == Some(p.id.as_str())
+                        && projects::home_setup::home_of(p).is_some(),
                 };
                 (p.id.clone(), row)
             })
@@ -6943,6 +6952,7 @@ impl Gerdr {
             finding_dialog: self.finding_dialog_view(),
             identity: self.identity_view(),
             machine: self.machine_view(),
+            home_setup: self.home_setup_view(),
             features: self.feature_tab_view(),
             project_menu: self.project_menu_view(),
             worktrees: self.worktrees_view(),
@@ -7704,6 +7714,7 @@ fn new_gerdr(
             hook_status: None,
             starting: HashSet::new(),
             pending_enter: None,
+            home_draft: None,
             open_shared: None,
             shared: Default::default(),
             shared_clones: None,

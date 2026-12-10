@@ -10,6 +10,7 @@
 //! `~/.local/share/gerdr/state.json`.
 
 pub(crate) mod home;
+pub(crate) mod home_setup;
 pub(crate) mod hooks;
 pub(crate) mod list;
 pub(crate) mod lock;

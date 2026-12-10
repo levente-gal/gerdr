@@ -781,6 +781,7 @@ mod tests {
             ago: "2h ago".into(),
             running: None,
             current: false,
+            home: false,
         }
     }
 
@@ -943,6 +944,7 @@ mod tests {
                 "alpha".into(),
                 ProjectRow {
                     current: true,
+                    home: false,
                     ..row("alpha", "")
                 },
             )],

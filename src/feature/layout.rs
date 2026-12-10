@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 use super::{Feature, KeptHead, Link, Repo, hook, pr::PullRef};
 use crate::git::runner::{self, Reach};
+use crate::projects::shared;
 use crate::sys::paths::folder_name;
 
 /// The folder features' worktrees go in, under a root.
@@ -31,6 +32,14 @@ pub struct Root {
     /// repository. Every feature holds it, and its worktree is the
     /// feature's folder, the others' worktrees inside it.
     pub home: Option<Found>,
+}
+
+impl Root {
+    /// Whether it is a home with no repository of its own yet: a feature
+    /// there starts with the home alone.
+    pub fn none_yet(&self) -> bool {
+        self.home.is_some() && !self.repos.iter().any(|r| r.main.starts_with(&self.path))
+    }
 }
 
 /// A repository found under a root.
@@ -61,7 +70,8 @@ pub struct Found {
 /// A repository with repositories right under it (a "home" repository of
 /// the team's agent files, the others ignored in it) is such a folder, not
 /// one of the repositories: it is the root's `home`, and its root is one of
-/// several even with one repository in it.
+/// several even with one repository in it. So is one with none yet whose
+/// shared file says it is a home, over any other folder.
 pub fn find_root(
     dir: &Path,
     workspace_dirs: &[PathBuf],
@@ -77,7 +87,7 @@ pub fn find_root(
     for d in std::iter::once(&dir).chain(workspace_dirs) {
         let d = above_features(d);
         match main_top(&d) {
-            Some(top) if child_repos(&top).is_empty() => tops.push(top),
+            Some(top) if child_repos(&top).is_empty() && !empty_home(&top) => tops.push(top),
             Some(home) => folders.push(home),
             None => folders.push(d.canonicalize().unwrap_or(d)),
         }
@@ -90,7 +100,13 @@ pub fn find_root(
     let home = tops
         .iter()
         .filter_map(|t| t.parent())
-        .max_by_key(|p| (shared(p), count(p), Some(*p) == here_parent));
+        .chain(
+            folders
+                .iter()
+                .map(PathBuf::as_path)
+                .filter(|f| empty_home(f)),
+        )
+        .max_by_key(|p| (empty_home(p), shared(p), count(p), Some(*p) == here_parent));
     let Some(home) = home else {
         return match folders.iter().find(|f| !child_repos(f).is_empty()) {
             Some(folder) => multi_root(folder, ignore, bases),
@@ -168,7 +184,7 @@ pub fn find_project_root(
         })
         .cloned()
         .collect();
-    if !kept.is_empty() {
+    if !kept.is_empty() || root.none_yet() {
         root.repos = kept;
     }
     Ok(root)
@@ -205,7 +221,7 @@ fn root_of(
         let base = base_of(&name, &main, bases)?;
         repos.push(Found { name, main, base });
     }
-    if repos.is_empty() {
+    if repos.is_empty() && !empty_home(path) {
         return Err(format!(
             "{} has no git repositories left once the ignored ones are out",
             shown(path)
@@ -232,11 +248,42 @@ fn root_of(
 }
 
 /// Whether `dir` is a home repository: the top of a repository holding
-/// others. Not the user's home folder, whose repository is of dotfiles.
+/// others, or with none yet. Not the user's home folder, whose repository is
+/// of dotfiles.
 fn is_home(dir: &Path) -> bool {
     Some(dir) != crate::home_dir().as_deref()
-        && !child_repos(dir).is_empty()
+        && (says_home(dir) || !child_repos(dir).is_empty())
         && main_top(dir).is_some_and(|top| top == dir)
+}
+
+/// Whether `dir` is a home repository with no repositories yet.
+fn empty_home(dir: &Path) -> bool {
+    says_home(dir) && child_repos(dir).is_empty() && is_home(dir)
+}
+
+/// Whether the shared file in `dir` says it is a home repository with no
+/// repositories yet.
+fn says_home(dir: &Path) -> bool {
+    matches!(shared::read(dir), Ok(Some(file)) if file.home)
+}
+
+/// Whether `feature`, of a home with no repositories when it was made or
+/// now, holds none yet: there is nothing to build in. One that changes only
+/// a home holding repositories doesn't. Reads its folder's and its root's
+/// shared file; no git.
+pub fn needs_repository(feature: &Feature) -> bool {
+    feature.repos_of(None).any(|r| feature.is_home(r))
+        && feature.repos.iter().all(|r| feature.is_home(r))
+        && (says_home(&feature.dir) || says_home(&feature.root))
+}
+
+/// Why Build can't start on a feature there is nothing to build in.
+pub const NO_REPOSITORY: &str = "Add a repository first: this project has none yet";
+
+/// Whether `feature` needs a repository (`needs_repository`) and its home
+/// holds none to bring in: one is to be added to the project.
+pub fn none_to_link(feature: &Feature) -> bool {
+    needs_repository(feature) && child_repos(&feature.root).is_empty()
 }
 
 /// The repositories right under `dir`, by name: folders whose `.git` is a
@@ -260,7 +307,7 @@ pub(super) fn child_repos(dir: &Path) -> Vec<(String, PathBuf)> {
 /// `main_top`, unless that repository holds others: such a home repository
 /// is a root's folder, not a repository of it (see `find_root`).
 fn repo_top(dir: &Path) -> Option<PathBuf> {
-    main_top(dir).filter(|top| child_repos(top).is_empty())
+    main_top(dir).filter(|top| child_repos(top).is_empty() && !empty_home(top))
 }
 
 /// The top folder of the main worktree of the repository `dir` is in.
@@ -406,7 +453,7 @@ fn create_in(
     if slug.is_empty() || slug.starts_with('.') || slug.contains(['/', '\\']) {
         return Err(format!("\"{slug}\" can't name a feature's folder"));
     }
-    if root.repos.is_empty() {
+    if root.repos.is_empty() && root.home.is_none() {
         return Err(format!("{} has no repositories", shown(&root.path)));
     }
     if let Some(name) = touched
@@ -1336,6 +1383,15 @@ pub fn add_repos(
     }
     for repo in &repos {
         guard_worktree(repo, &branch);
+        // Inside the home's worktree, whose `.gitignore` may not have it: one
+        // just added is in the main checkout's only, not committed.
+        if root.home.is_some() {
+            let line = crate::projects::home_setup::add::ignore_line(&repo.name);
+            if let Err(why) = exclude_line(&root.path, &format!("{line}/")) {
+                made.undo();
+                return Err(why);
+            }
+        }
     }
     Ok(repos)
 }
@@ -3397,6 +3453,101 @@ mod tests {
         assert_eq!(names, ["api", "web", home.as_str()]);
         remove(&feature, false).unwrap();
         assert!(!feature.dir.exists());
+    }
+
+    /// A home repository at `t`'s `home` that says it has no repositories
+    /// yet, committed.
+    fn empty_home_in(t: &Temp) -> PathBuf {
+        let home = t.repo("home", "main");
+        std::fs::create_dir_all(home.join(".gerdr")).unwrap();
+        std::fs::write(home.join(shared::FILE), "name = \"app\"\nhome = true\n").unwrap();
+        std::fs::write(home.join(".gitignore"), "/api/\n").unwrap();
+        run(&home, &["add", "-A"]);
+        run(&home, &["commit", "-q", "-m", "home"]);
+        home
+    }
+
+    #[test]
+    fn a_home_with_no_repositories_yet_is_a_root() {
+        let t = Temp::new();
+        let home = empty_home_in(&t);
+        let (one, two) = (t.repo("one", "main"), t.repo("two", "main"));
+        let sides = [home.clone(), one.clone(), two.clone()];
+        for (dir, dirs) in [
+            (&home, &[][..]),
+            (&t.0, &sides[..1]),
+            // Its sides don't take its place.
+            (&one, &sides[..]),
+        ] {
+            let root = find_root(dir, dirs, &[], &[]).unwrap();
+            assert_eq!((&root.path, root.multi), (&home, true), "{dir:?}");
+            let found = root.home.as_ref().map(|h| (&h.main, h.base.as_str()));
+            assert_eq!(found, Some((&home, "main")), "{dir:?}");
+            assert!(root.none_yet(), "{dir:?}");
+        }
+        assert!(find_root(&home, &[], &[], &[]).unwrap().repos.is_empty());
+        // Another project's repositories leave it none rather than stay.
+        let root = find_project_root(&home, &sides, &[one, two], &[], &[]).unwrap();
+        assert!(root.repos.is_empty());
+        // Without the key it is a repository like any.
+        std::fs::write(home.join(shared::FILE), "name = \"app\"\n").unwrap();
+        let root = find_root(&home, &[], &[], &[]).unwrap();
+        assert!(!root.multi && root.home.is_none());
+        assert_eq!(names(&root), ["home"]);
+        // With the key and no git, it is no root.
+        let plain = t.0.join("plain");
+        std::fs::create_dir_all(plain.join(".gerdr")).unwrap();
+        std::fs::write(plain.join(shared::FILE), "name = \"a\"\nhome = true\n").unwrap();
+        assert!(find_root(&plain, &[], &[], &[]).is_err());
+    }
+
+    #[test]
+    fn a_feature_of_a_home_with_no_repositories_takes_one_later() {
+        let t = Temp::new();
+        let home = empty_home_in(&t);
+        let root = find_root(&home, &[], &[], &[]).unwrap();
+        assert!(create_linked(&root, "x", &[], "other").is_err());
+        let created = create(&root, "x", &[]).unwrap();
+        assert_eq!(created.dir, home.join(".features/x"));
+        assert_eq!(created.repos.len(), 1);
+        assert_eq!(created.repos[0].worktree, created.dir);
+        assert!(created.links.is_empty());
+        let mut feature = feature_of(&root, created, "x");
+        assert!(feature.is_home(&feature.repos[0]) && needs_repository(&feature));
+        assert!(none_to_link(&feature));
+        assert!(others_in_root(&feature).is_empty());
+        assert_eq!(find_root(&feature.dir, &[], &[], &[]).unwrap(), root);
+        // Abandoned and back, with the home alone.
+        let heads = heads(&feature);
+        remove(&feature, false).unwrap();
+        assert!(!feature.dir.exists());
+        restore(&feature, &heads).unwrap();
+
+        // The first repository comes, and the key goes.
+        let api = home.join("api");
+        std::fs::create_dir_all(&api).unwrap();
+        run(&api, &["init", "-q", "-b", "main"]);
+        commit(&api, "a", "first");
+        std::fs::write(home.join(shared::FILE), "name = \"app\"\n").unwrap();
+        assert!(needs_repository(&feature), "the feature has none still");
+        assert!(!none_to_link(&feature), "there is one to bring in");
+        let root = find_root(&home, &[], &[], &[]).unwrap();
+        assert_eq!(names(&root), ["api"]);
+        assert!(!root.none_yet());
+        let added = add_repos(&feature, None, &root, &["api".into()]).unwrap();
+        feature.insert_repos(added);
+        assert_eq!(feature.repos[0].worktree, feature.dir.join("api"));
+        assert!(feature.is_home(&feature.repos[1]) && !needs_repository(&feature));
+        assert_eq!(run(&feature.dir, &["status", "--porcelain"]), "");
+
+        // A feature of a home with repositories may hold only the home.
+        run(&home, &["commit", "-q", "-am", "api"]);
+        let created = create(&root, "y", &[]).unwrap();
+        let only = feature_of(&root, created, "y");
+        assert!(!needs_repository(&only));
+        remove(&only, false).unwrap();
+        remove(&feature, false).unwrap();
+        assert!(!home.join(".features").exists());
     }
 
     #[test]

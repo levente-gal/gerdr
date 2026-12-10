@@ -382,6 +382,7 @@ impl Gerdr {
                 self.close_tab_in(w, t);
             }
             let names: Vec<String> = cloned.iter().map(|f| f.display().to_string()).collect();
+            self.offer_copies(&c.project, &c.home);
             return self.toast_with(
                 format!("Cloned and set up {}", names.join(", ")),
                 Level::Success,

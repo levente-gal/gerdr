@@ -148,6 +148,12 @@ pub enum Request {
         #[serde(default)]
         base: Option<String>,
     },
+    /// Project `project`'s home setup is asked `ask` (ADR 0022). Answered
+    /// `Done` or `Refused`; where it stands comes as `Reply::HomeSetup`.
+    HomeSetup {
+        project: String,
+        ask: crate::projects::home_setup::Ask,
+    },
     Quit,
 }
 
@@ -716,6 +722,12 @@ pub enum Reply {
     SettingsSaved {
         stamp: String,
     },
+    /// Where project `project`'s home setup stands: sent to every client as
+    /// it changes, as the project may not be in their list yet.
+    HomeSetup {
+        project: String,
+        standing: Box<crate::projects::home_setup::Standing>,
+    },
     /// What a probe of a feature read, to the desktops showing its project.
     Probed {
         project: String,
@@ -813,6 +825,8 @@ pub struct State {
     /// By project: the lock saying a gerdr writes its features here, for
     /// another machine taking one over (`lease::open_script`).
     locks: BTreeMap<String, crate::projects::lock::ProjectLock>,
+    /// The home setups (ADR 0022).
+    homes: crate::projects::home_setup::daemon::Homes,
 }
 
 impl State {
@@ -826,6 +840,7 @@ impl State {
             mirror: Default::default(),
             waiting: BTreeMap::new(),
             locks: BTreeMap::new(),
+            homes: Default::default(),
         }
     }
 
@@ -955,11 +970,13 @@ impl State {
     /// Send `reply` to everyone showing `project`; one that can't take it
     /// is let go.
     fn tell(&mut self, project: &str, reply: impl FnOnce() -> Reply) {
-        if !self
-            .subscribers
-            .iter()
-            .any(|s| s.projects.contains(project))
-        {
+        self.tell_those(|s| s.projects.contains(project), reply);
+    }
+
+    /// Send `reply` to every subscriber `to` says; one that can't take it
+    /// is let go.
+    fn tell_those(&mut self, to: impl Fn(&Subscriber) -> bool, reply: impl FnOnce() -> Reply) {
+        if !self.subscribers.iter().any(&to) {
             return;
         }
         let line = match serde_json::to_string(&reply()) {
@@ -967,7 +984,7 @@ impl State {
             Err(err) => return tracing::warn!("flow: {err}"),
         };
         self.subscribers.retain_mut(|s| {
-            !s.projects.contains(project)
+            !to(s)
                 || writeln!(s.out, "{line}")
                     .inspect_err(|err| tracing::info!("flow: subscriber {} gone: {err}", s.id))
                     .is_ok()
@@ -1156,6 +1173,7 @@ fn serve(path: &Path) -> std::io::Result<()> {
     })?;
     if let Ok(mut daemon) = state.lock() {
         daemon.lines = Some(lines);
+        daemon.homes().daemon = Arc::downgrade(&state);
     }
     let polled = state.clone();
     std::thread::Builder::new()
@@ -1188,7 +1206,7 @@ fn serve(path: &Path) -> std::io::Result<()> {
 }
 
 /// What the daemon runs: the records, and the flow.
-struct Daemon {
+pub(crate) struct Daemon {
     state: State,
     engine: engine::Engine,
     /// The change count of `state` the engine's features were last made
@@ -1402,8 +1420,8 @@ impl Daemon {
     }
 
     /// End once it has had nothing to do for `IDLE`: no feature unfinished
-    /// or being made, no link to another machine up, and no desktop or other machine's
-    /// daemon connected. A desktop starts it again, as does another
+    /// or being made, no home being set up, no link to another machine up, and
+    /// no desktop or other machine's daemon connected. A desktop starts it again, as does another
     /// machine's daemon.
     fn end_if_idle(&mut self) {
         let open = (self.state.held.values().flat_map(|p| p.values()))
@@ -1412,7 +1430,8 @@ impl Daemon {
             .any(|link| matches!(link.state, crate::machines::LinkState::Up(_)));
         let connected = CONNECTIONS.load(std::sync::atomic::Ordering::Relaxed) > 0;
         let making = (self.engine.jobs.starting.values()).any(|s| s.failed.is_none());
-        if self.state.root.is_some() || open || making || linked || connected {
+        let homes = self.state.homes.busy();
+        if self.state.root.is_some() || open || making || linked || connected || homes {
             self.idle_since = None;
             return;
         }
@@ -1456,8 +1475,44 @@ impl Daemon {
     }
 
     /// Where the projects' files are: the data folder, or a test's.
-    fn data_root(&self) -> PathBuf {
+    pub(crate) fn data_root(&self) -> PathBuf {
         (self.state.root.clone()).unwrap_or_else(crate::projects::data_dir)
+    }
+
+    /// Whether it is of another folder than the user's: a test's.
+    pub(crate) fn of_test(&self) -> bool {
+        self.state.root.is_some()
+    }
+
+    pub(crate) fn homes(&mut self) -> &mut crate::projects::home_setup::daemon::Homes {
+        &mut self.state.homes
+    }
+
+    pub(crate) fn engine(&mut self) -> &mut engine::Engine {
+        &mut self.engine
+    }
+
+    /// Send `reply` to every client.
+    pub(crate) fn tell_everyone(&mut self, reply: Reply) {
+        self.state.tell_those(|_| true, || reply);
+    }
+
+    /// A repository was added to project `project`'s home: its open features
+    /// with none yet get it.
+    pub(crate) fn link_new_repos(&mut self, project: &str) {
+        if !self.state.held.contains_key(project)
+            && let Err(why) = self.state.load(project)
+        {
+            self.engine.show_error(format!(
+                "Couldn't read the features to add the repository to: {why}"
+            ));
+        }
+        self.sync();
+        let facts = self.facts(project).unwrap_or_default();
+        self.engine.set_facts(project, facts);
+        self.engine.link_new_repos(project);
+        self.said(project);
+        self.mirror();
     }
 
     /// Project `project`'s settings, as `Request::Settings` asks.
@@ -1474,7 +1529,7 @@ impl Daemon {
 
     /// Make project `project`'s settings `settings`, as
     /// `Request::SetSettings` asks.
-    fn set_settings(
+    pub(crate) fn set_settings(
         &mut self,
         project: &str,
         settings: crate::projects::settings::ProjectSettings,
@@ -2255,6 +2310,7 @@ fn connection(id: u64, stream: Stream, state: &Mutex<Daemon>, path: &Path) {
                         settings,
                         base,
                     } => daemon.set_settings(&project, *settings, base),
+                    Request::HomeSetup { project, ask } => daemon.home_setup(&project, ask),
                     Request::Facts { facts } => {
                         if let Some(s) = daemon.state.subscribers.iter_mut().find(|s| s.id == id) {
                             s.facts = Some(*facts);
@@ -2278,6 +2334,35 @@ fn json(reply: &Reply) -> String {
     serde_json::to_string(reply).unwrap_or_else(|err| {
         serde_json::json!({ "error": { "why": err.to_string() } }).to_string()
     })
+}
+
+#[cfg(test)]
+impl Daemon {
+    /// One whose files are under `root`, and a client hearing all it says
+    /// of no project of its own.
+    pub(crate) fn in_test(root: PathBuf) -> (Self, Stream) {
+        let mut daemon = Self {
+            state: State::new(Some(root), 1),
+            engine: engine::Engine::new(Box::new(engine::Fake::default())),
+            synced: None,
+            settings_at: settings_changed(),
+            listed: None,
+            notifier: None,
+            pusher: None,
+            kept_read: BTreeSet::new(),
+            idle_since: None,
+            lines: None,
+            live: Default::default(),
+        };
+        let (here, there) = Stream::pair().unwrap();
+        daemon.state.subscribe(1, &here, Vec::new());
+        (daemon, there)
+    }
+
+    /// Its client shows project `project`.
+    pub(crate) fn show_in_test(&mut self, project: &str) {
+        self.state.subscribers[0].projects.insert(project.into());
+    }
 }
 
 #[cfg(test)]
@@ -2539,6 +2624,182 @@ mod tests {
             daemon.command("p", "nope", act, ClientKind::Desktop),
             Reply::Refused { .. }
         ));
+    }
+
+    /// Projects whose home has no repository yet: `p`, and its features `a`
+    /// and `b` at Build.
+    fn at_build_with_no_repository(tmp: &Path) -> (Daemon, Stream) {
+        use crate::feature::layout;
+        use crate::git::runner::{self, Reach};
+        let home = tmp.join("home");
+        let shared = home.join(crate::projects::shared::FILE);
+        std::fs::create_dir_all(home.join(".gerdr")).unwrap();
+        std::fs::write(shared, "name = \"p\"\nhome = true\n").unwrap();
+        for args in [
+            &["init", "-q", "-b", "main"][..],
+            &["config", "user.name", "Ann"],
+            &["config", "user.email", "ann@example.test"],
+            &["add", "."],
+            &["commit", "-q", "-m", "home"],
+        ] {
+            runner::run(&home, args, Reach::Local).unwrap();
+        }
+        let (mut daemon, said) = Daemon::in_test(tmp.join("data"));
+        let project = serde_json::json!({
+            "id": "p", "name": "P", "session": "gerdr-p", "created": 0, "last_used": 0,
+            "workspaces": [{ "label": "home", "kind": "project", "dir": home }],
+        });
+        daemon.engine.projects.projects = vec![serde_json::from_value(project).unwrap()];
+        let found = layout::find_root(&home, &[], &[], &[]).unwrap();
+        for slug in ["a", "b"] {
+            let created = layout::create(&found, slug, &[]).unwrap();
+            let mut f = Feature {
+                root: home.clone(),
+                dir: created.dir,
+                multi: true,
+                repos: created.repos,
+                ..feature("p", slug)
+            };
+            for _ in 0..3 {
+                f.tick(1, "you", None);
+            }
+            assert_eq!(f.current(), Some(Stage::Build));
+            assert!(matches!(daemon.state.put(f, None), Reply::Accepted { .. }));
+        }
+        (daemon, said)
+    }
+
+    /// Press Start agent on Build of feature `slug`: what it says, with
+    /// nothing started.
+    fn press_build(daemon: &Mutex<Daemon>, slug: &str) -> String {
+        let mut daemon = daemon.lock().unwrap();
+        let act = Act::Start {
+            stage: Stage::Build,
+            fresh: false,
+        };
+        let Reply::Done { said, changed, .. } = daemon.command("p", slug, act, ClientKind::Desktop)
+        else {
+            panic!("refused")
+        };
+        assert!(changed.is_empty(), "its record stays as it was");
+        assert!(daemon.engine.jobs.build.pending.is_empty());
+        match &said[..] {
+            [engine::Effect::Say { text, .. }] => text.clone(),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn build_waits_for_a_repository_and_one_added_joins_the_features() {
+        use crate::feature::layout;
+        use crate::features::{Busy, Job};
+        use crate::git::runner::{self, Reach};
+        use crate::projects::home_setup::{Ask, RepoFrom, RepoPlan};
+        let tmp = root();
+        std::fs::create_dir_all(&tmp).unwrap();
+        let tmp = tmp.canonicalize().unwrap();
+        let (home, api) = (tmp.join("home"), tmp.join("home/api"));
+        let (mut daemon, _said) = at_build_with_no_repository(&tmp);
+        let (tx, done) = smithay::reexports::calloop::channel::channel();
+        daemon.engine.jobs.done = Some(tx.clone());
+        let daemon = Arc::new(Mutex::new(daemon));
+        daemon.lock().unwrap().homes().daemon = Arc::downgrade(&daemon);
+        let names = |slug: &str| -> Vec<String> {
+            let daemon = daemon.lock().unwrap();
+            let f = daemon.state.feature("p", slug).unwrap();
+            f.repos.iter().map(|r| r.name.clone()).collect()
+        };
+        // The end of a link, as the daemon takes it.
+        let take = || {
+            let since = std::time::Instant::now();
+            let came = loop {
+                match done.try_recv() {
+                    Ok(came) => break came,
+                    Err(_) => std::thread::sleep(std::time::Duration::from_millis(10)),
+                }
+                assert!(since.elapsed() < std::time::Duration::from_secs(60));
+            };
+            let mut daemon = daemon.lock().unwrap();
+            daemon.sync();
+            // What it goes on to (a probe) doesn't run here.
+            daemon.engine.jobs.done = None;
+            assert!(daemon.engine.daemon_done(came).is_ok());
+            daemon.engine.jobs.done = Some(tx.clone());
+            daemon.said("p");
+            daemon.mirror();
+        };
+
+        // None in the project: each press says so, and so does any other way
+        // to its agent. The review of its plan doesn't need one.
+        assert_eq!(press_build(&daemon, "a"), layout::NO_REPOSITORY);
+        assert_eq!(press_build(&daemon, "a"), layout::NO_REPOSITORY);
+        {
+            let mut daemon = daemon.lock().unwrap();
+            let none = &daemon.engine.view.mirror.no_repository;
+            assert_eq!(none.len(), 2, "{none:?}");
+            let engine = &mut daemon.engine;
+            assert!(!engine.launch_stage_agent("p", "a", Stage::Build, &[]));
+            assert!(!engine.launch_fresh_build("p", "a", &[]));
+            assert!(!engine.lacks_repository("p", "a", Stage::PlanReview));
+            assert!(engine.feature("p", "a").unwrap().runs.is_empty());
+            engine.out.clear();
+            // B is at work as the repository comes.
+            engine.jobs.running.busy.push(Busy {
+                project: "p".into(),
+                slug: "b".into(),
+                job: Job::Setup,
+                repo: None,
+                what: String::new(),
+            });
+            let repo = RepoPlan {
+                folder: "api".into(),
+                from: RepoFrom::New { github: None },
+            };
+            let add = Ask::Add {
+                home: home.clone(),
+                repo,
+            };
+            engine.publish();
+            let reply = daemon.home_setup("p", add);
+            assert!(matches!(reply, Reply::Done { .. }), "{reply:?}");
+        }
+        take();
+        assert_eq!((names("a").len(), names("b").len()), (2, 1));
+        let at = home.join(".features/a");
+        assert!(at.join("api/.git").is_file());
+        let status = runner::run(&at, &["status", "--porcelain"], Reach::Read).unwrap();
+        assert_eq!(status, "", "its files aren't the home's");
+        {
+            let mut daemon = daemon.lock().unwrap();
+            assert!(!daemon.engine.lacks_repository("p", "a", Stage::Build));
+            assert!(daemon.engine.view.mirror.no_repository.is_empty());
+            let told = format!("{:?}", daemon.state.waiting);
+            assert!(told.contains("is busy"), "{told}");
+            daemon.state.waiting.clear();
+            daemon.engine.jobs.running.busy.clear();
+            daemon.engine.publish();
+            // Again: only B, which has none, and it fails, told.
+            runner::run(&api, &["branch", "feature/b"], Reach::Local).unwrap();
+            daemon.link_new_repos("p");
+        }
+        take();
+        assert_eq!((names("a").len(), names("b").len()), (2, 1));
+        {
+            let mut daemon = daemon.lock().unwrap();
+            let told = format!("{:?}", daemon.state.waiting);
+            assert!(told.contains("already has a branch feature/b"), "{told}");
+            daemon.state.waiting.clear();
+        }
+        // Build brings it in.
+        runner::run(&api, &["branch", "-D", "feature/b"], Reach::Local).unwrap();
+        let text = press_build(&daemon, "b");
+        assert!(text.contains("start Build once it is done"), "{text}");
+        take();
+        assert_eq!(names("b").len(), 2);
+        let mut held = daemon.lock().unwrap();
+        assert!(!held.engine.lacks_repository("p", "b", Stage::Build));
+        drop(held);
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 
     #[test]
