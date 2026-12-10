@@ -363,7 +363,7 @@ pub fn local_script(script: &str, cancel: &AtomicBool) -> Result<String, Trouble
     let said = String::from_utf8_lossy(&out.stdout);
     if let Some(folder) = said.lines().find_map(|l| l.strip_prefix("OCCUPIED ")) {
         return Err(Trouble::Work(format!(
-            "{folder} holds something else: name a folder for it under machine_folders in the project's file"
+            "{folder} holds something else: name a folder for it on the Project tab of the project's settings"
         )));
     }
     if let Some(why) = in_way(&said) {
@@ -907,7 +907,7 @@ impl Reach {
         let said = String::from_utf8_lossy(&out.stdout);
         if let Some(folder) = said.lines().find_map(|l| l.strip_prefix("OCCUPIED ")) {
             return Err(Trouble::Work(format!(
-                "{folder} holds something else: name a folder for it under machine_folders in the project's file"
+                "{folder} holds something else: name a folder for it on the Project tab of the project's settings"
             )));
         }
         Err(trouble(what, &out))

@@ -1514,10 +1514,14 @@ pub(super) fn chain<'a>() -> &'a [Link<'a>] {
                             .then(|| TabKey::Out(PanelOutcome::EditCommands(commands_place(s))))
                     }
                 ),
-                row!("Alt+T", "Verify: edit the checks only this feature runs", |t| {
-                    can_set_own_checks(t.feature, t.stage)
-                        .then_some(TabKey::Out(PanelOutcome::OwnChecks))
-                }),
+                row!(
+                    "Alt+T",
+                    "Verify: edit the checks only this feature runs",
+                    |t| {
+                        can_set_own_checks(t.feature, t.stage)
+                            .then_some(TabKey::Out(PanelOutcome::OwnChecks))
+                    }
+                ),
                 row!(
                     "Ctrl+Shift+T",
                     "start or stop the sandbox, or show its terminals if on another machine",

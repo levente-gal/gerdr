@@ -1193,7 +1193,7 @@ fn project_file_items(current: Option<&str>, home: Option<&Path>) -> Vec<Item> {
         Item::new(
             ItemIcon::Command,
             "Project settings",
-            "agents, skills and machines of each stage",
+            "agents, commands, flow and sandbox",
             Target::ProjectSettings(id.to_owned()),
         )
     }));

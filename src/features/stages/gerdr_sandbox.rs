@@ -443,7 +443,7 @@ impl Gerdr {
                 self.show_warning(start_refusal_text(why, &feature.title));
             }
             Some(StartRefusal::NoCommands) => {
-                self.show_warning("Say what the sandbox runs: it starts once you save".into());
+                self.show_warning(start_refusal_text(StartRefusal::NoCommands, &feature.title));
                 let run = Place::Lines(List::Run);
                 self.open_project_commands(&key.0, Some(&key.1), run);
                 self.sandbox_after_settings(&key.1);

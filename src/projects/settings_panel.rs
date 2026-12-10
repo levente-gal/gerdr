@@ -247,6 +247,8 @@ pub struct SettingsPanel {
     keys: bool,
     /// The row edited in place, and what is typed there.
     edit: Option<(Item, TextField)>,
+    /// What the row edited held as it opened: it isn't saved over another.
+    edit_was: String,
     /// The row Del was pressed on once.
     armed: Option<Item>,
     /// The project's repositories, or why they couldn't be found; none
@@ -346,6 +348,8 @@ impl SettingsPanel {
         // Any key but Del again takes back a first Del.
         let armed = self.armed.take();
         let count = rows.len();
+        // Rows may have gone since, elsewhere.
+        self.settle(self.selected, count, page);
         let Some(key) = key_table::press(KEYS, &self.key_ctx(rows), mods, sym) else {
             if sym == PASTE {
                 self.searching = true;
@@ -725,6 +729,9 @@ impl Gerdr {
         if self.workspaces.is_empty() {
             return self.show_warning("Open a workspace first, for the command's tab".into());
         }
+        if let Some(panel) = self.ui.overlays.project_settings.as_mut() {
+            panel.then_sandbox = None;
+        }
         self.close_project_settings();
         let w =
             (self.workspaces.iter().position(|ws| ws.dir == dir)).unwrap_or(self.active_workspace);
@@ -793,8 +800,25 @@ impl Gerdr {
         if !self.save_project_field() {
             return;
         }
-        self.ui.overlays.project_settings = None;
+        let panel = self.ui.overlays.project_settings.take();
         self.refresh_pointer_focus();
+        // What it was opened for goes on, if there is what to run.
+        if let Some(panel) = panel
+            && let Some(slug) = panel.then_sandbox
+            && self.sandbox_has_commands(&panel.project, &slug)
+        {
+            self.ask_start_sandbox(&panel.project, &slug);
+        }
+    }
+
+    /// Project `project`'s settings changed elsewhere: what the panel has
+    /// open on a row of them is another's, maybe.
+    pub(crate) fn settings_panel_stale(&mut self, project: &str) {
+        let panel = self.ui.overlays.project_settings.as_mut();
+        if let Some(panel) = panel.filter(|p| p.project == project) {
+            panel.armed = None;
+            self.close_menu();
+        }
     }
 
     /// The panel as the last frame drew it, while it is open.
@@ -832,18 +856,7 @@ impl Gerdr {
 
     fn apply_project_settings(&mut self, outcome: Outcome) {
         match outcome {
-            Outcome::Close => {
-                let panel = self.ui.overlays.project_settings.as_ref();
-                let then = panel.and_then(|p| Some((p.project.clone(), p.then_sandbox.clone()?)));
-                self.close_project_settings();
-                // What it was opened for goes on, if there is what to run.
-                if let Some((project, slug)) = then
-                    && self.ui.overlays.project_settings.is_none()
-                    && self.sandbox_has_commands(&project, &slug)
-                {
-                    self.ask_start_sandbox(&project, &slug);
-                }
-            }
+            Outcome::Close => self.close_project_settings(),
             Outcome::Enter(item) => self.enter_project_setting(item),
             Outcome::Menu(item) => self.open_setting_menu(item),
             Outcome::Remove(item) => {
@@ -904,7 +917,9 @@ impl Gerdr {
         };
         let Some(text) = rows::field_text(project, &item) else {
             if matches!(item, Item::Line(_, _, Some(_))) {
-                self.show_warning("It takes several lines: edit it in the project file".into());
+                self.show_warning(
+                    "It takes several lines: edit it in the project's settings file".into(),
+                );
             }
             return;
         };
@@ -920,13 +935,14 @@ impl Gerdr {
         panel.focus = StatsFocus::List;
         if let Some((at, count)) = at {
             panel.settle(at, count, page);
-            panel.edit = Some((item, TextField::from(text)));
+            panel.edit = Some((item, TextField::from(text.clone())));
+            panel.edit_was = text;
         }
     }
 
     /// Save what is typed in the panel's field and leave it: whether it
     /// was left. What can't be set is said, and stays to be put right.
-    fn save_project_field(&mut self) -> bool {
+    pub(crate) fn save_project_field(&mut self) -> bool {
         let panel = self.ui.overlays.project_settings.as_ref();
         let Some((item, text)) = panel
             .and_then(|p| p.edit.as_ref())
@@ -934,7 +950,12 @@ impl Gerdr {
         else {
             return true;
         };
+        let was = panel.map(|p| p.edit_was.clone());
         let to = match self.settings_project() {
+            // Its row may be another's by now.
+            Some(project) if rows::field_text(project, &item) != was => {
+                Err("This setting changed elsewhere: press Esc to leave it".into())
+            }
             Some(project) => rows::typed(project, &item, &text, &self.settings_known())
                 .map(|to| to.map(|to| (project.id.clone(), to))),
             None => Ok(None),
@@ -989,6 +1010,13 @@ impl Gerdr {
             to,
             reopen,
         } = change;
+        if self.projects.file_changed(&id) {
+            return self.toast_with(
+                "The project file was edited outside gerdr: reload it to save here".into(),
+                Level::Error,
+                Some(("Reload".into(), MenuAction::ReloadProjects)),
+            );
+        }
         let Some(project) = self.projects.projects.iter_mut().find(|p| p.id == id) else {
             return self.show_error(format!("There is no project {id}"));
         };
@@ -998,6 +1026,9 @@ impl Gerdr {
         }
         rows::put(project, to.clone());
         if !self.projects.save_projects(std::slice::from_ref(&id)) {
+            if let Some(project) = self.projects.project_mut(&id) {
+                rows::put(project, was);
+            }
             return self.show_error("gerdr couldn't write the project's file".into());
         }
         if matches!(to, Setting::Pages(..)) {

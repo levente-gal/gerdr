@@ -28,4 +28,4 @@ The flow daemon is the one writer of a project's settings, kept in a file of the
 - A change sent on settings another client changed first is refused: the desktop takes the daemon's and says so.
 - An edit of `<id>.json` made while gerdr is closed is lost on the next start, once the settings file exists.
 - A gerdr older than this reads `<id>.json`'s keys, current as of this desktop's last save.
-- `PROTOCOL` went to 11.
+- `PROTOCOL` went to 12.

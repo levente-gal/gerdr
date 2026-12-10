@@ -154,11 +154,10 @@ use crate::{
     agents::icons::AgentIcon,
     ai_work::{self, observe::Follow},
     chrome::{
-        self, ActivityRow, AgentChip, ButtonStyle, CardStripe, CheckLine, CheckTone,
-        Dot, FeatureRepoRow, FeatureTabHit, FeatureTabView, FindingCard, FindingTag,
-        MAX_CHECK_LINES, NewFeatureHit, NewFeatureRepo, NewFeatureView, NodeMark, PageButton,
-        PageSection, RailBack, RailNode, RepoKind, RepoNote, StageMark, StagePage, TabArea,
-        TabColumn,
+        self, ActivityRow, AgentChip, ButtonStyle, CardStripe, CheckLine, CheckTone, Dot,
+        FeatureRepoRow, FeatureTabHit, FeatureTabView, FindingCard, FindingTag, MAX_CHECK_LINES,
+        NewFeatureHit, NewFeatureRepo, NewFeatureView, NodeMark, PageButton, PageSection, RailBack,
+        RailNode, RepoKind, RepoNote, StageMark, StagePage, TabArea, TabColumn,
     },
     feature::{
         self, Event, Feature, Pr, Repo, Route, ShipStep, Stage, Status,

@@ -239,6 +239,13 @@ struct Disk {
     conflict: bool,
     /// The user was told about the conflict.
     told: bool,
+    /// The stamp of the settings the file holds, to tell a hand edit of
+    /// them from others having come from the flow daemon since.
+    settings: Option<String>,
+    /// A digest of the project with settings the daemon sent, and nothing
+    /// else unsaved: not worth a write, which another gerdr showing the
+    /// project would find as an edit.
+    settled: Option<u64>,
 }
 
 fn digest(bytes: &[u8]) -> u64 {
@@ -878,7 +885,8 @@ impl Store {
                     store.books.frozen.remove(&project.id);
                     store.books.files.insert(project.id.clone(), disk);
                     let mut project = project;
-                    store.own_settings(&mut project, self.project(&id));
+                    let was = self.books.files.get(&id).and_then(|d| d.settings.clone());
+                    store.own_settings(&mut project, was);
                     store.projects.push(project);
                 }
                 Err(err) => {
@@ -952,8 +960,10 @@ impl Store {
         };
         !books.legacy_frozen
             && !books.frozen.contains(id)
-            && (books.files.get(id))
-                .is_some_and(|disk| !disk.conflict && disk.written == Some(digest(&json)))
+            && (books.files.get(id)).is_some_and(|disk| {
+                let now = Some(digest(&json));
+                !disk.conflict && (disk.written == now || disk.settled == now)
+            })
     }
 
     /// Whether project `id`'s file can't take a save now: it changed since
@@ -1009,7 +1019,7 @@ impl Store {
             }
             let disk = self.books.files.entry(id.clone()).or_default();
             let written = digest(&json);
-            if disk.written == Some(written) {
+            if disk.written == Some(written) || disk.settled == Some(written) {
                 continue;
             }
             if on_disk(&path, disk.written) != disk.written {
@@ -1027,6 +1037,7 @@ impl Store {
                 Ok(()) => {
                     *disk = Disk {
                         written: Some(written),
+                        settings: Some(stamp),
                         ..Disk::default()
                     };
                 }
@@ -1068,16 +1079,21 @@ impl Store {
 
     /// Project `project`, just read from its file: the settings in its
     /// settings file over the file's (`settings`). But where the file's
-    /// were edited since this store had the project (`was`), they stay,
-    /// to be sent to the flow daemon: a hand edit of the file still works.
-    fn own_settings(&mut self, project: &mut Project, was: Option<&Project>) {
+    /// were edited since gerdr read or wrote it (`was` their stamp then),
+    /// they stay, to be sent to the flow daemon: a hand edit of the file
+    /// still works.
+    fn own_settings(&mut self, project: &mut Project, was: Option<String>) {
         let id = project.id.clone();
         let own = settings::read(&self.books.root(), &id).unwrap_or_else(|err| {
             tracing::warn!("reading project {id}'s settings: {err}");
             None
         });
         let file = settings::ProjectSettings::of(project);
-        let edited = was.is_some_and(|was| settings::ProjectSettings::of(was) != file);
+        let stamp = file.stamp();
+        let edited = was.is_some_and(|was| was != stamp);
+        if let Some(disk) = self.books.files.get_mut(&id) {
+            disk.settings = Some(stamp);
+        }
         let base = own.as_ref().unwrap_or(&file).stamp();
         self.books.settings.insert(id.clone(), base);
         if edited {
@@ -1121,8 +1137,24 @@ impl Store {
         if settings::ProjectSettings::of(project) == now {
             return false;
         }
+        let json = |p: &Project| serde_json::to_vec_pretty(p).ok().map(|j| digest(&j));
+        let was = json(project);
         now.apply(project);
+        let settled = json(project);
+        if let Some(disk) = self.books.files.get_mut(id)
+            && was.is_some()
+            && (was == disk.written || was == disk.settled)
+        {
+            disk.settled = settled;
+        }
         true
+    }
+
+    /// Whether project `id`'s settings are as the flow daemon last had them.
+    pub fn settings_unchanged(&self, id: &str) -> bool {
+        self.project(id).is_some_and(|p| {
+            self.books.settings.get(id) == Some(&settings::ProjectSettings::of(p).stamp())
+        })
     }
 
     /// Write `state.json` if it changed here. If another gerdr wrote it
@@ -2949,6 +2981,22 @@ mod tests {
         assert_eq!((id.as_str(), base), ("web", &Some(own.stamp())));
         assert!(now.workflow.allow_same_reviewer);
         store.settings_sent("web", now.stamp());
+
+        // Changed on the web since: not worth a write, and no hand edit.
+        let before = std::fs::read(root.join("projects/web.json")).unwrap();
+        let mut web = now.clone();
+        web.before_start = "make web".into();
+        settings::write(&root, "web", &web).unwrap();
+        assert!(store.settings_came("web", web.clone()));
+        assert!(store.save_projects(&["web".into()]));
+        assert_eq!(
+            std::fs::read(root.join("projects/web.json")).unwrap(),
+            before
+        );
+        let mut reread = store.reread().store;
+        assert_eq!(reread.project("web").unwrap().before_start, "make web");
+        assert!(reread.settings_to_send().is_empty());
+        let own = web;
 
         // An edit of the project file by hand stays, to be sent on a reload.
         let path = root.join("projects/web.json");

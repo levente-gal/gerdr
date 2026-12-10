@@ -364,11 +364,13 @@ fn port(seen: Seen, key: &str, confirm: bool) -> Reply {
     };
     let file = crate::sys::paths::tilde(&path, crate::home_dir().as_deref());
     tracing::info!("web: ported {name} to {file}");
-    keep_shared(
-        project,
-        seen.stamp,
-        format!("Ported {name} to {file}: commit it for the team"),
-    )
+    let base = ProjectSettings::of(&project);
+    if let Err(why) = flow_link::set_settings(&project.id, base, seen.stamp) {
+        // The file is written all the same.
+        return refused(format!("Ported {name} to {file}, but: {why}"));
+    }
+    let text = format!("Ported {name} to {file}: commit it for the team");
+    Reply::json(&json!({ "said": [{ "text": text, "level": "success" }] }))
 }
 
 /// Take item `key` of the project's shared file over the user's.

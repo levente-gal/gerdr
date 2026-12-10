@@ -37,6 +37,7 @@ impl Gerdr {
         }
         self.view.features.all = all;
         self.flow_subscribe();
+        self.flow_take_settings();
         match store::take_moved() {
             0 => {}
             1 => self.show_success("Moved the activity of 1 feature to files of its own".into()),
@@ -210,9 +211,7 @@ impl Gerdr {
             Done::SandboxLeftoversRemoved { removed, problems } => {
                 self.sandbox_leftovers_removed(removed, problems);
             }
-            Done::SettingsRepos { project, result } => {
-                self.settings_repos_found(&project, result)
-            }
+            Done::SettingsRepos { project, result } => self.settings_repos_found(&project, result),
             Done::Found {
                 serial,
                 from,

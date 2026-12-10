@@ -6036,6 +6036,8 @@ impl Gerdr {
         self.ui.overlays.confirm = None;
         self.ui.overlays.tasks_panel = None;
         self.ui.overlays.machines_panel = None;
+        // What was typed there is saved, as by leaving it any way.
+        self.save_project_field();
         self.ui.overlays.project_settings = None;
         self.ui.overlays.new_feature = None;
         self.ui.overlays.feature_tab.drop_panel();

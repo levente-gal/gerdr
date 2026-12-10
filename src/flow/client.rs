@@ -32,6 +32,9 @@ const REJOIN_EVERY: Duration = Duration::from_secs(3);
 /// What the toast says when the daemon doesn't answer.
 pub const NOT_RUNNING: &str = "Flow not running";
 
+/// The source of the problem of project settings that aren't saved.
+const SETTINGS_PROBLEM: &str = "project-settings";
+
 /// What the toast says while a daemon restarted doesn't listen yet.
 const STARTING: &str = "Starting the flow daemon\u{2026}";
 
@@ -533,14 +536,68 @@ impl Gerdr {
                 probe,
             } => self.probe_came(project, slug, *probe),
             Push::Settings { project, settings } => {
-                // What differs from its shared file may have changed with them.
-                if self.projects.settings_came(&project, *settings)
-                    && self.project.as_deref() == Some(project.as_str())
-                {
-                    self.refresh_shared_marks();
+                self.project_settings_came(&project, *settings);
+            }
+        }
+    }
+
+    /// The flow daemon's settings of `project` are `settings`.
+    fn project_settings_came(
+        &mut self,
+        project: &str,
+        settings: crate::projects::settings::ProjectSettings,
+    ) {
+        if !self.projects.settings_came(project, settings) {
+            return;
+        }
+        self.settings_panel_stale(project);
+        // What differs from its shared file may have changed with them.
+        if self.project.as_deref() == Some(project) {
+            self.refresh_shared_marks();
+        }
+    }
+
+    /// Take the settings the flow daemon holds: they may have changed while
+    /// this desktop wasn't subscribed. One changed here too waits to be sent.
+    pub(crate) fn flow_take_settings(&mut self) {
+        let ids: Vec<String> = self
+            .projects
+            .projects
+            .iter()
+            .map(|p| p.id.clone())
+            .collect();
+        for project in ids {
+            if !self.projects.settings_unchanged(&project) {
+                continue;
+            }
+            let request = Request::Settings {
+                project: project.clone(),
+            };
+            match self.flow.call(&request, LOAD_TIME) {
+                Ok(Reply::Settings { settings, .. }) => {
+                    self.project_settings_came(&project, *settings)
+                }
+                Ok(Reply::Error { why }) => {
+                    crate::problems::report(
+                        SETTINGS_PROBLEM,
+                        format!("Couldn't read a project's settings: {why}"),
+                    );
+                }
+                Ok(_) => {}
+                Err(err) => {
+                    tracing::warn!("flow: reading {project}'s settings: {err}");
+                    return;
                 }
             }
         }
+    }
+
+    /// Project `project`'s settings changed here weren't taken: no toast
+    /// offers to undo them any more.
+    fn drop_setting_undo(&mut self, project: &str) {
+        self.drop_toasts(|t| {
+            matches!(&t.action, Some((_, MenuAction::ProjectSetting(c))) if c.project == project)
+        });
     }
 
     /// Send the flow daemon the project settings changed here: it alone
@@ -554,9 +611,13 @@ impl Gerdr {
                 base,
             };
             match self.flow.call(&request, PUT_TIME) {
-                Ok(Reply::SettingsSaved { stamp }) => self.projects.settings_sent(&project, stamp),
+                Ok(Reply::SettingsSaved { stamp }) => {
+                    self.projects.settings_sent(&project, stamp);
+                    crate::problems::clear(SETTINGS_PROBLEM);
+                }
                 Ok(Reply::Settings { settings, .. }) => {
-                    self.projects.settings_came(&project, *settings);
+                    self.project_settings_came(&project, *settings);
+                    self.drop_setting_undo(&project);
                     self.toast(
                         "The project's settings were changed elsewhere: your change wasn't saved"
                             .into(),
@@ -564,11 +625,16 @@ impl Gerdr {
                     );
                 }
                 Ok(Reply::Error { why }) => {
-                    tracing::warn!("flow: saving {project}'s settings: {why}");
-                    self.toast(
-                        format!("Couldn't save the project's settings: {why}"),
-                        Level::Error,
-                    );
+                    self.drop_setting_undo(&project);
+                    // Each save asks again: told once.
+                    let text = format!("Couldn't save the project's settings: {why}");
+                    let told = crate::problems::list()
+                        .iter()
+                        .any(|p| p.source == SETTINGS_PROBLEM && p.text == text);
+                    if !told {
+                        crate::problems::report(SETTINGS_PROBLEM, text.clone());
+                        self.toast(text, Level::Error);
+                    }
                 }
                 Ok(other) => {
                     let why = unexpected(&other);
@@ -580,6 +646,10 @@ impl Gerdr {
                 Err(err) => {
                     // Sent again once it runs (`flow_restarted`).
                     tracing::warn!("flow: saving {project}'s settings: {err}");
+                    crate::problems::report(
+                        SETTINGS_PROBLEM,
+                        "Project settings changed now are lost if gerdr quits before the flow runs again",
+                    );
                     self.flow_down();
                 }
             }
@@ -1166,6 +1236,9 @@ impl Gerdr {
             }
         }
         self.flow_subscribe();
+        // What still can't be saved says so again.
+        crate::problems::clear(SETTINGS_PROBLEM);
+        self.flow_take_settings();
         // What changed while it didn't run.
         self.projects.settings_all_out();
         self.flow_put_settings();

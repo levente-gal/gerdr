@@ -1349,7 +1349,7 @@ pub fn out_of_reach_text(found: &[String]) -> String {
 /// project leads out of it.
 fn outside_clash_text(port: u16, service: &str) -> String {
     format!(
-        "its copy of {service} has port {port}, which workflow.sandbox_outside leads out of it: take {port} out of the project file"
+        "its copy of {service} has port {port}, which workflow.sandbox_outside leads out of it: take {port} off the Sandbox tab of its project settings"
     )
 }
 
@@ -3085,7 +3085,7 @@ To fix them run 'python manage.py makemigrations --merge'\n";
         assert_eq!(found, ["DB (other-1, port 5433)"]);
         assert_eq!(
             outside_clash_text(8080, "web"),
-            "its copy of web has port 8080, which workflow.sandbox_outside leads out of it: take 8080 out of the project file"
+            "its copy of web has port 8080, which workflow.sandbox_outside leads out of it: take 8080 off the Sandbox tab of its project settings"
         );
     }
 

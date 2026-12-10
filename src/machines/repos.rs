@@ -391,7 +391,7 @@ impl Gerdr {
             tracing::info!("{project}: paired on {name}: {new:?}");
             if self.projects.save_projects(&[project.to_owned()]) {
                 self.show_success(format!(
-                    "Same repositories on {name}: {}. Kept under machine_folders in the project's file",
+                    "Same repositories on {name}: {}. Kept on the Project tab of its settings",
                     said.join(", ")
                 ));
             } else {
@@ -405,7 +405,7 @@ impl Gerdr {
             let list: Vec<String> = many.iter().map(|p| tilde(p, &home_there)).collect();
             tracing::info!("{project}: more than one clone of {folder} on {name}: {many:?}");
             self.show_warning(format!(
-                "{} has more than one clone on {name} ({}): name one under machine_folders in the project's file",
+                "{} has more than one clone on {name} ({}): name one on the Project tab of its settings",
                 tilde(&folder, &home_here),
                 list.join(", ")
             ));

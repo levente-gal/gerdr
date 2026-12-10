@@ -677,7 +677,8 @@ enum Pick {
 }
 
 /// Where the user picks AI review's agent, or lets Build's review itself.
-const REVIEWER_SETTING: &str = "pick another agent on AI review's page, or allow it on the Flow tab of the project settings";
+const REVIEWER_SETTING: &str =
+    "pick another agent on AI review's page, or allow it on the Flow tab of the project settings";
 
 /// The program a command line runs, without its folder: `claude` for
 /// `/usr/bin/claude --yes`.
