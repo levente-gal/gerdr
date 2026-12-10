@@ -537,7 +537,8 @@ impl Form {
             Standing::Idle if self.page == Page::Progress => {
                 return Some(Outcome::Close { done: false });
             }
-            Standing::Idle if self.waits == Waits::Opened => {
+            // What an earlier look came to, or none did: looked at now.
+            Standing::Idle | Standing::LookFailed { .. } if self.waits == Waits::Opened => {
                 self.waits = Waits::Nothing;
                 if self.kind == Kind::Setup && !self.found {
                     self.waits = Waits::Fill;
@@ -547,6 +548,12 @@ impl Form {
                         repos: None,
                     }));
                 }
+            }
+            // The look of an earlier opening: it fills the page too.
+            Standing::Looking
+                if self.waits == Waits::Opened && self.kind == Kind::Setup && !self.found =>
+            {
+                self.waits = Waits::Fill;
             }
             Standing::Idle | Standing::Looking => {}
             Standing::Review(_) if matches!(self.kind, Kind::Add { .. }) => {}
@@ -588,10 +595,9 @@ impl Form {
         None
     }
 
-    /// The daemon didn't take what was asked, for this reason.
-    pub fn refused(&mut self, why: Option<String>) {
+    /// The daemon didn't take what was asked: it can be asked again.
+    pub fn refused(&mut self) {
         self.waits = Waits::Nothing;
-        self.error = why;
     }
 
     /// The project was added to the list: it isn't again.
@@ -636,10 +642,16 @@ impl Form {
 
     /// Whether the failed step is one a pasted url goes on from.
     fn wants_url(&self) -> bool {
-        self.failed()
-            && (self.work())
-                .and_then(|w| w.steps.iter().find(|(_, done)| !done))
-                .is_some_and(|(step, _)| matches!(step, Step::Github | Step::Push))
+        let Some(Standing::Failed { work, .. }) = &self.standing else {
+            return false;
+        };
+        match work.steps.iter().find(|(_, done)| !done) {
+            Some((Step::Github | Step::Push, _)) => true,
+            Some((Step::Repo(folder), _)) => (work.plan.repos.iter()).any(|r| {
+                r.folder == *folder && matches!(r.from, RepoFrom::New { github: Some(_) })
+            }),
+            _ => false,
+        }
     }
 
     /// What the form shows on an output of `size`, each row with the spot
@@ -758,6 +770,10 @@ impl Form {
             }
             Some(Standing::Done { .. }) => {
                 rows.say(match work.add {
+                    true if work.steps.is_empty() && self.files.is_empty() => {
+                        "There is nothing to copy."
+                    }
+                    true if work.steps.is_empty() => "Your other checkouts have files git ignores.",
                     true => {
                         "The repository is there. gerdr edited the home's files for it: \
                              commit them when you are ready."
@@ -933,9 +949,10 @@ impl Form {
                 (word, style)
             })
             .collect();
-        let title = match self.kind {
-            Kind::Add { .. } => "Add repository",
-            _ if self.work().is_some_and(|w| w.add) => "Add repository",
+        let title = match (self.work(), &self.kind) {
+            (Some(work), _) if work.add && work.steps.is_empty() => "Copy ignored files",
+            (Some(work), _) if work.add => "Add repository",
+            (None, Kind::Add { .. }) => "Add repository",
             _ => "Set up home repository",
         };
         let name = self.name.trim();
@@ -1280,6 +1297,13 @@ fn step_words(step: &Step, work: &Work) -> String {
 /// What a toast says of the setup of project `name` that just ended.
 pub(crate) fn ended(standing: &Standing, name: &str) -> Option<(String, bool)> {
     match standing {
+        // All but the copy after it is done.
+        Standing::Failed { work, .. } if work.steps.iter().all(|(_, done)| *done) => {
+            Some((format!("Copying files into {name} failed"), false))
+        }
+        Standing::Done { work, .. } if work.add && work.steps.is_empty() => {
+            Some((format!("{name}'s ignored files were looked for"), true))
+        }
         Standing::Done { work, .. } if work.add => {
             Some((format!("Repository added to {name}"), true))
         }
@@ -1550,9 +1574,9 @@ pub(crate) mod tests {
             Step::Repo("tools".into()),
             Step::Files,
             Step::Commit,
+            Step::Settings,
             Step::Github,
             Step::Push,
-            Step::Settings,
         ];
         Work {
             plan: review().plan,
@@ -1591,7 +1615,7 @@ pub(crate) mod tests {
         let mut end = reviewing(review());
         go_to(&mut end, Spot::GithubOwner);
         let mut stopped = Form::new(Kind::Setup, "acme", "Acme");
-        stopped.came(failed(5));
+        stopped.came(failed(6));
         let mut working = Form::new(Kind::Setup, "acme", "Acme");
         working.came(Standing::Working(work(false, 2)));
         let mut done = Form::new(Kind::Setup, "acme", "Acme");
@@ -1649,6 +1673,11 @@ pub(crate) mod tests {
                 repos: None,
             }))
         );
+        // Closed and opened meanwhile, it fills as well.
+        let mut again = Form::new(Kind::Setup, "acme", "Acme");
+        again.came(Standing::Looking);
+        again.came(Standing::Review(Box::new(review())));
+        assert_eq!(again.repos.len(), 3);
         // Not asked twice, and Next waits for it.
         assert_eq!(form.came(Standing::Idle), None);
         assert_eq!(press(&mut form, "Enter"), None);
@@ -1659,7 +1688,7 @@ pub(crate) mod tests {
         assert_eq!(&*form.folder, "/srv/acme");
         assert_eq!(form.repos.len(), 3);
         // One that failed or is at work shows at once.
-        for standing in [failed(5), Standing::Working(work(false, 2))] {
+        for standing in [failed(6), Standing::Working(work(false, 2))] {
             let mut form = Form::new(Kind::Setup, "acme", "Acme");
             assert_eq!(form.came(standing), None);
             assert_eq!(form.page, Page::Progress);
@@ -1837,7 +1866,7 @@ pub(crate) mod tests {
     #[test]
     fn a_failed_push_goes_on_with_a_pasted_url_and_another_step_without() {
         let mut form = Form::new(Kind::Setup, "acme", "Acme");
-        form.came(failed(5));
+        form.came(failed(6));
         type_in(&mut form, "git@h:o/r.git");
         assert_eq!(
             press(&mut form, "Enter"),
@@ -1846,6 +1875,9 @@ pub(crate) mod tests {
             }))
         );
         assert_eq!(press(&mut form, "Enter"), None, "asked once");
+        // So does a new repository's on GitHub; a clone doesn't.
+        form.came(failed(2));
+        assert_eq!(form.spots(), [Spot::Url]);
         form.came(failed(1));
         assert!(form.spots().is_empty());
         // Or it is left as it is, for good.
@@ -1928,8 +1960,7 @@ pub(crate) mod tests {
             press(&mut form, "Enter"),
             Some(Outcome::Ask(Ask::Add { home, repo: made }))
         );
-        form.refused(Some("busy".into()));
-        assert_eq!(form.error.as_deref(), Some("busy"));
+        form.refused();
         form.source.set("acme/web");
         assert!(!form.spots().contains(&Spot::SourceOwner));
         assert!(matches!(
@@ -1980,7 +2011,7 @@ pub(crate) mod tests {
 
     #[test]
     fn how_it_ended_is_told_with_the_step_that_failed() {
-        let (text, well) = ended(&failed(6), "Acme").unwrap();
+        let (text, well) = ended(&failed(7), "Acme").unwrap();
         assert!(!well);
         assert_eq!(
             text,

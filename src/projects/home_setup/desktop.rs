@@ -2,7 +2,6 @@
 //! it stands, and opens the project once done.
 
 use std::path::PathBuf;
-use std::time::Duration;
 
 use smithay::{
     input::keyboard::{Keysym, ModifiersState},
@@ -12,17 +11,9 @@ use smithay::{
 use super::form::{self, Kind, Outcome, Page};
 use super::{Ask, Standing};
 use crate::{
-    Gerdr, chrome,
-    flow::{Reply, Request},
-    ui::menu::MenuAction,
-    ui::scroll::Motion,
-    ui::text_field::TextField,
-    ui::toast::Level,
-    ui::tooltip::Tooltip,
+    Gerdr, chrome, ui::menu::MenuAction, ui::scroll::Motion, ui::text_field::TextField,
+    ui::toast::Level, ui::tooltip::Tooltip,
 };
-
-/// How long the flow has to take an ask: it answers at once.
-const ASK_TIME: Duration = Duration::from_secs(5);
 
 impl Gerdr {
     /// Open the Set up home repository form for `project`, or (`None`) for
@@ -76,41 +67,19 @@ impl Gerdr {
         }
     }
 
-    /// Ask the flow for `ask`, for the form's project; not taken, the form
-    /// says why.
+    /// Ask the flow for `ask`, for the form's project.
     fn ask_home_setup(&mut self, ask: Ask) {
         let Some(form) = &self.ui.overlays.home_setup.form else {
             return;
         };
-        let starts = matches!(
-            ask,
-            Ask::Start { .. } | Ask::Continue { .. } | Ask::Add { .. }
-        );
+        let works = !matches!(ask, Ask::Standing | Ask::Look { .. } | Ask::Dismiss);
         let project = form.project.clone();
-        let request = Request::HomeSetup {
-            project: project.clone(),
-            ask,
-        };
-        let why = match self.flow.call(&request, ASK_TIME) {
-            Ok(Reply::Done { .. }) => {
-                if starts {
-                    self.ui.overlays.home_setup.working.insert(project);
-                }
-                return;
-            }
-            Ok(Reply::Refused { why, .. } | Reply::Error { why }) => Some(why),
-            Ok(other) => {
-                tracing::warn!("flow: home setup of {project}: {other:?}");
-                Some("The flow daemon answered something unexpected.".into())
-            }
-            Err(err) => {
-                tracing::warn!("flow: home setup of {project}: {err}");
-                self.flow_down();
-                Some(format!("{}.", crate::flow::client::NOT_RUNNING))
-            }
-        };
-        if let Some(form) = &mut self.ui.overlays.home_setup.form {
-            form.refused(why);
+        let took = self.flow_home_setup(&project, ask);
+        let setup = &mut self.ui.overlays.home_setup;
+        if took && works {
+            setup.working.insert(project);
+        } else if !took && let Some(form) = &mut setup.form {
+            form.refused();
         }
     }
 

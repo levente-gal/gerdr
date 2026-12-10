@@ -236,7 +236,7 @@ impl Client {
         Ok(false)
     }
 
-    pub(crate) fn call(&mut self, request: &Request, time: Duration) -> Result<Reply, String> {
+    fn call(&mut self, request: &Request, time: Duration) -> Result<Reply, String> {
         if self.conn.is_none() {
             // Not started again here: a save waits for no new daemon.
             let (conn, ours) = Conn::open(self.display.as_ref()).map_err(|e| e.to_string())?;
@@ -1057,7 +1057,6 @@ impl Gerdr {
     /// Ask the flow daemon `ask` of project `project`'s home setup: whether
     /// it took it; the user is told why not. Where it stands comes later
     /// (`home_setup_came`).
-    #[allow(dead_code, reason = "the form's, built beside this")]
     pub(crate) fn flow_home_setup(
         &mut self,
         project: &str,
@@ -1157,7 +1156,7 @@ impl Gerdr {
 
     /// Say the daemon isn't running: with a toast unless one is shown, and
     /// in the problems until it runs again.
-    pub(crate) fn flow_down(&mut self) {
+    fn flow_down(&mut self) {
         self.flow_rejoin();
         if !std::mem::replace(&mut self.flow.told, true) {
             crate::problems::report(
