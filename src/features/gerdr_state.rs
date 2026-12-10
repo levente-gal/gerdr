@@ -184,9 +184,10 @@ impl Gerdr {
                 project,
                 slug,
                 missing,
+                branches,
             } => {
                 self.unbusy(&project, &slug, Job::Sandbox);
-                self.sandbox_tools_found(&project, &slug, missing);
+                self.sandbox_tools_found(&project, &slug, missing, &branches);
             }
             // The flow daemon's: none comes here.
             Done::SandboxAsked { project, slug, .. } => {

@@ -733,11 +733,13 @@ pub(crate) enum Done {
         result: Result<crate::machines::remote_sandbox::StopAfar, String>,
     },
     /// What a sandbox needs here was looked for before asking for its
-    /// commands: what is missing, in words.
+    /// commands: what is missing, in words, and the branches checked out in
+    /// the main worktrees it runs commands in.
     SandboxTools {
         project: String,
         slug: String,
         missing: Option<String>,
+        branches: BTreeMap<PathBuf, String>,
     },
     /// Starting a feature's sandbox ended; `stopped`: because it was asked to.
     Sandbox {

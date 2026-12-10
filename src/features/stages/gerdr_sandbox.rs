@@ -21,7 +21,7 @@
 
 use crate::features::stages::sandbox_change::SandboxChange;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -180,6 +180,9 @@ pub struct SandboxLine {
     pub name: String,
     /// The feature holds that repository: it runs from its worktree.
     pub held: bool,
+    /// The branch checked out in that repository's main worktree, when it
+    /// runs from there and that is known.
+    pub branch: Option<String>,
     /// Where it runs.
     pub dir: PathBuf,
     /// The project's words for it, without a comment's `#`.
@@ -197,7 +200,10 @@ impl SandboxLine {
     pub fn place(&self) -> String {
         let mut place = self.name.clone();
         if !self.held {
-            place.push_str(" \u{b7} from main");
+            place.push_str(" \u{b7} main worktree");
+            if let Some(branch) = &self.branch {
+                place.push_str(&format!(", on {branch}"));
+            }
         }
         if self.first {
             place.push_str(" \u{b7} runs first");
@@ -249,6 +255,7 @@ pub fn lines_of(
                     repo: repo.clone(),
                     name: name.clone(),
                     held: held.is_some(),
+                    branch: None,
                     dir: dir.clone(),
                     words: words.to_owned(),
                     command: sandbox_run::in_worktrees(words, &feature.repos),
@@ -452,8 +459,12 @@ impl Gerdr {
         };
         let busy_now = self.busy_with(project, slug, Job::Sandbox).is_some();
         if !here || busy_now {
-            return self.ask_sandbox_commands(project, slug);
+            return self.ask_sandbox_commands(project, slug, &BTreeMap::new());
         }
+        let outside: BTreeSet<PathBuf> = (self.sandbox_lines(&feature).into_iter())
+            .filter(|line| !line.held)
+            .map(|line| line.dir)
+            .collect();
         let busy = Busy {
             project: project.to_owned(),
             slug: slug.to_owned(),
@@ -468,10 +479,18 @@ impl Gerdr {
         self.feature_work(Some(busy), move |_| {
             let missing = sandbox_run::tools_missing(&Host::Here)
                 .or_else(|| sandbox_run::engines(&Host::Here).err());
+            // None on a detached HEAD.
+            let branch = |dir: &Path| {
+                crate::git::runner::read(dir, &["symbolic-ref", "-q", "--short", "HEAD"])
+            };
+            let branches = (outside.into_iter())
+                .filter_map(|dir| branch(&dir).map(|b| (dir, b.trim().to_owned())))
+                .collect();
             Done::SandboxTools {
                 project,
                 slug,
                 missing,
+                branches,
             }
         });
     }
@@ -484,30 +503,46 @@ impl Gerdr {
         project: &str,
         slug: &str,
         missing: Option<String>,
+        branches: &BTreeMap<PathBuf, String>,
     ) {
         let title = (self.feature(project, slug)).map_or_else(String::new, |f| f.title.clone());
         let Some(why) = missing else {
             crate::problems::clear(TOOLS_PROBLEMS);
-            return self.ask_sandbox_commands(project, slug);
+            return self.ask_sandbox_commands(project, slug, branches);
         };
         let text = failed_text(&title, &why);
         crate::problems::report(TOOLS_PROBLEMS, text.clone());
         self.show_error(text);
     }
 
-    /// Ask which commands feature `slug`'s sandbox runs, then start it. What
-    /// runs first is listed first, as it runs.
-    pub(crate) fn ask_sandbox_commands(&mut self, project: &str, slug: &str) {
+    /// The commands `feature`'s sandbox can run. What runs first is listed
+    /// first, as it runs.
+    fn sandbox_lines(&self, feature: &Feature) -> Vec<SandboxLine> {
+        let prepares = self.projects.workflows(feature, |w| w.prepare.clone());
+        let runs = self.projects.workflows(feature, |w| w.run.clone());
+        let mut lines = lines_of(feature, &prepares, true);
+        lines.extend(lines_of(feature, &runs, false));
+        lines
+    }
+
+    /// Ask which commands feature `slug`'s sandbox runs, then start it, saying
+    /// which of `branches` each main worktree is on.
+    pub(crate) fn ask_sandbox_commands(
+        &mut self,
+        project: &str,
+        slug: &str,
+        branches: &BTreeMap<PathBuf, String>,
+    ) {
         let Some(feature) = self.feature(project, slug).cloned() else {
             return;
         };
         if !self.can_start_sandbox(&feature) {
             return;
         }
-        let prepares = self.projects.workflows(&feature, |w| w.prepare.clone());
-        let runs = self.projects.workflows(&feature, |w| w.run.clone());
-        let mut lines = lines_of(&feature, &prepares, true);
-        lines.extend(lines_of(&feature, &runs, false));
+        let mut lines = self.sandbox_lines(&feature);
+        for line in lines.iter_mut().filter(|line| !line.held) {
+            line.branch = branches.get(&line.dir).cloned();
+        }
         if lines.is_empty() {
             return self.sandbox_act(project, slug, SandboxAct::Start);
         }
@@ -2049,6 +2084,7 @@ mod tests {
             repo: "web".to_owned(),
             name: "web".to_owned(),
             held: true,
+            branch: None,
             dir: PathBuf::new(),
             words: "npm start".to_owned(),
             command: "npm start".to_owned(),
@@ -2061,7 +2097,16 @@ mod tests {
             first: true,
             ..line
         };
-        assert_eq!(outside.place(), "web \u{b7} from main \u{b7} runs first");
+        assert_eq!(
+            outside.place(),
+            "web \u{b7} main worktree \u{b7} runs first"
+        );
+        let on_branch = SandboxLine {
+            branch: Some("dev".to_owned()),
+            first: false,
+            ..outside
+        };
+        assert_eq!(on_branch.place(), "web \u{b7} main worktree, on dev");
     }
 
     #[test]
