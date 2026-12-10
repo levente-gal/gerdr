@@ -1071,6 +1071,9 @@ pub struct Job<'a> {
     /// This machine's id, for what's started to say whose it is. Empty if it has none.
     pub owner: &'a str,
     pub repos: &'a [Repo],
+    /// The main worktrees its commands run in, of repositories the feature
+    /// doesn't hold.
+    pub main_folders: &'a [PathBuf],
     /// The folders whose compose projects are the feature's: its projects'.
     pub roots: &'a [PathBuf],
     /// The sandbox's own folder.
@@ -1093,6 +1096,12 @@ impl Job<'_> {
     fn roots(&self) -> Vec<PathBuf> {
         let mains = self.repos.iter().map(|repo| repo.main.clone());
         self.roots.iter().cloned().chain(mains).collect()
+    }
+
+    /// What the `.env` files of the folders it runs from say.
+    fn env_files(&self) -> impl Iterator<Item = String> {
+        let worktrees = self.repos.iter().map(|repo| &repo.worktree);
+        (worktrees.chain(self.main_folders)).filter_map(|dir| self.host.read(&dir.join(".env")))
     }
 }
 
@@ -1284,13 +1293,11 @@ fn start_into(
     Ok(())
 }
 
-/// What the `.env` files of the feature's repositories can reach, unless the
+/// What the `.env` files of the folders it runs from can reach, unless the
 /// project set it otherwise for sandboxes.
 fn outward_of(job: &Job) -> Vec<String> {
     let mut keys: Vec<String> = job
-        .repos
-        .iter()
-        .filter_map(|repo| job.host.read(&repo.worktree.join(".env")))
+        .env_files()
         .flat_map(|text| outward_keys(&text))
         .filter(|key| !overridden(key, job.env))
         .collect();
@@ -1299,7 +1306,7 @@ fn outward_of(job: &Job) -> Vec<String> {
     keys
 }
 
-/// What the `.env` files of the feature's repositories point at that the
+/// What the `.env` files of the folders it runs from point at that the
 /// sandbox won't have, going by what the project set for sandboxes.
 fn out_of_reach_of(job: &Job, containers: &[sandbox::Container]) -> Vec<String> {
     let roots = job.roots();
@@ -1312,9 +1319,7 @@ fn out_of_reach_of(job: &Job, containers: &[sandbox::Container]) -> Vec<String> 
         .collect();
     let containers = &containers;
     let mut found: Vec<String> = job
-        .repos
-        .iter()
-        .filter_map(|repo| job.host.read(&repo.worktree.join(".env")))
+        .env_files()
         .flat_map(|text| sandbox::out_of_reach(&sandbox_pairs(&text, job.env), containers, &roots))
         .collect();
     found.sort();
@@ -2988,6 +2993,7 @@ To fix them run 'python manage.py makemigrations --merge'\n";
             slug: "f",
             owner: "",
             repos: &repos,
+            main_folders: &[],
             roots: std::slice::from_ref(&root),
             dir: Path::new("/w/sandbox"),
             prepare: &[],
@@ -2998,6 +3004,48 @@ To fix them run 'python manage.py makemigrations --merge'\n";
             stop: &stop,
         };
         assert_eq!(job.roots(), [root.clone(), PathBuf::from("/w/Asset-Track")]);
+    }
+
+    #[test]
+    fn a_main_folder_it_runs_from_is_checked_too() {
+        let dir = std::env::temp_dir().join(format!("gerdr-main-env-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let env = "SMTP_HOST=mail.example.com\nDB=postgres://me@127.0.0.1:5433/app\n";
+        fs::write(dir.join(".env"), env).unwrap();
+        let repos = [repo("/w/app/api", "/w/app/.features/f/api")];
+        let other = sandbox::Container {
+            name: "other-1".to_owned(),
+            engine: Engine::Docker,
+            image: "postgres".to_owned(),
+            compose: None,
+            ports: vec![5433],
+            pod: None,
+        };
+        let stop = AtomicBool::new(false);
+        let mut job = Job {
+            host: &Host::Here,
+            project: "p",
+            slug: "f",
+            owner: "",
+            repos: &repos,
+            main_folders: std::slice::from_ref(&dir),
+            roots: &[PathBuf::from("/w/app")],
+            dir: Path::new("/w/sandbox"),
+            prepare: &[],
+            env: &[],
+            taken: &[],
+            pages: &[],
+            outside: &[],
+            stop: &stop,
+        };
+        let outward = outward_of(&job);
+        let found = out_of_reach_of(&job, std::slice::from_ref(&other));
+        job.main_folders = &[];
+        let without = outward_of(&job);
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(outward, ["SMTP_HOST"]);
+        assert_eq!(found, ["DB (other-1, port 5433)"]);
+        assert!(without.is_empty());
     }
 
     #[test]
@@ -3022,6 +3070,7 @@ To fix them run 'python manage.py makemigrations --merge'\n";
             slug: "f",
             owner: "",
             repos: &repos,
+            main_folders: &[],
             roots: &[PathBuf::from("/w/app")],
             dir: &dir,
             prepare: &[],
@@ -3063,6 +3112,7 @@ To fix them run 'python manage.py makemigrations --merge'\n";
             slug: "test",
             owner: "me",
             repos: &[],
+            main_folders: &[],
             roots: std::slice::from_ref(&root),
             dir: &dir,
             prepare: &[],
@@ -3237,6 +3287,7 @@ To fix them run 'python manage.py makemigrations --merge'\n";
             slug: "test",
             owner: "me",
             repos: &[],
+            main_folders: &[],
             roots: std::slice::from_ref(&root),
             dir: &dir,
             prepare: &[],

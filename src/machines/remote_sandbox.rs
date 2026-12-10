@@ -199,12 +199,17 @@ impl ThereJob {
             })
             .collect();
         let host = Host::There(reach.clone());
+        let lines = self.prepares.iter().chain(&self.runs);
+        let main_folders: Vec<std::path::PathBuf> = (gerdr_sandbox::main_folders(lines).iter())
+            .map(|dir| paths.map(dir))
+            .collect();
         let job = sandbox_run::Job {
             host: &host,
             project: &self.feature.project,
             slug: &self.feature.slug,
             owner: &crate::machines::lease::own_id_made().unwrap_or_default(),
             repos: &repos,
+            main_folders: &main_folders,
             roots: &roots,
             dir: &dir,
             prepare: &prepare,

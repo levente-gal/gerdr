@@ -274,6 +274,15 @@ pub fn lines_of(
     out
 }
 
+/// The main worktrees those of `lines` that run do so in.
+pub(crate) fn main_folders<'a>(lines: impl IntoIterator<Item = &'a SandboxLine>) -> Vec<PathBuf> {
+    let dirs: BTreeSet<PathBuf> = (lines.into_iter())
+        .filter(|line| line.on && !line.held)
+        .map(|line| line.dir.clone())
+        .collect();
+    dirs.into_iter().collect()
+}
+
 /// Whether anything in `lists` can run.
 pub(crate) fn has_commands(lists: &PerProject<BTreeMap<String, Vec<String>>>) -> bool {
     std::iter::once(&lists.home)
@@ -1269,8 +1278,10 @@ impl crate::flow::engine::Engine {
                 };
             }
             let tools = Tools::detect();
-            let prepare: Vec<sandbox_run::PrepareStep> = lines_of(&feature, &prepares, true)
-                .into_iter()
+            let first = lines_of(&feature, &prepares, true);
+            let later = lines_of(&feature, &runs, false);
+            let main_folders = main_folders(first.iter().chain(&later));
+            let prepare: Vec<sandbox_run::PrepareStep> = (first.into_iter())
                 .filter(|line| line.on)
                 .map(|line| sandbox_run::PrepareStep {
                     line: background_command(&line.command, &line.dir, &feature.dir, &venv, &tools),
@@ -1288,6 +1299,7 @@ impl crate::flow::engine::Engine {
                 slug: &slug,
                 owner: &crate::machines::lease::own_id_made().unwrap_or_default(),
                 repos: &feature.repos,
+                main_folders: &main_folders,
                 roots: &roots,
                 dir: &dir,
                 prepare: &prepare,
@@ -1990,6 +2002,7 @@ mod tests {
     fn a_repository_held_runs_in_its_worktree_others_in_main() {
         let root = std::env::temp_dir().join(format!("gerdr-sandbox-{}", std::process::id()));
         std::fs::create_dir_all(root.join("web")).unwrap();
+        std::fs::create_dir_all(root.join("docs")).unwrap();
         let f = feature_with(&root);
         let api_main = f.repos[0].main.display().to_string();
         let lists = PerProject::all(BTreeMap::from([
@@ -2002,6 +2015,7 @@ mod tests {
                 ],
             ),
             ("web".to_owned(), vec!["npm run dev".to_owned()]),
+            ("docs".to_owned(), vec!["# mkdocs serve".to_owned()]),
             ("gone".to_owned(), vec!["nope".to_owned()]),
         ]));
         let lines = lines_of(&f, &lists, false);
@@ -2019,6 +2033,7 @@ mod tests {
                 (root.join("web"), "npm run dev".to_owned()),
             ]
         );
+        assert_eq!(main_folders(&lines), [root.join("web")]);
         std::fs::remove_dir_all(&root).unwrap();
     }
 
