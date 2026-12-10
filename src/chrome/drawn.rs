@@ -37,6 +37,8 @@ pub struct Drawn {
     pub inbox: Option<InboxLayout>,
     pub scrollback: Option<ScrollbackLayout>,
     pub stats: Option<StatsLayout>,
+    /// The project settings panel, laid out as the stats panel.
+    pub settings: Option<StatsLayout>,
     pub machines: Option<MachinesLayout>,
     /// The footer, in footer coordinates (its top at the output's
     /// bottom less its height).

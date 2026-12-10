@@ -1008,6 +1008,7 @@ impl StatsPanel {
             .then_some(selected);
         StatsView {
             title,
+            tabs: chrome::STATS_TABS.map(String::from).to_vec(),
             tab: TABS.iter().position(|t| *t == self.scope.tab).unwrap_or(0),
             scope: detail.is_none().then(|| {
                 let name = self.project.as_ref().map(|(_, name)| short(name, 24));

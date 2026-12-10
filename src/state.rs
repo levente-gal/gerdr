@@ -204,6 +204,8 @@ pub struct Overlays {
     pub confirm: Option<ui::confirm::ConfirmDialog>,
     /// The stats panel on the AI work, while it is open (see `stats_panel`).
     pub(crate) ai_stats: Option<ai_work::panel::StatsPanel>,
+    /// A project's settings panel, while it is open (see `settings_panel`).
+    pub(crate) project_settings: Option<crate::projects::settings_panel::SettingsPanel>,
     /// The stats panel as it was when it opened a file in the scrollback
     /// viewer: closing the viewer shows it again.
     pub(crate) ai_stats_behind: Option<ai_work::panel::StatsPanel>,

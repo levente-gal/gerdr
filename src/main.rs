@@ -1361,6 +1361,9 @@ pub enum Action {
     ToggleChat,
     /// Open the stats panel on the features' AI work, or close it again.
     AiStats,
+    /// Open the shown project's settings panel, or close it again (see
+    /// `settings_panel`).
+    ProjectSettings,
     /// Give the keys to the criteria strip over the sandbox's app shown,
     /// unfolded, or back to the app (see `criteria_strip`).
     Criteria,
@@ -4521,6 +4524,7 @@ impl Gerdr {
             Action::Scrollback => self.open_focused_scrollback(),
             Action::ToggleChat => self.toggle_chat(),
             Action::AiStats => self.toggle_ai_stats(),
+            Action::ProjectSettings => self.toggle_project_settings(None),
             Action::Criteria => self.toggle_criteria_keys(),
             // Nothing to keep running without a project.
             Action::Quit if self.project.is_none() => self.quit_app(projects::Stops::default()),
@@ -6027,6 +6031,7 @@ impl Gerdr {
         self.ui.overlays.confirm = None;
         self.ui.overlays.tasks_panel = None;
         self.ui.overlays.machines_panel = None;
+        self.ui.overlays.project_settings = None;
         self.ui.overlays.new_feature = None;
         self.ui.overlays.feature_tab.drop_panel();
         self.project = Some(id.to_owned());
@@ -6955,6 +6960,7 @@ impl Gerdr {
             inbox,
             scrollback: self.scrollback_view(),
             stats: self.ai_stats_view(),
+            settings: self.project_settings_view(),
             criteria_strip: self.criteria_strip_view(),
             toasts: self.toast_views(),
             // A file's tab is flat: its page has no bar (see `doc_tab`).

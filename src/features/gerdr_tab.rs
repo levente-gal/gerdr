@@ -360,6 +360,35 @@ impl Gerdr {
         t.on_rail().chord_of(outcome)
     }
 
+    /// The `⋯` menu's row making the agent lit on `stage`'s page the one
+    /// every feature of the project starts there (`workflow.agents`), unless
+    /// it is already.
+    fn every_feature_row(
+        &self,
+        feature: &Feature,
+        stage: Stage,
+    ) -> Option<crate::ui::menu::MenuItem> {
+        use crate::projects::settings_panel::{Change, Setting};
+        if !crate::features::stages::agents::agent_stages().contains(&stage) {
+            return None;
+        }
+        let chips = self.chips_of(&feature.project, &feature.slug, stage);
+        let lit = chips.into_iter().find(|c| c.lit)?.name;
+        let workflow = &self.projects.project(&feature.project)?.workflow;
+        if (workflow.agents.get(&stage)).is_some_and(|a| a.eq_ignore_ascii_case(&lit)) {
+            return None;
+        }
+        let change = Change {
+            project: feature.project.clone(),
+            stage,
+            to: Setting::Agent(Some(lit.clone())),
+            reopen: false,
+        };
+        let label = format!("Use {lit} for {} in every feature", stage.label());
+        let action = crate::ui::menu::MenuAction::ProjectSetting(Box::new(change));
+        Some(crate::ui::menu::MenuItem::new(&label, action))
+    }
+
     pub(super) fn open_feature_menu(&mut self, feature: &Feature, ctx: RowCtx) {
         use crate::ui::menu::{MenuAction, MenuItem, MenuSpec};
         let Some((view, layout)) = self.feature_tab_parts() else {
@@ -386,6 +415,9 @@ impl Gerdr {
                 }
                 items.push(row);
             }
+        }
+        if let Some(row) = stage.and_then(|stage| self.every_feature_row(feature, stage)) {
+            items.push(row);
         }
         if !view.remove.is_empty() {
             let outcomes = [

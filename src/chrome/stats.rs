@@ -108,7 +108,10 @@ pub const STATS_DELETE_COLUMN: i32 = DELETE_BUTTON;
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct StatsView {
     pub title: String,
-    /// The tab shown, by index into `STATS_TABS`.
+    /// The tabs' labels, in order: `STATS_TABS`, or the project settings
+    /// panel's sections, which it paints through this panel's table.
+    pub tabs: Vec<String>,
+    /// The tab shown, by index into `tabs`.
     pub tab: usize,
     /// The scope's choice: the open project's name (none without one) and
     /// whether all projects are shown. `None` in a feature's detail.
@@ -142,7 +145,7 @@ pub struct StatsView {
 /// What the pointer is over in the panel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StatsHit {
-    /// A tab, by index into `STATS_TABS`.
+    /// A tab, by index into `StatsView::tabs`.
     Tab(usize),
     /// The scope's choice: all projects, or the open one.
     Scope(bool),
@@ -165,7 +168,7 @@ pub struct StatsLayout {
     pub scope: Option<(Rect, [Rect; 2])>,
     pub back: Option<Rect>,
     /// The tabs' track, and a segment each.
-    pub tabs: (Rect, [Rect; 3]),
+    pub tabs: (Rect, Vec<Rect>),
     pub query: Rect,
     /// The first set's column titles.
     pub header: Option<Rect>,
@@ -230,9 +233,10 @@ pub fn stats_layout(view: &StatsView, size: Size<i32, Logical>) -> StatsLayout {
             (TAB_SEGMENT, row_button()).into(),
         )
     };
+    let count = view.tabs.len() as i32;
     let tabs_track = Rectangle::new(
         (x + HELP_PADDING, tab_y).into(),
-        (3 * TAB_SEGMENT, row_button()).into(),
+        (count * TAB_SEGMENT, row_button()).into(),
     );
     let query_x = tabs_track.loc.x + tabs_track.size.w + COL_GAP;
     let query = Rectangle::new(
@@ -292,7 +296,7 @@ pub fn stats_layout(view: &StatsView, size: Size<i32, Logical>) -> StatsLayout {
         title,
         scope,
         back,
-        tabs: (tabs_track, [tab(0), tab(1), tab(2)]),
+        tabs: (tabs_track, (0..count).map(tab).collect()),
         query,
         header,
         list,
@@ -418,7 +422,7 @@ pub fn stats_field(view: &StatsView, layout: &StatsLayout, scale: f64) -> Option
 
 /// The panel's rects a press can land on, for outlining them.
 pub(super) fn stats_hit_rects(layout: &StatsLayout) -> Vec<Rect> {
-    let mut rects: Vec<Rect> = layout.tabs.1.to_vec();
+    let mut rects: Vec<Rect> = layout.tabs.1.clone();
     rects.extend(layout.scope.iter().flat_map(|(_, segs)| *segs));
     rects.extend(layout.back);
     rects.push(layout.query);
@@ -550,10 +554,9 @@ impl Painter {
                 p.accent,
             );
         }
-        let segments: Vec<(&str, Rect)> = STATS_TABS
-            .iter()
+        let segments: Vec<(&str, Rect)> = (view.tabs.iter())
             .zip(tabs)
-            .map(|(label, rect)| (*label, shift(*rect)))
+            .map(|(label, rect)| (label.as_str(), shift(*rect)))
             .collect();
         let hover = match view.hover {
             Some(StatsHit::Tab(i)) => Some(i),
@@ -757,6 +760,7 @@ mod tests {
             right: false,
         };
         StatsView {
+            tabs: STATS_TABS.map(String::from).to_vec(),
             scope: Some((Some("gerdr".into()), false)),
             header: true,
             columns: vec![vec![col(0), col(100), col(60)]],

@@ -807,6 +807,56 @@ pub(crate) fn fires(feature: &Feature, stage: Stage) -> bool {
     }
 }
 
+/// The stages whose agent a project's settings pick: those a new feature
+/// starts one on, but Ship, whose agent is Build's.
+pub(crate) fn agent_stages() -> Vec<Stage> {
+    let feature = Feature::default();
+    (Stage::ALL.into_iter())
+        .filter(|s| *s != Stage::Ship && fires(&feature, *s))
+        .collect()
+}
+
+/// The agent `stage` of a new feature starts when the project's `workflow`
+/// sets none for it: the project settings panel's word for a stage left
+/// unset. Err: why none can.
+pub(crate) fn unset_agent(
+    stage: Stage,
+    workflow: &Workflow,
+    installed: &[CliAgent],
+) -> Result<String, String> {
+    let mut workflow = workflow.clone();
+    workflow.agents.remove(&stage);
+    project_agent(stage, &workflow, installed)
+}
+
+/// The agent `stage` of a new feature starts with the project's `workflow`.
+/// Err: why none can, such as AI review set to Build's.
+pub(crate) fn project_agent(
+    stage: Stage,
+    workflow: &Workflow,
+    installed: &[CliAgent],
+) -> Result<String, String> {
+    let workflow = Some(workflow);
+    let mut feature = Feature::default();
+    // Plan review would rather not have Plan's.
+    if stage == Stage::PlanReview
+        && let Pick::Agent(agent, command) =
+            default_pick(&feature, Stage::Plan, workflow, installed)
+    {
+        let run = StageRun {
+            agent,
+            command,
+            ..StageRun::default()
+        };
+        feature.runs.insert(Stage::Plan, run);
+    }
+    match default_pick(&feature, stage, workflow, installed) {
+        Pick::Agent(name, _) => Ok(name),
+        Pick::NoCli => Err("No coding agent CLI is installed".into()),
+        Pick::Refused(why) => Err(why),
+    }
+}
+
 /// The agent `configured` (a name or a command, if any) gives `stage`.
 fn resolve_pick(
     configured: Option<&str>,

@@ -359,6 +359,12 @@ const ACTIONS: &[(&str, Action, &str, &str)] = &[
     ("features", Action::Features, "Open features", "Shift+F"),
     ("ai-stats", Action::AiStats, "Open the AI work stats", "u"),
     (
+        "project-settings",
+        Action::ProjectSettings,
+        "Open the project's settings",
+        ".",
+    ),
+    (
         "criteria",
         Action::Criteria,
         "Try the criteria over the sandbox's app",

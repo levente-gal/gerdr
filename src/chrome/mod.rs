@@ -212,6 +212,9 @@ pub struct ChromeView {
     pub scrollback: Option<ScrollbackView>,
     /// Set while the AI work's stats panel is open.
     pub stats: Option<StatsView>,
+    /// Set while a project's settings panel is open, drawn as the stats
+    /// panel's table.
+    pub settings: Option<StatsView>,
     /// Set while a sandbox's app shows with criteria to try over it.
     pub criteria_strip: Option<CriteriaStripView>,
     /// The toasts showing, oldest first, such as "Switched to gerdr".
@@ -277,6 +280,7 @@ pub struct Chrome {
     inbox: InboxLayers,
     scrollback: ScrollbackLayers,
     stats: Overlay<(StatsView, Size<i32, Logical>, Theme, f64)>,
+    settings: Overlay<(StatsView, Size<i32, Logical>, Theme, f64)>,
     criteria_strip: Overlay<(CriteriaStripView, Theme, f64)>,
     /// One per toast, by id, kept while it fades out.
     toasts: Vec<(u64, ToastOverlay)>,
@@ -373,6 +377,7 @@ impl Chrome {
             inbox: InboxLayers::default(),
             scrollback: ScrollbackLayers::default(),
             stats: Overlay::default(),
+            settings: Overlay::default(),
             criteria_strip: Overlay::default(),
             toasts: Vec::new(),
             placeholders: Vec::new(),
@@ -909,6 +914,20 @@ impl Chrome {
                     });
                     let layout = drawn.stats.as_ref();
                     parts.extend(self.stats.part(stats, now, true, |(view, ..)| {
+                        let layout = layout.expect("laid out with its view");
+                        painter.stats_panel_in(view, layout, scale, theme.palette())
+                    }));
+                }
+                // A project's settings, as the stats panel is drawn.
+                Kind::ProjectSettings => {
+                    let settings = view.settings.take().map(|view| {
+                        let layout = stats_layout(&view, output);
+                        let (loc, size) = shadowed(layout.panel);
+                        drawn.settings = Some(layout);
+                        ((view, output, theme, scale), loc, size)
+                    });
+                    let layout = drawn.settings.as_ref();
+                    parts.extend(self.settings.part(settings, now, true, |(view, ..)| {
                         let layout = layout.expect("laid out with its view");
                         painter.stats_panel_in(view, layout, scale, theme.palette())
                     }));
@@ -1562,7 +1581,7 @@ fn hit_rects(drawn: &Drawn, output: Size<i32, Logical>, footer_h: i32) -> (Vec<R
         rects.extend(layout.rows.iter().copied());
         rects.extend(layout.buttons.iter().copied());
     }
-    if let Some(layout) = &drawn.stats {
+    for layout in [&drawn.stats, &drawn.settings].into_iter().flatten() {
         rects.extend(stats_hit_rects(layout));
     }
     if let Some((view, layout)) = &drawn.features {

@@ -25,6 +25,9 @@ use crate::{
 #[derive(Clone, Debug, PartialEq)]
 pub enum MenuAction {
     NewTerminal,
+    /// Change one of a project's settings (see `settings_panel`): a pick in
+    /// its menu, or a toast's Undo.
+    ProjectSetting(Box<crate::projects::settings_panel::Change>),
     /// Start the flow daemon again: the toast saying it isn't running.
     RestartFlow,
     /// Put back the files gerdr changed to hear agents live: its toast's
@@ -587,6 +590,7 @@ impl Gerdr {
     pub fn menu_action(&mut self, action: MenuAction) {
         match action {
             MenuAction::NewTerminal => self.run_action(Action::NewTerminal),
+            MenuAction::ProjectSetting(change) => self.change_project_setting(*change),
             MenuAction::UndoLiveHooks(changed) => self.undo_live_hooks(&changed),
             MenuAction::ReviewDoc(project, slug, file) => self.open_doc_tab(&project, &slug, file),
             MenuAction::FeatureOutcome(outcome) => {

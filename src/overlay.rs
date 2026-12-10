@@ -76,6 +76,8 @@ pub enum Overlay {
     Inbox,
     /// The stats panel on the AI work (see `stats_panel`).
     AiStats,
+    /// A project's settings (see `settings_panel`).
+    ProjectSettings,
     Scrollback,
     Switcher,
     /// A feature's criteria, over its sandbox's app (see `criteria_strip`).
@@ -251,6 +253,7 @@ impl Facts {
                     | Action::Projects
                     | Action::Inbox
                     | Action::AiStats
+                    | Action::ProjectSettings
                     | Action::Tasks
                     | Action::Machines
                     | Action::Features
@@ -439,7 +442,7 @@ pub trait OwnField: Sync {
 
 impl Overlay {
     /// Every overlay, top first.
-    pub const ORDER: [Self; 29] = [
+    pub const ORDER: [Self; 30] = [
         Self::Tooltip,
         Self::Quit,
         Self::Restart,
@@ -465,6 +468,7 @@ impl Overlay {
         Self::Inbox,
         // Under the panels its prefix keys open over it.
         Self::AiStats,
+        Self::ProjectSettings,
         Self::Scrollback,
         Self::Switcher,
         // On the app it is about, under every popup.
@@ -505,6 +509,7 @@ impl Overlay {
             Self::Repos => &crate::git::repos::batches::ReposPopup,
             Self::Inbox => &crate::inbox::panel::InboxPopup,
             Self::AiStats => &crate::ai_work::panel::AiStatsPopup,
+            Self::ProjectSettings => &crate::projects::settings_panel::SettingsPopup,
             Self::Scrollback => &crate::panes::scrollback::panel::ScrollbackPopup,
             Self::Switcher => &crate::nav::switcher::SwitcherPopup,
             Self::Criteria => &crate::features::stages::criteria_strip::CriteriaPopup,
@@ -625,6 +630,7 @@ pub(crate) fn opens_panel(action: &Action) -> bool {
         Action::Projects
             | Action::Inbox
             | Action::AiStats
+            | Action::ProjectSettings
             | Action::Repos
             | Action::Worktrees
             | Action::Switcher
