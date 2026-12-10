@@ -17,7 +17,7 @@ use super::{Project, Workflow};
 /// The end of a settings file's name; a project file's is `.json`.
 pub const SUFFIX: &str = ".settings.json";
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct ProjectSettings {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub before_start: String,
@@ -27,6 +27,10 @@ pub struct ProjectSettings {
     pub tickets: Vec<crate::inbox::issues::TicketRepo>,
     #[serde(default, skip_serializing_if = "Workflow::is_empty")]
     pub workflow: Workflow,
+    /// The shared file as the user last took or ported it: no setting, but
+    /// with them as a web client ports and takes too (see `shared_sync`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared_base: Option<Box<super::shared::Shared>>,
 }
 
 impl ProjectSettings {
@@ -37,6 +41,7 @@ impl ProjectSettings {
             after_stop: project.after_stop.clone(),
             tickets: project.tickets.clone(),
             workflow: project.workflow.clone(),
+            shared_base: project.shared_base.clone(),
         }
     }
 
@@ -46,6 +51,10 @@ impl ProjectSettings {
         project.after_stop = self.after_stop;
         project.tickets = self.tickets;
         project.workflow = self.workflow;
+        // A file from before it was kept here says none: that isn't a change.
+        if self.shared_base.is_some() {
+            project.shared_base = self.shared_base;
+        }
     }
 
     /// What tells these apart from others, as a client sends it back with a

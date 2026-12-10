@@ -1418,7 +1418,8 @@ impl crate::flow::view::View {
                 command,
                 skip,
             } => {
-                let change = crate::features::own_checks::skip_change(feature, repo, command, *skip);
+                let change =
+                    crate::features::own_checks::skip_change(feature, repo, command, *skip);
                 vec![Act::Record { change }]
             }
             PanelOutcome::SendFixes => vec![Act::FindingsGo { unplanned: false }],
@@ -1497,7 +1498,8 @@ impl crate::flow::view::View {
                 use crate::features::stages::sandbox_model::{StartRefusal, sandbox_start_refusal};
                 return match sandbox_start_refusal(feature, stopping, has) {
                     Some(StartRefusal::NoCommands) => WebPress::Refused(
-                        "Say what the sandbox runs: set its commands on the desktop".into(),
+                        "Say what the sandbox runs: set its commands in the project's settings"
+                            .into(),
                     ),
                     Some(why) => WebPress::Refused(
                         crate::features::stages::gerdr_sandbox::start_refusal_text(

@@ -14,7 +14,11 @@ use crate::{
         suggest::{self, Suggested},
         verify::{self, FEATURE_KEY},
     },
-    features::stages::agents::{agent_stages, project_agent, unset_agent},
+    features::stages::{
+        agents::{agent_stages, project_agent, unset_agent},
+        sandbox_change::SandboxChange,
+    },
+    flow::view::View,
     inbox::issues::TicketRepo,
     machines::load::LEAST_BUSY,
     projects::shared_sync::{Mark, SharedMark},
@@ -24,12 +28,54 @@ use crate::{
 
 use super::{Project, Retro, Workflow};
 
-/// The panel's sections, a tab each.
-pub(super) const SECTIONS: [&str; 5] = ["Agents", "Repos", "Flow", "Sandbox", "Project"];
-pub(super) const AGENTS: usize = 0;
-pub(super) const REPOS: usize = 1;
+/// The panel's sections, a tab each, with the titles of their columns.
+pub(crate) const SECTIONS: [&str; 5] = ["Agents", "Repos", "Flow", "Sandbox", "Project"];
+pub(crate) const AGENTS: usize = 0;
+pub(crate) const REPOS: usize = 1;
 const FLOW: usize = 2;
 pub(super) const SANDBOX: usize = 3;
+
+/// The titles of section `tab`'s columns.
+pub(crate) fn columns(tab: usize) -> &'static [&'static str] {
+    match tab {
+        AGENTS => &["Stage", "Agent", "Skills", "Machine"],
+        REPOS => &[
+            "Repository",
+            "Base branch, or command",
+            "Features change it",
+            "Shared",
+        ],
+        _ => &["Setting", "Value", "Shared"],
+    }
+}
+
+/// The ports something listens on in a running sandbox of `project`, if one
+/// runs.
+pub(crate) fn listening(view: &View, project: &str) -> Option<Vec<u16>> {
+    let mut features = view.features.all.get(project).into_iter().flatten();
+    let run = features.find_map(|f| f.sandbox.as_ref().filter(|run| run.alive()))?;
+    Some(run.listening())
+}
+
+/// The sandboxes of `project` that show other pages than its workflow `w`
+/// now says, each its feature's slug with what changes it: they open them
+/// with no restart. With none set, they open what their commands told of as
+/// they started.
+pub(crate) fn pages_changed(
+    view: &View,
+    project: &str,
+    w: &Workflow,
+) -> Vec<(String, SandboxChange)> {
+    let features = view.features.all.get(project).into_iter().flatten();
+    features
+        .filter_map(|f| {
+            let run = f.sandbox.as_ref()?;
+            let pages =
+                sandbox_pages::settled(&w.sandbox_pages, w.sandbox_url.as_deref(), &run.guessed);
+            (run.pages != pages).then(|| (f.slug.clone(), SandboxChange::Pages { pages }))
+        })
+        .collect()
+}
 
 /// The most branches a repository's menu lists.
 const BRANCHES: usize = 10;
@@ -37,7 +83,7 @@ const BRANCHES: usize = 10;
 type Folders = BTreeMap<String, BTreeMap<String, String>>;
 
 /// What a repository's lines are for: a command each, or for `Copy` a path.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum List {
     Checks,
     Setup,
@@ -186,7 +232,7 @@ pub struct Change {
 }
 
 /// What a row of the panel is.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Item {
     Stage(Stage),
     /// A repository, by its folder's name.
@@ -273,7 +319,7 @@ impl Item {
     }
 
     /// What its empty field says.
-    pub(super) fn placeholder(&self) -> &'static str {
+    pub(crate) fn placeholder(&self) -> &'static str {
         match self {
             Item::Repo(_) => "a branch; empty for its default one",
             Item::Timeout => "seconds",
@@ -299,7 +345,7 @@ impl Item {
 }
 
 /// What `setting` is in `project` now.
-pub(super) fn current(project: &Project, setting: &Setting) -> Setting {
+pub(crate) fn current(project: &Project, setting: &Setting) -> Setting {
     let w = &project.workflow;
     match setting {
         Setting::Agent(s, _) => Setting::Agent(*s, w.agents.get(s).cloned()),
@@ -323,7 +369,7 @@ pub(super) fn current(project: &Project, setting: &Setting) -> Setting {
 }
 
 /// Put `to` in `project`.
-pub(super) fn put(project: &mut Project, to: Setting) {
+pub(crate) fn put(project: &mut Project, to: Setting) {
     fn set<K: Ord, V>(map: &mut BTreeMap<K, V>, key: K, value: Option<V>) {
         match value {
             Some(value) => map.insert(key, value),
@@ -354,7 +400,7 @@ pub(super) fn put(project: &mut Project, to: Setting) {
 }
 
 /// What the toast says a change came to.
-pub(super) fn told(to: &Setting) -> String {
+pub(crate) fn told(to: &Setting) -> String {
     match to {
         Setting::Agent(s, Some(name)) => format!("{} starts {name}", s.label()),
         Setting::Agent(s, None) => format!("{} starts the default agent", s.label()),
@@ -442,7 +488,8 @@ pub struct Look {
 }
 
 /// Where a project's repositories are looked for.
-pub(super) struct Search {
+#[derive(Clone, PartialEq)]
+pub(crate) struct Search {
     pub dirs: Vec<PathBuf>,
     /// The other projects' workspaces.
     pub others: Vec<PathBuf>,
@@ -457,7 +504,7 @@ pub(super) struct Search {
 impl Search {
     /// The project's repositories, those features leave out too. Runs git
     /// and reads their files: off the event loop.
-    pub(super) fn look(&self) -> Result<Look, String> {
+    pub(crate) fn look(&self) -> Result<Look, String> {
         let from = (self.dirs.first()).ok_or("The project has no workspace to look in yet")?;
         let find = |ignore: &[String]| {
             layout::find_project_root(from, &self.dirs, &self.others, ignore, &self.bases)
@@ -526,14 +573,14 @@ pub struct Known<'a> {
 /// A row of the panel: what it is, its cells, and whether Del takes what it
 /// is set to away.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Row {
+pub(crate) struct Row {
     pub item: Item,
     pub cells: Vec<String>,
     pub removable: bool,
 }
 
 /// The rows of section `tab` for `project`.
-pub(super) fn rows(tab: usize, project: &Project, known: &Known) -> Vec<Row> {
+pub(crate) fn rows(tab: usize, project: &Project, known: &Known) -> Vec<Row> {
     if tab == AGENTS {
         return agent_rows(&project.workflow, known);
     }
@@ -876,7 +923,7 @@ fn folder_set(folders: &Folders, machine: &str, here: &str, there: Option<String
 
 /// What the field of `item` holds as it opens; none for one picked from
 /// its menu.
-pub(super) fn field_text(project: &Project, item: &Item) -> Option<String> {
+pub(crate) fn field_text(project: &Project, item: &Item) -> Option<String> {
     let w = &project.workflow;
     Some(match item {
         item if item.adds() => String::new(),
@@ -903,7 +950,7 @@ pub(super) fn field_text(project: &Project, item: &Item) -> Option<String> {
 
 /// What `text`, typed for `item` of `project`, sets: nothing when none is
 /// typed to add; else why it can't, for a toast.
-pub(super) fn typed(
+pub(crate) fn typed(
     project: &Project,
     item: &Item,
     text: &str,
@@ -1059,7 +1106,7 @@ fn tick(project: &Project, label: &str, on: bool, to: Setting, reopen: bool) -> 
 
 /// The menu of `item`: what it can be set to, the one in use ticked, then
 /// what puts it and the shared file together.
-pub(super) fn menu(project: &Project, item: &Item, known: &Known) -> Vec<MenuItem> {
+pub(crate) fn menu(project: &Project, item: &Item, known: &Known) -> Vec<MenuItem> {
     let w = &project.workflow;
     let edit = |label: &str| MenuItem::new(label, MenuAction::EditSetting(item.clone()));
     let mut items = match item {

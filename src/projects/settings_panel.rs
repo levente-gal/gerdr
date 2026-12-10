@@ -469,11 +469,6 @@ impl SettingsPanel {
             }
             .to_owned()
         };
-        let col = |title: &str, width: i32| StatsColumn {
-            title: title.to_owned(),
-            width,
-            right: false,
-        };
         let note = match (&self.repos, rows.is_empty(), self.query.is_empty()) {
             (None, ..) if self.tab == REPOS => {
                 Some(("Looking for the repositories\u{2026}".to_owned(), false))
@@ -494,21 +489,18 @@ impl SettingsPanel {
                 placeholder: item.placeholder().to_owned(),
             })
         });
-        let columns = match self.tab {
-            AGENTS => vec![
-                col("Stage", 90),
-                col("Agent", 0),
-                col("Skills", 220),
-                col("Machine", 150),
-            ],
-            REPOS => vec![
-                col("Repository", 230),
-                col("Base branch, or command", 0),
-                col("Features change it", 130),
-                col("Shared", 120),
-            ],
-            _ => vec![col("Setting", 220), col("Value", 0), col("Shared", 120)],
+        let widths: &[i32] = match self.tab {
+            AGENTS => &[90, 0, 220, 150],
+            REPOS => &[230, 0, 130, 120],
+            _ => &[220, 0, 120],
         };
+        let columns = (rows::columns(self.tab).iter().zip(widths))
+            .map(|(title, width)| StatsColumn {
+                title: (*title).to_owned(),
+                width: *width,
+                right: false,
+            })
+            .collect();
         let hints = match self.edit {
             Some(_) => key_table::hints(EDIT_KEYS, &(), |key| {
                 match key {
@@ -587,7 +579,7 @@ impl Gerdr {
             machines: self.machines.saved.keys().cloned().collect(),
             repos: look.map_or(&[], |l| &l.repos),
             pages: look.map_or(&[], |l| &l.pages),
-            listening: panel.and_then(|p| self.listening(&p.project)),
+            listening: panel.and_then(|p| rows::listening(&self.view, &p.project)),
             shown,
             // Only the shown project is set against its shared file.
             marks: match shown {
@@ -605,14 +597,6 @@ impl Gerdr {
         let project = self.projects.project(&panel.project)?;
         let rows = rows::rows(panel.tab, project, &self.settings_known());
         Some((project.name.clone(), panel.found(rows)))
-    }
-
-    /// The ports something listens on in a running sandbox of `project`, if
-    /// one runs.
-    fn listening(&self, project: &str) -> Option<Vec<u16>> {
-        let mut features = self.view.features.all.get(project).into_iter().flatten();
-        let run = features.find_map(|f| f.sandbox.as_ref().filter(|run| run.alive()))?;
-        Some(run.listening())
     }
 
     /// How many rows the panel's list shows.
@@ -754,22 +738,7 @@ impl Gerdr {
         let Some(w) = self.projects.project(project).map(|p| p.workflow.clone()) else {
             return;
         };
-        let mut changed = Vec::new();
-        for feature in self.view.features.all.get(project).into_iter().flatten() {
-            let Some(run) = feature.sandbox.as_ref() else {
-                continue;
-            };
-            let pages = crate::feature::sandbox_pages::settled(
-                &w.sandbox_pages,
-                w.sandbox_url.as_deref(),
-                &run.guessed,
-            );
-            if run.pages != pages {
-                changed.push((feature.slug.clone(), pages));
-            }
-        }
-        for (slug, pages) in changed {
-            let change = crate::features::stages::sandbox_change::SandboxChange::Pages { pages };
+        for (slug, change) in rows::pages_changed(&self.view, project, &w) {
             self.sandbox_change::<()>(project, &slug, change);
         }
     }

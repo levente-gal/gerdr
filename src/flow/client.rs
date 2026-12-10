@@ -533,7 +533,12 @@ impl Gerdr {
                 probe,
             } => self.probe_came(project, slug, *probe),
             Push::Settings { project, settings } => {
-                self.projects.settings_came(&project, *settings);
+                // What differs from its shared file may have changed with them.
+                if self.projects.settings_came(&project, *settings)
+                    && self.project.as_deref() == Some(project.as_str())
+                {
+                    self.refresh_shared_marks();
+                }
             }
         }
     }

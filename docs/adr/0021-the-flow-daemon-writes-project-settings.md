@@ -14,6 +14,7 @@ The flow daemon is the one writer of a project's settings, kept in a file of the
 - The desktop does not send each setting itself. After every event it looks for projects whose settings differ from the daemon's last (`Store::settings_to_send`) and sends them. So every place that changes a setting through the store goes through the daemon, with no change at that place.
 - `Store::load` puts the settings file over the project file's keys. On a reload, keys edited by hand in `<id>.json` are kept and sent to the daemon, so editing the file still works.
 - The first time, the daemon makes the file from `<id>.json` (`settings::held`): every 10 s for each project with no settings file, and on any settings request.
+- The settings file also holds the project's `shared_base`, the shared file as the user last took or ported it. It is no setting, but the web client ports and takes too, and an old base would have a desktop take the team's value over the user's. The web server writes the shared file itself on Port, as a desktop does.
 - `<id>.json` still holds the same keys, as the desktop last had them. A project removed takes its settings file along.
 
 ## Why

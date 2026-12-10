@@ -455,6 +455,17 @@ impl Now {
         Some(Ok((now, pinned)))
     }
 
+    /// What porting the user's item `key` changes in the shared file: what
+    /// the item is called, and the lines; none when it is there as it is.
+    pub fn porting(&self, key: &str) -> (String, Option<String>) {
+        let (shared, mine) = (items(&self.shared), items(&self.mine));
+        let name = label(key, &[mine.get(key), shared.get(key)]);
+        let body = preview(key, shared.get(key), mine.get(key));
+        let body = (!body.is_empty())
+            .then(|| format!("{body}\n\nCommit the file for the team to get it."));
+        (name, body)
+    }
+
     fn items(&self) -> (Items, Items, Items) {
         let base = items(self.base.as_ref().unwrap_or(&self.shared));
         (items(&self.shared), base, items(&self.mine))
@@ -642,6 +653,25 @@ impl SharedSync {
         }
         effects
     }
+}
+
+/// `project` beside its shared file, with what differs, for a client that
+/// shows no project (`Gerdr::shared_now`); `None` without a file.
+pub fn beside(
+    project: &Project,
+    agents: &BTreeMap<String, String>,
+) -> Option<Result<(Now, SharedSync), String>> {
+    let home = super::home::of(project)?;
+    if !home.join(FILE).is_file() {
+        return None;
+    }
+    let mut project = project.clone();
+    let read = Now::read(&mut project, home, agents)?;
+    Some(read.map(|(now, _)| {
+        let mut sync = SharedSync::default();
+        sync.mark(&project, &now);
+        (now, sync)
+    }))
 }
 
 /// Write the user's item `key` of `project` into its shared file (`now`),
@@ -916,13 +946,10 @@ impl crate::Gerdr {
             }
             None => return self.show_warning("This project has no shared file now".into()),
         };
-        let (shared, mine) = (items(&now.shared), items(&now.mine));
-        let name = label(&key, &[mine.get(&key), shared.get(&key)]);
-        let mut body = preview(&key, shared.get(&key), mine.get(&key));
-        if body.is_empty() {
+        let (name, body) = now.porting(&key);
+        let Some(body) = body else {
             return self.show_notice(format!("The shared file has {name} as you have it"));
-        }
-        body.push_str("\n\nCommit the file for the team to get it.");
+        };
         let then = crate::ui::confirm::Then::PortShared {
             project: now.id,
             key,
