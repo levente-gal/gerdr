@@ -208,6 +208,10 @@ CLI has them. An agent that rests with milestones left is told to go on.
 Build's page shows the milestones as they are ticked, with how much
 context each took ("· 42k tokens").
 
+In a project whose home repository holds no repository yet there is nothing
+to build in: Build's button reads **Add repository**, and opens its form
+(see Home repositories). Discover and Plan need none.
+
 ## Verify
 
 gerdr runs the project's checks in the worktrees: `workflow.verify`, by
@@ -638,7 +642,8 @@ files, for you to commit.
 With a home repository, the menu's button and Ctrl+Alt+R are **Add
 repository** instead: it clones or makes one in the home and edits
 `.gitignore`, `.graphifyignore` and the shared file's `[[repo]]` list, left
-for you to commit.
+for you to commit. Each open feature that has no repository gets it too, in its
+worktree; one busy then gets it as you start its Build.
 
 ## Settings
 
