@@ -6,11 +6,17 @@ license = "MIT"
 
 [features]
 default = ["desktop"]
-# The window. Without it, only the flow daemon and the web client are to run.
-desktop = []
+# The window. Without it, gerdr runs the flow daemon and the web client only.
+desktop = [
+    "dep:calloop-wayland-source",
+    "dep:smithay",
+    "dep:wayland-client",
+    "dep:wayland-protocols",
+    "dep:wayland-protocols-wlr",
+]
 
 [dependencies]
-calloop-wayland-source = "0.4"
+calloop-wayland-source = { version = "0.4", optional = true }
 dbus = { version = "0.9.12", features = ["vendored"] }
 rusqlite = { version = "0.40", features = ["bundled", "serialize"] }
 libc = "0.2.190"
@@ -19,14 +25,14 @@ serde = { version = "1.0.229", features = ["derive", "rc"] }
 serde_json = "1.0.151"
 calloop = "0.14"
 xkeysym = "0.2.1"
-smithay = { version = "0.7", default-features = false, features = ["backend_winit", "wayland_frontend", "desktop", "backend_drm", "backend_egl", "renderer_gl"] }
+smithay = { version = "0.7", optional = true, default-features = false, features = ["backend_winit", "wayland_frontend", "desktop", "backend_drm", "backend_egl", "renderer_gl"] }
 toml = "0.8"
 toml_edit = "=0.22.27"
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
-wayland-client = "0.31"
-wayland-protocols = { version = "0.32", features = ["client", "staging"] }
-wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+wayland-client = { version = "0.31", optional = true }
+wayland-protocols = { version = "0.32", optional = true, features = ["client", "staging"] }
+wayland-protocols-wlr = { version = "0.3", optional = true, features = ["client"] }
 regex = "1"
 comrak = { version = "0.59.0", default-features = false }
 sha2 = "0.10.9"
