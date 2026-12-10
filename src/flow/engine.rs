@@ -16,7 +16,7 @@ use super::{Act, Display, Level, Reply, State};
 use crate::feature::Feature;
 use crate::features::FeatureJobs;
 use crate::{
-    Theme,
+    chrome::Theme,
     panes::{herdr::AgentStatus, layout::Dir, prepare::Prep},
 };
 
@@ -708,7 +708,7 @@ impl Engine {
 
     /// Whether this machine is `id`.
     pub(crate) fn is_this_machine(id: &str) -> bool {
-        crate::Gerdr::is_this_machine(id)
+        crate::machines::views::own_id().as_deref() == Some(id)
     }
 
     /// Where the threads send what they came to (set up by the daemon).

@@ -3,6 +3,9 @@
 //! and taking a feature's worktrees away. A desktop asks, and shows what
 //! comes of it; the daemon runs it whether one is open or not.
 
+#[cfg(feature = "desktop")]
+mod desktop;
+
 use serde_json::Value;
 
 use super::change::ShipChange;
@@ -71,17 +74,6 @@ pub enum ShipRun {
         how: FeatureRemoval,
         tabs: Vec<Value>,
     },
-}
-
-impl crate::Gerdr {
-    /// Have the flow daemon run `run` for feature `slug`.
-    pub(crate) fn ship_run(&mut self, project: &str, slug: &str, run: ShipRun) {
-        self.flow_act::<()>(
-            project,
-            slug,
-            crate::flow::Act::ShipRun { run: Box::new(run) },
-        );
-    }
 }
 
 impl crate::flow::engine::Engine {

@@ -13,6 +13,9 @@
 //! types them: a pane's saved command is its argv (`python
 //! /home/me/app/.venv/bin/celery …`), which holds on no other machine.
 
+#[cfg(feature = "desktop")]
+mod desktop;
+
 use std::{
     collections::BTreeMap,
     path::{Component, Path, PathBuf},
@@ -748,78 +751,6 @@ fn export_text(
         }
     }
     Ok((text, out.left_out.len()))
-}
-
-impl crate::Gerdr {
-    /// Write project `id`'s shared file in its home folder (see `home`);
-    /// once there is one, open it in Zed (ADR 0008). What differs from it
-    /// is listed apart (`open_shared_review`).
-    pub fn share_project(&mut self, id: &str) {
-        use calloop::channel;
-        if self.project.as_deref() == Some(id) && self.record_tabs() {
-            self.projects.save();
-        }
-        let Some(project) = self.projects.project(id).cloned() else {
-            return tracing::warn!("no project {id} to share");
-        };
-        let Some(home) = super::home::of(&project) else {
-            return self.show_warning(format!("{} has no workspace to share", project.name));
-        };
-        let path = home.join(FILE);
-        if path.is_file() {
-            return self.open_in_zed(&path, crate::panes::launch::Place::Tab, "the shared file");
-        }
-        let agents = self.settings.agent_config.clone();
-        let (tx, rx) = channel::channel::<Result<Written, String>>();
-        let inserted = self.loop_handle.insert_source(rx, |event, _, state| {
-            if let channel::Event::Msg(done) = event {
-                state.shared_written(done);
-            }
-        });
-        if let Err(err) = inserted {
-            tracing::warn!("sharing project {id}: {err}");
-            return self.show_error(format!("Couldn't write {}'s shared file", project.name));
-        }
-        std::thread::spawn(move || {
-            // The loop is gone only as gerdr quits.
-            let _ = tx.send(write_export(&project, &home, &agents));
-        });
-    }
-
-    /// A shared file was written, or why not.
-    fn shared_written(&mut self, done: Result<Written, String>) {
-        match done {
-            Ok(Written {
-                name,
-                path,
-                left_out,
-            }) => {
-                let file = crate::sys::paths::tilde(&path, crate::home_dir().as_deref());
-                let text = match left_out {
-                    0 => format!("Wrote {name}'s shared file {file}"),
-                    n => format!(
-                        "Wrote {name}'s shared file {file}: {n} left out, listed at its end"
-                    ),
-                };
-                tracing::info!("{text}");
-                // Workspaces outside the home are sides now.
-                self.forget_sides_home();
-                self.prune();
-                self.toast_with(
-                    text,
-                    crate::ui::toast::Level::Success,
-                    Some((
-                        "Open".into(),
-                        crate::ui::menu::MenuAction::OpenSharedFile(path),
-                    )),
-                );
-            }
-            Err(err) => {
-                tracing::warn!("{err}");
-                self.show_error(err);
-            }
-        }
-    }
 }
 
 #[cfg(test)]

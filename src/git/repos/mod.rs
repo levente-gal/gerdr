@@ -64,6 +64,7 @@ pub(crate) mod batches;
 pub(crate) mod diff_edit;
 pub(crate) mod file_tree;
 pub(crate) mod review;
+#[cfg(feature = "desktop")]
 pub(crate) mod steps;
 
 use std::{

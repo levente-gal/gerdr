@@ -22,8 +22,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{
-    Theme, agents::integrations::cursor::launch as cursor_launch, panes::layout::Dir, state_dir,
-    sys::ipc::Stream,
+    agents::integrations::cursor::launch as cursor_launch, chrome::Theme, panes::layout::Dir,
+    state_dir, sys::ipc::Stream,
 };
 
 /// Who gerdr's workspace metadata is reported as.

@@ -2,10 +2,12 @@
 //! its track and its thumb are, and where the list stands for any place
 //! of the thumb along the track.
 
-use crate::geometry::{Logical, Point, Rectangle, Size};
-use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
+#[cfg(feature = "desktop")]
+mod desktop;
 
-use super::{Canvas, Painter, Palette, Rect, mix, physical};
+use crate::geometry::{Logical, Point, Rectangle};
+
+use super::{Palette, Rect, mix};
 
 /// How far beside a scrollbar's track the pointer still takes it, in
 /// logical pixels: the track is only a few wide.
@@ -37,31 +39,6 @@ pub(super) fn gutter_track(right: i32, list: Rect) -> Rect {
 /// The colour every scrollbar's thumb is painted in.
 fn thumb_color(p: &Palette) -> super::Rgb {
     mix(p.elevated, p.muted, 0.45)
-}
-
-impl Painter {
-    /// A scrollbar's thumb, `size` big.
-    pub(super) fn bar_thumb(
-        &self,
-        size: Size<i32, Logical>,
-        scale: f64,
-        p: &Palette,
-    ) -> MemoryRenderBuffer {
-        let mut c = Canvas::new(physical(size, scale));
-        let (w, h) = (c.w as f32, c.h as f32);
-        c.rounded(0.0, 0.0, w, h, w / 2.0, thumb_color(p));
-        c.into_buffer(false)
-    }
-
-    /// `thumb` painted in place on `c`, whose coordinates are its own:
-    /// for a surface drawn in one buffer.
-    pub(super) fn thumb_in(&self, c: &mut Canvas, thumb: &Thumb, scale: f64, p: &Palette) {
-        let px = |v: f64| (v * scale).round() as f32;
-        let t = thumb.track;
-        let (x, w) = (px(t.loc.x as f64), px(t.size.w as f64));
-        let (y, h) = (px(thumb.top), px(thumb.h));
-        c.rounded(x, y, w, h, w / 2.0, thumb_color(p));
-    }
 }
 
 /// The scrollbar of a list that does not all show, in output

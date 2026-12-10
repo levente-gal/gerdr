@@ -3,30 +3,26 @@
 
 pub(crate) mod anim;
 pub(crate) mod confirm;
+#[cfg(feature = "desktop")]
+mod desktop;
+#[cfg(feature = "desktop")]
 pub(crate) mod help;
 pub(crate) mod key_table;
+#[cfg(feature = "desktop")]
 pub(crate) mod keys;
 pub(crate) mod menu;
+#[cfg(feature = "desktop")]
 pub(crate) mod pointer;
 pub(crate) mod rename;
 pub(crate) mod scroll;
+#[cfg(feature = "desktop")]
 pub(crate) mod scrollbars;
+#[cfg(feature = "desktop")]
 pub(crate) mod scrolling;
 pub(crate) mod tasks;
 pub(crate) mod text_field;
 pub(crate) mod toast;
+#[cfg(feature = "desktop")]
 pub(crate) mod tooltip;
-
-/// The UI model: what gerdr shows and how it takes input, apart from the
-/// shell (the compositor, windows and backend). So far the keyboard's and
-/// the pointer's state (see `keys` and `pointer`), the popups and panels
-/// over the apps, what the pointer is over in the chrome, and the toasts.
-#[derive(Default)]
-pub struct Ui {
-    pub keys: crate::state::KeyState,
-    pub mouse: crate::state::Mouse,
-    pub overlays: crate::state::Overlays,
-    pub hover: crate::state::Hover,
-    /// The notes shown over the apps, oldest first (see `toast`).
-    pub toasts: std::collections::VecDeque<toast::Toast>,
-}
+#[cfg(feature = "desktop")]
+pub use desktop::Ui;

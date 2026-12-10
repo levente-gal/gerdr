@@ -7,6 +7,7 @@ use std::{
     ops::{Add, AddAssign, Sub, SubAssign},
 };
 
+#[cfg(feature = "desktop")]
 mod desktop;
 
 /// The space gerdr measures in: pixels before the output's scale.
@@ -265,7 +266,7 @@ impl<N: Coordinate, Kind: Copy> SubAssign for Point<N, Kind> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "desktop"))]
 mod tests {
     use super::{Logical, Point, Rectangle};
 

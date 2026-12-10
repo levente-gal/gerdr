@@ -2,6 +2,9 @@
 //! (`flow::Act::Ship`): the desktop runs the git work and says what came
 //! of it; the daemon keeps it.
 
+#[cfg(feature = "desktop")]
+mod desktop;
+
 use serde_json::{Value, json};
 
 use crate::feature::{
@@ -95,24 +98,6 @@ pub enum ShipChange {
     /// Its worktrees came back: answers whether it was abandoned, and its
     /// folders.
     Restored,
-}
-
-impl crate::Gerdr {
-    /// Have the flow daemon make `change` to feature `slug`: its answer.
-    pub(crate) fn ship_change<T: serde::de::DeserializeOwned + Default>(
-        &mut self,
-        project: &str,
-        slug: &str,
-        change: ShipChange,
-    ) -> T {
-        self.flow_act(
-            project,
-            slug,
-            crate::flow::Act::Ship {
-                change: Box::new(change),
-            },
-        )
-    }
 }
 
 impl crate::flow::engine::Engine {

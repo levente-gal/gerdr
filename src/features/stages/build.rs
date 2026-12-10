@@ -23,6 +23,9 @@
 //! send the feature back to Build (the patch watch), and the loop goes
 //! round. A project without checks keeps Verify a manual mark.
 
+#[cfg(feature = "desktop")]
+mod desktop;
+
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
@@ -31,7 +34,6 @@ use std::{
 
 use crate::machines::work::Placed;
 use crate::{
-    Gerdr,
     ai_work::SendKind,
     chrome::Dot,
     feature::{
@@ -41,10 +43,14 @@ use crate::{
         store,
         verify::{self, Evidence, Scope, VerifyRun},
     },
-    features::stages::agents::{self, Watch},
-    features::stages::checks::checks_running,
-    features::stages::code_check::Refusal,
-    features::{Busy, Done, Job},
+    features::{
+        Busy, Done, Job,
+        stages::{
+            agents::{self, Watch},
+            checks::checks_running,
+            code_check::Refusal,
+        },
+    },
     flow::button::{Button, Target},
     panes::herdr::AgentStatus,
     ui::toast::Level,
@@ -321,14 +327,6 @@ fn setup_done_text(title: &str, report: &setup::Report) -> String {
         n => format!(": ran {n} commands"),
     };
     format!("\u{201c}{title}\u{201d} is set up{what}")
-}
-
-impl Gerdr {
-    // ------------------------------------------------------------ setup
-
-    // ------------------------------------------------------------ build
-
-    // ----------------------------------------------------------- verify
 }
 
 /// Whether Build holds on `reading` of `feature`'s code: every milestone

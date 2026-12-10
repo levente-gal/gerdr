@@ -1,6 +1,9 @@
 //! Small changes a desktop makes to a feature's record, made by the flow
 //! daemon (`flow::Act::Record`): the daemon is the one writer of records.
 
+#[cfg(feature = "desktop")]
+mod desktop;
+
 use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
@@ -30,18 +33,6 @@ pub enum RecordChange {
         checks: BTreeMap<String, Vec<String>>,
         skip: BTreeMap<String, Vec<String>>,
     },
-}
-
-impl crate::Gerdr {
-    /// Have the flow daemon make `change` to feature `slug`: its answer.
-    pub(crate) fn record_change<T: serde::de::DeserializeOwned + Default>(
-        &mut self,
-        project: &str,
-        slug: &str,
-        change: RecordChange,
-    ) -> T {
-        self.flow_act(project, slug, crate::flow::Act::Record { change })
-    }
 }
 
 impl crate::flow::engine::Engine {

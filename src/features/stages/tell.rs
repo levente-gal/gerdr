@@ -2,13 +2,15 @@
 //! sent back, nudges, fix rounds. Each goes through `tell_stage_agent`, so
 //! what was typed can be kept with the feature's AI work (see `ai_work`).
 
+#[cfg(feature = "desktop")]
+mod desktop;
+
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
 };
 
 use crate::{
-    Gerdr,
     agents::AgentKey,
     ai_work::{self, BlobRef, Event, Line, SendKind, Via},
     chat::LineFor,
@@ -30,8 +32,6 @@ pub struct Told {
     /// The line as gerdr has it, its paths as they read here.
     pub text: String,
 }
-
-impl Gerdr {}
 
 impl ai_work::Live {
     /// Keep `told`, gone `via`, with its feature's AI work: what it was and

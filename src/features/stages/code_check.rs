@@ -7,13 +7,15 @@
 //! and saying a refusal once per (stamp, why). Each stage gives only its
 //! rule (`judge`) and what taking the file does (`take_code`).
 
+#[cfg(feature = "desktop")]
+mod desktop;
+
 use std::{
     path::PathBuf,
     time::{Duration, Instant},
 };
 
 use crate::{
-    Gerdr,
     ai_work::SendKind,
     feature::{
         self, Feature, Stage, Status, artifacts,
@@ -214,8 +216,6 @@ fn running(feature: &Feature, stage: Stage, n: u32) -> bool {
         && feature.current() == Some(stage)
         && feature.runs.get(&stage).is_some_and(|r| r.n == n)
 }
-
-impl Gerdr {}
 
 impl crate::flow::engine::Engine {
     /// Read the code of feature `slug` off the thread for run `n` of its

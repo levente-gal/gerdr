@@ -3,10 +3,12 @@
 //! (see `feature::graph`). It shows in the tasks panel and holds nothing
 //! up; taking a folder down stops it first.
 
+#[cfg(feature = "desktop")]
+mod desktop;
+
 use std::{path::PathBuf, sync::Arc};
 
 use crate::{
-    Gerdr,
     feature::{Status, graph, store},
     features::{Busy, Done, Job, short_folder},
 };
@@ -49,8 +51,6 @@ fn linked_text(linked: &[PathBuf]) -> Option<String> {
         )),
     }
 }
-
-impl Gerdr {}
 
 impl crate::flow::engine::Engine {
     /// Build the code graphs of open feature `slug` off the thread, if its

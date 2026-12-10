@@ -13,6 +13,7 @@ pub mod commands;
 pub mod compact_send;
 pub(crate) mod drive;
 pub mod files;
+#[cfg(feature = "desktop")]
 pub mod images;
 pub mod live;
 pub mod menu;

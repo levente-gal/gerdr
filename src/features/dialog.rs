@@ -1,5 +1,8 @@
 //! The new feature dialog: its rows, keys and what it makes.
 
+#[cfg(feature = "desktop")]
+mod desktop;
+
 use super::*;
 
 impl NewFeatureDialog {
@@ -518,15 +521,6 @@ impl NewFeatureDialog {
     /// The Reviewer row's chips: none, no row.
     pub(super) fn reviewers(&self) -> &[AgentChip] {
         self.review.as_ref().map_or(&[], |r| &r.reviewers)
-    }
-
-    /// Where its parts go on an output of `size`: for how many rows fit,
-    /// which keys and the wheel decide before a frame.
-    pub(super) fn layout(
-        &self,
-        size: crate::geometry::Size<i32, Logical>,
-    ) -> chrome::NewFeatureLayout {
-        chrome::new_feature_layout(size, self.slots(), self.error.is_some(), self.reviewers())
     }
 
     /// Light reviewer chip `i`, one that may review.

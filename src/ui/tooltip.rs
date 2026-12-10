@@ -4,14 +4,12 @@
 //! on a press or when the pointer leaves. A timer on the event loop
 //! shows it once its wait is over.
 
+#[cfg(feature = "desktop")]
+mod desktop;
+
 use std::time::{Duration, Instant};
 
-use calloop::timer::{TimeoutAction, Timer};
-
-use crate::{
-    Gerdr,
-    chrome::{Rect, TooltipRow, TooltipView},
-};
+use crate::chrome::{Rect, TooltipRow, TooltipView};
 
 /// How long the pointer rests on something before its tooltip shows.
 pub const SHOW_DELAY: Duration = Duration::from_millis(500);
@@ -154,39 +152,6 @@ impl TooltipState {
             rows: tip.rows.clone(),
             fields: tip.fields.clone(),
         })
-    }
-}
-
-impl Gerdr {
-    /// Offer `tip` for what is under the pointer at `now` (see
-    /// `TooltipState::offer`), and have a timer show it when it is due.
-    pub fn offer_tooltip(&mut self, tip: Option<Tooltip>, now: Instant) {
-        self.ui.hover.tooltip.offer(tip, now);
-        let Some(due) = self.ui.hover.tooltip.due() else {
-            return;
-        };
-        if self.ui.hover.tooltip.timed {
-            return;
-        }
-        let show = move |_, _: &mut (), state: &mut Gerdr| {
-            let now = Instant::now();
-            state.ui.hover.tooltip.tick(now);
-            match state.ui.hover.tooltip.due() {
-                // Another tooltip took the wait over: wait for it.
-                Some(due) if due > now => TimeoutAction::ToInstant(due),
-                _ => {
-                    state.ui.hover.tooltip.timed = false;
-                    TimeoutAction::Drop
-                }
-            }
-        };
-        match self
-            .loop_handle
-            .insert_source(Timer::from_deadline(due), show)
-        {
-            Ok(_) => self.ui.hover.tooltip.timed = true,
-            Err(err) => tracing::warn!("timing the tooltip: {err}"),
-        }
     }
 }
 

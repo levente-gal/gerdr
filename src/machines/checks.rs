@@ -18,6 +18,9 @@
 //! terminal closes when it ends: the setup log says all, and it comes back as
 //! it grows.
 
+#[cfg(feature = "desktop")]
+mod desktop;
+
 use std::{
     path::{Path, PathBuf},
     sync::atomic::AtomicBool,
@@ -27,7 +30,6 @@ use std::{
 use calloop::channel;
 
 use crate::{
-    Gerdr,
     feature::{
         Feature,
         remote::{self, Look, Paths, Place, Reach, Trouble},
@@ -35,14 +37,10 @@ use crate::{
         store,
         verify::{self, Begun, CheckRun, Evidence, Files, VerifyRun},
     },
-    features::stages::checks::not_started,
-    features::{Done, Job},
+    features::{Done, Job, stages::checks::not_started},
     machines::work::{self, open_there, qualified, split_pane},
-    panes::desktop::shell_quote,
-    panes::herdr::Herdr,
-    panes::prepare,
-    sys::process::Signal,
-    sys::remote::guarded_script as guarded,
+    panes::{desktop::shell_quote, herdr::Herdr, prepare},
+    sys::{process::Signal, remote::guarded_script as guarded},
 };
 
 /// How often files there are looked at.
@@ -750,8 +748,6 @@ impl Remote {
         }
     }
 }
-
-impl Gerdr {}
 
 impl crate::flow::engine::Engine {
     /// What a thread needs of machine `id` for `feature`, if it is up.

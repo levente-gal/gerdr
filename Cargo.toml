@@ -4,6 +4,11 @@ version = "0.1.0"
 edition = "2024"
 license = "MIT"
 
+[features]
+default = ["desktop"]
+# The window. Without it, only the flow daemon and the web client are to run.
+desktop = []
+
 [dependencies]
 calloop-wayland-source = "0.4"
 dbus = { version = "0.9.12", features = ["vendored"] }

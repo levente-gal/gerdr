@@ -11,6 +11,9 @@
 //! thread that waits for them (`machine_checks`). They show here only on
 //! request (`show_check`), as an agent there does.
 
+#[cfg(feature = "desktop")]
+mod desktop;
+
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -21,17 +24,13 @@ use std::{
 };
 
 use crate::{
-    Gerdr,
     feature::{
         Feature, Status, store,
         verify::{self, Begun, CheckRun, Outcome, Scope, Turn, Unread, Waited},
     },
-    features::workspace::same_dir,
-    features::{Busy, Done, Job},
+    features::{Busy, Done, Job, workspace::same_dir},
     flow::engine::Place,
-    panes::herdr::Herdr,
-    panes::layout::Dir,
-    panes::prepare::Prep,
+    panes::{herdr::Herdr, layout::Dir, prepare::Prep},
     projects::VenvSetting,
 };
 
@@ -188,23 +187,6 @@ pub(crate) fn not_started(row: &CheckRun, why: String) -> Outcome {
         error: Some(why),
         interrupted: true,
         ..Outcome::default()
-    }
-}
-
-impl Gerdr {
-    /// Show the terminal of feature `slug`'s check `index`.
-    pub(crate) fn show_check(&mut self, project: &str, slug: &str, index: usize) {
-        let pane = (self.feature(project, slug))
-            .and_then(|f| f.verify.as_ref())
-            .and_then(|v| v.checks.get(index))
-            .and_then(|c| c.pane.clone());
-        // On another machine what's wrong was said, in that machine's words.
-        let there = pane
-            .as_deref()
-            .is_some_and(|p| crate::machines::work::split_pane(p).is_some());
-        if !pane.is_some_and(|pane| self.focus_test_run(&pane)) && !there {
-            self.show_warning("That check's terminal isn't open: Run again opens one".into());
-        }
     }
 }
 

@@ -11,6 +11,7 @@
 
 use std::path::Path;
 
+#[cfg(feature = "desktop")]
 pub(crate) mod limit;
 
 #[cfg_attr(target_os = "linux", path = "linux.rs")]

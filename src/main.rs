@@ -37,11 +37,13 @@ mod input;
 mod keys;
 mod machines;
 mod nav;
+#[cfg(feature = "desktop")]
 mod overlay;
 mod panes;
 mod phone;
 mod problems;
 mod projects;
+#[cfg(feature = "desktop")]
 mod state;
 mod sys;
 mod text;

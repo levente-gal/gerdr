@@ -50,6 +50,7 @@
 //! `feature::ship::probe`). Code changed since sends it back to Build, a
 //! squash merged makes it done.
 
+#[cfg(feature = "desktop")]
 pub(crate) mod doc_steps;
 pub(crate) mod doc_tab;
 pub(crate) mod file_page;
@@ -70,6 +71,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[cfg(feature = "desktop")]
+use crate::{Gerdr, ui::tooltip::Tooltip};
 use calloop::{
     channel,
     timer::{TimeoutAction, Timer},
@@ -78,6 +81,8 @@ use xkeysym::Keysym;
 
 mod access;
 mod cards;
+#[cfg(feature = "desktop")]
+mod desktop;
 mod dialog;
 mod from_issue;
 pub(crate) mod gerdr_dialog;
@@ -98,7 +103,7 @@ mod page_view;
 mod panel;
 mod panel_model;
 mod phone_page;
-#[cfg(test)]
+#[cfg(all(test, feature = "desktop"))]
 mod pr_page_tests;
 mod probed;
 pub(crate) mod project_run;
@@ -113,7 +118,7 @@ pub(crate) mod starting;
 mod status_lines;
 mod tab_model;
 mod tab_steps;
-#[cfg(test)]
+#[cfg(all(test, feature = "desktop"))]
 pub(crate) mod tests;
 mod texts;
 
@@ -147,7 +152,6 @@ pub(crate) use crate::features::stages::review_cards::{
     note_actions, offers_fix_all, outcome_note, review_cards, why_not_decide,
 };
 use crate::{
-    Gerdr,
     agents::icons::AgentIcon,
     ai_work::{self, observe::Follow},
     chrome::{
@@ -170,9 +174,13 @@ use crate::{
         store,
         verify::PlannedCheck,
     },
-    features::gerdr_graph::stop_graphs,
-    features::stages::checks::{check_passed, checks_running},
-    features::stages::doc_review::DocFile,
+    features::{
+        gerdr_graph::stop_graphs,
+        stages::{
+            checks::{check_passed, checks_running},
+            doc_review::DocFile,
+        },
+    },
     geometry::{Logical, Point},
     git::repos::review::Comment,
     home_dir,
@@ -183,12 +191,13 @@ use crate::{
         settings_panel::{List, Place},
     },
     sys::paths,
-    ui::menu::MenuAction,
-    ui::scroll::{Bounds, Motion, Scroll},
-    ui::tasks::Task,
-    ui::text_field::{Edit, TextField},
-    ui::toast::Level,
-    ui::tooltip::Tooltip,
+    ui::{
+        menu::MenuAction,
+        scroll::{Bounds, Motion, Scroll},
+        tasks::Task,
+        text_field::{Edit, TextField},
+        toast::Level,
+    },
 };
 
 /// The feature tab: the panel of the feature it shows, those of the
@@ -1334,22 +1343,6 @@ pub enum DialogOutcome {
         /// anyway.
         reviewer: Option<String>,
     },
-}
-
-/// Whether a press at `pos` on a bar button named `label` at `now` is the
-/// second of a double click whose first, `last`, was on another button.
-fn other_button_again(
-    last: &(Instant, Point<f64, Logical>, String),
-    now: Instant,
-    pos: Point<f64, Logical>,
-    label: &str,
-) -> bool {
-    let (when, from, was) = last;
-    let slop = crate::input::MULTI_CLICK_SLOP;
-    now.duration_since(*when) < crate::input::MULTI_CLICK
-        && (from.x - pos.x).abs() < slop
-        && (from.y - pos.y).abs() < slop
-        && was != label
 }
 
 /// The feature panel's state, while it is open.
