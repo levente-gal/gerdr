@@ -45,10 +45,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use smithay::{
-    input::keyboard::{Keysym, ModifiersState},
-    reexports::calloop::channel,
-};
+use calloop::channel;
+use xkeysym::Keysym;
 
 use crate::{
     agents::AgentKey,
@@ -58,6 +56,7 @@ use crate::{
     github::ci::CiState,
     inbox::issues::{IssueSource, IssuesRead, IssuesState, TicketRepo},
     inbox::store::{InboxFile, TodoId, Triage},
+    keys::ModifiersState,
     panes::herdr::AgentStatus,
     text::fuzzy,
     ui::key_table::{self, Binding, alias},

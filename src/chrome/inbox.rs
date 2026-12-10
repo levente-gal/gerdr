@@ -16,9 +16,9 @@ use super::{
     mix, mono_font_size, pencil, phys, plus, project_menu_input, rect_px, robot, rounded_rect,
     row_button, row_dot, row_fill, search::query_text, segment, small_font_size, status_dot, tray,
 };
+use crate::geometry::{Logical, Point, Rectangle, Size};
 use crate::git::{GitStatus, InProgress};
 use crate::ui::text_field::Line;
-use smithay::utils::{Logical, Point, Rectangle, Size};
 
 /// The panel: at most this wide and high, a margin in from the output's
 /// edges.
@@ -1049,8 +1049,8 @@ impl Painter {
         let px = |v: f64| (v * scale).round() as i32;
         let (ox, oy) = (px(origin.x as f64), px(origin.y as f64));
         let at = |loc: Point<f64, Logical>| (px(loc.x) - ox, px(loc.y) - oy);
-        let window: Rectangle<i32, smithay::utils::Physical> =
-            layout.window.to_physical_precise_round(scale);
+        let window: smithay::utils::Rectangle<i32, smithay::utils::Physical> =
+            smithay::utils::Rectangle::from(layout.window).to_physical_precise_round(scale);
         let (wx, wy) = (window.loc.x - ox, window.loc.y - oy);
         let clip = [wx, wy, wx + window.size.w, wy + window.size.h];
         for (key, loc) in row_keys(view, &layout) {

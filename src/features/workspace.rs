@@ -14,7 +14,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
+use calloop::timer::{TimeoutAction, Timer};
 
 use crate::{
     Gerdr, Tab, TabKind, Workspace, WorkspaceKind,
@@ -379,8 +379,8 @@ impl Gerdr {
             .map(|w| {
                 let record = (project.as_deref())
                     .and_then(|p| self.projects.record(p, &self.workspaces[w].record));
-                let feature = self.workspace_feature(w).is_some()
-                    || self.workspaces[w].starting.is_some();
+                let feature =
+                    self.workspace_feature(w).is_some() || self.workspaces[w].starting.is_some();
                 let group = if feature {
                     2
                 } else if record

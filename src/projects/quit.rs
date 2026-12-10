@@ -18,14 +18,13 @@
 
 use std::{path::PathBuf, process::Stdio};
 
-use smithay::{
-    input::keyboard::{Keysym, ModifiersState},
-    utils::{Logical, Point},
-};
+use xkeysym::Keysym;
 
 use crate::{
     Gerdr, WorkspaceKind,
     chrome::{self, QuitHit, QuitRow, QuitView},
+    geometry::{Logical, Point},
+    keys::ModifiersState,
     panes::herdr,
     panes::keep,
     panes::launch,

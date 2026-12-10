@@ -17,11 +17,12 @@
 //! the card it is in and which of that card's it is (`chrome::MatchKey`),
 //! so the page changing as work runs never moves it, nor scrolls.
 
-use smithay::input::keyboard::{Keysym, ModifiersState};
+use xkeysym::Keysym;
 
 use crate::{
     Gerdr, chrome,
     chrome::{MatchKey, PageMatch, PageSection, TabColumn},
+    keys::ModifiersState,
     ui::key_table::{self, Binding},
     ui::text_field::{Edit, TextField},
 };

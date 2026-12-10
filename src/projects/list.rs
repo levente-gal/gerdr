@@ -4,7 +4,7 @@
 
 use std::cmp::Reverse;
 
-use smithay::reexports::calloop::channel;
+use calloop::channel;
 
 use crate::{
     Gerdr,

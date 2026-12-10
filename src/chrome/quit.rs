@@ -6,8 +6,8 @@ use super::{
     checkbox_row, dialog_buttons, font_size, label_font_size, mix, phys, quit_body, quit_button,
     quit_title, rect_px,
 };
+use crate::geometry::{Logical, Point, Rectangle, Size};
 use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
-use smithay::utils::{Logical, Point, Rectangle, Size};
 
 /// The gap between rows, and the room between the last and the buttons.
 const ROW_GAP: i32 = 4;
@@ -304,7 +304,7 @@ impl Painter {
 mod tests {
     use super::quit_layout;
     use crate::chrome::inside;
-    use smithay::utils::{Logical, Size};
+    use crate::geometry::{Logical, Size};
 
     #[test]
     fn switching_has_three_buttons() {

@@ -1037,7 +1037,7 @@ impl crate::Gerdr {
     /// event loop, hear its hooks, and look again every `DB_INTERVAL`, for
     /// a hook's word gets old.
     pub fn watch_cursor_agents(&mut self) {
-        use smithay::reexports::calloop::{
+        use calloop::{
             channel,
             timer::{TimeoutAction, Timer},
         };
@@ -1087,11 +1087,8 @@ impl crate::Gerdr {
 
     /// Hear Cursor's hooks at `path` (see `hook_socket`): gerdr's own, or
     /// a server's of apps kept running (see `keep`). `None` if it can't.
-    pub fn listen_cursor_hooks(
-        &mut self,
-        path: &Path,
-    ) -> Option<smithay::reexports::calloop::RegistrationToken> {
-        use smithay::reexports::calloop::{Interest, Mode, PostAction, generic::Generic};
+    pub fn listen_cursor_hooks(&mut self, path: &Path) -> Option<calloop::RegistrationToken> {
+        use calloop::{Interest, Mode, PostAction, generic::Generic};
         let socket = bind_hook_socket(path)
             .inspect_err(|err| tracing::warn!("cursor's hooks, {}: {err}", path.display()))
             .ok()?;

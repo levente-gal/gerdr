@@ -447,7 +447,7 @@ fn page_search_hides_no_criterion_and_opens_the_one_its_match_is_in() {
     let folded: Vec<bool> = cards_of(&view).iter().map(|c| c.collapsed).collect();
     assert_eq!(folded.len(), 3, "none hidden");
     // Counted with every card open: the last match is gone to.
-    let frame = smithay::utils::Rectangle::from_size((1180, 900).into());
+    let frame = crate::geometry::Rectangle::from_size((1180, 900).into());
     let mut open = view.clone();
     open_every_card(&mut open);
     let keys = chrome::match_keys(&chrome::feature_tab_layout(&open, frame).matches);
@@ -479,7 +479,7 @@ fn page_search_finds_in_an_earlier_runs_folded_findings_and_shows_the_one() {
     review.rounds[0].findings = vec![finding];
     let mut view = view_of(&f, &PanelState::default());
     view.marks.needle = "half written".into();
-    let frame = smithay::utils::Rectangle::from_size((1180, 900).into());
+    let frame = crate::geometry::Rectangle::from_size((1180, 900).into());
     // Folded under its run's row: not drawn, but counted.
     assert!(chrome::feature_tab_layout(&view, frame).matches.is_empty());
     let mut open = view.clone();

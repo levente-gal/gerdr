@@ -2,10 +2,8 @@
 //! its track and its thumb are, and where the list stands for any place
 //! of the thumb along the track.
 
-use smithay::{
-    backend::renderer::element::memory::MemoryRenderBuffer,
-    utils::{Logical, Point, Rectangle, Size},
-};
+use crate::geometry::{Logical, Point, Rectangle, Size};
+use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
 
 use super::{Canvas, Painter, Palette, Rect, mix, physical};
 

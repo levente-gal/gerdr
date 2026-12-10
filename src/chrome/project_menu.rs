@@ -16,10 +16,10 @@ use super::{
     small_font_size, stop, suggestion_row,
 };
 use crate::WorkspaceKind;
+use crate::geometry::{Logical, Point, Rectangle, Size};
 use crate::projects::list::RowTops;
 use crate::ui::text_field::Line;
 use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
-use smithay::utils::{Logical, Point, Rectangle, Size};
 
 /// What the project menu shows: in list mode the query, the entries in view
 /// and the selection; in form mode the new project's form.
@@ -1487,9 +1487,9 @@ mod tests {
         SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH, SIDEBAR_WIDTH, SidebarState, SidebarView, Theme,
         ToastView, inside,
     };
+    use crate::geometry::{Logical, Point, Size};
     use crate::ui::text_field::Line;
     use crate::ui::toast::Level;
-    use smithay::utils::{Logical, Point, Size};
 
     fn menu_row(name: &str, running: Option<bool>, current: bool) -> ProjectRow {
         ProjectRow {

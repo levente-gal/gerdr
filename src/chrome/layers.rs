@@ -15,10 +15,11 @@ use smithay::{
         },
         gles::GlesRenderer,
     },
-    utils::{Logical, Physical, Point, Rectangle, Size},
+    utils::{self, Physical},
 };
 
 use super::{Canvas, Palette, Rect, physical};
+use crate::geometry::{Logical, Point, Size};
 
 /// What the chrome renders: a part's buffer, cut to its clip.
 pub type ChromeElement = CropRenderElement<MemoryRenderBufferRenderElement<GlesRenderer>>;
@@ -95,22 +96,23 @@ pub(super) fn render_parts(
             // of it and squeeze it into the logical size, starting on a
             // whole physical pixel.
             let src = match part.stretched {
-                true => Rectangle::from_size((1.0, 1.0).into()),
-                false => Rectangle::from_size(physical(part.size, scale).to_f64()),
+                true => utils::Rectangle::from_size((1.0, 1.0).into()),
+                false => utils::Rectangle::from_size(physical(part.size, scale).to_f64().into()),
             };
-            let loc: Point<i32, Physical> = part.loc.to_physical(scale).to_i32_round();
+            let loc: utils::Point<f64, utils::Logical> = part.loc.into();
+            let loc: utils::Point<i32, Physical> = loc.to_physical(scale).to_i32_round();
             let element = MemoryRenderBufferRenderElement::from_buffer(
                 renderer,
                 loc.to_f64(),
                 &part.buffer,
                 Some(part.alpha),
                 Some(src),
-                Some(part.size),
+                Some(part.size.into()),
                 Kind::Unspecified,
             )
             .ok()?;
             let crop = match part.clip {
-                Some(clip) => clip.to_physical_precise_round(scale),
+                Some(clip) => utils::Rectangle::from(clip).to_physical_precise_round(scale),
                 None => element.geometry(scale.into()),
             };
             CropRenderElement::from_element(element, scale, crop)

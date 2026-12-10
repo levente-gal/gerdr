@@ -22,11 +22,8 @@
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
-use smithay::{
-    input::keyboard::{Keysym, ModifiersState},
-    utils::{Logical, Point},
-};
 use std::time::Instant;
+use xkeysym::Keysym;
 
 use crate::{
     Drag, Gerdr, Tab, TabKind,
@@ -39,8 +36,10 @@ use crate::{
     features::file_page::{self, Page, Shows, Spot},
     features::page_search,
     features::stages::doc_review::{self, DocFile, Failed},
+    geometry::{Logical, Point},
     git::repos::review::{self, Review},
     git::worktrees::diff::{ChatPlanOf, DocOf, Env, Shown, WorktreeDiff},
+    keys::ModifiersState,
     text::doc_page::{self, DocPage},
     ui::scroll::Motion,
     ui::tooltip::Tooltip,
@@ -1089,9 +1088,9 @@ impl crate::overlay::Popup for DocPopup {
     fn key(
         &self,
         g: &mut crate::Gerdr,
-        mods: &smithay::input::keyboard::ModifiersState,
-        sym: smithay::input::keyboard::Keysym,
-        typed: smithay::input::keyboard::Keysym,
+        mods: &crate::keys::ModifiersState,
+        sym: xkeysym::Keysym,
+        typed: xkeysym::Keysym,
     ) -> Option<crate::overlay::Later> {
         let outcome = g.repos_key(mods, sym, typed)?;
         Some(crate::overlay::later(move |g| g.apply_repos(outcome)))

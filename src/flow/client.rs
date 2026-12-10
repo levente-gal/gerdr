@@ -7,7 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use smithay::reexports::calloop::{
+use calloop::{
     channel,
     timer::{TimeoutAction, Timer},
 };

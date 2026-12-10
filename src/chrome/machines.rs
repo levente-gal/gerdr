@@ -7,9 +7,9 @@ use super::{
     QUIT_LINE_GAP, QUIT_PADDING, Rect, Rgb, SHADOW, band, dialog_buttons, field_text, font_size,
     label_font_size, phys, quit_body, quit_button, quit_title,
 };
+use crate::geometry::{Logical, Point, Rectangle, Size};
 use crate::ui::text_field::Line;
 use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
-use smithay::utils::{Logical, Point, Rectangle, Size};
 
 /// How wide the labels left of the fields are.
 const LABEL_W: i32 = 80;

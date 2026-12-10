@@ -15,9 +15,10 @@ use crate::{
     },
     features::{PanelOutcome, can_edit_note, shown_notes, stage_mark},
     git::repos::review::Comment,
+    keys::ModifiersState,
     ui::key_table::{self, Binding},
 };
-use smithay::input::keyboard::{Keysym, ModifiersState};
+use xkeysym::Keysym;
 
 /// One item a review stage's page shows as a card.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

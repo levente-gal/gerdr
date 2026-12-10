@@ -11,9 +11,9 @@ use super::{
     PADDING, PROJECT_MENU_PADDING, Painter, Palette, Rect, Rgb, band, chevron_down, cross,
     font_size, icon_sdf, magnifier, mix, physical, rect_px, small_font_size,
 };
+use crate::geometry::{Logical, Rectangle, Size};
 use crate::ui::text_field::Line;
 use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
-use smithay::utils::{Logical, Rectangle, Size};
 
 /// Room for how many it found, and between its buttons.
 const SEARCH_COUNT: i32 = 84;

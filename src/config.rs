@@ -157,7 +157,7 @@ use std::{
 
 use serde::{Deserialize, de::DeserializeOwned};
 
-use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
+use calloop::timer::{TimeoutAction, Timer};
 
 use crate::{
     Gerdr, ZoomStep,
@@ -1473,7 +1473,7 @@ impl Gerdr {
     /// `reload_settings`): told by the kernel, else looking every
     /// `WATCH_INTERVAL`.
     pub fn watch_settings(&mut self) {
-        use smithay::reexports::calloop::{Interest, Mode, PostAction, generic::Generic};
+        use calloop::{Interest, Mode, PostAction, generic::Generic};
         let path = config_file();
         // Made now, so that a config file made later is seen.
         let watch = path.parent().and_then(|dir| {

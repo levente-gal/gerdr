@@ -7,9 +7,9 @@ use super::{
     checkbox_row, dialog_buttons, font_size, label_font_size, mix, phys, quit_body, quit_button,
     quit_title, rect_px,
 };
+use crate::geometry::{Logical, Point, Rectangle, Size};
 use crate::projects::restart::more_rows;
 use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
-use smithay::utils::{Logical, Point, Rectangle, Size};
 
 /// The keys the dialog takes besides its buttons, said by them while all
 /// rows show.

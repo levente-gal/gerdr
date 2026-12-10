@@ -31,11 +31,8 @@ use std::{
     time::{Instant, SystemTime},
 };
 
-use smithay::{
-    input::keyboard::{Keysym, ModifiersState},
-    reexports::calloop::channel,
-    utils::{Logical, Point},
-};
+use calloop::channel;
+use xkeysym::Keysym;
 
 use crate::{
     Gerdr, WorkspaceKind, ZoomStep,
@@ -47,7 +44,9 @@ use crate::{
     feature::Stage,
     features::stages::agents::{ModelSlot, PickKind},
     features::stages::models::{Offer, Reading},
+    geometry::{Logical, Point},
     git, home_dir,
+    keys::ModifiersState,
     overlay::Overlay,
     panes::app_icons::AppIcon,
     panes::desktop,

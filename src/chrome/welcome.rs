@@ -8,9 +8,9 @@ use super::{
     hint_strs, hints_height, icon_sdf, label_font_size, line, mix, note_height, phys, physical,
     plus, rect_px, small_font_size, subtitle_height, welcome_button, welcome_label_px,
 };
+use crate::geometry::{Logical, Point, Rectangle, Size};
 use crate::ui::text_field::Line;
 use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
-use smithay::utils::{Logical, Point, Rectangle, Size};
 
 /// A project card: its name over its path and age (a row and the second
 /// line), and the gap to the next.
@@ -640,8 +640,8 @@ mod tests {
     use crate::chrome::{
         Painter, QuitHit, QuitRow, QuitView, Rect, TabStripView, TabView, Theme, ThemeMode, inside,
     };
+    use crate::geometry::{Logical, Size};
     use crate::ui::text_field::Line;
-    use smithay::utils::{Logical, Size};
 
     /// What a welcome screen with `rows` projects in view and nothing else
     /// makes room for.

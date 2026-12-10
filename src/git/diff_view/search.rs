@@ -9,11 +9,12 @@
 
 use std::{collections::HashMap, ops::Range, path::PathBuf};
 
-use smithay::input::keyboard::{Keysym, ModifiersState};
+use xkeysym::Keysym;
 
 use super::{Ctx, DiffRow, DiffView, Keys, Outcome, copy_key, move_to};
 use crate::{
     chrome::{self, SearchBar, SearchPart},
+    keys::ModifiersState,
     text::find,
     ui::text_field::{Edit, TextField},
 };

@@ -589,8 +589,8 @@ mod tests {
         wd
     }
 
-    fn press(wd: &mut WorktreeDiff, shift: bool, sym: smithay::input::keyboard::Keysym) {
-        let mods = smithay::input::keyboard::ModifiersState {
+    fn press(wd: &mut WorktreeDiff, shift: bool, sym: xkeysym::Keysym) {
+        let mods = crate::keys::ModifiersState {
             shift,
             ..Default::default()
         };
@@ -629,7 +629,7 @@ mod tests {
 
     #[test]
     fn a_suggestions_keys_say_its_words_and_signal_its_kind() {
-        use smithay::input::keyboard::Keysym;
+        use xkeysym::Keysym;
         let mut wd = flagged(vec![suggestion("r1-1")], None);
         assert_eq!(on(&wd).as_deref(), Some("r1-1"));
         let shown = labels(&wd);
@@ -700,7 +700,7 @@ mod tests {
 
     #[test]
     fn a_question_is_answered_before_it_is_accepted() {
-        use smithay::input::keyboard::Keysym;
+        use xkeysym::Keysym;
         let question = Suggestion {
             kind: Kind::Question,
             ..suggestion("r1-1")
@@ -727,7 +727,7 @@ mod tests {
 
     #[test]
     fn a_frozen_suggestion_refuses_every_key_saying_why() {
-        use smithay::input::keyboard::Keysym;
+        use xkeysym::Keysym;
         let noted = Suggestion {
             note: "Mine".into(),
             ..suggestion("r1-1")

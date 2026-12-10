@@ -15,15 +15,13 @@
 //! other way of it (`ask_or`).
 
 use crate::features::shipping::run::ShipRun;
-use smithay::{
-    input::keyboard::Keysym,
-    utils::{Logical, Point},
-};
+use xkeysym::Keysym;
 
 use crate::{
     Gerdr,
     agents::AgentKey,
     chrome::{self, AgentView, ConfirmView},
+    geometry::{Logical, Point},
     panes::herdr::{self, AgentStatus},
     panes::keep,
     panes::profile_import::Source,
@@ -1212,7 +1210,7 @@ impl crate::overlay::Popup for ConfirmPopup {
     fn key(
         &self,
         g: &mut Gerdr,
-        _mods: &smithay::input::keyboard::ModifiersState,
+        _mods: &crate::keys::ModifiersState,
         sym: Keysym,
         _typed: Keysym,
     ) -> Option<crate::overlay::Later> {

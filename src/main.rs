@@ -28,6 +28,7 @@ mod config;
 mod feature;
 mod features;
 mod flow;
+mod geometry;
 mod git;
 mod github;
 mod handlers;
@@ -56,6 +57,13 @@ use std::{
     time::{Duration, Instant},
 };
 
+use crate::geometry::{Logical, Point, Rectangle, Size};
+use calloop::{
+    EventLoop, Interest, LoopHandle, LoopSignal, PostAction, RegistrationToken,
+    channel::{self, Channel},
+    generic::Generic,
+    timer::{TimeoutAction, Timer},
+};
 use chrome::{
     AgentView, BarButton, Chrome, ChromeView, Density, Help, HelpHit, HelpPress, PlaceholderView,
     SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH, SIDEBAR_WIDTH, TabView, Theme, ThemeMode, WorkspaceView,
@@ -73,15 +81,9 @@ use smithay::{
         winit::{self, WinitEvent, WinitGraphicsBackend},
     },
     desktop::{PopupManager, Space, Window, WindowSurfaceType},
-    input::{Seat, SeatState, keyboard::Keycode, pointer::CursorIcon},
+    input::{Seat, SeatState, pointer::CursorIcon},
     output::{Mode, Output, PhysicalProperties, Scale, Subpixel},
     reexports::{
-        calloop::{
-            EventLoop, Interest, LoopHandle, LoopSignal, PostAction, RegistrationToken,
-            channel::{self, Channel},
-            generic::Generic,
-            timer::{TimeoutAction, Timer},
-        },
         wayland_protocols::xdg::shell::server::xdg_toplevel,
         wayland_server::{
             Display, DisplayHandle, Resource,
@@ -90,7 +92,7 @@ use smithay::{
         },
         winit::{platform::wayland::WindowAttributesExtWayland, window::WindowAttributes},
     },
-    utils::{Logical, Point, Rectangle, Size, Transform},
+    utils::Transform,
     wayland::{
         compositor::{
             CompositorClientState, CompositorState, TraversalAction, with_states,
@@ -120,6 +122,7 @@ use ui::menu::{ContextMenu, MenuAction, MenuSpec};
 use ui::rename::{Rename, RenameTarget};
 use ui::toast::Level;
 use ui::tooltip::TooltipState;
+use xkeysym::KeyCode as Keycode;
 
 /// Share of the content height given to Zed in the first tab, at start.
 const TOP_RATIO: f64 = 0.7;
@@ -1548,10 +1551,7 @@ pub struct Gerdr {
     /// The UI model (see `ui::Ui`).
     pub ui: ui::Ui,
     /// The key held over an overlay, and the timer repeating it.
-    pub key_repeat: Option<(
-        smithay::input::keyboard::Keycode,
-        smithay::reexports::calloop::RegistrationToken,
-    )>,
+    pub key_repeat: Option<(xkeysym::KeyCode, calloop::RegistrationToken)>,
     pub ci: state::CiWatch,
     pub git: state::GitWatch,
     pub nav: state::Nav,
@@ -1579,7 +1579,9 @@ impl Gerdr {
             .output
             .current_mode()
             .expect("the output is given a mode before the loop runs");
-        mode.size.to_f64().to_logical(self.scale()).to_i32_round()
+        let size: smithay::utils::Size<i32, smithay::utils::Logical> =
+            (mode.size.to_f64().to_logical(self.scale())).to_i32_round();
+        size.into()
     }
 
     pub fn scale(&self) -> f64 {
@@ -2184,11 +2186,7 @@ impl Gerdr {
                 );
             }
         };
-        let source = Generic::new(
-            sub,
-            Interest::READ,
-            smithay::reexports::calloop::Mode::Level,
-        );
+        let source = Generic::new(sub, Interest::READ, calloop::Mode::Level);
         let inserted = self.loop_handle.insert_source(source, |_, sub, state| {
             // Safety: the subscription is never dropped while the loop runs.
             match unsafe { sub.get_mut() }.read() {
@@ -2942,7 +2940,7 @@ impl Gerdr {
             Ok(fd) => fd,
             Err(err) => return tracing::warn!("notifications: {err}"),
         };
-        let source = Generic::new(fd, Interest::READ, smithay::reexports::calloop::Mode::Level);
+        let source = Generic::new(fd, Interest::READ, calloop::Mode::Level);
         let inserted = self.loop_handle.insert_source(source, |_, _, state| {
             let Some(notifier) = state.notices.notifier.as_mut() else {
                 return Ok(PostAction::Remove);
@@ -5470,8 +5468,8 @@ impl Gerdr {
                 continue;
             };
             toplevel.with_pending_state(|state| {
-                state.size = Some(rect.size);
-                state.bounds = Some(rect.size);
+                state.size = Some(rect.size.into());
+                state.bounds = Some(rect.size.into());
                 for s in [
                     xdg_toplevel::State::Maximized,
                     xdg_toplevel::State::TiledLeft,
@@ -5501,11 +5499,11 @@ impl Gerdr {
             // a hidden one gets no frame callbacks, so a client waiting for
             // one to draw its new size never would, and it would stay
             // hidden for good.
-            let size = window.geometry().size;
+            let size: Size<i32, Logical> = window.geometry().size.into();
             let moving = self
                 .space
                 .element_location(&window)
-                .is_some_and(|loc| loc != rect.loc);
+                .is_some_and(|loc| loc != rect.loc.into());
             if !resizing && moving && size != rect.size && size.w > 0 && size.h > 0 {
                 self.pending_place.insert(id, (size, rect.loc));
             } else {
@@ -5743,8 +5741,11 @@ impl Gerdr {
             .element_under(pos)
             .and_then(|(window, location)| {
                 window
-                    .surface_under(pos - location.to_f64(), WindowSurfaceType::ALL)
-                    .map(|(s, p)| (s, (p + location).to_f64()))
+                    .surface_under(
+                        smithay::utils::Point::from(pos) - location.to_f64(),
+                        WindowSurfaceType::ALL,
+                    )
+                    .map(|(s, p)| (s, (p + location).to_f64().into()))
             })
     }
 
@@ -7781,11 +7782,7 @@ fn register_sources(
             }
         })?;
     event_loop.handle().insert_source(
-        Generic::new(
-            display,
-            Interest::READ,
-            smithay::reexports::calloop::Mode::Level,
-        ),
+        Generic::new(display, Interest::READ, calloop::Mode::Level),
         |_, display, state| {
             // Safety: the display is never dropped while the loop runs.
             if let Err(err) = unsafe { display.get_mut().dispatch_clients(state) } {
@@ -7852,7 +7849,9 @@ fn register_sources(
                     });
                 }
                 // As above: the next redraw submits again.
-                let _ = state.backend.submit(Some(&[Rectangle::from_size(size)]));
+                let _ = state
+                    .backend
+                    .submit(Some(&[smithay::utils::Rectangle::from_size(size)]));
                 let took = start.elapsed();
                 if took > LAG_FRAME && lag_logged.is_none_or(|at| at.elapsed() > LAG_LOG_EVERY) {
                     tracing::warn!("a frame took {took:?} to draw (view {viewed:?})");

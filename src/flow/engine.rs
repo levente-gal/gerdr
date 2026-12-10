@@ -712,9 +712,7 @@ impl Engine {
     }
 
     /// Where the threads send what they came to (set up by the daemon).
-    pub(crate) fn feature_sender(
-        &self,
-    ) -> Option<smithay::reexports::calloop::channel::Sender<crate::features::Done>> {
+    pub(crate) fn feature_sender(&self) -> Option<calloop::channel::Sender<crate::features::Done>> {
         self.jobs.done.clone()
     }
 
@@ -1747,7 +1745,7 @@ mod tests {
     fn the_patch_watch_probes_the_watched_and_shown_features_once_at_a_time() {
         let root = root("watch");
         let (mut engine, _) = engine(&root);
-        let (tx, _rx) = smithay::reexports::calloop::channel::channel();
+        let (tx, _rx) = calloop::channel::channel();
         engine.jobs.done = Some(tx);
         let feature = |slug: &str| Feature {
             project: "p".into(),

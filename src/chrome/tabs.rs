@@ -11,13 +11,13 @@ use super::{
     stages_mark, status_dot, status_label, sun, tab_strip_height, tray, zoom_corners,
 };
 use crate::agents::icons::AgentIcon;
+use crate::geometry::{Logical, Point, Rectangle, Size};
 use crate::panes::app_icons::github_icon;
 use crate::panes::herdr::{AgentInfo, AgentStatus, PaneState, Process, TabDetail};
 use crate::panes::prepare::is_interactive_shell;
 use crate::sys::paths::{repo_root, short_path, tidy_title};
 use crate::ui::text_field::Line;
 use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
-use smithay::utils::{Logical, Point, Rectangle, Size};
 
 /// What a tab shows: its title, and everything herdr reports about it.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -1502,12 +1502,12 @@ mod tests {
     use crate::chrome::{
         Density, Painter, Rect, Rgb, Theme, ThemeMode, inside, mix, tab_strip_height,
     };
+    use crate::geometry::{Logical, Point};
     use crate::panes::herdr::{
         AgentInfo, AgentStatus, PaneState, Process, ProcessInfo, TabDetail, TabInfo,
     };
     use crate::ui::text_field::Line;
     use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
-    use smithay::utils::{Logical, Point};
     use std::path::PathBuf;
 
     fn pane(cwd: Option<&str>, focused: bool) -> PaneState {
@@ -1695,7 +1695,7 @@ mod tests {
         .expect("an agent with defaults")
     }
 
-    fn strip(density: Density) -> smithay::utils::Size<i32, smithay::utils::Logical> {
+    fn strip(density: Density) -> crate::geometry::Size<i32, crate::geometry::Logical> {
         (900, tab_strip_height(density)).into()
     }
 

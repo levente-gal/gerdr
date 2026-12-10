@@ -6,10 +6,10 @@
 
 use super::{Canvas, Palette, Rect, Rgb, Standing, flask, icon_sdf, physical, robot};
 use crate::agents::icons::AgentIcon;
+use crate::geometry::{Rectangle, Size};
 use crate::github::ci::CiState;
 use crate::panes::herdr::AgentStatus;
 use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
-use smithay::utils::{Rectangle, Size};
 
 /// The dot's diameter, logical pixels.
 pub const DOT: i32 = 7;

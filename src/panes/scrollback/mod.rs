@@ -29,13 +29,12 @@ pub(crate) mod panel;
 
 use std::{ops::Range, path::PathBuf, time::Instant};
 
-use smithay::{
-    input::keyboard::{Keysym, ModifiersState},
-    utils::{Logical, Point},
-};
+use xkeysym::Keysym;
 
 use crate::{
     chrome::{self, ScrollbackHit, SearchBar, SearchPart},
+    geometry::{Logical, Point},
+    keys::ModifiersState,
     text::find,
     ui::key_table::{self, Binding, alias},
     ui::scroll::{Bounds, Motion, Scroll},

@@ -14,14 +14,13 @@
 
 use std::{collections::HashMap, time::Instant};
 
-use smithay::{
-    input::keyboard::{Keysym, ModifiersState},
-    utils::{Logical, Point},
-};
+use xkeysym::Keysym;
 
 use crate::{
     Action, Gerdr,
     chrome::{self, ProjectRow, WelcomeHit, WelcomeView},
+    geometry::{Logical, Point},
+    keys::ModifiersState,
     overlay::Overlay,
     panes::herdr,
     projects,

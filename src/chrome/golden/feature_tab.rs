@@ -2749,7 +2749,7 @@ pub(super) fn feature_tab_more_repos() -> crate::chrome::FeatureTabView {
     .to_vec();
     let l = crate::chrome::feature_tab_layout(
         &view,
-        smithay::utils::Rectangle::from_size((850, TAB_HEIGHT).into()),
+        crate::geometry::Rectangle::from_size((850, TAB_HEIGHT).into()),
     );
     view.hover = l
         .more_repos
@@ -3099,7 +3099,7 @@ pub(super) fn feature_tab_manual_search() -> crate::chrome::FeatureTabView {
 pub(super) fn feature_tab_manual_select() -> crate::chrome::FeatureTabView {
     use crate::chrome::{TextPick, TextSpot};
     let mut view = placed(feature_tab_manual_test(false));
-    let frame = smithay::utils::Rectangle::from_size((860, TAB_HEIGHT).into());
+    let frame = crate::geometry::Rectangle::from_size((860, TAB_HEIGHT).into());
     let layout = crate::chrome::feature_tab_layout(&view, frame);
     let first = (layout.texts.iter())
         .position(|t| t.card.is_some_and(|c| c > 0))
@@ -3132,7 +3132,7 @@ pub(super) fn feature_tab_manual_select() -> crate::chrome::FeatureTabView {
 fn the_page_text_under_the_pointer_selects_and_copies_as_it_reads() {
     use crate::chrome::{Piece, TabColumn, TextPick, TextSpot};
     let mut view = feature_tab_manual_test(false);
-    let frame = smithay::utils::Rectangle::from_size((860, TAB_HEIGHT).into());
+    let frame = crate::geometry::Rectangle::from_size((860, TAB_HEIGHT).into());
     let layout = crate::chrome::feature_tab_layout(&view, frame);
     // AC-2 is open: its title, its id line, then "Given" beside its step.
     let line = (layout.texts.iter())
@@ -3195,7 +3195,7 @@ fn the_page_text_under_the_pointer_selects_and_copies_as_it_reads() {
 fn the_match_gone_to_is_the_one_tinted_more() {
     use crate::chrome::{MatchKey, Piece, TabColumn};
     let mut view = feature_tab_manual_search();
-    let frame = smithay::utils::Rectangle::from_size((860, TAB_HEIGHT).into());
+    let frame = crate::geometry::Rectangle::from_size((860, TAB_HEIGHT).into());
     let currents = |view: &crate::chrome::FeatureTabView| -> Vec<bool> {
         let layout = crate::chrome::feature_tab_layout(view, frame);
         (layout.pieces[TabColumn::Page as usize].iter())
@@ -3224,7 +3224,7 @@ fn the_match_gone_to_is_the_one_tinted_more() {
 #[test]
 fn page_search_finds_the_words_of_agent_and_file_cards() {
     let mut view = feature_tab_plan_ready();
-    let frame = smithay::utils::Rectangle::from_size((1180, TAB_HEIGHT).into());
+    let frame = crate::geometry::Rectangle::from_size((1180, TAB_HEIGHT).into());
     let mut found = |needle: &str| -> Vec<String> {
         view.marks.needle = needle.into();
         let layout = crate::chrome::feature_tab_layout(&view, frame);
@@ -3242,7 +3242,7 @@ fn page_search_finds_the_words_of_agent_and_file_cards() {
 fn page_search_finds_a_fix_rounds_fixes() {
     let mut view = feature_tab_verify_fixes();
     view.marks.needle = "streams its rows".into();
-    let frame = smithay::utils::Rectangle::from_size((1180, TAB_HEIGHT).into());
+    let frame = crate::geometry::Rectangle::from_size((1180, TAB_HEIGHT).into());
     let layout = crate::chrome::feature_tab_layout(&view, frame);
     let lines: Vec<&str> = (layout.matches.iter())
         .filter_map(|m| layout.line_text(m.line))
@@ -3267,7 +3267,7 @@ fn a_folded_fix_round_counts_its_matches_and_opens_on_one() {
         }];
     }
     view.marks.needle = "half written".into();
-    let frame = smithay::utils::Rectangle::from_size((1180, TAB_HEIGHT).into());
+    let frame = crate::geometry::Rectangle::from_size((1180, TAB_HEIGHT).into());
     assert!(
         crate::chrome::feature_tab_layout(&view, frame)
             .matches

@@ -24,19 +24,18 @@ use std::{
     time::Instant,
 };
 
-use smithay::{
-    input::keyboard::{Keysym, ModifiersState},
-    reexports::calloop::channel,
-    utils::{Logical, Point},
-};
+use calloop::channel;
+use xkeysym::Keysym;
 
 use crate::{
     Gerdr,
     chrome::{
         self, LineState, WorktreeButton, WorktreeEntry, WorktreeLine, WorktreesHit, WorktreesView,
     },
+    geometry::{Logical, Point},
     git::runner::Turn,
     git::{self, Untracked, Worktree},
+    keys::ModifiersState,
     overlay::Overlay,
     sys::paths,
     text::fuzzy,

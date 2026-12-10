@@ -15,11 +15,8 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use smithay::{
-    input::keyboard::{Keysym, ModifiersState},
-    reexports::calloop::channel,
-    utils::{Logical, Point},
-};
+use calloop::channel;
+use xkeysym::Keysym;
 
 use crate::git::diff_read::Ticket;
 use crate::git::repos::RepoJobs;
@@ -35,6 +32,7 @@ use crate::{
         TreeLine, TreeTool,
     },
     feature::hook,
+    geometry::{Logical, Point},
     git::diff_read::{self as diff_read, Got, Seen},
     git::diff_view::Position,
     git::repos::diff_edit::{self, Cut, Done, FileEdit, Put, Register},
@@ -45,6 +43,7 @@ use crate::{
     },
     git::runner::{self, Failed, Failure, Head, Integrate, OpResult, Pull, Ran, Turn, Verdict},
     git::{self, Change, GitStatus, InProgress},
+    keys::ModifiersState,
     panes::desktop,
     ui::toast::Level,
     ui::tooltip::Tooltip,
@@ -1678,7 +1677,7 @@ impl Gerdr {
     /// branch menu's, the detail's, else the tree's. What is under the
     /// pointer is left as it was while it moves.
     pub fn repos_scroll(&mut self, motion: crate::ui::scroll::Motion) {
-        if self.doc_page_scroll(self.pointer().current_location(), motion) {
+        if self.doc_page_scroll(self.pointer_at(), motion) {
             return;
         }
         match self.diff_shown() {
@@ -1690,7 +1689,7 @@ impl Gerdr {
         let Some(layout) = self.repos_drawn().cloned() else {
             return;
         };
-        let pos = self.pointer().current_location();
+        let pos = self.pointer_at();
         let over_detail = layout.detail.to_f64().contains(pos);
         let over_menu = layout
             .branch_menu

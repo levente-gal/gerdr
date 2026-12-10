@@ -28,8 +28,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+use calloop::channel;
 use serde_json::json;
-use smithay::reexports::calloop::channel;
 
 use crate::{
     Gerdr,

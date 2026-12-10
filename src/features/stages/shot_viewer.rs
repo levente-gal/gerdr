@@ -7,14 +7,13 @@
 
 use std::path::{Path, PathBuf};
 
-use smithay::{
-    input::keyboard::{Keysym, ModifiersState},
-    utils::{Logical, Point},
-};
+use xkeysym::Keysym;
 
 use crate::{
     Gerdr,
     chrome::{self, ShotViewerHit},
+    geometry::{Logical, Point},
+    keys::ModifiersState,
 };
 
 /// The viewer, while it is open.

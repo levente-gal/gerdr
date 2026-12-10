@@ -194,7 +194,7 @@ fn write(path: &Path, kept: &Kept) {
 mod tests {
     use std::time::Duration;
 
-    use smithay::reexports::calloop::channel::{Channel, channel};
+    use calloop::channel::{Channel, channel};
 
     use super::*;
     use crate::features::starting::{Act, Then, Work};

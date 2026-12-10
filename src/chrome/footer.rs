@@ -4,8 +4,8 @@
 //! click opens the tasks panel over it: each task with what it is up to
 //! and buttons to act on it.
 
+use crate::geometry::{Logical, Point, Rectangle, Size};
 use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
-use smithay::utils::{Logical, Point, Rectangle, Size};
 
 use super::{
     BUTTON_RADIUS, DIALOG_WIDTH, DOT, Density, Dot, ListBar, POPUP_RADIUS, Painter, Palette, Rect,

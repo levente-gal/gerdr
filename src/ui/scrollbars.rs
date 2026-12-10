@@ -2,11 +2,10 @@
 //! its thumb (off the thumb, the thumb comes under the pointer first),
 //! and the list stands wherever the thumb is dragged along the track.
 
-use smithay::utils::{Logical, Point};
-
 use crate::{
     Gerdr,
     chrome::{self, Thumb},
+    geometry::{Logical, Point},
     overlay::Overlay,
     ui::pointer::Grab,
 };

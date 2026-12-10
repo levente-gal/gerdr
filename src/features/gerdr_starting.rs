@@ -259,10 +259,10 @@ impl Gerdr {
     /// discards. Whether it was the page's; Esc does nothing there.
     pub(crate) fn starting_key(
         &mut self,
-        mods: &smithay::input::keyboard::ModifiersState,
-        sym: smithay::input::keyboard::Keysym,
+        mods: &crate::keys::ModifiersState,
+        sym: xkeysym::Keysym,
     ) -> Option<Option<(String, String, Act)>> {
-        use smithay::input::keyboard::Keysym;
+        use xkeysym::Keysym;
         let (project, slug) = self.starting_on_tab()?;
         let s = self.view.starting(&project, &slug)?;
         let plain = !mods.ctrl && !mods.alt && !mods.shift && !mods.logo;

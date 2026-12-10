@@ -126,7 +126,7 @@ impl<K: Eq + Hash + Clone> Reads<K> {
 
 /// Run `read` off the event loop, sending what it brings back on `tx`.
 pub fn spawn<E: Send + 'static>(
-    tx: smithay::reexports::calloop::channel::Sender<E>,
+    tx: calloop::channel::Sender<E>,
     read: impl FnOnce() -> E + Send + 'static,
 ) {
     std::thread::spawn(move || {

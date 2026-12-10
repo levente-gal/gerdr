@@ -13,10 +13,7 @@ use std::{
     sync::Arc,
 };
 
-use smithay::{
-    backend::renderer::element::memory::MemoryRenderBuffer,
-    utils::{Logical, Point, Rectangle},
-};
+use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
 
 use super::consts::{SIDEBAR_WIDTH, at_text};
 use super::doc_layout::{self, DocPiece, width_in};
@@ -46,6 +43,7 @@ use crate::{
         screen::Waiting,
         source::NOT_YET,
     },
+    geometry::{Logical, Point, Rectangle},
     panes::herdr::AgentStatus,
     text::markdown::DocBlock,
     ui::text_field::Line,

@@ -58,7 +58,7 @@ pub struct Keeper {
     pids: Vec<u32>,
     /// Where gerdr hears the hooks of a Cursor on the server (named by its
     /// display, see `cursor::hook_socket`), while it does.
-    hooks: Option<(PathBuf, smithay::reexports::calloop::RegistrationToken)>,
+    hooks: Option<(PathBuf, calloop::RegistrationToken)>,
 }
 
 /// What a project keeps running, as written down.

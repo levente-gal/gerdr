@@ -2273,7 +2273,7 @@ mod tests {
         git::diff::{Hunk, Line, LineKind},
         git::worktrees::diff::Done,
     };
-    use smithay::input::keyboard::Keysym;
+    use xkeysym::Keysym;
 
     fn repo(name: &str, paths: &[&str]) -> RepoOf {
         RepoOf {
@@ -3088,7 +3088,7 @@ mod tests {
 
     fn press(
         wd: &mut WorktreeDiff,
-        mods: smithay::input::keyboard::ModifiersState,
+        mods: crate::keys::ModifiersState,
         sym: Keysym,
     ) -> Option<Done> {
         let done = wd.key(&mods, sym, sym, POPUP_ENV);
@@ -3096,12 +3096,12 @@ mod tests {
         done
     }
 
-    fn plain() -> smithay::input::keyboard::ModifiersState {
-        smithay::input::keyboard::ModifiersState::default()
+    fn plain() -> crate::keys::ModifiersState {
+        crate::keys::ModifiersState::default()
     }
 
-    fn alt() -> smithay::input::keyboard::ModifiersState {
-        smithay::input::keyboard::ModifiersState {
+    fn alt() -> crate::keys::ModifiersState {
+        crate::keys::ModifiersState {
             alt: true,
             ..Default::default()
         }
@@ -3230,7 +3230,7 @@ mod tests {
             }))
         );
         // The diff going to the next file not viewed selects its line.
-        let mods = smithay::input::keyboard::ModifiersState {
+        let mods = crate::keys::ModifiersState {
             shift: true,
             ..alt()
         };
@@ -3287,7 +3287,7 @@ mod tests {
         wd.follow_diff(POPUP_ENV);
         assert_eq!(selected(&wd).as_deref(), Some("src/a.rs"));
         // Round past the start, as Alt+Shift+Up goes.
-        let up = smithay::input::keyboard::ModifiersState {
+        let up = crate::keys::ModifiersState {
             shift: true,
             ..alt()
         };
@@ -3314,8 +3314,8 @@ mod tests {
         assert!(wide.diff_tree && !wide.lines.is_empty());
     }
 
-    fn mods(ctrl: bool, shift: bool) -> smithay::input::keyboard::ModifiersState {
-        smithay::input::keyboard::ModifiersState {
+    fn mods(ctrl: bool, shift: bool) -> crate::keys::ModifiersState {
+        crate::keys::ModifiersState {
             ctrl,
             shift,
             ..Default::default()
@@ -3648,10 +3648,10 @@ mod tests {
         assert_eq!(hint(&wd, B::MakeFixes).disabled, None);
         let made = wd.click(ReposHit::Button(B::MakeFixes), POPUP_ENV);
         assert_eq!(made, Some(Done::MakeCommentFixes(text.clone())));
-        let alt = smithay::input::keyboard::ModifiersState {
+        let alt = crate::keys::ModifiersState {
             ctrl: true,
             alt: true,
-            ..smithay::input::keyboard::ModifiersState::default()
+            ..crate::keys::ModifiersState::default()
         };
         assert_eq!(
             wd.key(&alt, enter, enter, POPUP_ENV),
@@ -4063,12 +4063,13 @@ mod tests {
 
     #[test]
     fn its_view_is_read_only_with_viewed_ticks_and_finding_cards() {
+        use crate::keys::ModifiersState;
         use crate::{
             chrome::{Density, DetailRow, ReposButton, ReposHit},
             git::diff_view::Outcome,
             git::worktrees::diff::Done,
         };
-        use smithay::input::keyboard::{Keysym, ModifiersState};
+        use xkeysym::Keysym;
         const ENV: Env = Env {
             sheet_rows: 10,
             page: 20,

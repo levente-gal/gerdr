@@ -9,8 +9,8 @@ use super::{
     QUIT_LINE_GAP, QUIT_PADDING, Rect, SHADOW, band, button_width, font_size, hint_spots,
     label_font_size, phys, quit_body, quit_button, quit_title,
 };
+use crate::geometry::{Logical, Point, Rectangle, Size};
 use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
-use smithay::utils::{Logical, Point, Rectangle, Size};
 
 /// Where a modal dialog's buttons labelled `labels` go, in order: in the
 /// band `QUIT_PADDING` above `panel`'s bottom, right-aligned, each as wide

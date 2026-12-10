@@ -3,13 +3,12 @@
 //! (hover and tooltips); and their right-click menus (see `chrome::tabs`
 //! for what the strip shows).
 
-use smithay::utils::{Logical, Point, Rectangle, Size};
-
 use std::time::Instant;
 
 use crate::{
     Action, Gerdr, Reorderable, Tab,
     chrome::{self, AgentView, TabHit, TabStripView, TabView, ThemeMode, WorkspaceView},
+    geometry::{Logical, Point, Rectangle, Size},
     input::{BTN_LEFT, BTN_MIDDLE},
     nav::history::Visit,
     panes::layout::Dir,

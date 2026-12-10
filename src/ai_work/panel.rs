@@ -12,12 +12,9 @@
 
 use std::path::{Path, PathBuf};
 
+use calloop::channel;
 use serde_json::Value;
-use smithay::{
-    input::keyboard::{Keysym, ModifiersState},
-    reexports::calloop::channel,
-    utils::{Logical, Point, Rectangle},
-};
+use xkeysym::Keysym;
 
 use crate::{
     Gerdr,
@@ -29,6 +26,8 @@ use crate::{
     },
     chrome::{self, StatsColumn, StatsFocus, StatsHit, StatsRow, StatsView},
     features::Done,
+    geometry::{Logical, Point, Rectangle},
+    keys::ModifiersState,
     overlay::Overlay,
     panes::scrollback::{Scrollback, Source},
     sys::clock::ago,

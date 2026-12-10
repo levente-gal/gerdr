@@ -4,7 +4,7 @@
 
 use std::time::Instant;
 
-use smithay::utils::{Logical, Point};
+use crate::geometry::{Logical, Point};
 
 use super::{Asked, CardNote, FeaturePanel, FeatureTab, RepoSource};
 use crate::chrome::{self, FeatureTabHit, MatchKey, TabArea, TabColumn, TextSpot};

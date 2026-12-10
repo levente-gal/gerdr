@@ -23,14 +23,13 @@
 //! writer, gets them (ADR 0021). A feature's own pick on its page still
 //! goes over them.
 
-use smithay::{
-    input::keyboard::{Keysym, ModifiersState},
-    utils::{Logical, Point},
-};
+use xkeysym::Keysym;
 
 use crate::{
     Gerdr,
     chrome::{self, StatsColumn, StatsEdit, StatsFocus, StatsHit, StatsRow, StatsView},
+    geometry::{Logical, Point},
+    keys::ModifiersState,
     ui::key_table::{self, Binding, alias},
     ui::menu::{MenuAction, MenuSpec},
     ui::text_field::{Edit, PASTE, TextField},

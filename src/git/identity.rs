@@ -9,16 +9,15 @@
 
 use std::path::{Path, PathBuf};
 
-use smithay::{
-    input::keyboard::{Keysym, ModifiersState},
-    utils::{Logical, Point},
-};
+use xkeysym::Keysym;
 
 use crate::{
     Gerdr,
     chrome::{self, IDENTITY_SAVE, IdentityFocus, IdentityHit, IdentityView},
+    geometry::{Logical, Point},
     git::repos::{RepoEvent, RunState},
     git::runner::{self, Failure, Identity},
+    keys::ModifiersState,
     ui::text_field::{Edit, TextField},
 };
 
@@ -560,7 +559,7 @@ mod tests {
 
     #[test]
     fn a_click_focuses_a_field_switches_the_scope_or_presses_a_button() {
-        let size = smithay::utils::Size::from((1600, 1000));
+        let size = crate::geometry::Size::from((1600, 1000));
         let layout = chrome::identity_layout(size, false);
         let at = |r: chrome::Rect| Point::from(((r.loc.x + 1) as f64, (r.loc.y + 1) as f64));
         let mut d = dialog();

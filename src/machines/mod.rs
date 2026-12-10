@@ -43,16 +43,15 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
+use calloop::channel;
 use serde_json::json;
-use smithay::{
-    input::keyboard::{Keysym, ModifiersState},
-    reexports::calloop::channel,
-    utils::{Logical, Point},
-};
+use xkeysym::Keysym;
 
 use crate::{
     Gerdr,
     chrome::{self, Dot, MachineFocus, MachineHit, MachineView},
+    geometry::{Logical, Point},
+    keys::ModifiersState,
     machines::work::{Work, WorkEvent},
     panes::desktop::shell_quote,
     panes::herdr::Herdr,

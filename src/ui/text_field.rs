@@ -28,7 +28,8 @@ use std::{
     ops::{Deref, Range},
 };
 
-use smithay::input::keyboard::{Keysym, ModifiersState};
+use crate::keys::ModifiersState;
+use xkeysym::Keysym;
 
 /// The key a paste comes as: one keyboards don't send.
 pub const PASTE: Keysym = Keysym::VoidSymbol;

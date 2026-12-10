@@ -20,7 +20,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use smithay::input::keyboard::{Keysym, ModifiersState};
+use xkeysym::Keysym;
 
 use super::{Ctx, DiffKey, DiffRow, DiffView, NOWHERE, Outcome, RowKey};
 use crate::{
@@ -28,6 +28,7 @@ use crate::{
     git::diff::LineKind,
     git::repos::diff_edit::{self, Cut, FileEdit, Put, Register, Spot},
     git::repos::key,
+    keys::ModifiersState,
     ui::key_table::{self, Binding},
 };
 

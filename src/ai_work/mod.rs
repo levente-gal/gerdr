@@ -45,10 +45,10 @@ use std::{
     },
 };
 
+use calloop::channel;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
-use smithay::reexports::calloop::channel;
 
 use crate::{Gerdr, feature::Stage, features::Done};
 

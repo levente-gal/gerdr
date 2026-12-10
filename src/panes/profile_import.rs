@@ -15,7 +15,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use smithay::reexports::calloop::channel;
+use calloop::channel;
 
 use crate::{
     Gerdr, home_dir, panes::desktop, panes::launch, sys::paths::tilde, sys::process,

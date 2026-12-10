@@ -14,10 +14,7 @@
 
 use std::collections::HashMap;
 
-use smithay::{
-    input::keyboard::{Keysym, ModifiersState},
-    utils::{Logical, Point, Size},
-};
+use xkeysym::Keysym;
 
 use crate::{
     Gerdr,
@@ -28,6 +25,8 @@ use crate::{
         review_import::{self, Decision, Finding, FindingState},
         review_items::{self, ItemOf, Standing, Words, words},
     },
+    geometry::{Logical, Point, Size},
+    keys::ModifiersState,
     ui::text_field::{Edit, TextField},
 };
 

@@ -1,7 +1,7 @@
 //! The key help: up while the prefix is armed, or pinned open (see
 //! `chrome::help`); its glue to the popup router.
 
-use smithay::utils::{Logical, Point};
+use crate::geometry::{Logical, Point};
 
 use crate::{Gerdr, ui::tooltip::Tooltip};
 

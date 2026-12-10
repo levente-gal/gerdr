@@ -5,7 +5,7 @@
 //! list is read off the event loop each time the picker opens, while the
 //! list last read shows. A model none offers can be typed.
 
-use smithay::reexports::calloop::channel;
+use calloop::channel;
 
 use crate::{Gerdr, agents::integrations};
 

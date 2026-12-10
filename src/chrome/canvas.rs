@@ -1,10 +1,11 @@
 //! A buffer of premultiplied ARGB pixels drawn on the CPU.
 
 use super::{APP_ICON_SIZE, Palette, Rect, Rgb, SHADOW, coverage, rounded_rect};
+use crate::geometry::{Logical, Size};
 use crate::panes::app_icons::AppIcon;
 use smithay::backend::allocator::Fourcc;
 use smithay::backend::renderer::element::memory::{MemoryBuffer, MemoryRenderBuffer};
-use smithay::utils::{Logical, Rectangle, Size, Transform};
+use smithay::utils::Transform;
 
 /// ARGB8888 pixels with premultiplied alpha, stored little-endian as B, G, R, A.
 #[derive(Clone)]
@@ -254,7 +255,11 @@ impl Canvas {
 
     /// `opaque`: every pixel is fully opaque, so the compositor need not draw behind it.
     pub(super) fn into_buffer(self, opaque: bool) -> MemoryRenderBuffer {
-        let opaque = opaque.then(|| vec![Rectangle::from_size((self.w, self.h).into())]);
+        let opaque = opaque.then(|| {
+            vec![smithay::utils::Rectangle::from_size(
+                (self.w, self.h).into(),
+            )]
+        });
         MemoryRenderBuffer::from_memory(self.px, 1, Transform::Normal, opaque)
     }
 }

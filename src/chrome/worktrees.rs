@@ -17,10 +17,10 @@ use super::{
     search::query_text,
     small_font_size,
 };
+use crate::geometry::{Logical, Point, Rectangle, Size};
 use crate::git::GitStatus;
 use crate::ui::text_field::Line;
 use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
-use smithay::utils::{Logical, Point, Rectangle, Size};
 
 /// The popup: at most this wide, its title row this high.
 const WORKTREES_WIDTH: i32 = 640;

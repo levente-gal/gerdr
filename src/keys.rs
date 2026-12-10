@@ -24,13 +24,24 @@
 use std::{collections::BTreeMap, sync::Arc};
 
 use serde::Deserialize;
-use smithay::input::keyboard::{Keysym, ModifiersState, xkb};
+use smithay::input::keyboard::xkb;
+use xkeysym::Keysym;
 
 use crate::{
     Action, ZoomStep,
     chrome::{Help, HelpPress},
     panes::layout::{Dir, Side},
 };
+
+/// The modifiers held as a key comes, read from the keyboard's state.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ModifiersState {
+    pub ctrl: bool,
+    pub alt: bool,
+    pub shift: bool,
+    /// The Super (Windows) key.
+    pub logo: bool,
+}
 
 const DEFAULT_PREFIX: &str = "Ctrl+B";
 
@@ -1261,7 +1272,8 @@ fn help(prefix: Chord, bindings: &[(Chord, usize)], reach: Reach) -> Help {
 
 #[cfg(test)]
 mod tests {
-    use smithay::input::keyboard::{Keysym, ModifiersState};
+    use crate::keys::ModifiersState;
+    use xkeysym::Keysym;
 
     use super::{ACTIONS, Chord, Keymap};
     use crate::{

@@ -10,15 +10,14 @@
 
 use std::path::{Path, PathBuf};
 
-use smithay::{
-    input::keyboard::{Keysym, ModifiersState},
-    utils::{Logical, Point},
-};
+use xkeysym::Keysym;
 
 use crate::{
     Gerdr,
     chrome::{self, CheckoutRow, CheckoutView},
+    geometry::{Logical, Point},
     git::{self, Untracked},
+    keys::ModifiersState,
     ui::key_table::{self, Binding, alias},
 };
 

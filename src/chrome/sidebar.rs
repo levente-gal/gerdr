@@ -42,6 +42,7 @@ use crate::WorkspaceKind;
 use crate::agents::AgentKey;
 use crate::agents::cursor::CursorChat;
 use crate::agents::icons::AgentIcon;
+use crate::geometry::{Logical, Point, Rectangle, Size};
 use crate::git::{Change, GitStatus, Worktree};
 use crate::github::ci::{CiState, Group};
 use crate::panes::app_icons::{AppIcon, github_icon};
@@ -49,7 +50,6 @@ use crate::panes::herdr::{AgentInfo, AgentStatus, PaneState};
 use crate::sys::paths::{repo_root, short_path, tidy_title};
 use crate::ui::text_field::Line;
 use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
-use smithay::utils::{Logical, Point, Rectangle, Size};
 use std::path::PathBuf;
 
 /// How many steps a hover or pulse alpha in `SidebarState` has: the value
@@ -4536,10 +4536,10 @@ mod tests {
     };
     use crate::WorkspaceKind;
     use crate::chrome::{BAR_HEIGHT, Rect, TabView};
+    use crate::geometry::Rectangle;
     use crate::git::{GitStatus, Worktree};
     use crate::github::ci::{CiState, Group};
     use crate::panes::herdr::AgentStatus;
-    use smithay::utils::Rectangle;
 
     /// A header with a branch: its name's band and its branch's line.
     fn branched() -> i32 {
@@ -4654,7 +4654,7 @@ mod tests {
         }
     }
 
-    fn mid(r: crate::chrome::Rect) -> smithay::utils::Point<f64, smithay::utils::Logical> {
+    fn mid(r: crate::chrome::Rect) -> crate::geometry::Point<f64, crate::geometry::Logical> {
         (
             r.loc.x as f64 + r.size.w as f64 / 2.0,
             r.loc.y as f64 + r.size.h as f64 / 2.0,
@@ -4843,7 +4843,7 @@ mod tests {
     #[test]
     fn a_row_shows_five_subagents_then_counts_the_rest() {
         use super::{SUBAGENT_LINES, SubagentView};
-        use smithay::utils::Point;
+        use crate::geometry::Point;
         let mut card = agent("1", AgentStatus::Working, Some("~/src/gerdr"));
         card.subagents = (0..7)
             .map(|n| SubagentView {
@@ -5853,7 +5853,7 @@ mod tests {
             features: Vec::new(),
             state: SidebarState::default(),
         };
-        let size = smithay::utils::Size::from((240, 300));
+        let size = crate::geometry::Size::from((240, 300));
         let layout = sidebar_layout(&view.workspaces, &view.agents, size.w);
         let ci = layout.ci[0].clone().unwrap();
         let at = |view: &SidebarView, x, y| {

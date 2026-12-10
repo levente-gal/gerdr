@@ -10,20 +10,18 @@ use std::{
     time::{Duration, Instant},
 };
 
-use smithay::{
-    input::keyboard::{Keysym, ModifiersState},
-    reexports::calloop::{
-        channel::{self, Channel, Sender},
-        timer::{TimeoutAction, Timer},
-    },
-    utils::{Logical, Point},
+use calloop::{
+    channel::{self, Channel, Sender},
+    timer::{TimeoutAction, Timer},
 };
+use xkeysym::Keysym;
 
 use crate::{
     Gerdr,
     agents::AgentKey,
     chrome::{self, AgentView, InboxHit, InboxRow, InboxView, WorkspaceView},
     features::stages::doc_review::DocFile,
+    geometry::{Logical, Point},
     inbox::issues::{self, GhRepo, IssuesRead, TicketRepo},
     inbox::sources::{self, Sources},
     inbox::store::{self, InboxFile, Todo, TodoId, Triage},
@@ -31,6 +29,7 @@ use crate::{
         self, Detail, InboxItem, ItemAction, ItemId, Listing, Outcome, PaneText, Panel, Section,
         Target,
     },
+    keys::ModifiersState,
     overlay::Overlay,
     panes::herdr,
     projects::services::{self, ServiceErrorKey},

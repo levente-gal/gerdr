@@ -6,13 +6,14 @@
 //! go to the place found after it or before it, as vim's do
 //! (`page_search`).
 
-use smithay::input::keyboard::{Keysym, ModifiersState};
-use smithay::utils::{Logical, Point};
 use std::time::Instant;
+use xkeysym::Keysym;
 
 use crate::{
     Gerdr, chrome,
     chrome::{FeatureTabHit, TabColumn, TextPick, TextSpot},
+    geometry::{Logical, Point},
+    keys::ModifiersState,
     panes::scrollback::Grain,
     ui::key_table::{self, Binding},
     ui::pointer::{Grab, Owner},
@@ -325,7 +326,7 @@ impl Gerdr {
         let Some((project, slug)) = click else {
             return;
         };
-        let pos = self.pointer().current_location().to_i32_round();
+        let pos = self.pointer_at().to_i32_round();
         let url = (self.feature_tab_drawn())
             .and_then(|(view, layout)| layout.link_at(&view, pos).map(str::to_owned));
         match url {
@@ -409,7 +410,7 @@ impl Gerdr {
         let Some((view, layout)) = self.feature_tab_parts() else {
             return false;
         };
-        let pointer = self.seat.get_pointer().map(|p| p.current_location());
+        let pointer = (self.seat.get_pointer()).map(|p| Point::from(p.current_location()));
         let from = match (&picked, view.marks.pick.as_ref()) {
             // Matches are found within a line: a selection across lines
             // searches its first line's part.

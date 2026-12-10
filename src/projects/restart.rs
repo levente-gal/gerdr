@@ -24,16 +24,15 @@
 //! A feature's sandbox asks the same before it starts, which of the project's
 //! commands run in it (see `feature_sandbox`).
 
-use smithay::{
-    input::keyboard::{Keysym, ModifiersState},
-    utils::{Logical, Point, Size},
-};
+use xkeysym::Keysym;
 
 use crate::{
     Gerdr,
     chrome::{self, BarStatus, RestartHit, RestartRow, RestartView},
     features::stages::gerdr_sandbox::SandboxLine,
+    geometry::{Logical, Point, Size},
     home_dir,
+    keys::ModifiersState,
     projects::{Captured, RestartChoice},
     sys::paths,
 };

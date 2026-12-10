@@ -33,7 +33,7 @@ use std::{
     time::Instant,
 };
 
-use smithay::input::keyboard::{Keysym, ModifiersState};
+use xkeysym::Keysym;
 
 use crate::{
     chrome::{Density, DetailView, Hint, ReposButton, ReposHit, SheetView, TreeTool},
@@ -53,6 +53,7 @@ use crate::{
     git::repos::review::Review,
     git::repos::{Grouping, f1_lines, help_title, key, key_name, scroll_lines, sheet_step, unpad},
     git::runner::Since,
+    keys::ModifiersState,
     ui::key_table::{self, Binding},
     ui::scroll::Motion,
 };

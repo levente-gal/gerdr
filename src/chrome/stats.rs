@@ -5,10 +5,8 @@
 //! the key hints under it. Rows a read hasn't brought, or couldn't, say so
 //! in their place, and F1 lists every key there.
 
-use smithay::{
-    backend::renderer::element::memory::MemoryRenderBuffer,
-    utils::{Logical, Point, Rectangle, Size},
-};
+use crate::geometry::{Logical, Point, Rectangle, Size};
+use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
 
 use super::{
     BUTTON_RADIUS, ButtonStyle, Canvas, FieldSpot, HELP_MARGIN, HELP_PADDING, HINT_KEY_GAP,

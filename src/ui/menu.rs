@@ -8,14 +8,12 @@
 
 use std::path::PathBuf;
 
-use smithay::{
-    input::keyboard::Keysym,
-    utils::{Logical, Point, Size},
-};
+use xkeysym::Keysym;
 
 use crate::{
     Action, Gerdr, WorkspaceKind,
     chrome::{self, MenuRow, MenuView, Rect, ReposButton, ThemeMode},
+    geometry::{Logical, Point, Size},
     inbox::store,
     panes::layout::{Dir, Side},
     ui::rename::RenameTarget,
@@ -917,7 +915,7 @@ impl crate::overlay::Popup for MenuPopup {
     fn key(
         &self,
         g: &mut Gerdr,
-        _mods: &smithay::input::keyboard::ModifiersState,
+        _mods: &crate::keys::ModifiersState,
         sym: Keysym,
         _typed: Keysym,
     ) -> Option<crate::overlay::Later> {

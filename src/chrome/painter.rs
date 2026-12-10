@@ -8,9 +8,9 @@ use super::{
     Rect, Rgb, SHADOW, arrow, caret_height, check, coverage, cross, detail_font_size, font_size,
     key_font_size, line, mix, segment, small_font_size, tiny_font_size,
 };
+use crate::geometry::{Logical, Rectangle, Size};
 use crate::git::{Change, GitStatus};
 use crate::ui::text_field::Line;
-use smithay::utils::{Logical, Rectangle, Size};
 use std::cell::RefCell;
 
 /// A button's count badge: its height, and the least room on each side of
@@ -1352,7 +1352,7 @@ mod tests {
     fn a_checkbox_ends_after_its_box_whatever_its_state() {
         let painter = Painter::new();
         let p = Theme::Light.palette();
-        let rect = smithay::utils::Rectangle::new((10, 0).into(), (100, 24).into());
+        let rect = crate::geometry::Rectangle::new((10, 0).into(), (100, 24).into());
         for state in [Check::Off, Check::On, Check::Partial] {
             let mut c = Canvas::new((120, 24).into());
             let end = painter.checkbox(&mut c, rect, state, false, 1.0, p);

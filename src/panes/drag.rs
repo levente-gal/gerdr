@@ -6,11 +6,10 @@
 //! would land lights up meanwhile (`ChromeView::pane_drop`). The drop
 //! itself goes through `pane_moves`.
 
-use smithay::utils::{Logical, Point, Rectangle};
-
 use crate::{
     Gerdr, Reorderable,
     chrome::{self, Rect, TabHit},
+    geometry::{Logical, Point, Rectangle},
     panes::layout::Side,
     ui::pointer::Grab,
 };

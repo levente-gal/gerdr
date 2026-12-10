@@ -13,17 +13,15 @@ use std::{
     time::{Duration, Instant},
 };
 
-use smithay::{
-    reexports::calloop::{
-        LoopHandle,
-        timer::{TimeoutAction, Timer},
-    },
-    utils::{Logical, Point},
+use calloop::{
+    LoopHandle,
+    timer::{TimeoutAction, Timer},
 };
 
 use crate::{
     Gerdr,
     chrome::{self, Chrome, ToastView},
+    geometry::{Logical, Point},
     ui::anim::FAST,
     ui::menu::MenuAction,
 };

@@ -3,8 +3,8 @@
 //! stands, what of this gerdr's features runs there with buttons to show or
 //! stop it, and buttons acting on the machine (see `machines_panel`).
 
+use crate::geometry::{Logical, Point, Rectangle, Size};
 use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
-use smithay::utils::{Logical, Point, Rectangle, Size};
 
 use super::{
     ButtonStyle, Canvas, DOT, Dot, HELP_MARGIN, HELP_PADDING, ListBar, POPUP_RADIUS, Painter,

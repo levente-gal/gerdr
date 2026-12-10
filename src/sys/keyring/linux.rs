@@ -8,8 +8,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+use calloop::channel;
 use dbus::{Message, blocking::Connection, message::MatchRule};
-use smithay::reexports::calloop::channel;
 
 use crate::{Gerdr, panes::layout, ui::menu::MenuAction, ui::toast::Level};
 

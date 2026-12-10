@@ -73,11 +73,9 @@ use std::{
     time::{Instant, SystemTime},
 };
 
+use calloop::channel;
 use serde::{Deserialize, Serialize};
-use smithay::{
-    input::keyboard::{Keysym, ModifiersState},
-    reexports::calloop::channel,
-};
+use xkeysym::Keysym;
 
 use crate::{
     chrome::{
@@ -99,6 +97,7 @@ use crate::{
     git::runner::{Failure, Head, Integrate, OpResult, Pull, Ran, Verdict},
     git::worktrees::diff::WorktreeDiff,
     git::{Change, GitStatus, InProgress},
+    keys::ModifiersState,
     ui::key_table::{self, Binding},
     ui::scroll::{Bounds, Motion, Scroll},
     ui::text_field::{self, Edit, TextField},

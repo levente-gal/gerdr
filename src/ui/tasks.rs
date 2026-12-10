@@ -9,15 +9,14 @@
 
 use std::{path::Path, time::Duration};
 
-use smithay::{
-    input::keyboard::{Keysym, ModifiersState},
-    utils::{Logical, Point, Rectangle},
-};
+use xkeysym::Keysym;
 
 use crate::{
     Gerdr,
     chrome::{self, Dot, FooterHit, FooterView, TaskView, TasksHit, TasksView},
+    geometry::{Logical, Point, Rectangle},
     git::runner,
+    keys::ModifiersState,
     panes::keep,
     ui::key_table::{self, Binding, alias},
     ui::menu::MenuAction,
@@ -381,7 +380,7 @@ impl crate::state::Keep {
 impl Gerdr {
     /// Look at the apps projects keep running every `KEPT_EVERY`.
     pub fn watch_tasks(&mut self) {
-        use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
+        use calloop::timer::{TimeoutAction, Timer};
         self.look_at_kept();
         let tick = |_, _: &mut (), state: &mut Gerdr| {
             state.look_at_kept();

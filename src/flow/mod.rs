@@ -1119,8 +1119,8 @@ fn serve(path: &Path) -> std::io::Result<()> {
     let mut engine = engine::Engine::reading_projects(Box::new(engine::Sessions::default()));
     let settings_at = settings_changed();
     // The flow's own links to other machines, and their work.
-    let (links, link_events) = smithay::reexports::calloop::channel::channel();
-    let (work, work_events) = smithay::reexports::calloop::channel::channel();
+    let (links, link_events) = calloop::channel::channel();
+    let (work, work_events) = calloop::channel::channel();
     engine.machines.jobs.tx = Some(links);
     engine.machines.jobs.work_tx = Some(work);
     engine.machines.jobs.flow = true;
@@ -1129,7 +1129,7 @@ fn serve(path: &Path) -> std::io::Result<()> {
     if let Some(display) = kept.and_then(|b| serde_json::from_slice(&b).ok()) {
         engine.display(display);
     }
-    let (jobs, done) = smithay::reexports::calloop::channel::channel();
+    let (jobs, done) = calloop::channel::channel();
     engine.ai_work = crate::ai_work::Live::start(&crate::projects::data_dir(), jobs.clone());
     engine.jobs.done = Some(jobs);
     let files = crate::features::start_files::StartFiles::new(crate::projects::data_dir());
@@ -2040,11 +2040,11 @@ impl Daemon {
 
 /// Take the results of the flow's work off the thread, as they come.
 fn jobs_done(
-    done: smithay::reexports::calloop::channel::Channel<crate::features::Done>,
+    done: calloop::channel::Channel<crate::features::Done>,
     (links, work): MachineEvents,
     state: &Arc<Mutex<Daemon>>,
 ) {
-    use smithay::reexports::calloop::{EventLoop, channel::Event};
+    use calloop::{EventLoop, channel::Event};
     let mut events = match EventLoop::<()>::try_new() {
         Ok(events) => events,
         Err(err) => return tracing::error!("flow: taking work's results: {err}"),
@@ -2136,8 +2136,8 @@ fn jobs_done(
 
 /// What the flow's links to other machines and their work say.
 type MachineEvents = (
-    smithay::reexports::calloop::channel::Channel<(String, u64, crate::machines::LinkEvent)>,
-    smithay::reexports::calloop::channel::Channel<(String, WorkEvent)>,
+    calloop::channel::Channel<(String, u64, crate::machines::LinkEvent)>,
+    calloop::channel::Channel<(String, WorkEvent)>,
 );
 
 /// Answer connection `id`'s requests until it ends.

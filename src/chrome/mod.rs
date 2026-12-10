@@ -66,12 +66,10 @@ mod wrap_field;
 
 use std::time::Instant;
 
-use smithay::{
-    backend::renderer::{element::memory::MemoryRenderBuffer, gles::GlesRenderer},
-    utils::{Logical, Point, Rectangle, Size},
-};
+use smithay::backend::renderer::{element::memory::MemoryRenderBuffer, gles::GlesRenderer};
 
 use crate::{
+    geometry::{Logical, Point, Rectangle, Size},
     overlay::Overlay as Kind,
     ui::anim::{FAST, Fade, Hover, SLOW, phase},
 };

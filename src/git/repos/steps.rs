@@ -7,7 +7,7 @@ use std::{
     time::{Instant, SystemTime},
 };
 
-use smithay::input::keyboard::{Keysym, ModifiersState};
+use xkeysym::Keysym;
 
 use crate::{
     chrome::{Density, ReposButton, ReposHit},
@@ -15,6 +15,7 @@ use crate::{
     git::diff_read::{Arrived, Got, Reads, Ticket},
     git::repos::{Ctx, DetailKey, DiffWanted, Outcome, Panel, Repos, ReposView},
     git::worktrees::diff::DiffClick,
+    keys::ModifiersState,
     ui::scroll::Motion,
 };
 

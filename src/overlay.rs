@@ -22,11 +22,10 @@
 //! one place that names every popup; the router here and in `input`
 //! walks `Overlay::ORDER` and asks the popups, naming none.
 
-use smithay::utils::{Logical, Point};
-
 use crate::{
     Action, Gerdr,
     chrome::{self, FieldSpot},
+    geometry::{Logical, Point},
     ui::{Ui, scroll::Motion, text_field::TextField, tooltip::Tooltip},
 };
 
@@ -343,9 +342,9 @@ pub trait Popup: Sync {
     fn key(
         &self,
         _g: &mut Gerdr,
-        _mods: &smithay::input::keyboard::ModifiersState,
-        _sym: smithay::input::keyboard::Keysym,
-        _typed: smithay::input::keyboard::Keysym,
+        _mods: &crate::keys::ModifiersState,
+        _sym: xkeysym::Keysym,
+        _typed: xkeysym::Keysym,
     ) -> Option<Later> {
         None
     }
@@ -371,8 +370,8 @@ pub trait Popup: Sync {
 
     /// Whether `sym`, held, repeats: `took`, whether its text field took
     /// it. The arrows always do.
-    fn repeats(&self, sym: smithay::input::keyboard::Keysym, took: bool) -> bool {
-        use smithay::input::keyboard::Keysym;
+    fn repeats(&self, sym: xkeysym::Keysym, took: bool) -> bool {
+        use xkeysym::Keysym;
         took || matches!(
             sym,
             Keysym::Up | Keysym::Down | Keysym::KP_Up | Keysym::KP_Down

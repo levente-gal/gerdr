@@ -1,15 +1,14 @@
 //! Renaming a workspace or a tab in place: the field being edited, the
 //! keys that edit it, and writing the new name where it is kept.
 
-use smithay::{
-    input::keyboard::{Keysym, ModifiersState},
-    utils::{Logical, Point},
-};
+use xkeysym::Keysym;
 
 use crate::{
     Gerdr,
     chrome::{self, FieldSpot},
+    geometry::{Logical, Point},
     input::BTN_LEFT,
+    keys::ModifiersState,
     ui::text_field::TextField,
 };
 

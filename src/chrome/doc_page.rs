@@ -7,10 +7,8 @@
 
 use std::{ops::Range, sync::Arc};
 
-use smithay::{
-    backend::renderer::element::memory::MemoryRenderBuffer,
-    utils::{Logical, Point, Rectangle},
-};
+use crate::geometry::{Logical, Point, Rectangle};
+use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
 
 use super::doc_layout::{self, DocPiece};
 use super::features::body_line;

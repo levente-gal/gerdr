@@ -8,10 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use smithay::{
-    reexports::calloop::timer::{TimeoutAction, Timer},
-    utils::{Logical, Point},
-};
+use calloop::timer::{TimeoutAction, Timer};
 
 use crate::{
     Action, Gerdr, Reorderable, WorkspaceKind,
@@ -22,6 +19,7 @@ use crate::{
         SidebarLayout, SidebarState, TooltipRow, WorkspaceView,
     },
     feature::Stage,
+    geometry::{Logical, Point},
     git::repos::batches::repos_tip,
     git::{Change, GitStatus, Worktree},
     github::ci::{self, Subject},
@@ -594,7 +592,7 @@ impl Gerdr {
         let Some(pointer) = self.seat.get_pointer() else {
             return (None, None);
         };
-        let pos = pointer.current_location();
+        let pos = pointer.current_location().into();
         if self.overlay_at(pos).is_some() || self.on_footer(pos) {
             return (None, None);
         }

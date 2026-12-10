@@ -13,10 +13,7 @@
 
 use std::{collections::HashMap, time::Duration};
 
-use smithay::{
-    input::keyboard::{Keysym, ModifiersState},
-    utils::{Logical, Point},
-};
+use xkeysym::Keysym;
 
 use crate::{
     Gerdr,
@@ -25,6 +22,8 @@ use crate::{
         MachinesFocus, MachinesHit, MachinesPanelView, MachinesTab,
     },
     feature::{Feature, Stage},
+    geometry::{Logical, Point},
+    keys::ModifiersState,
     machines::edit::{Draft, EditForm},
     machines::load::Load,
     machines::{Failure, LinkState},

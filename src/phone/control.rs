@@ -5,7 +5,7 @@
 
 use std::{path::PathBuf, time::Instant};
 
-use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
+use calloop::timer::{TimeoutAction, Timer};
 
 use crate::{
     Gerdr,

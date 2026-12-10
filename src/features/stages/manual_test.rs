@@ -23,7 +23,7 @@
 //! The cards' keys are in `features`, with the rest of the tab's. This holds
 //! what they do, and the note being written.
 
-use smithay::input::keyboard::{Keysym, ModifiersState};
+use xkeysym::Keysym;
 
 use crate::{
     Gerdr,
@@ -35,6 +35,7 @@ use crate::{
         store,
     },
     features::{CardNote, plural},
+    keys::ModifiersState,
     ui::key_table::{self, Binding},
     ui::text_field::TextField,
 };

@@ -17,12 +17,12 @@ use super::{
     status_dot, switcher_input, switcher_section, tab, terminal, tiny_font_size,
 };
 use crate::WorkspaceKind;
+use crate::geometry::{Logical, Point, Rectangle, Size};
 use crate::panes::app_icons::AppIcon;
 use crate::panes::herdr::AgentStatus;
 use crate::projects::list::RowTops;
 use crate::ui::text_field::Line;
 use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
-use smithay::utils::{Logical, Point, Rectangle, Size};
 
 /// A row: two lines of text.
 fn row_height() -> i32 {
@@ -915,7 +915,7 @@ mod tests {
         switcher_layout, switcher_places, switcher_room, switcher_row_at,
     };
     use crate::chrome::{Painter, Rect, Theme};
-    use smithay::utils::Rectangle;
+    use crate::geometry::Rectangle;
     use std::time::{Duration, Instant};
 
     fn row(section: Option<&'static str>) -> SwitcherRow {

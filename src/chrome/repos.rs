@@ -27,11 +27,11 @@ use super::{
 };
 use std::ops::Range;
 
+use crate::geometry::{Logical, Point, Rectangle, Size};
 use crate::git::diff::LineKind;
 use crate::git::repos::Grouping;
 use crate::ui::text_field::Line;
 use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
-use smithay::utils::{Logical, Point, Rectangle, Size};
 
 /// The panel: at most this wide and high, a margin in from the output's
 /// edges.

@@ -19,17 +19,16 @@ use std::{
     time::Instant,
 };
 
-use smithay::{
-    input::keyboard::{Keysym, ModifiersState},
-    utils::{Logical, Point},
-};
+use xkeysym::Keysym;
 
 use crate::{
     Gerdr, WorkspaceKind,
     chrome::{
         self, FormField, FormView, MenuEntry, MenuHit, ProjectMenuView, ProjectRow, RowButton,
     },
+    geometry::{Logical, Point},
     home_dir,
+    keys::ModifiersState,
     overlay::Overlay,
     projects::list::{self, PATH_CHARS, RowTops},
     sys::paths::{display, tilde},

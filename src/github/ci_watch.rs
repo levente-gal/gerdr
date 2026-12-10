@@ -11,7 +11,7 @@ use std::{
     time::Duration,
 };
 
-use smithay::reexports::calloop::{
+use calloop::{
     channel::{self, Channel},
     timer::{TimeoutAction, Timer},
 };

@@ -8,8 +8,8 @@ use super::{
     ButtonStyle, POPUP_RADIUS, Painter, Palette, QUIT_BUTTON_GAP, QUIT_PADDING, Rect, SHADOW, band,
     button_width, font_size, phys, quit_button, rect_px,
 };
+use crate::geometry::{Logical, Point, Rectangle, Size};
 use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
-use smithay::utils::{Logical, Point, Rectangle, Size};
 
 /// The room left around the viewer on the output.
 const MARGIN: i32 = 24;

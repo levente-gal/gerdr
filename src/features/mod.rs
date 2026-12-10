@@ -70,14 +70,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use smithay::{
-    input::keyboard::{Keysym, ModifiersState},
-    reexports::calloop::{
-        channel,
-        timer::{TimeoutAction, Timer},
-    },
-    utils::{Logical, Point},
+use calloop::{
+    channel,
+    timer::{TimeoutAction, Timer},
 };
+use xkeysym::Keysym;
 
 mod access;
 mod cards;
@@ -176,8 +173,10 @@ use crate::{
     features::gerdr_graph::stop_graphs,
     features::stages::checks::{check_passed, checks_running},
     features::stages::doc_review::DocFile,
+    geometry::{Logical, Point},
     git::repos::review::Comment,
     home_dir,
+    keys::ModifiersState,
     panes::herdr::AgentStatus,
     projects::{
         self,

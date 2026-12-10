@@ -524,7 +524,7 @@ impl NewFeatureDialog {
     /// which keys and the wheel decide before a frame.
     pub(super) fn layout(
         &self,
-        size: smithay::utils::Size<i32, Logical>,
+        size: crate::geometry::Size<i32, Logical>,
     ) -> chrome::NewFeatureLayout {
         chrome::new_feature_layout(size, self.slots(), self.error.is_some(), self.reviewers())
     }

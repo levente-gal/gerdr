@@ -11,9 +11,9 @@ use super::{
     checkbox_row, dialog_buttons, font_size, label_font_size, line, phys, quit_body, quit_title,
     rect_px,
 };
+use crate::geometry::{Logical, Point, Rectangle, Size};
 use crate::ui::text_field::Line;
 use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
-use smithay::utils::{Logical, Point, Rectangle, Size};
 
 /// How high a line of a field is.
 fn row_px() -> i32 {

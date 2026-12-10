@@ -14,12 +14,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use smithay::{
-    desktop::Window,
-    input::keyboard::{Keysym, ModifiersState},
-    reexports::calloop::channel,
-    utils::{Logical, Point},
-};
+use calloop::channel;
+use smithay::desktop::Window;
+use xkeysym::Keysym;
 
 use super::{
     ChatFocus, Event, Item, PaneChat, Reading,
@@ -42,6 +39,8 @@ use crate::{
     agents::integrations::{ModelSwitch, PickedFor, caps},
     ai_work::{AgentKind, locate::Homes},
     chrome::{self, CardHit, ChatHit, ChatLayout, ChatView, FieldSpot, WaitKey},
+    geometry::{Logical, Point},
+    keys::ModifiersState,
     panes::herdr::{AgentInfo, AgentSession, AgentStatus, Herdr},
     text::markdown::{DocBlock, ItemMark, Styled},
     ui::key_table::{self, Binding},

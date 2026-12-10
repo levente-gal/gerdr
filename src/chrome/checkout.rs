@@ -7,8 +7,8 @@ use super::{
     QUIT_PADDING, Rect, SHADOW, band, dialog_buttons, font_size, hint_strs, label_font_size, line,
     phys, quit_body, quit_button, quit_title,
 };
+use crate::geometry::{Logical, Point, Rectangle, Size};
 use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
-use smithay::utils::{Logical, Point, Rectangle, Size};
 
 /// The buttons' labels: Cancel, Leave behind, Bring along.
 const BUTTONS: [&str; 3] = ["Cancel", "Leave behind", "Bring along"];

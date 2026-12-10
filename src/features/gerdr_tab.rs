@@ -766,7 +766,7 @@ fn tip_spot(
     };
     // On Code review's bar, unscrolled; else on the page.
     let on_bar = |stage: Stage| stage == Stage::Build && view.review_page;
-    let point = smithay::utils::Rectangle::new(at, (1, 1).into());
+    let point = crate::geometry::Rectangle::new(at, (1, 1).into());
     Some(match hit {
         FeatureTabHit::Node(i) => *layout.nodes.get(i)?,
         FeatureTabHit::Button(i) => *layout.buttons.get(i)?,
@@ -896,9 +896,9 @@ impl crate::overlay::Popup for FeaturesPopup {
     fn key(
         &self,
         g: &mut crate::Gerdr,
-        mods: &smithay::input::keyboard::ModifiersState,
-        sym: smithay::input::keyboard::Keysym,
-        typed: smithay::input::keyboard::Keysym,
+        mods: &crate::keys::ModifiersState,
+        sym: xkeysym::Keysym,
+        typed: xkeysym::Keysym,
     ) -> Option<crate::overlay::Later> {
         // A Starting page has its own few keys, and no other.
         if let Some(act) = g.starting_key(mods, sym) {

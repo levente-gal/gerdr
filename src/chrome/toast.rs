@@ -5,9 +5,9 @@
 use super::{
     Painter, Palette, Rect, Rgb, SHADOW, band, cross, font_size, icon_sdf, line, measure, rect_px,
 };
+use crate::geometry::{Logical, Point, Rectangle, Size};
 use crate::ui::toast::Level;
 use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
-use smithay::utils::{Logical, Point, Rectangle, Size};
 
 /// A toast: this wide at most, this high with one line of text (with two,
 /// `toast_tall()`), this far in from the app area's bottom right corner,

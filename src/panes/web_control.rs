@@ -28,8 +28,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+use calloop::channel;
 use serde::{Deserialize, Serialize};
-use smithay::reexports::calloop::channel;
 
 use crate::{
     Gerdr,

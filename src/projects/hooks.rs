@@ -12,7 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use smithay::reexports::calloop::channel;
+use calloop::channel;
 
 use crate::{
     panes::herdr,
@@ -154,9 +154,8 @@ pub fn spawn(id: String, hook: Hook, line: String, dir: PathBuf, tx: channel::Se
 /// Start project `id`'s `hook`, `line`, in `dir` in a session of its own
 /// and leave it: gerdr is quitting.
 pub fn spawn_detached(id: &str, hook: Hook, line: &str, dir: &Path) {
-    let started = command(line, dir, &log_file(id, hook)).and_then(|mut cmd| {
-        process::detach(&mut cmd).spawn()
-    });
+    let started = command(line, dir, &log_file(id, hook))
+        .and_then(|mut cmd| process::detach(&mut cmd).spawn());
     if let Err(err) = started {
         tracing::warn!("running project {id}'s {}: {err}", hook.label());
     }

@@ -43,11 +43,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use smithay::{
-    input::keyboard::{Keysym, ModifiersState},
-    reexports::calloop::timer::{TimeoutAction, Timer},
-    utils::{Logical, Point},
-};
+use calloop::timer::{TimeoutAction, Timer};
+use xkeysym::Keysym;
 
 use crate::{
     Gerdr, chrome,
@@ -59,6 +56,8 @@ use crate::{
     },
     features::stages::manual_test::{Outcome, Row},
     features::{PanelOutcome, criterion_buttons, criterion_details, marks_criteria},
+    geometry::{Logical, Point},
+    keys::ModifiersState,
     ui::key_table::{self, Binding},
     ui::text_field::TextField,
     ui::tooltip::Tooltip,

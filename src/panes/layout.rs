@@ -3,8 +3,8 @@
 //! stacked. Splitting a pane puts the new one right of or below it; closing
 //! one gives its space to its sibling.
 
+use crate::geometry::{Logical, Point, Rectangle};
 use serde::{Deserialize, Serialize};
-use smithay::utils::{Logical, Point, Rectangle};
 
 type Rect = Rectangle<i32, Logical>;
 

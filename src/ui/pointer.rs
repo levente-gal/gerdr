@@ -10,14 +10,12 @@
 
 use std::time::Instant;
 
-use smithay::{
-    input::pointer::CursorIcon,
-    utils::{Logical, Point},
-};
+use smithay::input::pointer::CursorIcon;
 
 use crate::{
     Drag, Reorder, Reorderable,
     chrome::{BarHit, PlaceholderButton},
+    geometry::{Logical, Point},
     input::{BTN_EXTRA, BTN_LEFT, BTN_RIGHT, BTN_SIDE, MULTI_CLICK, MULTI_CLICK_SLOP, RegionHit},
     overlay::{Class, Overlay},
     panes::drag::PaneDrop,

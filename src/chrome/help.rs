@@ -7,8 +7,8 @@ use super::{
     keycap_text, line, small_font_size,
 };
 use crate::Action;
+use crate::geometry::{Logical, Point, Rectangle, Size};
 use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
-use smithay::utils::{Logical, Point, Rectangle, Size};
 
 /// The pinned panel's title line, above the prefix line.
 fn help_pinned_title() -> i32 {
@@ -650,7 +650,7 @@ mod tests {
         assert_eq!(help.press(HelpHit::Close), Some(HelpPress::Close));
         assert_eq!(help.press(HelpHit::Panel), None);
         // Everything inside the panel.
-        let panel = smithay::utils::Rectangle::new((100, 200).into(), layout.size);
+        let panel = crate::geometry::Rectangle::new((100, 200).into(), layout.size);
         for (hit, rect) in &spots {
             assert!(panel.contains_rect(*rect), "{hit:?} {rect:?} {panel:?}");
         }

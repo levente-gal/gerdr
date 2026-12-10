@@ -755,7 +755,7 @@ impl crate::Gerdr {
     /// once there is one, open it in Zed (ADR 0008). What differs from it
     /// is listed apart (`open_shared_review`).
     pub fn share_project(&mut self, id: &str) {
-        use smithay::reexports::calloop::channel;
+        use calloop::channel;
         if self.project.as_deref() == Some(id) && self.record_tabs() {
             self.projects.save();
         }

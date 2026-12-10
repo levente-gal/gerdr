@@ -7,8 +7,8 @@ use super::{
     MENU_PADDING, MENU_WIDTH, PADDING, POPUP_RADIUS, Painter, Palette, Rect, SHADOW, font_size,
     line, menu_item_height, small_font_size,
 };
+use crate::geometry::{Logical, Point, Rectangle, Size};
 use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
-use smithay::utils::{Logical, Point, Rectangle, Size};
 
 /// How much wider a menu is when its rows carry key hints.
 const MENU_HINT_ROOM: i32 = 80;

@@ -36,10 +36,10 @@ use crate::ui::text_field::Line;
 use crate::{
     agents::icons::AgentIcon,
     feature::{Stage, page::Stat},
+    geometry::{Logical, Point, Rectangle, Size},
     text::markdown::{DocBlock, Inline, spans},
 };
 use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
-use smithay::utils::{Logical, Point, Rectangle, Size};
 
 /// The gap between rows, and the room between the last and the buttons.
 const ROW_GAP: i32 = 4;
@@ -6950,11 +6950,14 @@ pub(super) fn compose(
     let mut c = Canvas::new(physical(output, scale));
     let (cw, ch) = (c.w, c.h);
     for part in parts.iter().rev() {
-        let loc = part.loc.to_physical(scale).to_i32_round::<i32>();
+        let loc = smithay::utils::Point::from(part.loc)
+            .to_physical(scale)
+            .to_i32_round::<i32>();
         let size = physical(part.size, scale);
         let [x0, y0, x1, y1] = match part.clip {
             Some(clip) => {
-                let r = clip.to_physical_precise_round::<f64, i32>(scale);
+                let r = smithay::utils::Rectangle::from(clip)
+                    .to_physical_precise_round::<f64, i32>(scale);
                 [r.loc.x, r.loc.y, r.loc.x + r.size.w, r.loc.y + r.size.h]
             }
             None => [i32::MIN, i32::MIN, i32::MAX, i32::MAX],

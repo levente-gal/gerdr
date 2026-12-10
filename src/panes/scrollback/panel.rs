@@ -8,21 +8,20 @@ use std::{
     time::{Duration, Instant},
 };
 
-use smithay::{
-    input::keyboard::{Keysym, ModifiersState},
-    reexports::calloop::{
-        channel,
-        timer::{TimeoutAction, Timer},
-    },
-    utils::{Logical, Point, Rectangle},
+use calloop::{
+    channel,
+    timer::{TimeoutAction, Timer},
 };
+use xkeysym::Keysym;
 
 use crate::{
     Gerdr,
     ai_work::panel,
     chrome::{self, Rect, ScrollbackHit, ScrollbackRow, ScrollbackView, SearchPart},
     feature::{fix_round, setup, store},
+    geometry::{Logical, Point, Rectangle},
     input::{MULTI_CLICK, MULTI_CLICK_SLOP},
+    keys::ModifiersState,
     overlay::Overlay,
     panes::herdr,
     panes::scrollback::{self, Fit, Key, Outcome, Scrollback, Source},

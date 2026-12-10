@@ -14,8 +14,8 @@ use super::{
     layers::Part, line, measure, measure_mono, mix, mono_font_size, phys, physical, rect_px,
     row_button, search_field_text, search_spots, small_font_size,
 };
+use crate::geometry::{Logical, Point, Rectangle, Size};
 use crate::panes::scrollback::{Fit, Ink, Style};
-use smithay::utils::{Logical, Point, Rectangle, Size};
 
 /// The title row's height, and the footer's under the list.
 fn title_px() -> i32 {

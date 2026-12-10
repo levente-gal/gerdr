@@ -31,7 +31,7 @@
 
 use std::path::{Path, PathBuf};
 
-use smithay::reexports::calloop::channel;
+use calloop::channel;
 
 use crate::{
     Expected, Gerdr, Tab, Workspace, WorkspaceKind, agents::cli, home_dir,

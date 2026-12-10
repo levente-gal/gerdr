@@ -31,11 +31,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use serde::{Deserialize, Serialize};
-use smithay::reexports::calloop::{
+use calloop::{
     RegistrationToken, channel,
     timer::{TimeoutAction, Timer},
 };
+use serde::{Deserialize, Serialize};
 
 use crate::{
     Gerdr, Tab,

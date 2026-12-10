@@ -1044,7 +1044,7 @@ impl crate::Gerdr {
             MenuAction::OpenSharedFile(home.join(FILE)),
         ));
         let area = self.content_rect();
-        let anchor = smithay::utils::Rectangle::new(
+        let anchor = crate::geometry::Rectangle::new(
             (area.loc.x + area.size.w / 2, area.loc.y + area.size.h / 3).into(),
             (0, 0).into(),
         );

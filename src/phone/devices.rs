@@ -20,8 +20,8 @@ use std::{
     process::Command,
 };
 
+use calloop::channel;
 use serde::{Deserialize, Serialize};
-use smithay::reexports::calloop::channel;
 
 use crate::{
     Gerdr, chrome::Dot, phone::web_push, sys::clock::now_secs, ui::menu::MenuAction,

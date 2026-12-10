@@ -24,7 +24,7 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use smithay::reexports::calloop::channel;
+use calloop::channel;
 
 use crate::{
     Gerdr,

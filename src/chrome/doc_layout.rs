@@ -13,7 +13,7 @@ use std::{
     sync::{Arc, LazyLock, Mutex, mpsc::Sender},
 };
 
-use smithay::utils::{Logical, Point, Rectangle};
+use crate::geometry::{Logical, Point, Rectangle};
 
 use super::features::{Font, Ink, StageMark, body_line, small_line, stage_dot, width_of};
 use super::glyphs::{self, Face};
