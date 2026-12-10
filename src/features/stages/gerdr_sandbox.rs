@@ -1449,10 +1449,10 @@ mod tests {
     }
 
     fn feature_with(root: &Path) -> Feature {
-        let mut repo = crate::features::tests::repo("api", true);
+        let mut repo = crate::features::fixtures::repo("api", true);
         repo.main = root.join("api");
         repo.worktree = root.join(".features/x/api");
-        let mut f = crate::features::tests::feature("x", vec![repo], 0);
+        let mut f = crate::features::fixtures::feature("x", vec![repo], 0);
         f.root = root.to_owned();
         f
     }

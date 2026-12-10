@@ -1354,7 +1354,7 @@ mod tests {
         let dir = Path::new("/d");
         assert_eq!(file.path(dir), Some(PathBuf::from("/d/plan.md")));
         assert_eq!(file.comments(dir), dir.join(SUGGESTIONS_COMMENTS));
-        let mut f = crate::features::tests::feature("login", Vec::new(), 2);
+        let mut f = crate::features::fixtures::feature("login", Vec::new(), 2);
         // The plan is approved: never edited here.
         assert_eq!(file.locked(Some(&f), &docs), Some(SUGGESTIONS_READ_ONLY));
         assert_eq!(file.state(Some(&f), false, &docs, 0), "no suggestions yet");
@@ -1390,7 +1390,7 @@ mod tests {
             file.state(Some(&f), false, &docs, 0),
             "the final plan is being written from these"
         );
-        let mut done = crate::features::tests::feature("login", Vec::new(), 3);
+        let mut done = crate::features::fixtures::feature("login", Vec::new(), 3);
         done.plan_review = f.plan_review.clone();
         assert_ne!(file.standing(Some(&done), &docs), Standing::Open);
         assert_eq!(
@@ -1473,7 +1473,7 @@ mod tests {
 
     #[test]
     fn the_header_says_where_the_stage_stands() {
-        let mut f = crate::features::tests::feature("login", Vec::new(), 0);
+        let mut f = crate::features::fixtures::feature("login", Vec::new(), 0);
         let docs = Docs::default();
         let state = |f: Option<&Feature>, docs: &Docs| state(f, Stage::Discover, docs, 0);
         assert_eq!(state(None, &docs), "feature gone");
@@ -1495,7 +1495,7 @@ mod tests {
 
     #[test]
     fn an_approved_file_says_so_and_what_holds_it() {
-        let f = crate::features::tests::feature("login", Vec::new(), 1);
+        let f = crate::features::fixtures::feature("login", Vec::new(), 1);
         let by = &f.marks[&Stage::Discover].by;
         let state = |docs: &Docs| state(Some(&f), Stage::Discover, docs, 0);
         let mut docs = Docs::default();
@@ -1534,7 +1534,7 @@ mod tests {
 
     #[test]
     fn the_file_is_edited_only_while_its_agent_isnt_writing_it() {
-        let mut f = crate::features::tests::feature("login", Vec::new(), 0);
+        let mut f = crate::features::fixtures::feature("login", Vec::new(), 0);
         let docs = Docs::default();
         let locked = |f: Option<&Feature>| locked(f, Stage::Discover, &docs);
         assert_eq!(locked(None), Some("That feature is gone"));
@@ -1582,7 +1582,7 @@ mod tests {
     #[test]
     fn the_findings_page_is_only_read_and_kept_out_of_the_feature_folder() {
         let file = DocFile::Findings;
-        let f = crate::features::tests::feature("login", Vec::new(), 4);
+        let f = crate::features::fixtures::feature("login", Vec::new(), 4);
         let docs = Docs::default();
         assert!(file.only_read());
         assert_eq!(file.stage(), Stage::AiReview);
@@ -1599,7 +1599,7 @@ mod tests {
 
     #[test]
     fn the_evidence_header_says_how_the_run_went() {
-        let mut f = crate::features::tests::feature("login", Vec::new(), 4);
+        let mut f = crate::features::fixtures::feature("login", Vec::new(), 4);
         assert_eq!(evidence_state(None, false), "feature gone");
         assert_eq!(evidence_state(Some(&f), false), "no run yet");
         f.verify = Some(crate::feature::verify::VerifyRun {

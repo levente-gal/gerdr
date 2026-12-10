@@ -84,6 +84,8 @@ mod cards;
 #[cfg(feature = "desktop")]
 mod desktop;
 mod dialog;
+#[cfg(test)]
+pub(crate) mod fixtures;
 mod from_issue;
 pub(crate) mod gerdr_dialog;
 mod gerdr_filing;

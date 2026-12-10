@@ -924,9 +924,9 @@ mod tests {
 
     #[test]
     fn suggestions_wait_only_once_read_and_until_the_final_plan_starts() {
-        let mut f = crate::features::tests::feature(
+        let mut f = crate::features::fixtures::feature(
             "a",
-            vec![crate::features::tests::repo("api", true)],
+            vec![crate::features::fixtures::repo("api", true)],
             2,
         );
         assert!(deciding(&f).is_none());
@@ -939,7 +939,11 @@ mod tests {
     }
 
     fn at_plan_review() -> Feature {
-        crate::features::tests::feature("a", vec![crate::features::tests::repo("api", true)], 2)
+        crate::features::fixtures::feature(
+            "a",
+            vec![crate::features::fixtures::repo("api", true)],
+            2,
+        )
     }
 
     #[test]
@@ -961,8 +965,8 @@ mod tests {
         f.tick(2, "you", None);
         assert_eq!(decidable(&f).unwrap_err(), review_cards::SUGGESTIONS_DONE);
         assert_eq!(why_not_restore(&f).unwrap(), review_cards::SUGGESTIONS_DONE);
-        let api = crate::features::tests::repo("api", true);
-        let early = crate::features::tests::feature("b", vec![api], 1);
+        let api = crate::features::fixtures::repo("api", true);
+        let early = crate::features::fixtures::feature("b", vec![api], 1);
         assert_eq!(early.current(), Some(Stage::Plan));
         assert!(
             decidable(&early)
@@ -1054,9 +1058,9 @@ mod tests {
         std::fs::create_dir_all(repo.join("src")).unwrap();
         std::fs::write(repo.join("src/a.rs"), "fn a() {}\n").unwrap();
         std::fs::write(dir.join("secret"), "x").unwrap();
-        let mut f = crate::features::tests::feature(
+        let mut f = crate::features::fixtures::feature(
             "a",
-            vec![crate::features::tests::repo("api", true)],
+            vec![crate::features::fixtures::repo("api", true)],
             2,
         );
         f.repos[0].worktree = repo.clone();

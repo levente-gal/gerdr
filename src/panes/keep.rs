@@ -217,6 +217,7 @@ mod tests {
     use super::*;
 
     #[test]
+    #[cfg(feature = "desktop")]
     fn kept_apps_are_known_by_the_keepers_pids_and_client() {
         let mut keep = crate::state::Keep::default();
         assert!(!keep.is_kept(Some(5)));

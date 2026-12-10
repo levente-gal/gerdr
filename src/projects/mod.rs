@@ -9,6 +9,8 @@
 //! through, the address each machine answered at last) in
 //! `~/.local/share/gerdr/state.json`.
 
+#[cfg(test)]
+pub(crate) mod fixtures;
 pub(crate) mod home;
 #[cfg(feature = "desktop")]
 pub(crate) mod hooks;

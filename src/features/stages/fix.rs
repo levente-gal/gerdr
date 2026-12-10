@@ -1623,7 +1623,7 @@ mod tests {
 
     #[test]
     fn a_round_goes_to_the_agent_started_for_it_only() {
-        use crate::features::tests::{feature, in_round, repo};
+        use crate::features::fixtures::{feature, in_round, repo};
         let mut f = in_round(
             feature("a", vec![repo("api", true)], 3),
             Stage::Verify,
@@ -1650,7 +1650,7 @@ mod tests {
 
     #[test]
     fn a_kept_agent_takes_the_fixes_while_open() {
-        use crate::features::tests::{feature, in_round, repo};
+        use crate::features::fixtures::{feature, in_round, repo};
         let mut f = in_round(
             feature("a", vec![repo("api", true)], 3),
             Stage::Verify,

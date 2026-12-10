@@ -12,6 +12,14 @@ pub(super) fn typed_as(c: char) -> Keysym {
 
 /// The key called `name`, in any case: exactly so first.
 pub(super) fn named(name: &str) -> Keysym {
+    // xkeysym tells one name a key; these have another people write.
+    let name = match name.to_ascii_lowercase().as_str() {
+        "page_up" => "Prior",
+        "page_down" => "Next",
+        "kp_page_up" => "KP_Prior",
+        "kp_page_down" => "KP_Next",
+        _ => name,
+    };
     let called = |same: fn(&str, &str) -> bool| {
         (0x20..=0xffff)
             .map(Keysym::new)

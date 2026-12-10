@@ -263,6 +263,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "desktop")] // reads a US layout, which takes xkb
     fn the_selections_keys_are_one_table_its_footer_reads() {
         let ctxs: Vec<PickCtx> = [(false, false), (false, true), (true, false), (true, true)]
             .into_iter()

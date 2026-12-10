@@ -296,6 +296,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "desktop")]
     fn a_click_presses_its_button_and_off_the_panel_cancels() {
         let d = dialog(&[]);
         let layout = chrome::checkout_layout((1600, 1000).into(), d.files.len());

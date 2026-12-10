@@ -363,7 +363,7 @@ pub fn github_icon() -> Option<AppIcon> {
 mod tests {
     use std::path::Path;
 
-    use super::{github_icon, rank, weights, window_icon};
+    use super::{github_icon, rank, weights};
 
     #[test]
     fn ranks_sizes() {
@@ -393,8 +393,9 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "desktop")]
     fn gerdr_draws_its_own_window_icon() {
-        assert!(window_icon().is_some());
+        assert!(super::window_icon().is_some());
     }
 
     #[test]

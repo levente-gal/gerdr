@@ -2355,6 +2355,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "desktop")]
     fn hovering_off_the_panel_lights_nothing() {
         let mut panel = loaded();
         let layout = chrome::stats_layout(&panel.view(NOW), (1600, 1000).into());

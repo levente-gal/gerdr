@@ -465,6 +465,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "desktop")]
     fn no_projects_keep_no_apps() {
         let mut keep = crate::state::Keep {
             kept: vec![Kept {

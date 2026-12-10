@@ -1812,6 +1812,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "desktop")]
     fn closing_the_socket_removes_its_file_once() {
         let dir = std::env::temp_dir().join(format!("gerdr-cursor-sock-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -1829,6 +1830,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "desktop")]
     fn reading_the_database_asks_with_the_history_kept() {
         let (tx, rx) = std::sync::mpsc::channel();
         let watch = crate::state::CursorWatch {

@@ -6356,6 +6356,7 @@ mod tests {
     }
 
     /// What the steps get of the shell: as `ctx()` has it, with reads.
+    #[cfg(feature = "desktop")]
     fn env() -> steps::Env {
         steps::Env {
             page: (20, 20),
@@ -11640,6 +11641,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "desktop")]
     fn a_step_without_the_panel_asks_for_nothing() {
         use crate::git::worktrees::diff::DiffClick;
         use steps::RepoEffect;
@@ -11657,6 +11659,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "desktop")]
     fn a_step_reads_what_the_panel_wants_once_then_saves_then_hands_back_the_outcome() {
         use steps::RepoEffect;
         let mut repos = open_repos();
@@ -11682,6 +11685,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "desktop")]
     fn a_step_reads_nothing_without_the_shells_channel() {
         use steps::RepoEffect;
         let mut repos = open_repos();
@@ -11703,6 +11707,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "desktop")]
     fn a_changed_review_is_saved_once() {
         use steps::RepoEffect;
         let mut repos = open_repos();
@@ -11723,6 +11728,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "desktop")]
     fn a_log_being_read_is_not_read_again() {
         use steps::RepoEffect;
         let mut repos = open_repos();
@@ -11741,6 +11747,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "desktop")]
     fn a_diff_read_from_before_an_edit_is_read_again_and_a_stale_one_dropped() {
         use crate::git::diff_read::Got;
         use steps::RepoEffect;
@@ -11767,6 +11774,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "desktop")]
     fn an_edit_reads_the_diff_again_once_the_read_under_way_is_in() {
         use crate::git::diff_read::Got;
         use steps::RepoEffect;
@@ -11790,6 +11798,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "desktop")]
     fn a_refresh_names_the_reviews_agent_and_reads_what_the_panel_wants() {
         use steps::RepoEffect;
         assert_eq!(Repos::default().refresh(&env(), Some("claude".into())), []);
@@ -11806,6 +11815,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "desktop")]
     fn selecting_a_repositorys_line_reads_then_keeps_the_folds() {
         use steps::RepoEffect;
         assert_eq!(Repos::default().select_line(&env(), &root("zed")), []);
@@ -11818,6 +11828,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "desktop")]
     fn the_panel_keeps_the_hover_unless_a_list_moves() {
         use crate::chrome::ReposHit;
         let now = std::time::Instant::now();

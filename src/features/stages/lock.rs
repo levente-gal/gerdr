@@ -286,13 +286,13 @@ mod tests {
     #[test]
     fn a_lock_says_why_and_what_frees_it() {
         // Discover done; Plan has its file but isn't done.
-        let f = crate::features::tests::feature("login", Vec::new(), 1);
+        let f = crate::features::fixtures::feature("login", Vec::new(), 1);
         assert_eq!(
             locked_warning(&f, Stage::Discover, Stage::Plan),
             "Discover is locked: Plan has plan.md; start Plan over first"
         );
         // Plan done as well: it reopens first.
-        let f = crate::features::tests::feature("login", Vec::new(), 3);
+        let f = crate::features::fixtures::feature("login", Vec::new(), 3);
         assert_eq!(
             locked_warning(&f, Stage::Discover, Stage::Plan),
             "Discover is locked: Plan is done; reopen Plan first"
@@ -301,7 +301,7 @@ mod tests {
 
     #[test]
     fn a_reviews_fixes_start_a_build_agent_though_build_was_its_authors() {
-        let mut f = crate::features::tests::feature("pr-12", Vec::new(), 4);
+        let mut f = crate::features::fixtures::feature("pr-12", Vec::new(), 4);
         f.kind = feature::Kind::PrReview(vec![feature::pr::PullRef {
             number: 12,
             ..Default::default()
@@ -312,7 +312,7 @@ mod tests {
         assert_eq!(authors_agent(&f, Stage::Build, &fixes), None);
         assert!(authors_agent(&f, Stage::Plan, &fixes).is_some());
         // A feature of the user's own has no author's stage.
-        let own = crate::features::tests::feature("login", Vec::new(), 4);
+        let own = crate::features::fixtures::feature("login", Vec::new(), 4);
         assert_eq!(authors_agent(&own, Stage::Build, &[]), None);
     }
 

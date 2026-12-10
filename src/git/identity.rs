@@ -362,6 +362,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "desktop")]
     fn a_click_focuses_a_field_switches_the_scope_or_presses_a_button() {
         let size = crate::geometry::Size::from((1600, 1000));
         let layout = chrome::identity_layout(size, false);

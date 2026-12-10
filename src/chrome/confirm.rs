@@ -57,14 +57,14 @@ pub struct ConfirmLayout {
 /// Where the confirm dialog's parts go, centred on an output of `size`,
 /// its button doing it sized for a label as short as Cancel; the dialog
 /// itself is laid out by `confirm_lines_layout`, for its label.
-#[cfg(test)]
+#[cfg(all(test, feature = "desktop"))]
 pub fn confirm_layout(size: Size<i32, Logical>) -> ConfirmLayout {
     confirm_dialog_layout(size, "")
 }
 
 /// Where the confirm dialog's parts go, centred on an output of `size`,
 /// its button doing it labelled `go`, its body one line.
-#[cfg(test)]
+#[cfg(all(test, feature = "desktop"))]
 pub fn confirm_dialog_layout(size: Size<i32, Logical>, go: &str) -> ConfirmLayout {
     confirm_lines_layout(size, &["Cancel", go], 1)
 }

@@ -1246,6 +1246,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "desktop")] // reads a US layout, which takes xkb
     fn default_help() {
         let help = Keymap::default().help();
         let rows: Vec<_> = help

@@ -557,7 +557,7 @@ impl crate::projects::Store {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::features::tests::{feature, repo};
+    use crate::features::fixtures::{feature, repo};
 
     #[test]
     fn a_retro_whose_feature_was_abandoned_is_given_back() {

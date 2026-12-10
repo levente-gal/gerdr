@@ -1537,7 +1537,7 @@ impl SidebarLayout {
 /// Where the header's parts, the "Needs you" list, the headers of
 /// `workspaces`, their `agents` rows and their GitHub sections sit in a
 /// sidebar `width` wide, in comfortable density.
-#[cfg(test)]
+#[cfg(all(test, feature = "desktop"))]
 pub fn sidebar_layout(
     workspaces: &[WorkspaceView],
     agents: &[Vec<AgentView>],

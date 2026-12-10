@@ -2333,6 +2333,7 @@ mod tests {
     /// The connect dialog is open as the `Ui` says, and what was typed in
     /// it comes back when it opens again.
     #[test]
+    #[cfg(feature = "desktop")]
     fn the_connect_dialog_is_open_as_the_ui_says_and_keeps_what_was_typed() {
         use crate::overlay::Popup as _;
         let mut ui = crate::ui::Ui::default();

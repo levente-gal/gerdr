@@ -1341,7 +1341,7 @@ mod tests {
     }
 
     fn at_plan_review(suggestions: Vec<Suggestion>) -> Feature {
-        use crate::features::tests::{feature, repo};
+        use crate::features::fixtures::{feature, repo};
         let mut f = feature("p", vec![repo("api", true)], 2);
         f.plan_review = Some(crate::feature::plan_review::PlanReview {
             n: 1,

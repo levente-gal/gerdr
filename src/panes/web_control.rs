@@ -625,6 +625,7 @@ mod tests {
     use super::*;
 
     #[test]
+    #[cfg(feature = "desktop")]
     fn closing_web_control_takes_its_socket_away() {
         let mut web = crate::state::Web::default();
         web.close_web_control();

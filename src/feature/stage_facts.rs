@@ -228,7 +228,7 @@ mod tests {
             let Some(record) = stage.facts().record else {
                 continue;
             };
-            let mut f = crate::features::tests::feature("login", Vec::new(), at);
+            let mut f = crate::features::fixtures::feature("login", Vec::new(), at);
             assert_eq!(f.current(), Some(stage));
             assert!(!f.has_output(stage, |_| false), "{stage:?}");
             fill(&mut f, record);

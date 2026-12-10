@@ -395,7 +395,7 @@ mod tests {
 
     #[test]
     fn suggestions_freeze_while_written_from_and_once_done() {
-        let mut f = crate::features::tests::feature("login", Vec::new(), 2);
+        let mut f = crate::features::fixtures::feature("login", Vec::new(), 2);
         f.plan_review = Some(PlanReview {
             n: 1,
             stamp: Some((1, 1)),
@@ -407,7 +407,7 @@ mod tests {
         assert_eq!(frozen(Some(&f)).is_none(), open);
         f.plan_review.as_mut().unwrap().writing = true;
         assert_eq!(frozen(Some(&f)), Some(WRITING));
-        let mut done = crate::features::tests::feature("login", Vec::new(), 3);
+        let mut done = crate::features::fixtures::feature("login", Vec::new(), 3);
         done.plan_review = f.plan_review.clone();
         assert_eq!(frozen(Some(&done)), Some(DONE));
         assert_eq!(frozen(None), Some("That feature is gone"));

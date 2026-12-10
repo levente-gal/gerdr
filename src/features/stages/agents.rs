@@ -4088,9 +4088,9 @@ mod tests {
 
     #[test]
     fn a_tab_gerdr_closed_is_forgotten_by_the_run_held_there() {
-        let mut f = crate::features::tests::feature(
+        let mut f = crate::features::fixtures::feature(
             "a",
-            vec![crate::features::tests::repo("api", true)],
+            vec![crate::features::fixtures::repo("api", true)],
             1,
         );
         let at = |pane: &str, phase| StageRun {
@@ -4139,7 +4139,7 @@ mod tests {
 
     #[test]
     fn the_runs_the_watch_skips_are_swept_for_gone_tabs() {
-        use crate::features::tests::{feature, repo};
+        use crate::features::fixtures::{feature, repo};
         let mut f = feature("a", vec![repo("api", true)], 1);
         let run = |pane: &str, phase| StageRun {
             pane: Some(pane.into()),
@@ -4161,9 +4161,9 @@ mod tests {
 
     #[test]
     fn an_agent_waiting_for_its_prompt_is_a_gate_while_its_tab_is_there() {
-        let mut f = crate::features::tests::feature(
+        let mut f = crate::features::fixtures::feature(
             "a",
-            vec![crate::features::tests::repo("api", true)],
+            vec![crate::features::fixtures::repo("api", true)],
             1,
         );
         let held = StageRun {
@@ -4185,9 +4185,9 @@ mod tests {
         f.runs.insert(Stage::Plan, closed);
         assert_eq!(gate_of(&f, |_| None), None);
         // Fixes waiting on a done Build, past the current stage.
-        let mut f = crate::features::tests::feature(
+        let mut f = crate::features::fixtures::feature(
             "a",
-            vec![crate::features::tests::repo("api", true)],
+            vec![crate::features::fixtures::repo("api", true)],
             4,
         );
         f.runs.insert(Stage::Build, held);
@@ -4309,7 +4309,7 @@ mod tests {
     }
     use crate::{
         agents::icons::AgentIcon,
-        features::tests::{feature, repo},
+        features::fixtures::{feature, repo},
     };
 
     const BRIEF: &str = "## Outcome\nx\n## In scope\n- a\n## Out of scope\n- b\n## Acceptance criteria\n- Given a, when b, then c\n";
@@ -4332,9 +4332,9 @@ mod tests {
     #[test]
     fn plan_reviews_two_files_are_checked_for_what_each_must_say() {
         use crate::feature::plan_review::{self, PlanReview};
-        let mut f = crate::features::tests::feature(
+        let mut f = crate::features::fixtures::feature(
             "a",
-            vec![crate::features::tests::repo("api", true)],
+            vec![crate::features::fixtures::repo("api", true)],
             2,
         );
         let stage = Stage::PlanReview;
@@ -4369,9 +4369,9 @@ mod tests {
     #[test]
     fn past_plan_review_the_final_plan_is_the_plan() {
         let names = PerProject::all("Acme".to_owned());
-        let f = crate::features::tests::feature(
+        let f = crate::features::fixtures::feature(
             "a",
-            vec![crate::features::tests::repo("api", true)],
+            vec![crate::features::fixtures::repo("api", true)],
             3,
         );
         let data = std::env::temp_dir().join(format!("gerdr-final-{}", std::process::id()));

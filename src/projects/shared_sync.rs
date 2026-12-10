@@ -870,7 +870,7 @@ mod tests {
         );
     }
 
-    use crate::projects::hooks::tests::{TempDir, project};
+    use crate::projects::fixtures::{TempDir, project};
 
     /// A home holding `text` as its shared file.
     fn home(text: &str) -> TempDir {

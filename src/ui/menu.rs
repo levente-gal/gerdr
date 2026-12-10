@@ -532,6 +532,7 @@ pub(crate) struct MenuPopup;
 #[cfg(test)]
 mod tests {
     /// Where `m`'s panel and items go, as paint lays them out.
+    #[cfg(feature = "desktop")]
     fn laid(m: &super::ContextMenu) -> (crate::chrome::Rect, Vec<crate::chrome::Rect>) {
         crate::chrome::menu_layout(m.spec.anchor, &m.view().rows, m.output)
     }
@@ -540,6 +541,7 @@ mod tests {
     use crate::chrome::Rect;
 
     #[test]
+    #[cfg(feature = "desktop")]
     fn a_menu_lights_nothing_off_its_items() {
         let (_, items) = laid(&menu());
         assert_eq!(item_at(&items, (-100.0, -100.0).into()), None);
@@ -583,6 +585,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "desktop")]
     fn home_and_end_go_to_the_ends_and_a_short_output_cuts_the_menu() {
         let mut open = menu();
         open.step_to_end(true);
@@ -603,6 +606,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "desktop")]
     fn nothing_moves_with_every_item_disabled() {
         let mut menu = ContextMenu::new(
             MenuSpec {

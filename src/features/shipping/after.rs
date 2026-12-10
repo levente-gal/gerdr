@@ -133,7 +133,7 @@ impl crate::flow::engine::Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::features::tests::{feature, repo};
+    use crate::features::fixtures::{feature, repo};
 
     fn done(step: AfterStep) -> AfterDone {
         AfterDone {

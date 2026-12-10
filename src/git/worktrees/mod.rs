@@ -1428,6 +1428,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "desktop")]
     fn the_popup_is_open_as_the_ui_says() {
         use crate::overlay::Popup as _;
         let mut ui = crate::ui::Ui::default();

@@ -2097,7 +2097,7 @@ mod tests {
         let f = Feature {
             project: "p".into(),
             slug: "a".into(),
-            repos: vec![crate::features::tests::repo("r", true)],
+            repos: vec![crate::features::fixtures::repo("r", true)],
             ..Default::default()
         };
         engine.view.features.all.insert("p".into(), vec![f]);

@@ -1240,7 +1240,7 @@ mod tests {
     use super::*;
     use crate::{
         feature::Mark,
-        features::tests::{feature, repo},
+        features::fixtures::{feature, repo},
     };
 
     #[test]
@@ -1378,7 +1378,7 @@ mod tests {
         assert_eq!(due_checks(&f, false, false, 2), DueChecks::Run);
         assert_eq!(due_checks(&f, true, false, 2), DueChecks::Wait);
         let fixing = crate::feature::fix_round::FixPhase::Fixing;
-        let round = crate::features::tests::in_round(f.clone(), Stage::Verify, fixing);
+        let round = crate::features::fixtures::in_round(f.clone(), Stage::Verify, fixing);
         assert_eq!(due_checks(&round, false, false, 2), DueChecks::Wait);
         assert_eq!(due_checks(&f, false, true, 2), DueChecks::Drop);
         assert_eq!(due_checks(&f, false, false, 0), DueChecks::Drop);

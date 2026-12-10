@@ -320,6 +320,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "desktop")]
     fn a_press_on_another_bar_button_just_now_is_its_other_half() {
         let mut p = panel("p", "a");
         let at = Point::from((10.0, 10.0));

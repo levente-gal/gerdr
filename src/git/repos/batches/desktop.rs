@@ -2201,7 +2201,7 @@ mod tests {
 
     #[test]
     fn a_features_worktrees_follow_the_workspaces_named_after_it() {
-        use crate::features::tests::{feature, repo};
+        use crate::features::fixtures::{feature, repo};
         let bulk = feature(
             "bulk",
             vec![repo("api", true), repo("web", true), repo("docs", false)],

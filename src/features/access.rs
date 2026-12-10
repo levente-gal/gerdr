@@ -404,7 +404,7 @@ impl crate::flow::view::View {
 #[cfg(test)]
 mod access_tests {
     use super::{
-        tests::{feature, repo},
+        fixtures::{feature, repo},
         *,
     };
     use crate::flow::engine::Engine;

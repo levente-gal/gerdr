@@ -368,6 +368,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "desktop")]
     fn a_tab_goes_by_what_it_holds() {
         let tab = |kind| crate::Tab {
             id: 0,

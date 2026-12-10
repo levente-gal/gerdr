@@ -854,7 +854,7 @@ mod tests {
     use crate::features::prompts;
     use crate::{
         feature::review_import::{Raw, Severity},
-        features::tests::{feature, repo},
+        features::fixtures::{feature, repo},
     };
 
     fn reviewed() -> Feature {

@@ -123,7 +123,7 @@ pub(crate) fn capitalized(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::features::tests::{feature, repo};
+    use crate::features::fixtures::{feature, repo};
 
     fn scratch(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("gerdr-fws-{name}-{}", std::process::id()));
@@ -200,6 +200,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "desktop")]
     fn a_feature_workspace_is_called_after_the_feature_unless_renamed() {
         let dir = Path::new("/work/.features/bulk");
         assert_eq!(feature_label("bulk", dir, "Bulk export"), "Bulk export");

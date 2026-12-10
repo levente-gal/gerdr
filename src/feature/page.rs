@@ -539,7 +539,7 @@ mod comment_fix_tests {
     }
 
     fn feature_with(rounds: &[u32], last: u32) -> Feature {
-        let mut f = crate::features::tests::feature("f", Vec::new(), 0);
+        let mut f = crate::features::fixtures::feature("f", Vec::new(), 0);
         f.comment_fixes = (rounds.iter())
             .map(|n| CommentFix {
                 round: *n,

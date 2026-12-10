@@ -577,6 +577,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "desktop")]
     fn a_session_stopping_does_not_run_and_one_checked_runs_as_found() {
         let projects = crate::projects::Store::default();
         let mut life = crate::state::Life::default();
@@ -696,6 +697,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "desktop")]
     fn the_ship_sheet_lists_the_steps_a_line_each() {
         let steps = [
             "Merge into main".to_owned(),
@@ -717,6 +719,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "desktop")]
     fn finishing_unshipped_says_what_stays() {
         let (title, body) = finish_question("Bulk export", "feature/bulk", (1, false), &[]);
         assert_eq!(

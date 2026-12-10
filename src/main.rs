@@ -8,6 +8,9 @@
 //! other Wayland app can be launched into a split too (see `launch`); some,
 //! Cursor by default, keep running when gerdr quits as well (see `keep`).
 
+// Without the window much that only it uses is left unused (docs/adr/0022).
+#![cfg_attr(not(feature = "desktop"), allow(dead_code, unused_imports))]
+
 /// The toasts' part of `Gerdr` (`ui::toast::Ui`), borrowing only the fields it
 /// needs: a group's method can take it beside `&mut gerdr.<group>`.
 #[cfg(feature = "desktop")]
