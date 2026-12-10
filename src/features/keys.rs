@@ -1511,9 +1511,13 @@ pub(super) fn chain<'a>() -> &'a [Link<'a>] {
                     |t| {
                         let (f, s) = (t.feature, t.stage);
                         (offers_setup(f, s) || offers_sandbox(f, s))
-                            .then(|| TabKey::Out(PanelOutcome::EditCommands(commands_tab(s))))
+                            .then(|| TabKey::Out(PanelOutcome::EditCommands(commands_place(s))))
                     }
                 ),
+                row!("Alt+T", "Verify: edit the checks only this feature runs", |t| {
+                    can_set_own_checks(t.feature, t.stage)
+                        .then_some(TabKey::Out(PanelOutcome::OwnChecks))
+                }),
                 row!(
                     "Ctrl+Shift+T",
                     "start or stop the sandbox, or show its terminals if on another machine",

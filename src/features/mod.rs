@@ -94,6 +94,7 @@ mod gerdr_watch;
 mod keys;
 mod link_model;
 mod outcome_facts;
+pub(crate) mod own_checks;
 mod page_actions;
 pub(crate) mod page_state;
 mod page_view;
@@ -152,7 +153,7 @@ use crate::{
     agents::icons::AgentIcon,
     ai_work::{self, observe::Follow},
     chrome::{
-        self, ActivityRow, AgentChip, ButtonStyle, CardStripe, CheckLine, CheckTone, CommandsTab,
+        self, ActivityRow, AgentChip, ButtonStyle, CardStripe, CheckLine, CheckTone,
         Dot, FeatureRepoRow, FeatureTabHit, FeatureTabView, FindingCard, FindingTag,
         MAX_CHECK_LINES, NewFeatureHit, NewFeatureRepo, NewFeatureView, NodeMark, PageButton,
         PageSection, RailBack, RailNode, RepoKind, RepoNote, StageMark, StagePage, TabArea,
@@ -178,7 +179,10 @@ use crate::{
     git::repos::review::Comment,
     home_dir,
     panes::herdr::AgentStatus,
-    projects,
+    projects::{
+        self,
+        settings_panel::{List, Place},
+    },
     sys::paths,
     ui::menu::MenuAction,
     ui::scroll::{Bounds, Motion, Scroll},
@@ -771,19 +775,10 @@ pub(crate) enum Done {
         removed: Vec<crate::features::stages::gerdr_sandbox::LeftStack>,
         problems: Vec<String>,
     },
-    /// The repositories of `project` for the commands dialog of `serial`,
-    /// with what their files suggest, and the pages of its sandbox app its
-    /// sandbox commands tell of, as lines.
-    CommandsFound {
-        serial: u64,
-        project: String,
-        result: Result<Vec<(String, feature::suggest::Suggested)>, String>,
-        pages: Vec<String>,
-    },
     /// The repositories of `project`, for its settings panel.
     SettingsRepos {
         project: String,
-        result: Result<Vec<crate::projects::settings_panel::RepoLook>, String>,
+        result: Result<crate::projects::settings_panel::Look, String>,
     },
     Found {
         serial: u64,
@@ -1584,8 +1579,10 @@ pub enum PanelOutcome {
     AskFixPlan,
     /// Drop the open fix plan, after asking.
     DropFixPlan,
-    /// Open the project commands dialog on this tab.
-    EditCommands(CommandsTab),
+    /// Open the project's settings where its commands for the page are.
+    EditCommands(crate::projects::settings_panel::Place),
+    /// Ask for the checks only this feature runs.
+    OwnChecks,
     /// Decide this finding of AI review.
     DecideFinding(String, Decision),
     /// Ask why, then dismiss this finding.

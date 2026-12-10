@@ -4,7 +4,7 @@
 //!
 //! From the top: the tooltip, the modal dialogs (quit, restart, checkout,
 //! new feature, the finding dialog, name and email, connect a machine,
-//! the project commands, confirm, the screenshot viewer), a name being
+//! confirm, the screenshot viewer), a name being
 //! typed, the context menu, the toasts, the welcome screen, the help
 //! panel, then the panels (the tasks, the machines, the project menu, the
 //! worktrees popup, the repositories and inbox panels, the AI work's
@@ -45,9 +45,6 @@ pub enum Overlay {
     GitIdentity,
     /// The dialog connecting another machine (see `machines`).
     ConnectMachine,
-    /// A project's Verify checks and setup commands (see
-    /// `project_commands`).
-    ProjectCommands,
     Confirm,
     /// A Manual test criterion's screenshots, one at a time over
     /// everything (see `shot_viewer`).
@@ -442,7 +439,7 @@ pub trait OwnField: Sync {
 
 impl Overlay {
     /// Every overlay, top first.
-    pub const ORDER: [Self; 30] = [
+    pub const ORDER: [Self; 29] = [
         Self::Tooltip,
         Self::Quit,
         Self::Restart,
@@ -451,7 +448,6 @@ impl Overlay {
         Self::FindingDialog,
         Self::GitIdentity,
         Self::ConnectMachine,
-        Self::ProjectCommands,
         Self::Confirm,
         Self::ShotViewer,
         // Under the dialogs, over the menu: what is typed stays its own.
@@ -492,7 +488,6 @@ impl Overlay {
             Self::FindingDialog => &crate::features::stages::finding_dialog::FindingPopup,
             Self::GitIdentity => &crate::git::identity::IdentityPopup,
             Self::ConnectMachine => &crate::machines::ConnectPopup,
-            Self::ProjectCommands => &crate::projects::commands::CommandsPopup,
             Self::Confirm => &crate::ui::confirm::ConfirmPopup,
             Self::ShotViewer => &crate::features::stages::shot_viewer::ShotViewerPopup,
             Self::Rename => &crate::ui::rename::RenamePopup,

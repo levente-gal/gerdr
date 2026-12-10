@@ -44,7 +44,6 @@ mod menu;
 mod painter;
 mod pane_bar;
 mod placeholder;
-mod project_commands;
 mod project_menu;
 mod quit;
 mod repos;
@@ -107,7 +106,6 @@ pub use menu::*;
 pub use painter::*;
 pub use pane_bar::*;
 pub use placeholder::*;
-pub use project_commands::*;
 pub use project_menu::*;
 pub use quit::*;
 pub use repos::*;
@@ -196,8 +194,6 @@ pub struct ChromeView {
     /// Set while the name and email dialog is open.
     pub identity: Option<IdentityView>,
     pub machine: Option<MachineView>,
-    /// Set while the project commands dialog is open.
-    pub commands: Option<CommandsView>,
     /// Set while the feature panel is open.
     pub features: Option<FeatureTabView>,
     /// Set while the project menu is open.
@@ -270,7 +266,6 @@ pub struct Chrome {
     finding_dialog: Overlay<(FindingDialogView, Size<i32, Logical>, Theme, f64)>,
     identity: Overlay<(IdentityView, Size<i32, Logical>, Theme, f64)>,
     machine: Overlay<(MachineView, Size<i32, Logical>, Theme, f64)>,
-    commands: Overlay<(CommandsView, Size<i32, Logical>, Theme, f64)>,
     features: FeatureTabLayers,
     project_menu: ProjectMenuLayers,
     worktrees: WorktreesLayers,
@@ -367,7 +362,6 @@ impl Chrome {
             finding_dialog: Overlay::default(),
             identity: Overlay::default(),
             machine: Overlay::default(),
-            commands: Overlay::default(),
             features: FeatureTabLayers::default(),
             project_menu: ProjectMenuLayers::default(),
             worktrees: WorktreesLayers::default(),
@@ -615,20 +609,6 @@ impl Chrome {
                     let part = self.machine.part(dialog, now, true, |(v, ..)| {
                         let layout = layout.expect("laid out with its view");
                         painter.machine_dialog_in(v, layout, scale, theme.palette())
-                    });
-                    parts.extend(scrimmed(part, output, theme.palette()));
-                }
-                Kind::ProjectCommands => {
-                    let dialog = view.commands.take().map(|v| {
-                        let layout = commands_layout(&v, output);
-                        let (loc, size) = shadowed(layout.panel);
-                        drawn.commands = Some(layout);
-                        ((v, output, theme, scale), loc, size)
-                    });
-                    let layout = drawn.commands.as_ref();
-                    let part = self.commands.part(dialog, now, true, |(v, ..)| {
-                        let layout = layout.expect("laid out with its view");
-                        painter.commands_dialog_in(v, layout, scale, theme.palette())
                     });
                     parts.extend(scrimmed(part, output, theme.palette()));
                 }
@@ -1595,7 +1575,6 @@ fn hit_rects(drawn: &Drawn, output: Size<i32, Logical>, footer_h: i32) -> (Vec<R
             .iter()
             .flat_map(FindingDialogLayout::controls),
     );
-    rects.extend(drawn.commands.iter().flat_map(CommandsLayout::controls));
     rects.extend(
         drawn
             .new_feature

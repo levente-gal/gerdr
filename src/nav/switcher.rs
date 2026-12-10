@@ -1953,7 +1953,8 @@ impl Gerdr {
             Target::ReloadProjects => self.reload_projects(),
             Target::ProjectSettings(id) => self.toggle_project_settings(Some(id)),
             Target::ProjectCommands(id) => {
-                self.open_project_commands(&id, None, crate::chrome::CommandsTab::Checks);
+                use crate::projects::settings_panel::{List, Place};
+                self.open_project_commands(&id, None, Place::Lines(List::Checks));
             }
             Target::Folder(dir) => match self.workspaces.iter().position(|ws| ws.dir == dir) {
                 Some(w) => self.switch_workspace(w),

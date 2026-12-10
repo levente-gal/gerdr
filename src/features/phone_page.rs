@@ -1418,7 +1418,7 @@ impl crate::flow::view::View {
                 command,
                 skip,
             } => {
-                let change = crate::projects::commands::skip_change(feature, repo, command, *skip);
+                let change = crate::features::own_checks::skip_change(feature, repo, command, *skip);
                 vec![Act::Record { change }]
             }
             PanelOutcome::SendFixes => vec![Act::FindingsGo { unplanned: false }],
@@ -2212,7 +2212,7 @@ mod tests {
         assert!(phone_quick(&PanelOutcome::Ship));
         assert!(!phone_may(&PanelOutcome::TakeOver));
         assert!(!phone_may(&PanelOutcome::Remove));
-        assert!(!phone_may(&PanelOutcome::EditCommands(Default::default())));
+        assert!(!phone_may(&PanelOutcome::OwnChecks));
         assert!(phone_may(&PanelOutcome::PickAgent(
             Stage::Plan,
             "Codex".into()

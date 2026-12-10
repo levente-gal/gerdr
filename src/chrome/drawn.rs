@@ -28,7 +28,6 @@ pub struct Drawn {
     pub identity: Option<IdentityLayout>,
     /// The one-machine dialog.
     pub machine: Option<MachineLayout>,
-    pub commands: Option<CommandsLayout>,
     pub shot_viewer: Option<ShotViewerLayout>,
     // ---- end A
 

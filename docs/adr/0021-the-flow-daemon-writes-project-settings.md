@@ -19,7 +19,7 @@ The flow daemon is the one writer of a project's settings, kept in a file of the
 ## Why
 
 - One writer: a change made in a browser is not lost to the desktop's next save, and each file has a single writer, so no merge code is needed.
-- Sending what differs after each event reaches every existing writer (machines panel, inbox, shared sync, the Commands dialog, the project menu) with no change to any of them.
+- Sending what differs after each event reaches every existing writer (machines panel, inbox, shared sync, the project settings panel) with no change to any of them.
 
 ## Consequences
 

@@ -103,7 +103,7 @@ fn a_waiting_agents_closed_tab_opens_again_rather_than_resume() {
 fn a_verify_with_nothing_to_run_points_to_its_commands() {
     let f = feature("v", vec![repo("api", true)], 4);
     assert_eq!(f.current(), Some(Stage::Verify));
-    let edit = PanelOutcome::EditCommands(CommandsTab::Feature);
+    let edit = PanelOutcome::EditCommands(Place::Lines(List::Checks));
     let style = |ctx: RowCtx| {
         let actions = page_actions(&f, Stage::Verify, ctx);
         let found = actions.into_iter().find(|(_, o)| *o == edit);

@@ -6,7 +6,8 @@
 //! for the next opening on the same thing; nothing here loses anything, since
 //! a dismissed finding or rejected suggestion can be reopened.
 //!
-//! It also asks for a squash's commit message (`Ask::Squash`): the Ship
+//! It also asks for the checks only a feature runs (`Ask::Checks`), and for a
+//! squash's commit message (`Ask::Squash`): the Ship
 //! sheet of a feature that squashes, with its steps above the field, and a
 //! worktree squashed from the worktrees popup. Git runs once it is sent,
 //! off the event loop: no editor opens.
@@ -45,6 +46,8 @@ pub enum Ask {
     EditDiffNote,
     /// What a comment of the user's own on the manual test says.
     EditComment,
+    /// The checks only a feature runs, a line each (see `own_checks`).
+    Checks,
     /// A squash's commit message: what it squashes is `FindingDialog::squash`.
     Squash,
 }
@@ -279,6 +282,11 @@ impl FindingDialog {
             Ask::EditComment => (
                 format!("Edit issue {id}"),
                 [(ISSUE, "What should change", 6)],
+                "Save",
+            ),
+            Ask::Checks => (
+                self.heading.clone().unwrap_or_default(),
+                [("Checks", "api: cargo test", 6)],
                 "Save",
             ),
             Ask::Squash => (
@@ -678,6 +686,16 @@ impl Gerdr {
         }
     }
 
+    /// Ask for the checks only feature `slug` runs, under `about`, its field
+    /// holding `text`.
+    pub(crate) fn ask_checks(&mut self, project: &str, slug: &str, about: String, text: String) {
+        let (of, from) = (ItemOf::Finding, vec![text]);
+        self.open_finding_dialog(project, slug, Ask::Checks, of, "", about, from, false);
+        if let Some(dialog) = self.ui.overlays.finding.as_mut() {
+            dialog.heading = Some("This feature's checks".to_owned());
+        }
+    }
+
     /// Keep `message` of a squash that failed (`ask_squash_message`'s
     /// `project`, `slug` and `id`) as its draft: the next try starts from it.
     pub(crate) fn keep_squash_draft(
@@ -794,6 +812,7 @@ impl Gerdr {
                 true
             }
             (Ask::EditComment, _) => self.edit_manual_comment(project, slug, id, first),
+            (Ask::Checks, _) => self.save_own_checks(project, slug, first),
             (Ask::Squash, _) => {
                 let msg = first.trim();
                 match &dialog.squash {

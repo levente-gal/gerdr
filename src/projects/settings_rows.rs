@@ -7,7 +7,13 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use crate::{
-    feature::{ShipMode, Stage, layout, skills, verify},
+    feature::{
+        ShipMode, Stage, layout,
+        sandbox_pages::{self, Page, Ran},
+        skills,
+        suggest::{self, Suggested},
+        verify::{self, FEATURE_KEY},
+    },
     features::stages::agents::{agent_stages, project_agent, unset_agent},
     inbox::issues::TicketRepo,
     machines::load::LEAST_BUSY,
@@ -23,16 +29,119 @@ pub(super) const SECTIONS: [&str; 5] = ["Agents", "Repos", "Flow", "Sandbox", "P
 pub(super) const AGENTS: usize = 0;
 pub(super) const REPOS: usize = 1;
 const FLOW: usize = 2;
-const SANDBOX: usize = 3;
+pub(super) const SANDBOX: usize = 3;
 
 /// The most branches a repository's menu lists.
 const BRANCHES: usize = 10;
 
 type Folders = BTreeMap<String, BTreeMap<String, String>>;
 
+/// What a repository's lines are for: a command each, or for `Copy` a path.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum List {
+    Checks,
+    Setup,
+    Run,
+    Prepare,
+    Cleanup,
+    Copy,
+}
+
+impl List {
+    const ALL: [List; 6] = [
+        List::Checks,
+        List::Setup,
+        List::Run,
+        List::Prepare,
+        List::Cleanup,
+        List::Copy,
+    ];
+
+    fn word(self) -> &'static str {
+        match self {
+            List::Checks => "check",
+            List::Setup => "setup command",
+            List::Run => "sandbox command",
+            List::Prepare => "sandbox preparation",
+            List::Cleanup => "cleanup command",
+            List::Copy => "file to copy",
+        }
+    }
+
+    /// Its `workflow` key, as the shared file names it.
+    fn shared(self) -> &'static [&'static str] {
+        match self {
+            List::Checks => &["workflow.verify"],
+            List::Setup => &["workflow.setup"],
+            List::Run => &["workflow.run"],
+            List::Prepare => &["workflow.prepare"],
+            List::Cleanup => &["workflow.cleanup"],
+            List::Copy => &["workflow.copy"],
+        }
+    }
+
+    /// Whether a line can be tried in the repository's own folder. What
+    /// prepares a sandbox or cleans up after a feature works on copied data
+    /// there, and would do it to the real data here.
+    fn runs(self) -> bool {
+        matches!(self, List::Checks | List::Setup | List::Run)
+    }
+
+    fn of(self, w: &Workflow) -> &BTreeMap<String, Vec<String>> {
+        match self {
+            List::Checks => &w.verify,
+            List::Setup => &w.setup,
+            List::Run => &w.run,
+            List::Prepare => &w.prepare,
+            List::Cleanup => &w.cleanup,
+            List::Copy => &w.copy,
+        }
+    }
+
+    fn of_mut(self, w: &mut Workflow) -> &mut BTreeMap<String, Vec<String>> {
+        match self {
+            List::Checks => &mut w.verify,
+            List::Setup => &mut w.setup,
+            List::Run => &mut w.run,
+            List::Prepare => &mut w.prepare,
+            List::Cleanup => &mut w.cleanup,
+            List::Copy => &mut w.copy,
+        }
+    }
+
+    /// What `found` suggests for it.
+    fn suggested(self, found: &Suggested) -> &[String] {
+        match self {
+            List::Checks => &found.checks,
+            List::Setup => &found.setup,
+            List::Run => &found.run,
+            List::Prepare => &found.prepare,
+            List::Cleanup | List::Copy => &[],
+        }
+    }
+}
+
+/// The lines of `list` for `repo`.
+fn lines(w: &Workflow, list: List, repo: &str) -> Vec<String> {
+    list.of(w).get(repo).cloned().unwrap_or_default()
+}
+
+/// The pages `w` sets for its sandbox's app: its list, else the one address
+/// an older file names.
+fn pages(w: &Workflow) -> Vec<Page> {
+    sandbox_pages::pages(&w.sandbox_pages, w.sandbox_url.as_deref(), &[])
+}
+
+/// Where the panel is opened at: a list's lines, or the sandbox's pages.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    Lines(List),
+    Pages,
+}
+
 /// One of a project's settings, with what it is set to: none puts it back
 /// to what it is with nothing set.
-// shortcut: the lists (variables, tickets, folders) are set whole, so an old
+// shortcut: the lists (commands, pages, ports, variables, tickets, folders) are set whole, so an old
 // toast's Undo takes back what changed in the list since; set by entry if
 // that ever bites.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -51,7 +160,13 @@ pub enum Setting {
     Retro(Retro),
     SameReviewer(bool),
     Timeout(Option<u64>),
-    Page(Option<String>),
+    /// The lines of a list for a repository, by its folder's name.
+    Lines(List, String, Vec<String>),
+    /// The pages of the sandbox's app, and the one address an older file
+    /// names in their place.
+    Pages(Vec<Page>, Option<String>),
+    /// The ports sandboxes reach outside themselves.
+    Ports(Vec<u16>),
     Env(BTreeMap<String, String>),
     Before(String),
     After(String),
@@ -80,7 +195,15 @@ pub enum Item {
     Retro,
     SameReviewer,
     Timeout,
-    Page,
+    /// A line of a list for a repository; none for one being added.
+    Line(List, String, Option<usize>),
+    /// The row adding a line to one of a repository's lists.
+    AddLine(String),
+    /// A page of the sandbox's app; none for the row adding one.
+    Page(Option<usize>),
+    /// A port sandboxes reach outside themselves; none for the row adding
+    /// one.
+    Port(Option<u16>),
     /// A variable of the sandbox; none for the row adding one.
     Env(Option<String>),
     Before,
@@ -101,7 +224,17 @@ impl Item {
             Item::Ship => &["workflow.ship"],
             Item::Retro => &["workflow.retro"],
             Item::Timeout => &["workflow.verify_timeout"],
-            Item::Page => &["workflow.sandbox_url"],
+            Item::Line(list, ..) => list.shared(),
+            Item::AddLine(_) => &[
+                "workflow.verify",
+                "workflow.setup",
+                "workflow.run",
+                "workflow.prepare",
+                "workflow.cleanup",
+                "workflow.copy",
+            ],
+            Item::Page(_) => &["workflow.sandbox_pages", "workflow.sandbox_url"],
+            Item::Port(_) => &["workflow.sandbox_outside"],
             Item::Before => &["before_start"],
             Item::After => &["after_stop"],
             Item::Ticket(_) => &["tickets"],
@@ -113,8 +246,30 @@ impl Item {
     fn adds(&self) -> bool {
         matches!(
             self,
-            Item::Env(None) | Item::Ticket(None) | Item::Folder(_, None)
+            Item::Env(None)
+                | Item::Ticket(None)
+                | Item::Folder(_, None)
+                | Item::Line(_, _, None)
+                | Item::Page(None)
+                | Item::Port(None)
         )
+    }
+
+    /// Whether the row of `row` is where it is edited.
+    pub(super) fn edits_at(&self, row: &Item) -> bool {
+        match (self, row) {
+            (Item::Line(_, repo, None), Item::AddLine(at)) => repo == at,
+            _ => self == row,
+        }
+    }
+
+    /// What its row is called while its field is open, if that isn't what
+    /// the row says.
+    pub(super) fn editing(&self) -> Option<String> {
+        match self {
+            Item::Line(list, repo, None) => Some(format!("{}: {}", place(repo), list.word())),
+            _ => None,
+        }
     }
 
     /// What its empty field says.
@@ -122,7 +277,16 @@ impl Item {
         match self {
             Item::Repo(_) => "a branch; empty for its default one",
             Item::Timeout => "seconds",
-            Item::Page => "e.g. http://localhost:3000",
+            Item::Line(List::Checks, ..) => "e.g. cargo test; changing the code fails Verify",
+            Item::Line(List::Setup, ..) => "e.g. npm ci; it runs in a new worktree",
+            Item::Line(List::Run, ..) => "e.g. npm run dev; with a # in front it starts unticked",
+            Item::Line(List::Prepare, ..) => {
+                "e.g. ./manage.py migrate; before the sandbox's commands"
+            }
+            Item::Line(List::Cleanup, ..) => "e.g. dropdb app_test; before a worktree is removed",
+            Item::Line(List::Copy, ..) => "e.g. .env.local; an ignored path a new worktree gets",
+            Item::Page(_) => "a name, then http://localhost:3000",
+            Item::Port(_) => "e.g. 5432, reached on the sandbox's machine",
             Item::Env(_) => "NAME=value",
             Item::Before => "e.g. docker compose up -d",
             Item::After => "e.g. docker compose down",
@@ -147,7 +311,9 @@ pub(super) fn current(project: &Project, setting: &Setting) -> Setting {
         Setting::Retro(_) => Setting::Retro(w.retro),
         Setting::SameReviewer(_) => Setting::SameReviewer(w.allow_same_reviewer),
         Setting::Timeout(_) => Setting::Timeout(w.verify_timeout),
-        Setting::Page(_) => Setting::Page(w.sandbox_url.clone()),
+        Setting::Lines(l, r, _) => Setting::Lines(*l, r.clone(), lines(w, *l, r)),
+        Setting::Pages(..) => Setting::Pages(w.sandbox_pages.clone(), w.sandbox_url.clone()),
+        Setting::Ports(_) => Setting::Ports(w.sandbox_outside.clone()),
         Setting::Env(_) => Setting::Env(w.sandbox_env.clone()),
         Setting::Before(_) => Setting::Before(project.before_start.clone()),
         Setting::After(_) => Setting::After(project.after_stop.clone()),
@@ -176,7 +342,9 @@ pub(super) fn put(project: &mut Project, to: Setting) {
         Setting::Retro(v) => w.retro = v,
         Setting::SameReviewer(v) => w.allow_same_reviewer = v,
         Setting::Timeout(v) => w.verify_timeout = v,
-        Setting::Page(v) => w.sandbox_url = v,
+        Setting::Lines(l, r, v) => set(l.of_mut(w), r, Some(v).filter(|v| !v.is_empty())),
+        Setting::Pages(list, url) => (w.sandbox_pages, w.sandbox_url) = (list, url),
+        Setting::Ports(v) => w.sandbox_outside = v,
         Setting::Env(v) => w.sandbox_env = v,
         Setting::Before(v) => project.before_start = v,
         Setting::After(v) => project.after_stop = v,
@@ -214,8 +382,21 @@ pub(super) fn told(to: &Setting) -> String {
         Setting::SameReviewer(false) => "Build's agent can't review its own code".into(),
         Setting::Timeout(Some(s)) => format!("A check can run {s} seconds"),
         Setting::Timeout(None) => "A check can run the default time".into(),
-        Setting::Page(Some(url)) => format!("Open app opens {url}"),
-        Setting::Page(None) => "Open app finds the page itself".into(),
+        Setting::Lines(list, repo, _) => {
+            let of = match list {
+                List::Checks => "checks apply from the next run",
+                List::Setup => "setup applies from the next one",
+                List::Run | List::Prepare => "sandbox commands apply from its next start",
+                List::Cleanup => "cleanup applies from now on",
+                List::Copy => "files to copy apply to new worktrees",
+            };
+            format!("{}: {of}", place(repo))
+        }
+        Setting::Pages(list, url) if list.is_empty() && url.is_none() => {
+            "Open app finds the page itself".into()
+        }
+        Setting::Pages(..) => "Saved the sandbox's pages; Open app opens them now".into(),
+        Setting::Ports(_) => "Outside ports apply from a sandbox's next start".into(),
         Setting::Env(_) => "Saved the sandbox's variables".into(),
         Setting::Before(line) if line.is_empty() => "Removed the start commands".into(),
         Setting::Before(_) => "Saved the start commands".into(),
@@ -226,11 +407,23 @@ pub(super) fn told(to: &Setting) -> String {
     }
 }
 
+/// `repo` as the panel calls it: the feature as a whole has checks too.
+fn place(repo: &str) -> &str {
+    match repo {
+        FEATURE_KEY => "Whole feature",
+        repo => repo,
+    }
+}
+
 /// A repository of the project, as it was looked for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RepoLook {
     /// Its folder's name.
     pub name: String,
+    /// Its main worktree.
+    pub main: PathBuf,
+    /// The commands its files suggest.
+    pub suggested: Suggested,
     /// The branch features start from, as set or its default.
     pub base: String,
     /// The branches they can start from, or why git didn't say.
@@ -240,6 +433,14 @@ pub struct RepoLook {
     pub optional: bool,
 }
 
+/// What was found of a project: its repositories, and the pages its
+/// sandbox commands tell of, as lines.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Look {
+    pub repos: Vec<RepoLook>,
+    pub pages: Vec<String>,
+}
+
 /// Where a project's repositories are looked for.
 pub(super) struct Search {
     pub dirs: Vec<PathBuf>,
@@ -247,12 +448,16 @@ pub(super) struct Search {
     pub others: Vec<PathBuf>,
     pub ignore: Vec<String>,
     pub bases: Vec<(String, String)>,
+    /// The commands seen running in its terminals, with their folders.
+    pub seen: Vec<(PathBuf, String)>,
+    /// Its sandbox commands.
+    pub run: BTreeMap<String, Vec<String>>,
 }
 
 impl Search {
-    /// The project's repositories, those features leave out too. Runs git:
-    /// off the event loop.
-    pub(super) fn look(&self) -> Result<Vec<RepoLook>, String> {
+    /// The project's repositories, those features leave out too. Runs git
+    /// and reads their files: off the event loop.
+    pub(super) fn look(&self) -> Result<Look, String> {
         let from = (self.dirs.first()).ok_or("The project has no workspace to look in yet")?;
         let find = |ignore: &[String]| {
             layout::find_project_root(from, &self.dirs, &self.others, ignore, &self.bases)
@@ -263,14 +468,38 @@ impl Search {
         let multi = root.multi;
         let repos = (root.home.into_iter().map(|r| (r, false)))
             .chain(root.repos.into_iter().map(|r| (r, multi)));
-        Ok(repos
-            .map(|(r, optional)| RepoLook {
-                branches: layout::branches_of(&r.main),
-                name: r.name,
-                base: r.base,
-                optional,
+        let repos: Vec<RepoLook> = repos
+            .map(|(r, optional)| {
+                let mut suggested = suggest::suggest(&r.main);
+                suggest::with_seen(&mut suggested, &r.main, &self.seen);
+                RepoLook {
+                    branches: layout::branches_of(&r.main),
+                    name: r.name,
+                    main: r.main,
+                    suggested,
+                    base: r.base,
+                    optional,
+                }
             })
-            .collect())
+            .collect();
+        let pages = self.pages(&repos);
+        Ok(Look { repos, pages })
+    }
+
+    /// The pages the sandbox commands of `repos` tell of, as lines.
+    fn pages(&self, repos: &[RepoLook]) -> Vec<String> {
+        let ran: Vec<Ran> = (repos.iter())
+            .flat_map(|r| {
+                let commands = self.run.get(&r.name).into_iter().flatten();
+                commands.map(|command| Ran {
+                    dir: &r.main,
+                    command,
+                })
+            })
+            // A line starting with # doesn't run.
+            .filter(|r| !r.command.trim_start().starts_with('#'))
+            .collect();
+        sandbox_pages::to_lines(&sandbox_pages::pages(&[], None, &ran))
     }
 }
 
@@ -283,6 +512,13 @@ pub struct Known<'a> {
     pub machines: Vec<String>,
     pub repos: &'a [RepoLook],
     pub marks: &'a [SharedMark],
+    /// The pages the sandbox commands tell of, as lines.
+    pub pages: &'a [String],
+    /// The ports something listens on in a running sandbox of the project,
+    /// if one runs.
+    pub listening: Option<Vec<u16>>,
+    /// Whether it is the shown project: a command can run in a tab of it.
+    pub shown: bool,
     /// The user's home, for a folder written from `~`.
     pub home: Option<PathBuf>,
 }
@@ -314,9 +550,9 @@ pub(super) fn rows(tab: usize, project: &Project, known: &Known) -> Vec<Row> {
         }
     };
     match tab {
-        REPOS => repo_names(w, known.repos)
-            .into_iter()
-            .map(|name| {
+        REPOS => {
+            let mut rows = Vec::new();
+            for name in repo_names(w, known.repos) {
                 let found = known.repos.iter().find(|r| r.name == name);
                 let base = match (w.base.get(&name), found) {
                     (Some(set), _) => set.clone(),
@@ -332,9 +568,15 @@ pub(super) fn rows(tab: usize, project: &Project, known: &Known) -> Vec<Row> {
                     Some(_) => name.clone(),
                     None => format!("{name} (not found)"),
                 };
-                row(Item::Repo(name), vec![label, base, changes.into()])
-            })
-            .collect(),
+                let cells = vec![label, base, changes.into()];
+                rows.push(row(Item::Repo(name.clone()), cells));
+                rows.extend(line_items(w, &name).map(|(item, cells)| row(item, cells)));
+            }
+            if !rows.is_empty() || w.verify.contains_key(FEATURE_KEY) {
+                rows.extend(line_items(w, FEATURE_KEY).map(|(item, cells)| row(item, cells)));
+            }
+            rows
+        }
         FLOW => {
             let ship = match w.ship {
                 Some(mode) => ship_word(mode).to_owned(),
@@ -359,12 +601,40 @@ pub(super) fn rows(tab: usize, project: &Project, known: &Known) -> Vec<Row> {
             ]
         }
         SANDBOX => {
-            let page = match (w.sandbox_pages.first(), &w.sandbox_url) {
-                (Some(page), _) => format!("{} (set in Commands, on its Pages tab)", page.url),
-                (None, Some(url)) => url.clone(),
-                (None, None) => "What its commands tell of (default)".into(),
+            let mut rows: Vec<Row> = (pages(w).iter().enumerate())
+                .map(|(i, page)| {
+                    let label = match i {
+                        0 => "Open app's page",
+                        _ => "Page",
+                    };
+                    let line = format!("{} {}", page.name, page.url);
+                    row(Item::Page(Some(i)), vec![label.into(), line])
+                })
+                .collect();
+            let found = match (rows.is_empty(), known.pages.is_empty()) {
+                (true, false) => format!("None set; found: {}", known.pages.join(", ")),
+                (true, true) => "None set: Open app opens what its commands tell of".into(),
+                (false, _) => String::new(),
             };
-            let mut rows = vec![row(Item::Page, vec!["Open app opens".into(), page])];
+            let listening = match known.listening.as_deref() {
+                None => String::new(),
+                Some([]) => "nothing listens in its sandbox yet".into(),
+                Some(ports) => format!("listening now: {}", join_ports(ports)),
+            };
+            let said = [found, listening];
+            let said: Vec<String> = said.into_iter().filter(|s| !s.is_empty()).collect();
+            rows.push(row(
+                Item::Page(None),
+                vec!["Add a page\u{2026}".into(), said.join("; ")],
+            ));
+            rows.extend((w.sandbox_outside.iter()).map(|port| {
+                let cells = vec!["Port reached outside".into(), port.to_string()];
+                row(Item::Port(Some(*port)), cells)
+            }));
+            rows.push(row(
+                Item::Port(None),
+                vec!["Add an outside port\u{2026}".into(), String::new()],
+            ));
             rows.extend((w.sandbox_env.iter()).map(|(name, value)| {
                 row(
                     Item::Env(Some(name.clone())),
@@ -428,12 +698,85 @@ pub(super) fn rows(tab: usize, project: &Project, known: &Known) -> Vec<Row> {
 /// setting names.
 fn repo_names(w: &Workflow, found: &[RepoLook]) -> Vec<String> {
     let mut names: Vec<String> = found.iter().map(|r| r.name.clone()).collect();
-    for name in w.base.keys().chain(&w.ignore) {
-        if !names.contains(name) {
+    let listed = List::ALL.into_iter().flat_map(|list| list.of(w).keys());
+    for name in w.base.keys().chain(&w.ignore).chain(listed) {
+        if !names.contains(name) && name != FEATURE_KEY {
             names.push(name.clone());
         }
     }
     names
+}
+
+/// The lists `repo` has lines of.
+fn lists(repo: &str) -> &'static [List] {
+    match repo {
+        // Only checks run in the feature's folder.
+        FEATURE_KEY => &[List::Checks],
+        _ => &List::ALL,
+    }
+}
+
+/// The rows of `repo`'s lines, then the one adding a line.
+fn line_items(w: &Workflow, repo: &str) -> impl Iterator<Item = (Item, Vec<String>)> {
+    let mut out = Vec::new();
+    for list in lists(repo) {
+        for (i, line) in lines(w, *list, repo).into_iter().enumerate() {
+            let label = format!("{}: {}", place(repo), list.word());
+            out.push((
+                Item::Line(*list, repo.to_owned(), Some(i)),
+                vec![label, line.replace('\n', " "), String::new()],
+            ));
+        }
+    }
+    let adds = match repo {
+        FEATURE_KEY => "a check in the feature folder",
+        _ => "a check, a command, a file to copy",
+    };
+    out.push((
+        Item::AddLine(repo.to_owned()),
+        vec![
+            format!("{}: add\u{2026}", place(repo)),
+            adds.to_owned(),
+            String::new(),
+        ],
+    ));
+    out.into_iter()
+}
+
+fn join_ports(ports: &[u16]) -> String {
+    let ports: Vec<String> = ports.iter().map(u16::to_string).collect();
+    ports.join(", ")
+}
+
+/// Where in section rows `items` the panel opened at `to` goes: the section,
+/// and the first of `repos` with a line of the list, else the row adding one.
+pub(super) fn place_row(to: Place, rows: &[Row], repos: &[String]) -> usize {
+    let at = |test: &dyn Fn(&Item) -> bool| rows.iter().position(|r| test(&r.item));
+    let found = match to {
+        Place::Pages => return 0,
+        Place::Lines(list) => {
+            let line = |of: &String| {
+                at(&|item| matches!(item, Item::Line(l, r, Some(0)) if *l == list && r == of))
+            };
+            let add = |of: &String| at(&|item| matches!(item, Item::AddLine(r) if r == of));
+            let any = || {
+                let a_line = |item: &Item| matches!(item, Item::Line(l, _, Some(0)) if *l == list);
+                at(&a_line).or_else(|| at(&|item| matches!(item, Item::AddLine(_))))
+            };
+            (repos.iter().find_map(line))
+                .or_else(|| repos.iter().find_map(add))
+                .or_else(any)
+        }
+    };
+    found.unwrap_or(0)
+}
+
+/// The section `to` is in.
+pub(super) fn place_tab(to: Place) -> usize {
+    match to {
+        Place::Lines(_) => REPOS,
+        Place::Pages => SANDBOX,
+    }
 }
 
 fn ship_word(mode: ShipMode) -> &'static str {
@@ -478,7 +821,25 @@ pub(super) fn removed(project: &Project, item: &Item) -> Option<Setting> {
         Item::Retro => Setting::Retro(Retro::Offer),
         Item::SameReviewer => Setting::SameReviewer(false),
         Item::Timeout => Setting::Timeout(None),
-        Item::Page if w.sandbox_pages.is_empty() => Setting::Page(None),
+        Item::Line(list, repo, Some(i)) => {
+            let mut lines = lines(w, *list, repo);
+            if *i < lines.len() {
+                lines.remove(*i);
+            }
+            Setting::Lines(*list, repo.clone(), lines)
+        }
+        Item::Page(Some(i)) => {
+            let mut pages = pages(w);
+            if *i < pages.len() {
+                pages.remove(*i);
+            }
+            Setting::Pages(pages, None)
+        }
+        Item::Port(Some(port)) => {
+            let mut ports = w.sandbox_outside.clone();
+            ports.retain(|p| p != port);
+            Setting::Ports(ports)
+        }
         Item::Before => Setting::Before(String::new()),
         Item::After => Setting::After(String::new()),
         Item::Env(Some(name)) => {
@@ -521,7 +882,16 @@ pub(super) fn field_text(project: &Project, item: &Item) -> Option<String> {
         item if item.adds() => String::new(),
         Item::Repo(name) => w.base.get(name).cloned().unwrap_or_default(),
         Item::Timeout => w.verify_timeout.map_or_else(String::new, |s| s.to_string()),
-        Item::Page if w.sandbox_pages.is_empty() => w.sandbox_url.clone().unwrap_or_default(),
+        // One a hand wrote over several lines doesn't fit a field.
+        Item::Line(list, repo, Some(i)) => {
+            let line = list.of(w).get(repo)?.get(*i)?.clone();
+            return Some(line).filter(|l| !l.contains('\n'));
+        }
+        Item::Page(Some(i)) => {
+            let page = pages(w).into_iter().nth(*i)?;
+            format!("{} {}", page.name, page.url)
+        }
+        Item::Port(Some(port)) => port.to_string(),
         Item::Before => project.before_start.clone(),
         Item::After => project.after_stop.clone(),
         Item::Env(Some(name)) => format!("{name}={}", w.sandbox_env.get(name)?),
@@ -558,10 +928,42 @@ pub(super) fn typed(
             Ok(s) if s > 0 => Setting::Timeout(Some(s)),
             _ => return Err("The time is a whole number of seconds above 0".into()),
         },
-        Item::Page => match text.starts_with("http://") || text.starts_with("https://") {
-            true => Setting::Page(Some(text.to_owned())),
-            false => return Err("The page starts with http:// or https://".into()),
-        },
+        Item::Line(list, repo, at) => {
+            let mut lines = lines(w, *list, repo);
+            match at.and_then(|i| lines.get_mut(i)) {
+                Some(line) => *line = text.to_owned(),
+                None => lines.push(text.to_owned()),
+            }
+            Setting::Lines(*list, repo.clone(), lines)
+        }
+        Item::AddLine(_) => return Ok(None),
+        Item::Page(at) => {
+            let mut lines = sandbox_pages::to_lines(&pages(w));
+            match at.and_then(|i| lines.get_mut(i)) {
+                Some(line) => *line = text.to_owned(),
+                None => lines.push(text.to_owned()),
+            }
+            let pages = sandbox_pages::from_lines(&lines.join("\n"));
+            Setting::Pages(
+                pages.map_err(|why| why.trim_end_matches('.').to_owned())?,
+                None,
+            )
+        }
+        Item::Port(was) => {
+            let port = match text.parse::<u16>() {
+                Ok(port) if port > 0 => port,
+                _ => return Err("A port is a number from 1 to 65535".into()),
+            };
+            let mut ports = w.sandbox_outside.clone();
+            if *was != Some(port) && ports.contains(&port) {
+                return Err(format!("{port} is there already"));
+            }
+            match was.and_then(|was| ports.iter().position(|p| *p == was)) {
+                Some(i) => ports[i] = port,
+                None => ports.push(port),
+            }
+            Setting::Ports(ports)
+        }
         Item::Before => Setting::Before(text.to_owned()),
         Item::After => Setting::After(text.to_owned()),
         Item::Env(was) => {
@@ -712,6 +1114,22 @@ pub(super) fn menu(project: &Project, item: &Item, known: &Known) -> Vec<MenuIte
         Item::SameReviewer => [("No (default)", false), ("Yes", true)]
             .map(|(label, on)| pick(project, label, Setting::SameReviewer(on), false))
             .to_vec(),
+        Item::AddLine(repo) => {
+            let mut items = Vec::new();
+            let found = known.repos.iter().find(|r| r.name == *repo);
+            for list in lists(repo) {
+                let add = format!("Add a {}\u{2026}", list.word());
+                let item = Item::Line(*list, repo.clone(), None);
+                items.push(MenuItem::new(&add, MenuAction::EditSetting(item)));
+                let suggested = found.map_or(&[][..], |r| list.suggested(&r.suggested));
+                if !suggested.is_empty() && lines(w, *list, repo).is_empty() {
+                    let label = format!("Add {}", cut(&suggested.join(", ")));
+                    let to = Setting::Lines(*list, repo.clone(), suggested.to_vec());
+                    items.push(tick(project, &label, false, to, false));
+                }
+            }
+            items
+        }
         item => {
             let mut items = Vec::new();
             if field_text(project, item).is_some() {
@@ -724,6 +1142,38 @@ pub(super) fn menu(project: &Project, item: &Item, known: &Known) -> Vec<MenuIte
             if *item == Item::Before && !project.before_start.trim().is_empty() {
                 let run = MenuAction::RunStartCommands(project.id.clone());
                 items.push(MenuItem::new("Run now", run));
+            }
+            if let Item::Line(list, repo, Some(at)) = item {
+                let lines = lines(w, *list, repo);
+                let found = known.repos.iter().any(|r| r.name == *repo);
+                if list.runs() && known.shown && found {
+                    let run = MenuAction::RunSetting(item.clone());
+                    items.push(MenuItem::new("Run now", run));
+                }
+                for (label, to) in [("Move up", at.wrapping_sub(1)), ("Move down", at + 1)] {
+                    if to < lines.len() && *at < lines.len() {
+                        let mut moved = lines.clone();
+                        moved.swap(*at, to);
+                        let to = Setting::Lines(*list, repo.clone(), moved);
+                        items.push(tick(project, label, false, to, false));
+                    }
+                }
+            }
+            if *item == Item::Page(None) {
+                let now = pages(w);
+                for line in known.pages {
+                    let Ok(mut page) = sandbox_pages::from_lines(line) else {
+                        continue;
+                    };
+                    if now.iter().any(|p| page.iter().any(|q| p.url == q.url)) {
+                        continue;
+                    }
+                    let mut all = now.clone();
+                    all.append(&mut page);
+                    let label = format!("Add {}", cut(line));
+                    let to = Setting::Pages(all, None);
+                    items.push(tick(project, &label, false, to, false));
+                }
             }
             if let Some(to) = removed(project, item) {
                 items.push(tick(project, "Remove", false, to, false));
@@ -749,6 +1199,31 @@ pub(super) fn menu(project: &Project, item: &Item, known: &Known) -> Vec<MenuIte
         items.extend(shared);
     }
     items
+}
+
+/// `text`, cut to what a menu's row has room for.
+fn cut(text: &str) -> String {
+    const MOST: usize = 60;
+    match text.char_indices().nth(MOST) {
+        Some((at, _)) => format!("{}\u{2026}", &text[..at]),
+        None => text.to_owned(),
+    }
+}
+
+/// The command of the row `item`, and the folder of the repository it runs
+/// in, for trying it there. A `#` in front only unticks it.
+pub(super) fn run_of(
+    project: &Project,
+    item: &Item,
+    repos: &[RepoLook],
+) -> Option<(PathBuf, String)> {
+    let Item::Line(list, repo, Some(i)) = item else {
+        return None;
+    };
+    let line = list.of(&project.workflow).get(repo)?.get(*i)?;
+    let dir = repos.iter().find(|r| r.name == *repo)?.main.clone();
+    let line = line.trim_start_matches('#').trim().to_owned();
+    list.runs().then_some((dir, line))
 }
 
 /// The stages the Agents section has a row for: those a new feature starts
@@ -929,6 +1404,9 @@ mod tests {
             machines: vec!["box".into()],
             repos: &[],
             marks: &[],
+            pages: &[],
+            listening: None,
+            shown: true,
             home: Some("/home/me".into()),
         }
     }
@@ -997,7 +1475,12 @@ mod tests {
             Setting::Retro(Retro::Auto),
             Setting::SameReviewer(true),
             Setting::Timeout(Some(900)),
-            Setting::Page(Some("http://localhost:3000".into())),
+            Setting::Lines(List::Setup, "api".into(), vec!["npm ci".into()]),
+            Setting::Pages(
+                sandbox_pages::from_lines("App http://localhost:3000").unwrap(),
+                None,
+            ),
+            Setting::Ports(vec![5432]),
             Setting::Env(env),
             Setting::Before("make up".into()),
             Setting::After("make down".into()),
@@ -1124,6 +1607,11 @@ mod tests {
         let skills = nothing();
         let found = [RepoLook {
             name: "api".into(),
+            main: "/src/api".into(),
+            suggested: Suggested {
+                checks: vec!["cargo test".into()],
+                ..Suggested::default()
+            },
             base: "main".into(),
             branches: Ok(vec!["main".into(), "develop".into()]),
             optional: true,
@@ -1137,7 +1625,17 @@ mod tests {
         let cells = |p: &Project| rows(REPOS, p, &known)[0].cells.clone();
         assert_eq!(cells(&p), ["api", "main (default)", "Yes", ""]);
         // One only a setting names is listed too, to be taken back.
-        assert_eq!(rows(REPOS, &p, &known)[1].cells[0], "gone (not found)");
+        assert_eq!(rows(REPOS, &p, &known)[2].cells[0], "gone (not found)");
+        // What its files suggest is offered, until it has some.
+        let add = Item::AddLine("api".into());
+        let offered =
+            |p: &Project| (menu(p, &add, &known).iter()).any(|i| i.label == "Add cargo test");
+        assert!(offered(&p));
+        put(
+            &mut p,
+            Setting::Lines(List::Checks, "api".into(), vec!["true".into()]),
+        );
+        assert!(!offered(&p));
         let api = Item::Repo("api".into());
         assert!(typed(&p, &api, "nope", &known).is_err());
         let to = typed(&p, &api, "develop", &known).unwrap().unwrap();
@@ -1183,11 +1681,113 @@ mod tests {
     }
 
     #[test]
-    fn pages_set_in_commands_go_over_the_one_address() {
+    fn a_repositorys_lines_are_added_changed_moved_and_removed() {
+        let skills = nothing();
+        let known = known(&[], &skills);
         let mut p = project();
-        assert_eq!(field_text(&p, &Item::Page).as_deref(), Some(""));
-        p.workflow.sandbox_pages = vec![crate::feature::sandbox_pages::Page::default()];
-        assert_eq!(field_text(&p, &Item::Page), None);
-        assert_eq!(removed(&p, &Item::Page), None);
+        let line = |at| Item::Line(List::Checks, "api".into(), at);
+        for text in ["cargo test", " cargo clippy "] {
+            let to = typed(&p, &line(None), text, &known).unwrap().unwrap();
+            put(&mut p, to);
+        }
+        assert_eq!(p.workflow.verify["api"], ["cargo test", "cargo clippy"]);
+        let all = rows(REPOS, &p, &known);
+        let labels: Vec<&str> = all.iter().map(|r| r.cells[0].as_str()).collect();
+        assert_eq!(
+            labels,
+            [
+                "api (not found)",
+                "api: check",
+                "api: check",
+                "api: add\u{2026}",
+                "Whole feature: add\u{2026}",
+            ]
+        );
+        // The row adding a line is where it is typed.
+        assert!(line(None).edits_at(&all[3].item));
+        let to = Place::Lines(List::Checks);
+        assert_eq!(place_row(to, &all, &["api".into()]), 1);
+        let to = Place::Lines(List::Setup);
+        assert_eq!(place_row(to, &all, &["api".into()]), 3);
+        let up = menu(&p, &line(Some(1)), &known);
+        let up = up.iter().find(|i| i.label == "Move up").unwrap();
+        let MenuAction::ProjectSetting(change) = &up.action else {
+            panic!("not a setting");
+        };
+        put(&mut p, change.to.clone());
+        assert_eq!(p.workflow.verify["api"], ["cargo clippy", "cargo test"]);
+        // Emptied, a line goes; the last one takes its key along.
+        let to = typed(&p, &line(Some(0)), "", &known).unwrap().unwrap();
+        put(&mut p, to);
+        let to = removed(&p, &line(Some(0))).unwrap();
+        put(&mut p, to);
+        assert!(p.workflow.verify.is_empty());
+    }
+
+    #[test]
+    fn a_command_of_several_lines_is_not_flattened_by_an_edit() {
+        let mut p = project();
+        p.workflow
+            .verify
+            .insert("api".into(), vec!["a \\\n  b".into()]);
+        let item = Item::Line(List::Checks, "api".into(), Some(0));
+        assert_eq!(field_text(&p, &item), None);
+    }
+
+    #[test]
+    fn only_what_is_safe_on_the_real_data_runs_from_the_panel() {
+        let found = [RepoLook {
+            name: "api".into(),
+            main: "/src/api".into(),
+            suggested: Suggested::default(),
+            base: "main".into(),
+            branches: Ok(Vec::new()),
+            optional: true,
+        }];
+        let mut p = project();
+        for list in List::ALL {
+            list.of_mut(&mut p.workflow)
+                .insert("api".into(), vec!["# go".into()]);
+        }
+        let run = |list| run_of(&p, &Item::Line(list, "api".into(), Some(0)), &found);
+        assert_eq!(run(List::Run), Some(("/src/api".into(), "go".into())));
+        assert!(run(List::Checks).is_some() && run(List::Setup).is_some());
+        assert!(run(List::Prepare).is_none() && run(List::Cleanup).is_none());
+    }
+
+    #[test]
+    fn a_page_typed_takes_the_one_addresss_place() {
+        let skills = nothing();
+        let known = known(&[], &skills);
+        let mut p = project();
+        p.workflow.sandbox_url = Some("http://localhost:3000".into());
+        let first = Item::Page(Some(0));
+        let text = field_text(&p, &first).unwrap();
+        assert_eq!(text, "App http://localhost:3000");
+        assert!(typed(&p, &Item::Page(None), "admin", &known).is_err());
+        let to = typed(&p, &Item::Page(None), "Admin http://localhost:8000", &known);
+        put(&mut p, to.unwrap().unwrap());
+        assert_eq!(p.workflow.sandbox_url, None);
+        assert_eq!(p.workflow.sandbox_pages.len(), 2);
+        let to = removed(&p, &first).unwrap();
+        put(&mut p, to);
+        assert_eq!(p.workflow.sandbox_pages[0].name, "Admin");
+    }
+
+    #[test]
+    fn an_outside_port_is_a_port_and_there_once() {
+        let skills = nothing();
+        let known = known(&[], &skills);
+        let mut p = project();
+        let to = typed(&p, &Item::Port(None), "5432", &known);
+        put(&mut p, to.unwrap().unwrap());
+        for bad in ["5432", "0", "70000", "localhost:80"] {
+            assert!(typed(&p, &Item::Port(None), bad, &known).is_err(), "{bad}");
+        }
+        let port = Item::Port(Some(5432));
+        assert!(typed(&p, &port, "5432", &known).is_ok());
+        let to = typed(&p, &port, "8080", &known).unwrap().unwrap();
+        put(&mut p, to);
+        assert_eq!(p.workflow.sandbox_outside, [8080]);
     }
 }

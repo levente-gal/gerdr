@@ -9,7 +9,6 @@
 //! through, the address each machine answered at last) in
 //! `~/.local/share/gerdr/state.json`.
 
-pub(crate) mod commands;
 pub(crate) mod home;
 pub(crate) mod hooks;
 pub(crate) mod list;
@@ -440,8 +439,7 @@ pub struct Workflow {
     pub sandbox_env: std::collections::BTreeMap<String, String>,
     /// TCP ports a sandbox reaches outside itself, on its machine, under the
     /// same numbers: a service of another project running in its own
-    /// workspace, which the sandbox has no copy of. The file is the only place
-    /// for them.
+    /// workspace, which the sandbox has no copy of.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sandbox_outside: Vec<u16>,
     /// The page a sandbox's Open app opens, when what listens in it doesn't

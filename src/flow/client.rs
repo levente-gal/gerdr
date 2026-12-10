@@ -1210,7 +1210,10 @@ fn menu_action(button: super::button::Button) -> Option<MenuAction> {
         Button::Open(Target::Checks { project, slug }) => MenuAction::EditCommands {
             project,
             slug: Some(slug),
-            tab: crate::chrome::CommandsTab::Checks,
+            to: {
+                use crate::projects::settings_panel::{List, Place};
+                Place::Lines(List::Checks)
+            },
         },
         Button::PauseAgents => MenuAction::ToggleAgentsPaused,
         Button::FixAgent { .. } => {

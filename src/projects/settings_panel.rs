@@ -7,8 +7,9 @@
 //!
 //! The Agents section has a row per stage that starts an agent, or runs on
 //! a machine: its agent, the skills its agent is told to use and its
-//! machine. Repos has the project's repositories, Flow how features go,
-//! Sandbox what their sandboxes are told, Project its start and stop
+//! machine. Repos has the project's repositories, each with what it checks,
+//! sets up, runs in a sandbox, cleans up and copies, a line a row; Flow how
+//! features go, Sandbox what their sandboxes are told, Project its start and stop
 //! commands, ticket repositories and folders on machines (what they list is
 //! `settings_rows`). Enter or a click on a row opens a menu of what it can
 //! be, the one in use ticked, or edits it in place: Enter saves what was
@@ -37,7 +38,7 @@ use crate::{
 };
 
 use super::settings_rows::{self as rows, AGENTS, Known, REPOS, Row, SECTIONS};
-pub use super::settings_rows::{Change, Item, RepoLook, Setting};
+pub use super::settings_rows::{Change, Item, List, Look, Place, Setting};
 
 /// What a key or a click asks of the panel.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -250,7 +251,13 @@ pub struct SettingsPanel {
     armed: Option<Item>,
     /// The project's repositories, or why they couldn't be found; none
     /// while they are looked for.
-    repos: Option<Result<Vec<RepoLook>, String>>,
+    repos: Option<Result<Look, String>>,
+    /// Where it was opened at, and the repositories that come first there,
+    /// until they are found.
+    at: Option<(Place, Vec<String>)>,
+    /// The feature whose sandbox goes on starting once it closes: it was
+    /// opened for want of commands.
+    then_sandbox: Option<String>,
     pub hover: Option<StatsHit>,
 }
 
@@ -471,7 +478,8 @@ impl SettingsPanel {
             (None, ..) if self.tab == REPOS => {
                 Some(("Looking for the repositories\u{2026}".to_owned(), false))
             }
-            (Some(Err(why)), ..) if self.tab == REPOS => {
+            // What is set still shows, to be changed.
+            (Some(Err(why)), true, _) if self.tab == REPOS => {
                 Some((format!("Couldn't find the repositories: {why}"), true))
             }
             (_, true, false) => Some(("No setting matches".to_owned(), false)),
@@ -480,7 +488,7 @@ impl SettingsPanel {
         };
         let edit = self.edit.as_ref().and_then(|(item, field)| {
             Some(StatsEdit {
-                row: rows.iter().position(|r| r.item == *item)?,
+                row: rows.iter().position(|r| item.edits_at(&r.item))?,
                 cell: 1,
                 line: field.line(),
                 placeholder: item.placeholder().to_owned(),
@@ -494,8 +502,8 @@ impl SettingsPanel {
                 col("Machine", 150),
             ],
             REPOS => vec![
-                col("Repository", 180),
-                col("Features start from", 0),
+                col("Repository", 230),
+                col("Base branch, or command", 0),
                 col("Features change it", 130),
                 col("Shared", 120),
             ],
@@ -511,6 +519,13 @@ impl SettingsPanel {
             }),
             None => key_table::hints(KEYS, &ctx, label),
         };
+        let mut rows = rows;
+        if let Some((item, _)) = &self.edit
+            && let Some(label) = item.editing()
+            && let Some(at) = &edit
+        {
+            rows[at.row].cells[0] = label;
+        }
         let selected = (self.focus == StatsFocus::List && !rows.is_empty())
             .then(|| self.selected.min(rows.len() - 1));
         StatsView {
@@ -565,12 +580,15 @@ impl Gerdr {
     fn settings_known(&self) -> Known<'_> {
         let panel = self.ui.overlays.project_settings.as_ref();
         let shown = panel.is_some_and(|p| self.project.as_deref() == Some(p.project.as_str()));
-        let repos = panel.and_then(|p| p.repos.as_ref()?.as_deref().ok());
+        let look = panel.and_then(|p| p.repos.as_ref()?.as_ref().ok());
         Known {
             agents: &self.launcher.cli_agents,
             skills: &self.settings.skills,
             machines: self.machines.saved.keys().cloned().collect(),
-            repos: repos.unwrap_or_default(),
+            repos: look.map_or(&[], |l| &l.repos),
+            pages: look.map_or(&[], |l| &l.pages),
+            listening: panel.and_then(|p| self.listening(&p.project)),
+            shown,
             // Only the shown project is set against its shared file.
             marks: match shown {
                 true => self.life.shared.marks(),
@@ -587,6 +605,14 @@ impl Gerdr {
         let project = self.projects.project(&panel.project)?;
         let rows = rows::rows(panel.tab, project, &self.settings_known());
         Some((project.name.clone(), panel.found(rows)))
+    }
+
+    /// The ports something listens on in a running sandbox of `project`, if
+    /// one runs.
+    fn listening(&self, project: &str) -> Option<Vec<u16>> {
+        let mut features = self.view.features.all.get(project).into_iter().flatten();
+        let run = features.find_map(|f| f.sandbox.as_ref().filter(|run| run.alive()))?;
+        Some(run.listening())
     }
 
     /// How many rows the panel's list shows.
@@ -631,6 +657,123 @@ impl Gerdr {
         self.refresh_pointer_focus();
     }
 
+    /// Open the panel on project `project` at `to`, for feature `slug` of it
+    /// if one is given: at its repositories first.
+    pub(crate) fn open_project_commands(&mut self, project: &str, slug: Option<&str>, to: Place) {
+        let panel = self.ui.overlays.project_settings.as_ref();
+        if !panel.is_some_and(|p| p.project == project) {
+            self.toggle_project_settings(Some(project.to_owned()));
+        } else if !self.save_project_field() {
+            return;
+        }
+        let feature = slug.and_then(|slug| self.feature(project, slug));
+        let repos: Vec<String> = (feature.into_iter())
+            .flat_map(|f| f.touched())
+            .filter(|r| r.project.is_none())
+            .map(|r| r.name.clone())
+            .collect();
+        if let Some(panel) = self.ui.overlays.project_settings.as_mut()
+            && panel.project == project
+        {
+            panel.query.clear();
+            panel.searching = false;
+            panel.focus = StatsFocus::List;
+            panel.tab = rows::place_tab(to);
+            panel.at = Some((to, repos));
+        }
+        self.settle_settings_place();
+    }
+
+    /// Select the row the panel was opened at.
+    fn settle_settings_place(&mut self) {
+        let Some((_, all)) = self.settings_rows() else {
+            return;
+        };
+        let page = self.settings_page();
+        if let Some(panel) = self.ui.overlays.project_settings.as_mut()
+            && let Some((to, repos)) = &panel.at
+            // Gone elsewhere meanwhile, the selection stays there.
+            && panel.tab == rows::place_tab(*to)
+        {
+            let at = rows::place_row(*to, &all, repos);
+            panel.settle(at, all.len(), page);
+        }
+    }
+
+    /// Have the sandbox of feature `slug` go on starting once the open panel
+    /// closes, with commands to run then.
+    pub(crate) fn sandbox_after_settings(&mut self, slug: &str) {
+        if let Some(panel) = self.ui.overlays.project_settings.as_mut() {
+            panel.then_sandbox = Some(slug.to_owned());
+        }
+    }
+
+    /// The service commands seen in the terminals of `project`, each with
+    /// its folder: what its sandbox commands can be.
+    fn commands_seen_running(&self, project: &str) -> Vec<(std::path::PathBuf, String)> {
+        let Some(p) = self.projects.project(project) else {
+            return Vec::new();
+        };
+        let mut seen = Vec::new();
+        for record in &p.workspaces {
+            for pane in &record.panes {
+                let Some(command) = pane.restart_command() else {
+                    continue;
+                };
+                if self.may_be_service(command) {
+                    let dir = pane.cwd.as_ref().unwrap_or(&record.dir);
+                    seen.push((dir.clone(), command.to_owned()));
+                }
+            }
+        }
+        seen
+    }
+
+    /// Run the command of the panel's row `item`, in a tab of the shown
+    /// project in its repository's folder. The panel closes, to show it.
+    pub(crate) fn run_project_setting(&mut self, item: Item) {
+        let Some(project) = self.settings_project() else {
+            return;
+        };
+        let Some((dir, command)) = rows::run_of(project, &item, self.settings_known().repos) else {
+            return;
+        };
+        if self.workspaces.is_empty() {
+            return self.show_warning("Open a workspace first, for the command's tab".into());
+        }
+        self.close_project_settings();
+        let w =
+            (self.workspaces.iter().position(|ws| ws.dir == dir)).unwrap_or(self.active_workspace);
+        self.new_tab_running(w, &dir, command);
+    }
+
+    /// The pages of `project`'s sandbox app were set: its running sandboxes
+    /// open them from now, with no restart. Emptied, they open what their
+    /// commands told of as they started.
+    fn sandbox_pages_set(&mut self, project: &str) {
+        let Some(w) = self.projects.project(project).map(|p| p.workflow.clone()) else {
+            return;
+        };
+        let mut changed = Vec::new();
+        for feature in self.view.features.all.get(project).into_iter().flatten() {
+            let Some(run) = feature.sandbox.as_ref() else {
+                continue;
+            };
+            let pages = crate::feature::sandbox_pages::settled(
+                &w.sandbox_pages,
+                w.sandbox_url.as_deref(),
+                &run.guessed,
+            );
+            if run.pages != pages {
+                changed.push((feature.slug.clone(), pages));
+            }
+        }
+        for (slug, pages) in changed {
+            let change = crate::features::stages::sandbox_change::SandboxChange::Pages { pages };
+            self.sandbox_change::<()>(project, &slug, change);
+        }
+    }
+
     /// Look for the repositories of project `id`, off the event loop, for
     /// the panel's Repos section.
     fn find_settings_repos(&mut self, id: String) {
@@ -643,6 +786,8 @@ impl Gerdr {
             others: self.projects.other_projects_dirs(&id),
             ignore,
             bases,
+            seen: self.commands_seen_running(&id),
+            run: project.workflow.run.clone(),
         };
         self.feature_work(None, move |_| crate::features::Done::SettingsRepos {
             result: search.look(),
@@ -652,17 +797,24 @@ impl Gerdr {
 
     /// The repositories of `project` were looked for: dropped when its
     /// panel closed, as a new one looks again.
-    pub(crate) fn settings_repos_found(
-        &mut self,
-        project: &str,
-        result: Result<Vec<RepoLook>, String>,
-    ) {
+    pub(crate) fn settings_repos_found(&mut self, project: &str, result: Result<Look, String>) {
         if let Err(why) = &result {
             tracing::warn!("finding the repositories of {project}: {why}");
         }
         let panel = self.ui.overlays.project_settings.as_mut();
         if let Some(panel) = panel.filter(|p| p.project == project) {
+            let failed = result.as_ref().err().cloned();
             panel.repos = Some(result);
+            // What it was opened for shows no note saying so.
+            if let Some(why) = failed
+                && panel.tab == REPOS
+            {
+                self.show_error(format!("Couldn't find the repositories: {why}"));
+            }
+        }
+        self.settle_settings_place();
+        if let Some(panel) = self.ui.overlays.project_settings.as_mut() {
+            panel.at = None;
         }
     }
 
@@ -711,7 +863,18 @@ impl Gerdr {
 
     fn apply_project_settings(&mut self, outcome: Outcome) {
         match outcome {
-            Outcome::Close => self.close_project_settings(),
+            Outcome::Close => {
+                let panel = self.ui.overlays.project_settings.as_ref();
+                let then = panel.and_then(|p| Some((p.project.clone(), p.then_sandbox.clone()?)));
+                self.close_project_settings();
+                // What it was opened for goes on, if there is what to run.
+                if let Some((project, slug)) = then
+                    && self.ui.overlays.project_settings.is_none()
+                    && self.sandbox_has_commands(&project, &slug)
+                {
+                    self.ask_start_sandbox(&project, &slug);
+                }
+            }
             Outcome::Enter(item) => self.enter_project_setting(item),
             Outcome::Menu(item) => self.open_setting_menu(item),
             Outcome::Remove(item) => {
@@ -745,7 +908,11 @@ impl Gerdr {
             return;
         };
         match item {
-            Item::Stage(_) | Item::Repo(_) | Item::Ship | Item::Retro => {
+            Item::Stage(_) | Item::Repo(_) | Item::AddLine(_) | Item::Ship | Item::Retro => {
+                self.open_setting_menu(item)
+            }
+            // A page found can be picked.
+            Item::Page(None) if !self.settings_known().pages.is_empty() => {
                 self.open_setting_menu(item)
             }
             Item::SameReviewer => {
@@ -767,16 +934,13 @@ impl Gerdr {
             return;
         };
         let Some(text) = rows::field_text(project, &item) else {
-            if item == Item::Page {
-                self.show_warning(
-                    "The sandbox's pages go over it: edit them in Commands, on the Pages tab"
-                        .into(),
-                );
+            if matches!(item, Item::Line(_, _, Some(_))) {
+                self.show_warning("It takes several lines: edit it in the project file".into());
             }
             return;
         };
         let at = self.settings_rows().and_then(|(_, rows)| {
-            let at = rows.iter().position(|r| r.item == item)?;
+            let at = rows.iter().position(|r| item.edits_at(&r.item))?;
             Some((at, rows.len()))
         });
         let page = self.settings_page();
@@ -866,6 +1030,9 @@ impl Gerdr {
         rows::put(project, to.clone());
         if !self.projects.save_projects(std::slice::from_ref(&id)) {
             return self.show_error("gerdr couldn't write the project's file".into());
+        }
+        if matches!(to, Setting::Pages(..)) {
+            self.sandbox_pages_set(&id);
         }
         let undo = Change {
             project: id.clone(),
@@ -1070,11 +1237,12 @@ impl crate::overlay::Popup for SettingsPopup {
 #[cfg(test)]
 pub(crate) mod fixtures {
     use super::*;
+    use crate::projects::settings_rows::RepoLook;
     use crate::projects::shared_sync::{Mark, SharedMark};
 
     /// Its Repos section, its Flow one armed for Del, and its Project one
     /// with a line being edited.
-    pub(crate) fn views() -> [StatsView; 3] {
+    pub(crate) fn views() -> [StatsView; 4] {
         let project: crate::projects::Project = serde_json::from_value(serde_json::json!({
             "id": "app", "name": "app", "session": "app", "created": 0, "last_used": 0,
             "before_start": "docker compose up -d",
@@ -1083,6 +1251,10 @@ pub(crate) mod fixtures {
                 "base": {"api": "develop"},
                 "ignore": ["docs"],
                 "verify_timeout": 900,
+                "verify": {"api": ["cargo test", "cargo clippy -- -D warnings"]},
+                "run": {"api": ["./runlocal.sh"]},
+                "sandbox_pages": [{"name": "App", "url": "http://localhost:3000"}],
+                "sandbox_outside": [5432],
                 "machine_folders": {"box": {"/home/me/app": "/srv/app"}},
             },
         }))
@@ -1090,6 +1262,8 @@ pub(crate) mod fixtures {
         let repos: Vec<RepoLook> = [("api", "develop"), ("docs", "main"), ("web", "main")]
             .map(|(name, base)| RepoLook {
                 name: name.into(),
+                main: format!("/src/{name}").into(),
+                suggested: Default::default(),
                 base: base.into(),
                 branches: Ok(vec![base.into()]),
                 optional: true,
@@ -1111,12 +1285,18 @@ pub(crate) mod fixtures {
             machines: vec!["box".into()],
             repos: &repos,
             marks: &marks,
+            pages: &[],
+            listening: Some(vec![3000, 8000]),
+            shown: true,
             home: Some("/home/me".into()),
         };
-        [REPOS, 2, 4].map(|tab| {
+        [REPOS, 2, 4, 3].map(|tab| {
             let mut panel = SettingsPanel::new("app".into());
             panel.tab = tab;
-            panel.repos = Some(Ok(repos.clone()));
+            panel.repos = Some(Ok(Look {
+                repos: repos.clone(),
+                pages: Vec::new(),
+            }));
             let rows = rows::rows(tab, &project, &known);
             match tab {
                 2 => {
@@ -1214,7 +1394,7 @@ mod tests {
         panel.repos = Some(Err("not a git repository".into()));
         let (text, error) = note(&panel);
         assert!(error && text.ends_with("not a git repository"));
-        panel.repos = Some(Ok(Vec::new()));
+        panel.repos = Some(Ok(Look::default()));
         assert!(!note(&panel).1);
     }
 }

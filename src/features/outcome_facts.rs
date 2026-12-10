@@ -149,6 +149,7 @@ impl PanelOutcome {
             O::StopCheck(_) | O::StopChecks => phone("", CONFIRM).during(),
             O::ShowCheck(_) => desk("").during(),
             O::SkipCheck { .. } => phone("", CONFIRM),
+            O::OwnChecks => desk("this feature's checks").during(),
             O::EditCommands(_) => desk("edit commands").during(),
 
             // Setup.

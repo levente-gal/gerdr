@@ -1,8 +1,8 @@
 //! The pages of a sandbox's app: what Open app and the buttons beside it open.
 //!
 //! The project's settings can list them (`workflow.sandbox_pages`, the first
-//! being the one Open app opens), as the project commands dialog's Pages tab
-//! edits them (`to_lines`, `from_lines`). Without, they come from the commands the
+//! being the one Open app opens), as the project settings' Sandbox
+//! section edits them (`to_lines`, `from_lines`). Without, they come from the commands the
 //! sandbox runs: a Django server gives its site, then its admin when it has
 //! one; Expo gives its web client, which never comes first, as the backend's
 //! own site is what is tried by hand. A JavaScript dev server (Vite, Nx, `npm
@@ -348,7 +348,7 @@ fn words(command: &str) -> Vec<&str> {
     command.split_whitespace().collect()
 }
 
-/// `pages` as the project commands dialog shows them: a line each, its name
+/// `pages` as the project settings show them: a line each, its name
 /// then its address. A guessed page's address says no port.
 pub fn to_lines(pages: &[Page]) -> Vec<String> {
     (pages.iter())

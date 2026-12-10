@@ -212,8 +212,9 @@ What they show goes into `evidence.md`. The checks run at once, each in a
 terminal of the feature's workspace. Run checks runs them all; Run failed
 (Alt+R) runs those that failed and those of repositories whose code
 moved; Stop all (Shift+S) stops them. On a check, `r` runs it again, `s`
-stops it and Space skips it for this feature. Commands… (Ctrl+E) edits the
-checks; its **This feature** tab adds some for this feature alone.
+stops it and Space skips it for this feature. Commands… (Ctrl+E) opens
+the project's settings at its checks; **This feature's checks…** (Alt+T)
+sets some for this feature alone.
 
 Verify fails on a failing or timed-out check, on uncommitted code, on
 changes in a repository the feature doesn't touch, or when a check changed
@@ -599,8 +600,7 @@ rows = [["https://github.com/o/api/actions"]]
 ## Settings
 
 The project settings (the prefix, then `.`, or Settings on its row of the
-project menu) list each of them and change them in place, but for the
-commands, pages and ports. They are kept in
+project menu) list each of them and change them in place. They are kept in
 `~/.local/share/gerdr/projects/<id>.settings.json`, under `"workflow"`:
 
 | Key | What it sets |
@@ -618,8 +618,8 @@ commands, pages and ports. They are kept in
 | `allow_same_reviewer` | Let AI review run on Build's agent |
 | `retro` | `"off"`, `"offer"` or `"auto"` |
 
-Commands… on Build's, Verify's or Manual test's page (Ctrl+E) edits the
-setup, the checks, and the sandbox's commands, pages and outside ports.
+Commands… on Build's, Verify's or Manual test's page (Ctrl+E) opens them at
+the setup commands, the checks or the sandbox's commands.
 
 Team settings are in `.gerdr/team.toml` (see [Teams](#teams)).
 

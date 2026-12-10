@@ -763,11 +763,12 @@ fn code_changed_waits_for_the_round_to_be_over() {
 }
 
 /// The buttons at the title of Verify's page, not those on its cards nor
-/// its sandbox's.
+/// its sandbox's, nor the feature's own checks'.
 fn verify_title_buttons(f: &Feature, ctx: RowCtx) -> Vec<String> {
     (page_actions(f, Stage::Verify, ctx).into_iter())
         .filter(|(_, o)| outcome_check(o).is_none())
         .filter(|(_, o)| *o != PanelOutcome::StartSandbox && !o.acts_on_sandbox())
+        .filter(|(_, o)| *o != PanelOutcome::OwnChecks)
         .map(|(button, _)| button.label)
         .collect()
 }

@@ -1,5 +1,5 @@
 //! The commands a repository's files point to, offered in the project
-//! commands dialog (see `project_commands`) where it has none yet.
+//! settings (see `settings_rows`) where it has none yet.
 //!
 //! It only reads files: nothing of the repository runs. Call it off the UI
 //! thread (checklist D3).

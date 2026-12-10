@@ -33,7 +33,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     Gerdr,
-    chrome::CommandsTab,
     feature::{
         self, Feature, PerProject, Stage,
         sandbox::Engine,
@@ -48,6 +47,7 @@ use crate::{
     machines::work::Placed,
     panes::desktop::shell_quote,
     panes::prepare::{Prep, Tools, background_command, spawn_prepare},
+    projects::settings_panel::{List, Place},
     ui::menu::MenuAction,
 };
 
@@ -152,7 +152,9 @@ pub(crate) fn start_refusal_text(why: StartRefusal, title: &str) -> String {
         StartRefusal::Running => {
             format!("The sandbox of \u{201c}{title}\u{201d} is already running")
         }
-        StartRefusal::NoCommands => "Say what the sandbox runs: it starts once you save".into(),
+        StartRefusal::NoCommands => {
+            "Say what the sandbox runs: it starts once you close the settings".into()
+        }
     }
 }
 
@@ -426,13 +428,18 @@ impl Gerdr {
             }
             Some(StartRefusal::NoCommands) => {
                 self.show_warning("Say what the sandbox runs: it starts once you save".into());
-                self.open_project_commands(&key.0, Some(&key.1), CommandsTab::Run);
-                if let Some(dialog) = self.ui.overlays.commands.as_mut() {
-                    dialog.then_sandbox = true;
-                }
+                let run = Place::Lines(List::Run);
+                self.open_project_commands(&key.0, Some(&key.1), run);
+                self.sandbox_after_settings(&key.1);
             }
         }
         false
+    }
+
+    /// Whether feature `slug`'s sandbox has commands to run.
+    pub(crate) fn sandbox_has_commands(&self, project: &str, slug: &str) -> bool {
+        self.feature(project, slug)
+            .is_some_and(|f| has_commands(&self.projects.workflows(f, |w| w.run.clone())))
     }
 
     /// Start feature `slug`'s sandbox, asking for its commands, once what it
@@ -572,7 +579,7 @@ impl Gerdr {
         let edit = MenuAction::EditCommands {
             project: project.to_owned(),
             slug: Some(slug.to_owned()),
-            tab: crate::chrome::CommandsTab::Pages,
+            to: Place::Pages,
         };
         self.toast_with(
             nothing_listens(run, page),
