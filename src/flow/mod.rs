@@ -1493,6 +1493,24 @@ impl Daemon {
         self.state.tell_those(|_| true, || reply);
     }
 
+    /// A repository was added to project `project`'s home: its open features
+    /// with none yet get it.
+    pub(crate) fn link_new_repos(&mut self, project: &str) {
+        if !self.state.held.contains_key(project)
+            && let Err(why) = self.state.load(project)
+        {
+            self.engine.show_error(format!(
+                "Couldn't read the features to add the repository to: {why}"
+            ));
+        }
+        self.sync();
+        let facts = self.facts(project).unwrap_or_default();
+        self.engine.set_facts(project, facts);
+        self.engine.link_new_repos(project);
+        self.said(project);
+        self.mirror();
+    }
+
     /// Project `project`'s settings, as `Request::Settings` asks.
     fn settings(&mut self, project: &str) -> Reply {
         match crate::projects::settings::held(&self.data_root(), project) {
@@ -2602,6 +2620,182 @@ mod tests {
             daemon.command("p", "nope", act, ClientKind::Desktop),
             Reply::Refused { .. }
         ));
+    }
+
+    /// Projects whose home has no repository yet: `p`, and its features `a`
+    /// and `b` at Build.
+    fn at_build_with_no_repository(tmp: &Path) -> (Daemon, Stream) {
+        use crate::feature::layout;
+        use crate::git::runner::{self, Reach};
+        let home = tmp.join("home");
+        let shared = home.join(crate::projects::shared::FILE);
+        std::fs::create_dir_all(home.join(".gerdr")).unwrap();
+        std::fs::write(shared, "name = \"p\"\nhome = true\n").unwrap();
+        for args in [
+            &["init", "-q", "-b", "main"][..],
+            &["config", "user.name", "Ann"],
+            &["config", "user.email", "ann@example.test"],
+            &["add", "."],
+            &["commit", "-q", "-m", "home"],
+        ] {
+            runner::run(&home, args, Reach::Local).unwrap();
+        }
+        let (mut daemon, said) = Daemon::in_test(tmp.join("data"));
+        let project = serde_json::json!({
+            "id": "p", "name": "P", "session": "gerdr-p", "created": 0, "last_used": 0,
+            "workspaces": [{ "label": "home", "kind": "project", "dir": home }],
+        });
+        daemon.engine.projects.projects = vec![serde_json::from_value(project).unwrap()];
+        let found = layout::find_root(&home, &[], &[], &[]).unwrap();
+        for slug in ["a", "b"] {
+            let created = layout::create(&found, slug, &[]).unwrap();
+            let mut f = Feature {
+                root: home.clone(),
+                dir: created.dir,
+                multi: true,
+                repos: created.repos,
+                ..feature("p", slug)
+            };
+            for _ in 0..3 {
+                f.tick(1, "you", None);
+            }
+            assert_eq!(f.current(), Some(Stage::Build));
+            assert!(matches!(daemon.state.put(f, None), Reply::Accepted { .. }));
+        }
+        (daemon, said)
+    }
+
+    /// Press Start agent on Build of feature `slug`: what it says, with
+    /// nothing started.
+    fn press_build(daemon: &Mutex<Daemon>, slug: &str) -> String {
+        let mut daemon = daemon.lock().unwrap();
+        let act = Act::Start {
+            stage: Stage::Build,
+            fresh: false,
+        };
+        let Reply::Done { said, changed, .. } = daemon.command("p", slug, act, ClientKind::Desktop)
+        else {
+            panic!("refused")
+        };
+        assert!(changed.is_empty(), "its record stays as it was");
+        assert!(daemon.engine.jobs.build.pending.is_empty());
+        match &said[..] {
+            [engine::Effect::Say { text, .. }] => text.clone(),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn build_waits_for_a_repository_and_one_added_joins_the_features() {
+        use crate::feature::layout;
+        use crate::features::{Busy, Job};
+        use crate::git::runner::{self, Reach};
+        use crate::projects::home_setup::{Ask, RepoFrom, RepoPlan};
+        let tmp = root();
+        std::fs::create_dir_all(&tmp).unwrap();
+        let tmp = tmp.canonicalize().unwrap();
+        let (home, api) = (tmp.join("home"), tmp.join("home/api"));
+        let (mut daemon, _said) = at_build_with_no_repository(&tmp);
+        let (tx, done) = smithay::reexports::calloop::channel::channel();
+        daemon.engine.jobs.done = Some(tx.clone());
+        let daemon = Arc::new(Mutex::new(daemon));
+        daemon.lock().unwrap().homes().daemon = Arc::downgrade(&daemon);
+        let names = |slug: &str| -> Vec<String> {
+            let daemon = daemon.lock().unwrap();
+            let f = daemon.state.feature("p", slug).unwrap();
+            f.repos.iter().map(|r| r.name.clone()).collect()
+        };
+        // The end of a link, as the daemon takes it.
+        let take = || {
+            let since = std::time::Instant::now();
+            let came = loop {
+                match done.try_recv() {
+                    Ok(came) => break came,
+                    Err(_) => std::thread::sleep(std::time::Duration::from_millis(10)),
+                }
+                assert!(since.elapsed() < std::time::Duration::from_secs(60));
+            };
+            let mut daemon = daemon.lock().unwrap();
+            daemon.sync();
+            // What it goes on to (a probe) doesn't run here.
+            daemon.engine.jobs.done = None;
+            assert!(daemon.engine.daemon_done(came).is_ok());
+            daemon.engine.jobs.done = Some(tx.clone());
+            daemon.said("p");
+            daemon.mirror();
+        };
+
+        // None in the project: each press says so, and so does any other way
+        // to its agent. The review of its plan doesn't need one.
+        assert_eq!(press_build(&daemon, "a"), layout::NO_REPOSITORY);
+        assert_eq!(press_build(&daemon, "a"), layout::NO_REPOSITORY);
+        {
+            let mut daemon = daemon.lock().unwrap();
+            let none = &daemon.engine.view.mirror.no_repository;
+            assert_eq!(none.len(), 2, "{none:?}");
+            let engine = &mut daemon.engine;
+            assert!(!engine.launch_stage_agent("p", "a", Stage::Build, &[]));
+            assert!(!engine.launch_fresh_build("p", "a", &[]));
+            assert!(!engine.lacks_repository("p", "a", Stage::PlanReview));
+            assert!(engine.feature("p", "a").unwrap().runs.is_empty());
+            engine.out.clear();
+            // B is at work as the repository comes.
+            engine.jobs.running.busy.push(Busy {
+                project: "p".into(),
+                slug: "b".into(),
+                job: Job::Setup,
+                repo: None,
+                what: String::new(),
+            });
+            let repo = RepoPlan {
+                folder: "api".into(),
+                from: RepoFrom::New { github: None },
+            };
+            let add = Ask::Add {
+                home: home.clone(),
+                repo,
+            };
+            engine.publish();
+            let reply = daemon.home_setup("p", add);
+            assert!(matches!(reply, Reply::Done { .. }), "{reply:?}");
+        }
+        take();
+        assert_eq!((names("a").len(), names("b").len()), (2, 1));
+        let at = home.join(".features/a");
+        assert!(at.join("api/.git").is_file());
+        let status = runner::run(&at, &["status", "--porcelain"], Reach::Read).unwrap();
+        assert_eq!(status, "", "its files aren't the home's");
+        {
+            let mut daemon = daemon.lock().unwrap();
+            assert!(!daemon.engine.lacks_repository("p", "a", Stage::Build));
+            assert!(daemon.engine.view.mirror.no_repository.is_empty());
+            let told = format!("{:?}", daemon.state.waiting);
+            assert!(told.contains("is busy"), "{told}");
+            daemon.state.waiting.clear();
+            daemon.engine.jobs.running.busy.clear();
+            daemon.engine.publish();
+            // Again: only B, which has none, and it fails, told.
+            runner::run(&api, &["branch", "feature/b"], Reach::Local).unwrap();
+            daemon.link_new_repos("p");
+        }
+        take();
+        assert_eq!((names("a").len(), names("b").len()), (2, 1));
+        {
+            let mut daemon = daemon.lock().unwrap();
+            let told = format!("{:?}", daemon.state.waiting);
+            assert!(told.contains("already has a branch feature/b"), "{told}");
+            daemon.state.waiting.clear();
+        }
+        // Build brings it in.
+        runner::run(&api, &["branch", "-D", "feature/b"], Reach::Local).unwrap();
+        let text = press_build(&daemon, "b");
+        assert!(text.contains("start Build once it is done"), "{text}");
+        take();
+        assert_eq!(names("b").len(), 2);
+        let mut held = daemon.lock().unwrap();
+        assert!(!held.engine.lacks_repository("p", "b", Stage::Build));
+        drop(held);
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 
     #[test]

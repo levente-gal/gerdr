@@ -474,6 +474,7 @@ impl Gerdr {
             PanelOutcome::StartAgent(stage, fresh) => {
                 self.start_stage_agent(&project, &slug, stage, fresh)
             }
+            PanelOutcome::AddRepository => self.open_add_repository(),
             PanelOutcome::ShowAgent(stage) => self.show_stage_agent(&project, &slug, stage),
             PanelOutcome::ShowOwnAgent(n) => {
                 let pane = (self.feature(&project, &slug))

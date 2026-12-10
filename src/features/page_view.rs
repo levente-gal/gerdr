@@ -406,7 +406,7 @@ pub(super) fn stage_page(
     // A stage with nothing run yet says what happens on it: under its
     // agent's card, where the page is otherwise empty.
     // A stage no agent runs has it last, under what its page already holds.
-    if let Some(next) = next_section(feature, stage, mark, state.ctx.has_file(stage)) {
+    if let Some(next) = next_section(feature, stage, mark, state.ctx) {
         // The page's own agent's, else, on a stage with one, the agent's
         // its fixes go to.
         let agent = (sections.iter())
@@ -521,7 +521,7 @@ fn next_section(
     feature: &Feature,
     stage: Stage,
     mark: StageMark,
-    written: bool,
+    ctx: RowCtx,
 ) -> Option<PageSection> {
     if mark != StageMark::Current || feature.status != Status::Open {
         return None;
@@ -529,7 +529,7 @@ fn next_section(
     let fresh = !feature.runs.contains_key(&stage);
     let says: &[&str] = match stage {
         // Written with no agent, as a retro's brief: it waits to be read.
-        Stage::Discover | Stage::Plan if fresh && written => &[
+        Stage::Discover | Stage::Plan if fresh && ctx.has_file(stage) => &[
             "Its file was written without an agent: Review reads it, then approve it",
             "Start agent opens a chat with an agent about it, if you want one",
         ],
@@ -545,6 +545,10 @@ fn next_section(
         Stage::PlanReview if fresh && feature.plan_review.is_none() => &[
             "Start agent has another agent check the plan",
             "Its suggestions come here: accept or reject each, then write the final plan",
+        ],
+        Stage::Build if fresh && ctx.no_repository => &[
+            "This project has no repository yet: Add repository clones or makes one, for this feature too",
+            "Start agent then has an agent build the plan's milestones in it",
         ],
         Stage::Build if fresh && feature.fix_round.is_none() => &[
             "Start agent has an agent build the plan's milestones, committing as it goes",

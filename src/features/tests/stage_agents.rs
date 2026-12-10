@@ -1161,6 +1161,29 @@ fn build_continues_after_a_milestone_and_offers_no_mark() {
 }
 
 #[test]
+fn build_adds_a_repository_in_a_project_with_none() {
+    let f = feature("b", vec![repo("home", true)], 3);
+    let ctx = RowCtx {
+        no_repository: true,
+        ..RowCtx::default()
+    };
+    let build = PanelRow::Stage(Stage::Build);
+    let add = Some(PanelOutcome::AddRepository);
+    assert_eq!(row_action(&f, build, ctx), add);
+    assert_eq!(page_enter(&f, Stage::Build, ctx), add);
+    assert_eq!(stage_button(&f, Stage::Build, ctx), Some("Add repository"));
+    assert_eq!(row_hint(&f, build, ctx), "add repository");
+    let actions = page_actions(&f, Stage::Build, ctx);
+    assert!(!(actions.iter()).any(|(_, o)| matches!(o, PanelOutcome::StartAgent(..))));
+    // The stages before it run without one.
+    let f = feature("b", vec![repo("home", true)], 1);
+    assert_eq!(
+        row_action(&f, PanelRow::Stage(Stage::Plan), ctx),
+        Some(PanelOutcome::StartAgent(Stage::Plan, false))
+    );
+}
+
+#[test]
 fn own_agents_with_a_tab_show_on_the_page_of_the_stage_it_is_at() {
     let mut f = feature("o", vec![repo("api", true)], 2);
     let own = |n, pane: Option<&str>| feature::agents::OwnRun {

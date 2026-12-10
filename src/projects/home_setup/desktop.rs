@@ -28,7 +28,6 @@ impl Gerdr {
     }
 
     /// Open the Add repository form for the shown project.
-    #[expect(dead_code, reason = "opened from the menus in the next wave")]
     pub(crate) fn open_add_repository(&mut self) {
         let shown = (self.project.clone())
             .and_then(|id| Some((self.projects.project(&id)?.name.clone(), id)));

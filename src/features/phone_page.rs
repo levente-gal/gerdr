@@ -1375,6 +1375,10 @@ impl crate::flow::view::View {
                     None => WebPress::Acts(vec![act]),
                 };
             }
+            // shortcut: the form is the desktop's only, until the web view has one.
+            PanelOutcome::AddRepository => {
+                return WebPress::Refused(layout::NO_REPOSITORY.into());
+            }
             PanelOutcome::PickAgent(stage, name) => {
                 return match self.pick_agent_act(projects, project, slug, *stage, name) {
                     Some(act) => picked(act),

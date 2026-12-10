@@ -547,6 +547,11 @@ impl Engine {
                 .map(|(k, c)| (k.clone(), c.clone()))
                 .collect(),
             machines_saved: !self.machines.saved.is_empty(),
+            no_repository: (self.view.features.all.values().flatten())
+                .filter(|f| f.status == crate::feature::Status::Open)
+                .filter(|f| crate::feature::layout::none_to_link(f))
+                .map(|f| (f.project.clone(), f.slug.clone()))
+                .collect(),
             ..self.run_state(was)
         }
     }
