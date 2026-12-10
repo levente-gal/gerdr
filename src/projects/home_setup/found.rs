@@ -426,7 +426,11 @@ fn export(
                 dir: dir.into(),
                 kind: Kind::Project,
                 venv: VenvSetting::Auto,
-                tabs: Vec::new(),
+                // With no tab it would close as it opens.
+                tabs: vec![shared::SharedTab {
+                    label: None,
+                    rows: vec![vec![shared::ZED.into()], vec![shared::SHELL.into()]],
+                }],
             });
         }
     };

@@ -392,7 +392,12 @@ impl Gerdr {
             Err(err) => return self.toast(format!("Couldn't start gerdr: {err}"), Level::Error),
         };
         let folders = match switch.then {
-            Then::Enter { folders, .. } => folders,
+            // One just set up: at least its home opens there.
+            Then::Enter { mut folders, .. } => {
+                let set_up = self.life.open_shared.take_if(|(of, _)| *of == switch.id);
+                folders.extend(set_up.map(|(_, home)| home));
+                folders
+            }
             Then::Open {
                 folder: Some(folder),
                 kind: WorkspaceKind::Project,

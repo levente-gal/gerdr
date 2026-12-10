@@ -1106,6 +1106,9 @@ esac
             email: "t@t".into(),
         };
         done(&start(&daemon, plan));
-        assert!(shared::read(&home).unwrap().unwrap().home);
+        let file = shared::read(&home).unwrap().unwrap();
+        assert!(file.home);
+        // A workspace with no tab would close as it opens.
+        assert!(file.workspaces.iter().all(|ws| !ws.tabs.is_empty()));
     }
 }
