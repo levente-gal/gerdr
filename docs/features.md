@@ -209,7 +209,7 @@ Build's page shows the milestones as they are ticked, with how much
 context each took ("· 42k tokens").
 
 In a project whose home repository holds no repository yet there is nothing
-to build in: Build's button reads **Add repository**, and opens its form
+to build in: Build's button reads **Add repository…**, and opens its form
 (see Home repositories). Discover and Plan need none.
 
 ## Verify
@@ -544,8 +544,8 @@ a plain project. A repository cloned there already isn't cloned again: the
 project starts on it. A url pasted in the menu's search opens the form
 filled in.
 
-Once every repo of a Clone tab is cloned, a form offers the ignored files
-your other checkouts of them have and these lack: `.env` files ticked,
+Once every repo of a Clone tab is cloned, a toast says so if your other
+checkouts of them have ignored files these lack; Show offers them: `.env` files ticked,
 databases not. Nothing there is overwritten.
 
 Once the home holds the file (written here or brought by a pull), the

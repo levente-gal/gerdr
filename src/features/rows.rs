@@ -1799,7 +1799,7 @@ pub(super) fn stage_button(feature: &Feature, stage: Stage, ctx: RowCtx) -> Opti
         PanelOutcome::FinishReview => Some("Finish\u{2026}"),
         PanelOutcome::Untick(_) => Some("Reopen"),
         PanelOutcome::StartAgent(..) => Some("Start agent"),
-        PanelOutcome::AddRepository => Some("Add repository"),
+        PanelOutcome::AddRepository => Some("Add repository\u{2026}"),
         PanelOutcome::SendPrompt(_) => Some("Send prompt"),
         PanelOutcome::ShowAgent(_) => Some("Show agent"),
         PanelOutcome::ResumeAgent(_) => Some("Resume agent"),

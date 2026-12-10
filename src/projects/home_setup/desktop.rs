@@ -167,19 +167,8 @@ impl Gerdr {
             return;
         }
         let name = (self.projects.project(project)).map_or(project, |p| p.name.as_str());
-        // Files to copy into clones just made here: asked at once, unless
-        // the user is at something else.
-        if matches!(&standing, Standing::Done { work, .. } if work.steps.is_empty())
-            && self.project.as_deref() == Some(project)
-            && self.grabbing_overlay().is_none()
-        {
-            let name = name.to_owned();
-            self.open_home_setup(Some(project.to_owned()), &name);
-            if let Some(form) = &mut self.ui.overlays.home_setup.form {
-                form.came(standing);
-            }
-            return;
-        }
+        // Files to copy are only told of: a form opening by itself would
+        // take the Enter typed at something else for Copy.
         if let Some((text, well)) = form::ended(&standing, name) {
             let level = if well { Level::Success } else { Level::Error };
             let show = MenuAction::HomeSetup(project.to_owned());

@@ -1171,7 +1171,7 @@ fn build_adds_a_repository_in_a_project_with_none() {
     let add = Some(PanelOutcome::AddRepository);
     assert_eq!(row_action(&f, build, ctx), add);
     assert_eq!(page_enter(&f, Stage::Build, ctx), add);
-    assert_eq!(stage_button(&f, Stage::Build, ctx), Some("Add repository"));
+    assert_eq!(stage_button(&f, Stage::Build, ctx), Some("Add repository\u{2026}"));
     assert_eq!(row_hint(&f, build, ctx), "add repository");
     let actions = page_actions(&f, Stage::Build, ctx);
     assert!(!(actions.iter()).any(|(_, o)| matches!(o, PanelOutcome::StartAgent(..))));
