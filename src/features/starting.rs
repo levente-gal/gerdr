@@ -1,7 +1,8 @@
 //! A feature being made (Starting): its workspace and page show at once,
 //! listing the steps of the start as they go, and the page turns into the
-//! feature's own once its worktrees are made. Kept in memory only: nothing
-//! is on disk until `Done::Created` (see `gerdr_starting`).
+//! feature's own once its worktrees are made. A file keeps it until then
+//! (see `start_files`): a flow daemon killed in the middle of it leaves it
+//! cut off, to continue or discard.
 //!
 //! What this file decides is plain data: the steps, their marks and times,
 //! what the page and the sidebar row say, and which buttons it offers.
@@ -193,6 +194,9 @@ pub(crate) struct Starting {
     pub(crate) waiting: Option<String>,
     /// Why the current step failed: Retry and Discard are offered.
     pub(crate) failed: Option<String>,
+    /// It was cut off, not failed: it is offered to continue.
+    #[serde(default)]
+    pub(crate) cut: bool,
     /// Stop was pressed: what runs ends, then all made goes.
     pub(crate) stopping: bool,
     pub(crate) then: Then,
@@ -272,6 +276,8 @@ mod at_ms {
 pub enum Act {
     Stop,
     Retry,
+    /// Retry, for a start cut off.
+    Continue,
     Discard,
 }
 
@@ -280,6 +286,7 @@ impl Act {
         match self {
             Act::Stop => "Stop",
             Act::Retry => "Retry",
+            Act::Continue => "Continue",
             Act::Discard => "Discard",
         }
     }
@@ -287,7 +294,7 @@ impl Act {
     /// Its key, as the footer says it.
     pub(crate) fn key(self) -> &'static str {
         match self {
-            Act::Retry => "Enter",
+            Act::Retry | Act::Continue => "Enter",
             Act::Stop | Act::Discard => "Ctrl+Shift+Q",
         }
     }
@@ -305,7 +312,7 @@ impl Starting {
     pub(crate) fn asks(&self, act: Act) -> Option<(String, String, &'static str)> {
         let title = &self.title;
         match act {
-            Act::Retry => None,
+            Act::Retry | Act::Continue => None,
             Act::Stop => Some((
                 format!("Stop making \u{201c}{title}\u{201d}?"),
                 "What was made of it so far is taken down again.".into(),
@@ -314,8 +321,11 @@ impl Starting {
             Act::Discard => Some((
                 format!("Discard \u{201c}{title}\u{201d}?"),
                 match self.claimed.is_some() {
-                    true => "Its page goes, and the issue taken for it goes back.".into(),
-                    false => "Its page goes.".into(),
+                    true => {
+                        "What was made of it is taken down, and the issue taken for it goes back."
+                            .into()
+                    }
+                    false => "What was made of it is taken down.".into(),
                 },
                 "Discard",
             )),
@@ -341,6 +351,7 @@ impl Starting {
             repos: Vec::new(),
             waiting: None,
             failed: None,
+            cut: false,
             stopping: false,
             then,
             work: None,
@@ -349,6 +360,14 @@ impl Starting {
             from: None,
             web: None,
         }
+    }
+
+    /// Whether it waits for the new feature dialog of its issue.
+    pub(crate) fn at_dialog(&self) -> bool {
+        self.work.is_none()
+            && self.failed.is_none()
+            && !self.stopping
+            && self.current() == Some(Step::Worktrees)
     }
 
     /// The step running or failed: the first not ended.
@@ -430,11 +449,24 @@ impl Starting {
         self.waiting = None;
     }
 
+    /// It stopped for `why` with nothing wrong in it: cut off.
+    pub(crate) fn cut_off(&mut self, why: &str) {
+        self.fail(why.into());
+        self.cut = true;
+    }
+
     /// Retry from the failed step, `now`: what failed was taken down again,
     /// so its repositories start over; what was done before stays.
     pub(crate) fn retry(&mut self, now: Instant) {
         self.failed = None;
+        self.cut = false;
         self.stopping = false;
+        // Cut off at its dialog: its issue is read again to open it.
+        if self.work.is_none() && self.issue.is_some() {
+            for run in &mut self.steps {
+                (run.began, run.ended) = (None, None);
+            }
+        }
         // Its clock counts this try.
         self.began = now;
         self.waiting = None;
@@ -453,6 +485,7 @@ impl Starting {
     pub(crate) fn acts(&self) -> Vec<Act> {
         match (&self.failed, self.stopping) {
             (_, true) => Vec::new(),
+            (Some(_), false) if self.cut => vec![Act::Continue, Act::Discard],
             (Some(_), false) => vec![Act::Retry, Act::Discard],
             (None, false) => vec![Act::Stop],
         }
@@ -461,7 +494,7 @@ impl Starting {
     /// The act Enter or Ctrl+Shift+Q does now.
     pub(crate) fn act_of(&self, retry: bool) -> Option<Act> {
         let acts = self.acts();
-        let want = |a: &Act| (*a == Act::Retry) == retry;
+        let want = |a: &Act| matches!(a, Act::Retry | Act::Continue) == retry;
         acts.into_iter().find(want)
     }
 
@@ -497,6 +530,9 @@ impl Starting {
             return line("stopping\u{2026}".into(), CheckTone::Note);
         }
         if let Some(why) = &self.failed {
+            if self.cut {
+                return line(why.clone(), CheckTone::Failed);
+            }
             let step = self.current().map_or("It", Step::label);
             return line(format!("{step} failed: {why}"), CheckTone::Failed);
         }
@@ -522,16 +558,17 @@ impl Starting {
             .map(|a| PageButton {
                 label: a.label().into(),
                 style: match a {
-                    Act::Retry => ButtonStyle::Primary,
+                    Act::Retry | Act::Continue => ButtonStyle::Primary,
                     _ => ButtonStyle::Plain,
                 },
             })
             .collect();
-        let primary = acts.iter().position(|a| *a == Act::Retry);
+        let primary = (acts.iter()).position(|a| matches!(a, Act::Retry | Act::Continue));
         StagePage {
             title: "Starting".into(),
             about: match (&self.failed, self.stopping) {
                 (_, true) => "What was made of it is taken down once its step ends.".into(),
+                (Some(_), false) if self.cut => "Continue making it, or discard it.".into(),
                 (Some(_), false) => "Retry from the failed step, or discard it.".into(),
                 (None, false) => "Its worktrees are being made: its brief follows.".into(),
             },
@@ -556,6 +593,7 @@ impl Starting {
         let took = clock(now.saturating_duration_since(self.began));
         match (&self.failed, self.stopping) {
             (_, true) => format!("stopping \u{b7} {took}"),
+            (Some(_), false) if self.cut => "cut off".into(),
             (Some(_), false) => "failed to start".into(),
             (None, false) => format!("starting \u{b7} {took}"),
         }
@@ -573,6 +611,7 @@ impl Starting {
     pub(crate) fn card(&self) -> FeatureCard {
         let (line, tone) = match (&self.failed, self.stopping) {
             (_, true) => ("Stopping".to_owned(), CardTone::Working),
+            (Some(_), false) if self.cut => ("Cut off".to_owned(), CardTone::Failed),
             (Some(_), false) => ("Failed to start".to_owned(), CardTone::Failed),
             (None, false) => {
                 let step = self.current().map_or("Starting", Step::label);
@@ -596,6 +635,7 @@ impl Starting {
     fn repo_note(&self) -> crate::chrome::RepoNote {
         let names: Vec<&str> = self.repos.iter().map(|(name, _)| name.as_str()).collect();
         let text = match (names.is_empty(), self.failed.is_some()) {
+            _ if self.cut => "What was half made is taken down first".to_owned(),
             (true, true) => "None: its worktrees weren't made".to_owned(),
             (true, false) => "None yet: its worktrees come next".to_owned(),
             (false, true) => format!("Not made: {}", names.join(", ")),
@@ -799,6 +839,46 @@ mod tests {
         assert!(s.steps[0].ended.is_some());
         assert_eq!(s.steps[1].began, Some(at(t, 8)));
         assert_eq!(s.acts(), [Act::Stop]);
+    }
+
+    #[test]
+    fn one_cut_off_offers_continue_and_discard_and_says_why() {
+        let t = Instant::now();
+        let mut s = Starting::new("Dark mode".into(), &[Step::Worktrees], Then::Plain, t);
+        s.cut_off("gerdr closed");
+        assert_eq!(s.acts(), [Act::Continue, Act::Discard]);
+        assert_eq!(s.act_of(true), Some(Act::Continue));
+        assert_eq!(s.act_of(false), Some(Act::Discard));
+        assert_eq!(s.page(t).primary, Some(0));
+        assert_eq!(s.state().map(|l| l.text), Some("gerdr closed".into()));
+        assert_eq!(s.card().line, "Cut off");
+        s.retry(at(t, 3));
+        assert!(!s.cut);
+        assert_eq!(s.acts(), [Act::Stop]);
+    }
+
+    #[test]
+    fn one_cut_off_at_its_dialog_reads_its_issue_again() {
+        let t = Instant::now();
+        let steps = [Step::ReadIssue, Step::Worktrees];
+        let mut s = Starting::new("ENG-142".into(), &steps, Then::Plain, t);
+        s.issue = Some(crate::inbox::issues::Issue {
+            source: crate::inbox::issues::IssueSource::Linear,
+            id: "uuid".into(),
+            key: "ENG-142".into(),
+            title: "Dark mode".into(),
+            url: String::new(),
+            state: "open".into(),
+            labels: Vec::new(),
+            updated: String::new(),
+            place: "ENG".into(),
+        });
+        s.end(Step::ReadIssue, at(t, 1));
+        assert!(s.at_dialog());
+        s.cut_off("gerdr closed");
+        s.retry(at(t, 3));
+        assert_eq!(s.current(), Some(Step::ReadIssue));
+        assert!(!s.at_dialog());
     }
 
     #[test]

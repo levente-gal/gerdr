@@ -1811,8 +1811,7 @@ impl Gerdr {
             Some(x_display) => cmd.env("DISPLAY", x_display),
             None => cmd.env_remove("DISPLAY"),
         };
-        cmd.env("WAYLAND_DISPLAY", display)
-            .current_dir(dir);
+        cmd.env("WAYLAND_DISPLAY", display).current_dir(dir);
         sys::process::new_group(&mut cmd);
         if let Some(log) = panes::launch::log_file(app) {
             cmd.stderr(Stdio::from(log));
@@ -3975,7 +3974,9 @@ impl Gerdr {
             return;
         };
         // A feature being made: closing it discards it, asked first.
-        if let (Some(slug), Some(project)) = (ws.starting.clone(), self.project.clone()) {
+        if let (Some(slug), Some(project)) = (ws.starting.clone(), self.project.clone())
+            && self.view.starting(&project, &slug).is_some()
+        {
             return self.starting_act(&project, &slug, features::starting::Act::Discard);
         }
         let running = self.workspace_running(idx);
@@ -5651,7 +5652,11 @@ impl Gerdr {
         // screen that didn't look like one, a first dialog): its main window
         // is still to come, and goes in the same place. Without this the tab
         // would close, and that window open in whichever tab is shown then.
-        if !asked && pane.x11_app.is_some_and(|pid| sys::process::can_signal(Pid(pid))) {
+        if !asked
+            && pane
+                .x11_app
+                .is_some_and(|pid| sys::process::can_signal(Pid(pid)))
+        {
             let focus = tab.focused.as_ref() == Some(&pane.window);
             let mut e = Expected::new(pane.x11_app, "", pane.id, focus);
             e.app_command = pane.app_command;
@@ -8332,7 +8337,10 @@ mod tests {
         };
         let zed = SavedNode::Leaf(SavedLeaf::Zed);
         let saved = [
-            tab("w1:t0", split(zed, split(herdr_leaf("w1:p1"), herdr_leaf("w1:p2")))),
+            tab(
+                "w1:t0",
+                split(zed, split(herdr_leaf("w1:p1"), herdr_leaf("w1:p2"))),
+            ),
             tab("w1:t1", split(herdr_leaf("w1:p3"), herdr_leaf("w1:p4"))),
         ];
         let none = HashSet::new();
@@ -8351,7 +8359,10 @@ mod tests {
         assert_eq!(saved_tab_of(&saved, &live, "w1:t9", &none), None);
         // A saved tab comes back once.
         let live = HashSet::from(["w1:p1"]);
-        assert_eq!(saved_tab_of(&saved, &live, "w1:t0", &HashSet::from([0])), None);
+        assert_eq!(
+            saved_tab_of(&saved, &live, "w1:t0", &HashSet::from([0])),
+            None
+        );
     }
 
     #[test]

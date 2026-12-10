@@ -81,6 +81,35 @@ impl Gerdr {
         for (slug, title) in new {
             self.open_starting_workspace(&project, &slug, &title, false);
         }
+        self.starts_cut_off(&project);
+        // Made as its daemon was killed: no one said so.
+        let made: Vec<String> = (self.workspaces.iter())
+            .filter_map(|ws| ws.starting.clone())
+            .filter(|s| self.view.starting(&project, s).is_none())
+            .collect();
+        for slug in made {
+            self.starting_made(&project, &slug);
+        }
+    }
+
+    /// Tell the user of each start of `project` found cut off, once: its
+    /// page waits on them.
+    fn starts_cut_off(&mut self, project: &str) {
+        let cut: BTreeSet<(String, String)> = (self.view.mirror.starting.iter())
+            .filter(|(_, s)| s.cut)
+            .map(|(key, _)| key.clone())
+            .collect();
+        (self.desktop.cut_told).retain(|key| cut.contains(key));
+        for (p, slug) in cut.into_iter().filter(|(p, _)| p == project) {
+            let told = !(self.desktop.cut_told).insert((p.clone(), slug.clone()));
+            if told || self.starting_shown(&slug) {
+                continue;
+            }
+            let title = (self.view.starting(&p, &slug)).map_or(String::new(), |s| s.title.clone());
+            let text = format!("Making \u{201c}{title}\u{201d} was cut off");
+            let go = MenuAction::OpenStarting(p, slug);
+            self.toast_with(text, Level::Warning, Some(("Show".into(), go)));
+        }
     }
 
     /// Feature `old`'s start, begun before its slug was known (an issue's,
@@ -393,14 +422,129 @@ impl crate::flow::engine::Engine {
             Some(s) => {
                 s.then = then;
                 s.title = title.to_owned();
+                // Cut off at its dialog, sent after all.
+                if s.failed.is_some() {
+                    s.work = Some(work.clone());
+                    s.retry(Instant::now());
+                }
             }
             None => self.begin_starting(&project, &slug, title, &[Step::Worktrees], then, focus),
         }
         if let Some(s) = self.starting_mut(&project, &slug) {
             s.work = Some(work.clone());
         }
-        let title = title.to_owned();
-        self.feature_work(Some(busy), move |_| work.run(&project, &title, &slug));
+        self.run_start(busy, title.to_owned(), work);
+    }
+
+    /// Run `work` off the thread for feature `busy.slug`'s start, its file
+    /// noting each worktree it begins.
+    fn run_start(&mut self, busy: Busy, title: String, work: Work) {
+        let files = self.jobs.start_files.clone();
+        let (project, slug) = (busy.project.clone(), busy.slug.clone());
+        self.feature_work(Some(busy), move |_| {
+            let run = || work.run(&project, &title, &slug);
+            match &files {
+                Some(files) => files.making(&project, &slug, run),
+                None => run(),
+            }
+        });
+    }
+
+    /// Keep each start on disk as it stands now, before its work begins.
+    pub(crate) fn keep_starts(&mut self) {
+        let Some(files) = &self.jobs.start_files else {
+            return;
+        };
+        for (key, s) in &self.jobs.starting {
+            if self.jobs.starts_kept.get(key) != Some(s) {
+                files.keep(&key.0, &key.1, s);
+                self.jobs.starts_kept.insert(key.clone(), s.clone());
+            }
+        }
+    }
+
+    /// Drop the files of the starts that are over: once what they came to
+    /// is saved.
+    pub(crate) fn drop_starts(&mut self) {
+        let Some(files) = &self.jobs.start_files else {
+            return;
+        };
+        let starting = &self.jobs.starting;
+        self.jobs.starts_kept.retain(|key, _| {
+            let on = starting.contains_key(key);
+            if !on {
+                files.remove(&key.0, &key.1);
+            }
+            on
+        });
+    }
+
+    /// Bring back the starts a flow daemon killed in the middle of them
+    /// left: cut off, to continue or discard. One that had failed is as it
+    /// was; one being stopped goes on to its end.
+    pub(crate) fn resume_starts(&mut self) {
+        let Some(files) = &self.jobs.start_files else {
+            return;
+        };
+        for ((project, slug), kept) in files.left() {
+            let mut s = kept.start;
+            (self.jobs.starts_kept).insert((project.clone(), slug.clone()), s.clone());
+            let stopping = std::mem::take(&mut s.stopping);
+            if s.failed.is_none() {
+                s.cut_off("gerdr's flow daemon stopped while it was being made");
+            }
+            tracing::info!("flow: the start of {project}/{slug} was cut off");
+            (self.jobs.starting).insert((project.clone(), slug.clone()), s);
+            if stopping {
+                self.stop_starting(&project, &slug);
+            }
+        }
+        self.publish();
+    }
+
+    /// No desktop is there: the starts waiting for their new feature
+    /// dialog are cut off, as it closed with the desktop.
+    pub(crate) fn cut_starts_at_dialog(&mut self) {
+        for s in self.jobs.starting.values_mut().filter(|s| s.at_dialog()) {
+            s.cut_off("gerdr closed before its new feature dialog was sent");
+        }
+    }
+
+    /// Take down what feature `slug`'s start made (`made`, once made, and
+    /// what its file says it began) off the thread; it ends once that is
+    /// gone, at once with nothing to take down.
+    fn undo_starting(&mut self, project: &str, slug: &str, made: Option<SpanMade>) {
+        let files = self.jobs.start_files.clone();
+        let left = (files.as_ref()).is_some_and(|f| f.has_left(project, slug));
+        if made.is_none() && !left {
+            return self.end_starting(project, slug);
+        }
+        if let Some(s) = self.starting_mut(project, slug) {
+            s.stopping = true;
+        }
+        let (project, slug) = (project.to_owned(), slug.to_owned());
+        self.feature_work(None, move |_| {
+            if let Some((home, links)) = made {
+                layout::undo_created(&slug, &home);
+                for (_, made) in &links {
+                    layout::undo_created(&slug, made);
+                }
+            }
+            let all = files.is_none_or(|f| f.take_down(&project, &slug));
+            Done::Undone { project, slug, all }
+        });
+    }
+
+    /// What feature `slug`'s start made was taken down, `all` of it or not:
+    /// it is over.
+    pub(crate) fn starting_undone(&mut self, project: &str, slug: &str, all: bool) {
+        let title = self.starting_mut(project, slug).map(|s| s.title.clone());
+        self.end_starting(project, slug);
+        if let Some(title) = title.filter(|_| !all) {
+            self.show_warning(format!(
+                "Some of what was made of \u{201c}{title}\u{201d} is left: the log says what"
+            ));
+        }
     }
 
     /// A start's issue was read and taken, or not: its page says so, and on
@@ -420,7 +564,8 @@ impl crate::flow::engine::Engine {
             }
             return false;
         };
-        s.claimed = claimed;
+        // Read again, it is ours already: how it stood first is kept.
+        s.claimed = s.claimed.take().or(claimed);
         if let Some(why) = failed {
             match s.stopping {
                 true => self.end_starting(project, slug),
@@ -452,18 +597,7 @@ impl crate::flow::engine::Engine {
     ) -> Option<Then> {
         let s = self.starting_mut(project, slug)?;
         if s.stopping {
-            if let Ok((home, links)) = result {
-                let (slug, home, links) = (slug.to_owned(), home.clone(), links.clone());
-                // Off the thread: git takes the worktrees down.
-                self.feature_work(None, move |_| {
-                    layout::undo_created(&slug, &home);
-                    for (_, made) in &links {
-                        layout::undo_created(&slug, made);
-                    }
-                    Done::Undone
-                });
-            }
-            self.end_starting(project, slug);
+            self.undo_starting(project, slug, result.as_ref().ok().cloned());
             return None;
         }
         if let Err(why) = result {
@@ -486,6 +620,10 @@ impl crate::flow::engine::Engine {
         let Some(s) = self.starting_mut(project, slug) else {
             return;
         };
+        // Pressed twice, or as it is taken down.
+        if s.failed.is_none() || s.stopping {
+            return;
+        }
         s.retry(Instant::now());
         let title = s.title.clone();
         let Some(work) = s.work.clone() else {
@@ -502,8 +640,7 @@ impl crate::flow::engine::Engine {
             repo: None,
             what: format!("Creating \u{201c}{title}\u{201d}"),
         };
-        let (project, slug) = (project.to_owned(), slug.to_owned());
-        self.feature_work(Some(busy), move |_| work.run(&project, &title, &slug));
+        self.run_start(busy, title, work);
     }
 
     /// Stop or discard feature `slug`'s start, as asked: what runs ends
@@ -514,11 +651,15 @@ impl crate::flow::engine::Engine {
         let Some(s) = self.starting_mut(project, slug) else {
             return;
         };
+        // Asked already, and on its way.
+        if s.stopping {
+            return;
+        }
         if busy && s.failed.is_none() {
             s.stopping = true;
             return;
         }
-        self.end_starting(project, slug);
+        self.undo_starting(project, slug, None);
     }
 
     /// An issue's start: its page opens at once on its key, and the issue
@@ -587,7 +728,7 @@ impl crate::flow::engine::Engine {
     /// end it.
     pub(crate) fn starting_act(&mut self, project: &str, slug: &str, act: Act) {
         match act {
-            Act::Retry => self.retry_starting(project, slug),
+            Act::Retry | Act::Continue => self.retry_starting(project, slug),
             Act::Stop | Act::Discard => self.stop_starting(project, slug),
         }
     }
@@ -682,6 +823,9 @@ impl crate::flow::engine::Engine {
         }
     }
 }
+
+/// What a stopped start made: its home folder and linked ones.
+type SpanMade = (Created, Vec<(feature::Link, Created)>);
 
 impl crate::flow::view::View {
     /// Feature `slug` of `project`, being made, if it is.

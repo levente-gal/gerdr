@@ -554,6 +554,7 @@ impl Engine {
     /// Keep the view's mirror current with the work this engine runs: call
     /// it where that work starts, ends or changes.
     pub(crate) fn publish(&mut self) {
+        self.keep_starts();
         let run = self.run_state(&self.view.mirror);
         let m = &mut self.view.mirror;
         m.busy = run.busy;

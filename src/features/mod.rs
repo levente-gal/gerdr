@@ -110,6 +110,7 @@ mod review_page;
 mod rows;
 mod ship_model;
 mod ship_page;
+pub(crate) mod start_files;
 pub(crate) mod starting;
 mod status_lines;
 mod tab_model;
@@ -275,6 +276,8 @@ pub struct Desktop {
     /// The workspace record each start shown here began from, by slug:
     /// Stop goes back there.
     pub(crate) starting_back: BTreeMap<String, String>,
+    /// The starts cut off this desktop told of, by project and slug.
+    pub(crate) cut_told: BTreeSet<(String, String)>,
     /// This desktop's own reads off the thread (before it asks, tails,
     /// probes): they show beside the flow's in the mirror.
     pub(crate) running: Running,
@@ -378,9 +381,13 @@ pub struct FeatureJobs {
     /// How each feature's `research.md` stood when last read, by project and
     /// slug: it is read again only once it changes.
     pub(crate) research_read: HashMap<(String, String), crate::features::stages::agents::Stamp>,
-    /// The features being made (Starting), by project and slug: kept in
-    /// memory only, until their worktrees are (see `starting`).
+    /// The features being made (Starting), by project and slug, until
+    /// their worktrees are (see `starting`).
     pub(crate) starting: BTreeMap<(String, String), starting::Starting>,
+    /// Where they are kept on disk meanwhile; none in a test.
+    pub(crate) start_files: Option<start_files::StartFiles>,
+    /// The starts as their files have them.
+    pub(crate) starts_kept: BTreeMap<(String, String), starting::Starting>,
     /// When the pull requests under review were last read (`pr_watch_tick`).
     pub(crate) prs_read_at: Option<Instant>,
 }
@@ -630,9 +637,13 @@ pub(crate) enum Done {
         key: String,
         result: Result<(), String>,
     },
-    /// What a stopped start made was taken down: nothing more to say, as
-    /// `undo_created` logs what it couldn't.
-    Undone,
+    /// What a stopped or discarded start made was taken down, `all` of it
+    /// or the log says what stayed.
+    Undone {
+        project: String,
+        slug: String,
+        all: bool,
+    },
     /// How the pull requests under review stand on GitHub (see `pr_watch`).
     PrRead {
         reads: Vec<(String, String, String, Result<feature::pr::Remote, String>)>,

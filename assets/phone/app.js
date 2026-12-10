@@ -739,7 +739,7 @@ function startingPage(f) {
     <ul class="ticks">${steps}</ul>`;
   if (st.state) html += `<p class="${st.failed ? "error" : "quiet"} small">${esc(st.state)}</p>`;
   // Quick: Stop and Discard are asked by gerdr's own confirm, put here.
-  html += row(st.acts.map((a) => ({ id: a, label: a, primary: a === "Retry", quick: true })));
+  html += row(st.acts.map((a) => ({ id: a, label: a, primary: a === "Retry" || a === "Continue", quick: true })));
   return { title: st.title, back: "#/", html };
 }
 
