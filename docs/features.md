@@ -63,6 +63,11 @@ in the new worktrees (`workflow.setup`) and copies the ignored files they
 need (`.env` and the like, `workflow.copy`). The feature tab opens on
 Discover: pick its agent there and press Start agent.
 
+A feature still being made goes on when you quit gerdr: the flow daemon makes
+it. If that daemon is killed meanwhile, the start comes back as cut off the
+next time gerdr runs: **Continue** makes it again, **Discard** takes down what
+was made and gives back an issue taken for it.
+
 When the root is itself a repository holding the others (a home repository,
 which ignores them), every feature holds it too, marked **home** on the
 repository strip: its worktree is the feature's folder, the others' inside

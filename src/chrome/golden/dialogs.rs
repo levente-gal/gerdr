@@ -446,7 +446,12 @@ pub(super) fn restart(sandbox: bool) -> crate::chrome::RestartView {
                 row("python manage.py runserver 9000", "backend", false, true),
                 row("celery -A app worker -l INFO", "backend", false, true),
                 row("celery -A app beat -l INFO", "backend", false, false),
-                row("nx serve", "frontend \u{b7} from main", false, true),
+                row(
+                    "nx serve",
+                    "frontend \u{b7} main worktree, on dev",
+                    false,
+                    true,
+                ),
             ],
             cursor: 3,
             top: 0,

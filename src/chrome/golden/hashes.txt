@@ -474,10 +474,10 @@ restart dark 1 0xa63057d5848117ec
 restart dark 2 0x68d6670003a64230
 restart light 1 0x250951f4e62b011c
 restart light 2 0x4c437cf00a305c62
-restart_sandbox dark 1 0xa74d8ba5cb53e20c
-restart_sandbox dark 2 0xfb62a3dc040a7c32
-restart_sandbox light 1 0x64306513fa80a77d
-restart_sandbox light 2 0x2dd4fbb35b173ee8
+restart_sandbox dark 1 0x2780085b80fb1eed
+restart_sandbox dark 2 0xcd6726de6718e444
+restart_sandbox light 1 0x2e237599fe801ef0
+restart_sandbox light 2 0x8ce28f0344259287
 settings_edit dark 1 0xf743496c291d95d9
 settings_edit dark 2 0x51575a486c56abe0
 settings_edit light 1 0xbedab7625fa713e5
