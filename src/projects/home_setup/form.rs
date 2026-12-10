@@ -784,7 +784,7 @@ impl Form {
                 rows.text(why, SetupTone::Error);
                 if self.wants_url() {
                     rows.say(
-                        "Or make the private repository yourself and paste its url, to push there.",
+                        "Or make an empty private repository yourself and paste its url, to push there.",
                     );
                     let hint = "git@github.com:owner/repo.git";
                     rows.field(Spot::Url, "Push to", &self.url, hint);
@@ -1330,6 +1330,7 @@ fn step_words(step: &Step, work: &Work) -> String {
                 Some(RepoFrom::New { github: Some(_) }) => {
                     format!("Make {folder} and its GitHub repository")
                 }
+                Some(RepoFrom::Here { .. }) => format!("Use {folder}, already there"),
                 _ => format!("Clone {folder}"),
             }
         }

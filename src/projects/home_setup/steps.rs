@@ -331,12 +331,8 @@ fn make_github(dir: &Path, github: &Github, gh: &str) -> Result<(), String> {
         return Ok(());
     }
     let slug = slug(github);
-    let out = run_gh(gh, dir, &["repo", "create", &slug, "--private"]).map_err(|why| {
-        format!(
-            "Couldn't make {slug} on GitHub: {why}. Make an empty private repository yourself \
-             and paste its url to go on"
-        )
-    })?;
+    let out = run_gh(gh, dir, &["repo", "create", &slug, "--private"])
+        .map_err(|why| format!("Couldn't make {slug} on GitHub: {why}"))?;
     let url = match out.lines().map(str::trim).rfind(|l| !l.is_empty()) {
         Some(url) => match url.strip_prefix("https://github.com/") {
             Some(slug) => full_url(slug, gh),

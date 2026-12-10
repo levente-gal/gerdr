@@ -310,10 +310,10 @@ home_setup_draft dark 1 0x4977dd53fd782949
 home_setup_draft dark 2 0x6f0f11f7c5d41bc5
 home_setup_draft light 1 0xfb82af9360cd7bac
 home_setup_draft light 2 0x87492fbc55e62320
-home_setup_failed dark 1 0x6930f3afcdb20d61
-home_setup_failed dark 2 0xad195d6c340edd40
-home_setup_failed light 1 0x09d6e5d0de83a77a
-home_setup_failed light 2 0x69e403f006a647b6
+home_setup_failed dark 1 0xd490af09a9f0252b
+home_setup_failed dark 2 0xf62020e8a73f9d84
+home_setup_failed light 1 0x03ca04194932f83b
+home_setup_failed light 2 0x96601168e4bff2b8
 home_setup_folder dark 1 0x336b857b8123266c
 home_setup_folder dark 2 0x71fe5a3175e94640
 home_setup_folder light 1 0x159d7d185bb9d011

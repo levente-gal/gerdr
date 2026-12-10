@@ -176,6 +176,19 @@ impl Gerdr {
         }
     }
 
+    /// The flow daemon runs again: what it was at for the form and the
+    /// setups at work here isn't known until it says.
+    pub(crate) fn home_setups_again(&mut self) {
+        let setup = &mut self.ui.overlays.home_setup;
+        let projects = setup.working.clone();
+        if let Some(form) = &mut setup.form {
+            form.refused();
+        }
+        for project in projects {
+            self.flow_home_setup(&project, Ask::Standing);
+        }
+    }
+
     fn apply_home_setup(&mut self, outcome: Outcome) {
         match outcome {
             Outcome::Close { done } => {

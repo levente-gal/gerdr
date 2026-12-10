@@ -458,12 +458,13 @@ impl Worker {
 
     /// The files to copy into the fresh clones of `work`'s home.
     fn offer(&self, work: &Work) -> Vec<CopyFile> {
-        let mut checkouts: Vec<PathBuf> = (found::projects(&self.root).into_iter())
+        let mut projects = found::projects(&self.root);
+        // This project's own are looked in first.
+        projects.sort_by_key(|p| p.id != self.project);
+        let checkouts: Vec<PathBuf> = (projects.into_iter())
             .flat_map(|p| p.workspaces)
             .map(|ws| ws.dir)
             .collect();
-        checkouts.sort();
-        checkouts.dedup();
         super::copy::offer(&work.plan.folder, &checkouts)
     }
 }
@@ -800,10 +801,7 @@ esac
         let (daemon, _said) = daemon(&tmp, &[&api]);
         let plan = look(&daemon, None, None).plan;
         let (work, why) = failed(start(&daemon, plan));
-        assert!(
-            why.contains("already exists") && why.contains("url"),
-            "{why}"
-        );
+        assert!(why.contains("already exists"), "{why}");
         // What doesn't need GitHub is done: the home stays, local.
         let left: Vec<&Step> = (work.steps.iter())
             .filter_map(|(s, d)| (!d).then_some(s))

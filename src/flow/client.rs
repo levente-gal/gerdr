@@ -1287,6 +1287,7 @@ impl Gerdr {
             }
         }
         self.flow_subscribe();
+        self.home_setups_again();
         // What still can't be saved says so again.
         crate::problems::clear(SETTINGS_PROBLEM);
         self.flow_take_settings();
