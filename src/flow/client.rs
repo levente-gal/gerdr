@@ -177,6 +177,11 @@ pub enum Push {
         project: String,
         settings: Box<crate::projects::settings::ProjectSettings>,
     },
+    /// Where project `project`'s home setup stands.
+    HomeSetup {
+        project: String,
+        standing: Box<crate::projects::home_setup::Standing>,
+    },
     /// The daemon went away from subscription `.0`.
     Lost(u64),
 }
@@ -410,6 +415,11 @@ fn subscribe(
                                 return;
                             }
                         }
+                        Ok(Reply::HomeSetup { project, standing }) => {
+                            if tx.send(Push::HomeSetup { project, standing }).is_err() {
+                                return;
+                            }
+                        }
                         Ok(_) => {}
                         Err(err) => tracing::warn!("flow: a change unread: {err}"),
                     },
@@ -535,6 +545,9 @@ impl Gerdr {
                 slug,
                 probe,
             } => self.probe_came(project, slug, *probe),
+            Push::HomeSetup { project, standing } => {
+                self.home_setup_came(&project, *standing);
+            }
             Push::Settings { project, settings } => {
                 self.project_settings_came(&project, *settings);
             }

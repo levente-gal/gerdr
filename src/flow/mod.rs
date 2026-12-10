@@ -148,6 +148,12 @@ pub enum Request {
         #[serde(default)]
         base: Option<String>,
     },
+    /// Project `project`'s home setup is asked `ask` (ADR 0022). Answered
+    /// `Done` or `Refused`; where it stands comes as `Reply::HomeSetup`.
+    HomeSetup {
+        project: String,
+        ask: crate::projects::home_setup::Ask,
+    },
     Quit,
 }
 
@@ -716,6 +722,12 @@ pub enum Reply {
     SettingsSaved {
         stamp: String,
     },
+    /// Where project `project`'s home setup stands: sent to every client as
+    /// it changes, as the project may not be in their list yet.
+    HomeSetup {
+        project: String,
+        standing: Box<crate::projects::home_setup::Standing>,
+    },
     /// What a probe of a feature read, to the desktops showing its project.
     Probed {
         project: String,
@@ -1188,7 +1200,7 @@ fn serve(path: &Path) -> std::io::Result<()> {
 }
 
 /// What the daemon runs: the records, and the flow.
-struct Daemon {
+pub(crate) struct Daemon {
     state: State,
     engine: engine::Engine,
     /// The change count of `state` the engine's features were last made
@@ -2255,6 +2267,7 @@ fn connection(id: u64, stream: Stream, state: &Mutex<Daemon>, path: &Path) {
                         settings,
                         base,
                     } => daemon.set_settings(&project, *settings, base),
+                    Request::HomeSetup { project, ask } => daemon.home_setup(&project, ask),
                     Request::Facts { facts } => {
                         if let Some(s) = daemon.state.subscribers.iter_mut().find(|s| s.id == id) {
                             s.facts = Some(*facts);
