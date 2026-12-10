@@ -182,7 +182,7 @@ impl Gerdr {
         let ids: Vec<u32> = leaves.iter().map(|_| self.new_pane_id()).collect();
         let lens: Vec<usize> = rows.iter().map(|r| r.len()).collect();
         let top = rows[0].len() == 1 && leaves[0] == Leaf::Zed && rows.len() > 1;
-        let mut layout = crate::Node::Leaf(ids[0]);
+        let mut layout = crate::panes::layout::Node::Leaf(ids[0]);
         for (a, b, split, ratio) in grid_splits(&lens, top) {
             layout.split(ids[a], ids[b], split, ratio);
         }

@@ -1,7 +1,26 @@
 //! The groups of `Gerdr`'s fields: each a part of gerdr's state that its
 //! own code reads and changes.
 
-use super::*;
+use std::{
+    collections::{HashMap, HashSet},
+    path::{Path, PathBuf},
+    process::Child,
+    time::{Duration, Instant},
+};
+
+use crate::{
+    PendingEnter, PickFor, agents, ai_work, chrome, config, git, github, keys, machines, nav,
+    panes, projects, sys, ui,
+};
+use crate::{
+    chrome::{BarButton, Density, HelpHit, ThemeMode},
+    geometry::{Logical, Point},
+    nav::frecency::Frecency,
+    ui::{menu::ContextMenu, rename::Rename, tooltip::TooltipState},
+};
+use calloop::{RegistrationToken, channel};
+use smithay::input::pointer::CursorIcon;
+use xkeysym::KeyCode as Keycode;
 
 /// The apps and agents the launcher offers, and where it was used.
 #[derive(Default)]

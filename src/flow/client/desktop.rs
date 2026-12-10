@@ -263,7 +263,7 @@ impl Gerdr {
         Display {
             wayland: self.socket_name.to_string_lossy().into_owned(),
             x: (self.x11.display()).map(|d| d.to_string_lossy().into_owned()),
-            dark: self.settings.theme() == crate::Theme::Dark,
+            dark: self.settings.theme() == crate::chrome::Theme::Dark,
         }
     }
 
