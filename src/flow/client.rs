@@ -1054,6 +1054,35 @@ impl Gerdr {
         }
     }
 
+    /// Ask the flow daemon `ask` of project `project`'s home setup: whether
+    /// it took it; the user is told why not. Where it stands comes later
+    /// (`home_setup_came`).
+    #[allow(dead_code, reason = "the form's, built beside this")]
+    pub(crate) fn flow_home_setup(
+        &mut self,
+        project: &str,
+        ask: crate::projects::home_setup::Ask,
+    ) -> bool {
+        let request = Request::HomeSetup {
+            project: project.to_owned(),
+            ask,
+        };
+        match self.flow.call(&request, COMMAND_TIME) {
+            Ok(Reply::Done { .. }) => return true,
+            Ok(Reply::Refused { why, level }) => self.toast_with(why, toast_level(level), None),
+            Ok(Reply::Error { why }) => self.show_error(why),
+            Ok(other) => {
+                unexpected(&other);
+                self.show_error("The flow daemon answered something unexpected".into());
+            }
+            Err(err) => {
+                tracing::warn!("flow: {project}'s home setup: {err}");
+                self.flow_down();
+            }
+        }
+        false
+    }
+
     /// Take record `held` from the daemon in place of the one here, unless
     /// it is already the one here. `told`: what the user is told it changed.
     fn flow_take(&mut self, held: Held, told: Option<String>) {

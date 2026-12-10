@@ -154,11 +154,12 @@ pub enum Step {
     /// Write the home's files.
     Files,
     Commit,
+    /// Take `project.toml` into the project's settings: before GitHub, as a
+    /// home GitHub refuses stays, local.
+    Settings,
     /// Make its GitHub repository.
     Github,
     Push,
-    /// Take `project.toml` into the project's settings.
-    Settings,
 }
 
 /// A file to copy from another checkout of the same repository.
