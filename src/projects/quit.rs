@@ -324,6 +324,9 @@ impl Gerdr {
         if let Some(switch) = self.ui.overlays.quit.as_mut().and_then(|d| d.switch.take()) {
             self.ui.overlays.quit = None;
             self.refresh_pointer_focus();
+            if !matches!(outcome, Outcome::Go { .. }) {
+                self.life.home_draft = None;
+            }
             return match outcome {
                 Outcome::Go { stops, .. } => {
                     self.projects.save();

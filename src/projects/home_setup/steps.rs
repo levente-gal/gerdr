@@ -2,6 +2,7 @@
 
 use std::path::{Component, Path, PathBuf};
 
+use super::add::ignore_line;
 use super::{Author, Github, Plan, RepoFrom, RepoPlan, Step, Work};
 use crate::feature::{layout::FEATURES_DIR, ship::run_gh};
 use crate::git::runner::{self, Identity, Reach};
@@ -401,6 +402,18 @@ fn is_on_github(plan: &Plan, folder: &str) -> bool {
         .any(|r| r.folder == folder && matches!(r.from, RepoFrom::New { github: Some(_) }))
 }
 
+/// The shared file `plan` writes, its new GitHub repositories at the urls
+/// they get: the user may have picked another owner than was proposed.
+pub(super) fn with_new_urls(plan: &Plan, gh: &str) -> Result<String, String> {
+    let mut text = plan.project_toml.clone();
+    for repo in &plan.repos {
+        if let RepoFrom::New { github: Some(new) } = &repo.from {
+            text = with_url(&text, &repo.folder, &full_url(&slug(new), gh))?;
+        }
+    }
+    Ok(text)
+}
+
 /// The shared file `text` with repository `folder` at `url`.
 fn with_url(text: &str, folder: &str, url: &str) -> Result<String, String> {
     let mut doc: toml_edit::DocumentMut = text.parse().map_err(|err| format!("{err}"))?;
@@ -416,13 +429,13 @@ fn with_url(text: &str, folder: &str, url: &str) -> Result<String, String> {
 /// The home's `.gitignore`: what it holds already, then what `plan` adds.
 pub(super) fn gitignore(existing: &str, plan: &Plan) -> String {
     let mut lines: Vec<String> = (plan.repos.iter())
-        .map(|r| format!("/{}/", escaped(&r.folder)))
+        .map(|r| format!("{}/", ignore_line(&r.folder)))
         .collect();
     lines.push(format!("/{FEATURES_DIR}/"));
     lines.push(".env*".into());
     for entry in plan.entries.iter().filter(|e| !e.commit) {
         let end = if entry.dir { "/" } else { "" };
-        lines.push(format!("/{}{end}", escaped(&entry.name)));
+        lines.push(format!("{}{end}", ignore_line(&entry.name)));
     }
     let mut text = existing.to_owned();
     if !text.is_empty() && !text.ends_with('\n') {
@@ -435,20 +448,6 @@ pub(super) fn gitignore(existing: &str, plan: &Plan) -> String {
         }
     }
     text
-}
-
-/// `name` as a `.gitignore` pattern says it; what one can't hold (a line
-/// end, what isn't UTF-8) as anything.
-fn escaped(name: &str) -> String {
-    let mut out = String::new();
-    for c in name.chars() {
-        match c {
-            '\\' | '*' | '?' | '[' | ']' | ' ' | '\t' => out.extend(['\\', c]),
-            '\n' | '\r' | '\u{FFFD}' => out.push('*'),
-            c => out.push(c),
-        }
-    }
-    out
 }
 
 fn files(plan: &Plan, shown: Option<&Shown>) -> Result<(), String> {

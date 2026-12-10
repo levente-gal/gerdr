@@ -5973,6 +5973,7 @@ impl Gerdr {
             return;
         }
         self.open_pending_shared(id);
+        self.home_draft_now(id);
         for folder in folders {
             self.open_project(folder);
         }
@@ -6569,6 +6570,7 @@ impl Gerdr {
         if self.project.as_deref() == Some(id) {
             return tracing::warn!("not forgetting project {id}: it is the one shown");
         }
+        self.drop_home_setup(id);
         self.projects.projects.retain(|p| p.id != id);
         if self.projects.last_active.as_deref() == Some(id) {
             self.projects.last_active = None;
@@ -6601,6 +6603,8 @@ impl Gerdr {
                     ago: crate::sys::clock::ago(now, p.last_used),
                     running: None,
                     current: self.project.as_deref() == Some(p.id.as_str()),
+                    home: self.project.as_deref() == Some(p.id.as_str())
+                        && projects::home_setup::home_of(p).is_some(),
                 };
                 (p.id.clone(), row)
             })
@@ -7710,6 +7714,7 @@ fn new_gerdr(
             hook_status: None,
             starting: HashSet::new(),
             pending_enter: None,
+            home_draft: None,
             open_shared: None,
             shared: Default::default(),
             shared_clones: None,

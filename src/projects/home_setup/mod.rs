@@ -38,9 +38,7 @@ pub enum Ask {
         repos: Option<Vec<RepoPlan>>,
     },
     /// Do `plan`, as reviewed.
-    Start {
-        plan: Box<Plan>,
-    },
+    Start { plan: Box<Plan> },
     /// Go on from the step that failed; `url`: push to this repository the
     /// user made, in place of one gerdr couldn't make.
     Continue {
@@ -48,19 +46,17 @@ pub enum Ask {
         url: Option<String>,
     },
     /// Add a repository to the home in `home`.
-    Add {
-        home: PathBuf,
-        repo: RepoPlan,
-    },
+    Add { home: PathBuf, repo: RepoPlan },
     /// Copy these of the files offered (`Standing::Done`).
-    Copy {
-        files: Vec<CopyFile>,
-    },
+    Copy { files: Vec<CopyFile> },
     /// Look for files to copy into the fresh clones under `home`
-    /// (`Standing::Done` with the offer).
-    CopyOffer {
-        home: PathBuf,
-    },
+    /// (`Standing::Done` with the offer, none found nor left standing).
+    /// Nothing is done while the project has a standing.
+    CopyOffer { home: PathBuf },
+    /// Start an agent drafting the home's `AGENTS.md` and shared file, for
+    /// the user to commit: answered at once, with its pane. `agent` is the
+    /// command of one installed. Taken once the setup is done.
+    Draft { agent: String },
     /// The user is done with it: drop its standing. Refused while at work.
     Dismiss,
 }
@@ -203,4 +199,42 @@ pub struct Work {
     pub add: bool,
     /// Every step of it, and whether each is done, in order.
     pub steps: Vec<(Step, bool)>,
+}
+
+/// `project`'s home repository: its Home folder, when that is a repository
+/// holding others, or one that says it is to.
+pub(crate) fn home_of(project: &super::Project) -> Option<PathBuf> {
+    let home = super::home::of(project)?;
+    let git = |dir: &std::path::Path| dir.join(".git").is_dir();
+    if !git(&home) || Some(&home) == crate::home_dir().as_ref() {
+        return None;
+    }
+    let says = matches!(super::shared::read(&home), Ok(Some(file)) if file.home);
+    let holds = || {
+        (std::fs::read_dir(&home).into_iter().flatten())
+            .filter_map(Result::ok)
+            .any(|entry| git(&entry.path()))
+    };
+    (says || holds()).then_some(home)
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::projects::hooks::tests::{TempDir, project};
+
+    #[test]
+    fn a_home_repository_holds_others_or_says_it_will() {
+        let tmp = TempDir::new();
+        let (home, plain) = (tmp.0.join("home"), tmp.0.join("plain"));
+        std::fs::create_dir_all(home.join(".git")).unwrap();
+        std::fs::create_dir_all(home.join("api/.git")).unwrap();
+        std::fs::create_dir_all(plain.join(".git")).unwrap();
+        std::fs::create_dir_all(plain.join(".gerdr")).unwrap();
+        assert_eq!(super::home_of(&project(&[&home])), Some(home.clone()));
+        assert_eq!(super::home_of(&project(&[&plain])), None);
+        let file = plain.join(crate::projects::shared::FILE);
+        std::fs::write(file, "name = \"p\"\nhome = true\n").unwrap();
+        assert_eq!(super::home_of(&project(&[&plain])), Some(plain.clone()));
+        assert_eq!(super::home_of(&project(&[])), None);
+    }
 }

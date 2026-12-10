@@ -1,7 +1,7 @@
 //! The desktop's side of home setup: it asks the flow daemon, shows where
 //! it stands, and opens the project once done.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use smithay::{
     input::keyboard::{Keysym, ModifiersState},
@@ -11,14 +11,13 @@ use smithay::{
 use super::form::{self, Kind, Outcome, Page};
 use super::{Ask, Standing};
 use crate::{
-    Gerdr, chrome, ui::menu::MenuAction, ui::scroll::Motion, ui::text_field::TextField,
-    ui::toast::Level, ui::tooltip::Tooltip,
+    Gerdr, agents::AgentKey, chrome, ui::menu::MenuAction, ui::scroll::Motion,
+    ui::text_field::TextField, ui::toast::Level, ui::tooltip::Tooltip,
 };
 
 impl Gerdr {
     /// Open the Set up home repository form for `project`, or (`None`) for
     /// a new one called `name` as a start.
-    // The menu and the new project form open it in the next wave.
     pub(crate) fn open_home_setup(&mut self, project: Option<String>, name: &str) {
         let kind = match project {
             Some(_) => Kind::Setup,
@@ -28,17 +27,40 @@ impl Gerdr {
     }
 
     /// Open the Add repository form for the shown project.
-    #[expect(dead_code, reason = "opened from the menus in the next wave")]
     pub(crate) fn open_add_repository(&mut self) {
-        let shown = (self.project.clone())
-            .and_then(|id| Some((self.projects.project(&id)?.name.clone(), id)));
-        let Some((name, id)) = shown else {
+        let Some(project) = (self.project.as_deref()).and_then(|id| self.projects.project(id))
+        else {
             return self.show_warning("Open a project first".into());
         };
-        let Some((home, true)) = self.shown_home() else {
+        let (id, name) = (project.id.clone(), project.name.clone());
+        let Some(home) = super::home_of(project) else {
             return self.show_warning(format!("{name} has no home repository yet"));
         };
         self.open_setup_form(Kind::Add { home }, &id, &name);
+    }
+
+    /// Set up project `id`'s home repository, from the project menu; one
+    /// there already is added to.
+    pub(crate) fn set_up_home_of(&mut self, id: &str) {
+        let Some(project) = self.projects.project(id) else {
+            return self.show_warning("That project is gone".into());
+        };
+        let name = project.name.clone();
+        match super::home_of(project) {
+            Some(_) => self.add_repository_to(id),
+            None => self.open_home_setup(Some(id.to_owned()), &name),
+        }
+    }
+
+    /// Add a repository to project `id`'s home, from the project menu.
+    pub(crate) fn add_repository_to(&mut self, id: &str) {
+        if self.project.as_deref() == Some(id) {
+            return self.open_add_repository();
+        }
+        let name = (self.projects.project(id)).map_or(id, |p| p.name.as_str());
+        self.show_warning(format!(
+            "Switch to {name} first: a repository is added to the project shown"
+        ));
     }
 
     /// Show project `id`'s home setup, at work or ended.
@@ -49,11 +71,52 @@ impl Gerdr {
         }
     }
 
-    /// Have an agent draft project `project`'s `AGENTS.md` in its home.
-    // TODO(home setup, wave 2): start the agent, and a Draft with agent
-    // button on the progress page once done.
-    #[expect(dead_code, reason = "the next wave fills it and its button")]
-    pub(crate) fn home_setup_draft(&mut self, _project: &str) {}
+    /// Have the agent CLI `command` draft the files of project `project`'s
+    /// home in `home`: once the project shows, so that its pane does too.
+    pub(crate) fn start_home_draft(&mut self, project: String, home: PathBuf, command: String) {
+        self.life.home_draft = Some((project.clone(), command));
+        self.open_set_up_project(project, home);
+        // Refused: open in another gerdr, say.
+        let coming = self.ui.overlays.quit.is_some() || self.life.pending_enter.is_some();
+        if !coming {
+            self.life.home_draft = None;
+        }
+    }
+
+    /// Start the agent that is to draft the home of project `id`, shown
+    /// now, if one is, and go to its pane.
+    pub(crate) fn home_draft_now(&mut self, id: &str) {
+        let Some((_, agent)) = self.life.home_draft.take_if(|(of, _)| of == id) else {
+            return;
+        };
+        let Some(pane) = self.flow_home_ask(id, Ask::Draft { agent }) else {
+            return;
+        };
+        self.flow_home_setup(id, Ask::Dismiss);
+        if let Some(pane) = pane.as_str() {
+            self.focus_agent(&AgentKey::Herdr(pane.to_owned()));
+        }
+    }
+
+    /// Project `id` is forgotten: so is where its home setup stands.
+    pub(crate) fn drop_home_setup(&mut self, id: &str) {
+        if super::daemon::path(&crate::projects::data_dir(), id).exists() {
+            self.flow_home_setup(id, Ask::Dismiss);
+        }
+    }
+
+    /// Have the flow look for files to copy into the fresh clones in
+    /// `home` of project `project`, shown: the form shows if it finds any.
+    pub(crate) fn offer_copies(&mut self, project: &str, home: &Path) {
+        // Looked for only in a home repository.
+        if !home.join(".git").exists() {
+            return;
+        }
+        let home = home.to_owned();
+        if self.flow_home_setup(project, Ask::CopyOffer { home }) {
+            (self.ui.overlays.home_setup.working).insert(project.to_owned());
+        }
+    }
 
     fn open_setup_form(&mut self, kind: Kind, project: &str, name: &str) {
         self.ui.overlays.context_menu = None;
@@ -91,6 +154,7 @@ impl Gerdr {
                 setup.working.insert(project.to_owned());
                 false
             }
+            Standing::Looking => false,
             _ => setup.working.remove(project),
         };
         if let Some(form) = setup.form.as_mut().filter(|f| f.project == project) {
@@ -103,6 +167,19 @@ impl Gerdr {
             return;
         }
         let name = (self.projects.project(project)).map_or(project, |p| p.name.as_str());
+        // Files to copy into clones just made here: asked at once, unless
+        // the user is at something else.
+        if matches!(&standing, Standing::Done { work, .. } if work.steps.is_empty())
+            && self.project.as_deref() == Some(project)
+            && self.grabbing_overlay().is_none()
+        {
+            let name = name.to_owned();
+            self.open_home_setup(Some(project.to_owned()), &name);
+            if let Some(form) = &mut self.ui.overlays.home_setup.form {
+                form.came(standing);
+            }
+            return;
+        }
         if let Some((text, well)) = form::ended(&standing, name) {
             let level = if well { Level::Success } else { Level::Error };
             let show = MenuAction::HomeSetup(project.to_owned());
@@ -128,6 +205,15 @@ impl Gerdr {
                 self.ui.overlays.home_setup.park();
                 self.refresh_pointer_focus();
                 self.open_set_up_project(project, home);
+            }
+            Outcome::Draft(home) => {
+                let Some(form) = &self.ui.overlays.home_setup.form else {
+                    return;
+                };
+                let project = form.project.clone();
+                self.ui.overlays.home_setup.park();
+                self.refresh_pointer_focus();
+                self.open_draft_picker(&project, &home);
             }
             Outcome::Ask(ask) => {
                 if self.new_project_of(&ask) {
@@ -186,7 +272,8 @@ impl Gerdr {
         self.forget_sides_home();
         self.life.open_shared = Some((project.clone(), home));
         if self.project.as_deref() == Some(project.as_str()) {
-            return self.open_pending_shared(&project);
+            self.open_pending_shared(&project);
+            return self.home_draft_now(&project);
         }
         self.ask_switch(crate::projects::quit::Switch {
             id: project,

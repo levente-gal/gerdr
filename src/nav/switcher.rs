@@ -90,6 +90,13 @@ pub enum Target {
     /// An agent CLI's command, to run in a new tab of workspace `.0` (see
     /// `Gerdr::new_agent`).
     NewAgent(usize, String),
+    /// An agent CLI's command, to draft a home's files (see
+    /// `Gerdr::start_home_draft`).
+    HomeDraft {
+        project: String,
+        home: std::path::PathBuf,
+        command: String,
+    },
     /// The config file, to edit.
     Settings,
     /// A project's file, by id, to edit in a new tab.
@@ -202,6 +209,7 @@ impl Target {
             | Target::ConnectMachine
             | Target::PauseAgents
             | Target::NewAgent(..)
+            | Target::HomeDraft { .. }
             | Target::TerminalReload
             | Target::Zoom(_)
             | Target::TextSize(_)
@@ -242,6 +250,7 @@ impl Target {
             | Target::ConnectMachine
             | Target::PauseAgents
             | Target::NewAgent(..)
+            | Target::HomeDraft { .. }
             | Target::TerminalReload
             | Target::Zoom(_)
             | Target::TextSize(_)
@@ -1085,7 +1094,9 @@ fn frecency_key(
         Target::Workspace(w) => format!("workspace:{}", workspace_dir(*w)?.display()),
         Target::Tab(w, t) => format!("tab:{}:{t}", workspace_dir(*w)?.display()),
         Target::Agent(key) => format!("agent:{key}"),
-        Target::NewAgent(_, command) => format!("agent-cli:{command}"),
+        Target::NewAgent(_, command) | Target::HomeDraft { command, .. } => {
+            format!("agent-cli:{command}")
+        }
         Target::StageModel(
             pick @ ModelPick {
                 of: ModelFor::StageEffort { .. },
@@ -1123,6 +1134,13 @@ fn frecency_key(
         | Target::Features
         | Target::UndoAfter(..)
         | Target::ImportProfile(_) => return None,
+    })
+}
+
+/// The icon of `agent`'s row.
+fn agent_icon(agent: &crate::agents::cli::CliAgent) -> ItemIcon {
+    (agent.icon.picture()).map_or(ItemIcon::Command, |picture| {
+        ItemIcon::Picture(picture.clone())
     })
 }
 
@@ -1277,6 +1295,30 @@ impl Gerdr {
     pub fn open_agent_picker(&mut self, w: usize) {
         self.refresh_cli_agents();
         let items = self.agent_entries(w);
+        self.pick_agent_of(items);
+    }
+
+    /// Open the switcher as the picker of the agent drafting the files of
+    /// project `project`'s home in `home`: the ones that can be told to.
+    pub(crate) fn open_draft_picker(&mut self, project: &str, home: &Path) {
+        self.refresh_cli_agents();
+        let items = (self.launcher.cli_agents.iter())
+            .filter(|agent| integrations::by_command(&agent.command).adds_dirs())
+            .map(|agent| {
+                let target = Target::HomeDraft {
+                    project: project.to_owned(),
+                    home: home.to_owned(),
+                    command: agent.command.clone(),
+                };
+                let text = format!("Draft with {}", agent.name);
+                let place = crate::sys::paths::tilde(home, crate::home_dir().as_deref());
+                Item::new(agent_icon(agent), text, format!("in {place}"), target)
+            })
+            .collect();
+        self.pick_agent_of(items);
+    }
+
+    fn pick_agent_of(&mut self, items: Vec<Item>) {
         if items.is_empty() {
             self.toast("No agent CLI found on PATH".into(), Level::Info);
             return;
@@ -1510,12 +1552,9 @@ impl Gerdr {
             .cli_agents
             .iter()
             .map(|agent| {
-                let icon = agent.icon.picture().map_or(ItemIcon::Command, |picture| {
-                    ItemIcon::Picture(picture.clone())
-                });
                 let target = Target::NewAgent(w, agent.command.clone());
                 Item::new(
-                    icon,
+                    agent_icon(agent),
                     format!("New {} agent", agent.name),
                     format!("in {}", ws.name),
                     target,
@@ -1903,6 +1942,11 @@ impl Gerdr {
                     None => self.new_agent(w, &command),
                 }
             }
+            Target::HomeDraft {
+                project,
+                home,
+                command,
+            } => self.start_home_draft(project, home, command),
             Target::TerminalReload => self.toggle_terminal_reload(),
             Target::Zoom(step) => self.step_zoom(step),
             Target::TextSize(step) => self.step_text_size(step),

@@ -12,6 +12,7 @@ use smithay::{
     utils::{Logical, Size},
 };
 
+use super::add::ignore_line;
 use super::{
     Ask, Author, CopyFile, Entry, Github, Plan, RepoFrom, RepoPlan, Review, Standing, Step, Work,
 };
@@ -142,6 +143,8 @@ pub(crate) enum Outcome {
     Ask(Ask),
     /// Open the project's workspaces from the home in this folder.
     Open(PathBuf),
+    /// Pick an agent to draft the files of the home in this folder.
+    Draft(PathBuf),
 }
 
 /// What a key does, as the form's table says.
@@ -154,6 +157,7 @@ enum Key {
     Remove,
     Line,
     Skip,
+    Draft,
     Go,
     Esc,
 }
@@ -170,6 +174,8 @@ struct KeyCtx {
     /// The page has files to copy on offer, or a setup that failed: what
     /// can be let go.
     offer: bool,
+    /// A home just set up, an agent can draft in.
+    draft: bool,
     /// Its primary button can be pressed.
     go: bool,
 }
@@ -227,6 +233,12 @@ const KEYS: &[Binding<KeyCtx, Key>] = &[
         does: |c| c.offer.then_some(Key::Skip),
         footer: true,
         f1: "Copy none of the files, or leave a failed setup where it is",
+    },
+    Binding {
+        chord: "Ctrl+Alt+D",
+        does: |c| c.draft.then_some(Key::Draft),
+        footer: true,
+        f1: "Have an agent draft the home's files",
     },
     Binding {
         chord: "Tab",
@@ -410,7 +422,8 @@ impl Reviewed {
 
     /// The `.gitignore`'s lines, the entries ticked left out of it.
     fn gitignore(&self) -> Vec<String> {
-        let names = |line: &str, entry: &Entry| line.trim().trim_matches('/') == entry.name;
+        let names =
+            |line: &str, entry: &Entry| line.trim_end_matches('/') == ignore_line(&entry.name);
         let mut lines: Vec<String> = (self.review.gitignore.lines())
             .filter(|line| !self.entries.iter().any(|e| e.commit && names(line, e)))
             .map(str::to_owned)
@@ -418,7 +431,7 @@ impl Reviewed {
         for entry in self.entries.iter().filter(|e| !e.commit) {
             if !lines.iter().any(|line| names(line, entry)) {
                 let end = if entry.dir { "/" } else { "" };
-                lines.push(format!("/{}{end}", entry.name));
+                lines.push(format!("{}{end}", ignore_line(&entry.name)));
             }
         }
         lines
@@ -519,6 +532,18 @@ impl Form {
             error: None,
             hover: None,
             typed: false,
+        }
+    }
+
+    /// Start the form on `typed`, the folder of a new project or a
+    /// repository of it, unless it was typed in already.
+    pub fn starts_on(&mut self, typed: &str) {
+        let field = match repo_url(typed, crate::home_dir().as_deref()) {
+            Some(_) => &mut self.source,
+            None => &mut self.folder,
+        };
+        if field.trim().is_empty() {
+            field.set(typed);
         }
     }
 
@@ -873,6 +898,7 @@ impl Form {
             choice: at == Some(Spot::GithubOwner),
             remove: matches!(at, Some(Spot::Repo(_))),
             offer: self.offers() || self.page == Page::Progress && self.failed(),
+            draft: self.drafts(),
             go: self.go_word().is_some(),
         }
     }
@@ -880,6 +906,15 @@ impl Form {
     /// Whether files to copy are on offer.
     fn offers(&self) -> bool {
         self.page == Page::Progress && self.done() && !self.files.is_empty()
+    }
+
+    /// Whether an agent can draft the files of the home set up.
+    fn drafts(&self) -> bool {
+        self.page == Page::Progress
+            && self.done()
+            && !self.offers()
+            && self.waits != Waits::Next
+            && self.work().is_some_and(|w| !w.add)
     }
 
     /// The primary button's label, when there is one.
@@ -901,6 +936,12 @@ impl Form {
             Page::Review => vec![("Back", Key::Esc)],
             Page::Progress if self.offers() => vec![("Skip", Key::Skip)],
             Page::Progress if self.failed() => vec![("Close", Key::Esc), ("Stop here", Key::Skip)],
+            Page::Progress if self.drafts() => {
+                vec![
+                    ("Close", Key::Esc),
+                    ("Draft with agent\u{2026}", Key::Draft),
+                ]
+            }
             _ => vec![("Close", Key::Esc)],
         };
         buttons.extend(self.go_word().map(|word| (word, Key::Go)));
@@ -919,6 +960,7 @@ impl Form {
             Key::Remove => "remove".into(),
             Key::Skip if self.offers() => "skip".into(),
             Key::Skip => "stop here".into(),
+            Key::Draft => "draft".into(),
             Key::Esc if self.page == Page::Review => "back".into(),
             Key::Esc if self.typed => "keep draft".into(),
             Key::Esc => "close".into(),
@@ -1015,6 +1057,7 @@ impl Form {
                 }
             }
             Key::Skip => return Some(self.skip()),
+            Key::Draft => return self.draft(),
             // Not from a file's text: a line break was meant, maybe.
             Key::Go if self.on_file() && !mods.ctrl => self.step(false),
             Key::Go => return self.go(),
@@ -1042,6 +1085,10 @@ impl Form {
             true => Outcome::Close { done: true },
             false => self.copy(Vec::new()),
         }
+    }
+
+    fn draft(&self) -> Option<Outcome> {
+        Some(Outcome::Draft(self.work()?.plan.folder.clone()))
     }
 
     fn copy(&mut self, files: Vec<CopyFile>) -> Outcome {
@@ -1241,6 +1288,7 @@ impl Form {
             HomeSetupHit::Button(i) => {
                 return match self.buttons().get(i)?.1 {
                     Key::Skip => Some(self.skip()),
+                    Key::Draft => self.draft(),
                     Key::Go => {
                         // What is being added goes along.
                         if self.adds() {
@@ -1301,9 +1349,10 @@ pub(crate) fn ended(standing: &Standing, name: &str) -> Option<(String, bool)> {
         Standing::Failed { work, .. } if work.steps.iter().all(|(_, done)| *done) => {
             Some((format!("Copying files into {name} failed"), false))
         }
-        Standing::Done { work, .. } if work.add && work.steps.is_empty() => {
-            Some((format!("{name}'s ignored files were looked for"), true))
-        }
+        Standing::Done { work, .. } if work.add && work.steps.is_empty() => Some((
+            format!("{name}'s clones lack files your other checkouts have"),
+            true,
+        )),
         Standing::Done { work, .. } if work.add => {
             Some((format!("Repository added to {name}"), true))
         }
@@ -1623,6 +1672,11 @@ pub(crate) mod tests {
             work: work(false, 8),
             offer: offer(),
         });
+        let mut draft = Form::new(Kind::Setup, "acme", "Acme");
+        draft.came(Standing::Done {
+            work: work(false, 8),
+            offer: Vec::new(),
+        });
         let home = PathBuf::from("/srv/acme");
         let mut add = Form::new(Kind::Add { home }, "acme", "Acme");
         add.came(Standing::Idle);
@@ -1637,6 +1691,7 @@ pub(crate) mod tests {
             ("home_setup_working", working),
             ("home_setup_failed", stopped),
             ("home_setup_done", done),
+            ("home_setup_draft", draft),
             ("home_setup_add", add),
         ]
         .map(|(name, form)| (name, form.view(size)))
@@ -1646,7 +1701,7 @@ pub(crate) mod tests {
     #[test]
     fn its_keys_table_holds_together() {
         let mut ctxs = Vec::new();
-        for bits in 0..128u32 {
+        for bits in 0..256u32 {
             let bit = |n: u32| bits & (1 << n) != 0;
             ctxs.push(KeyCtx {
                 spots: bit(0),
@@ -1656,6 +1711,7 @@ pub(crate) mod tests {
                 remove: bit(4),
                 offer: bit(5),
                 go: bit(6),
+                draft: bit(7),
             });
         }
         key_table::check(KEYS, &ctxs);
@@ -1751,6 +1807,17 @@ pub(crate) mod tests {
         });
         assert_eq!(form.error.as_deref(), Some("no such folder"));
         assert!(press(&mut form, "Enter").is_some());
+    }
+
+    #[test]
+    fn it_starts_on_what_the_new_project_form_has() {
+        let mut form = Form::new(Kind::New, "", "Acme");
+        form.starts_on("acme-org/no-such-folder-repo");
+        form.starts_on("/srv/acme");
+        assert_eq!(&*form.source, "acme-org/no-such-folder-repo");
+        assert_eq!(&*form.folder, "/srv/acme");
+        form.starts_on("/srv/other");
+        assert_eq!(&*form.folder, "/srv/acme");
     }
 
     #[test]
@@ -1910,7 +1977,12 @@ pub(crate) mod tests {
             panic!("it copies");
         };
         assert_eq!(files.len(), 2);
+        assert_eq!(press(&mut form, "Ctrl+Alt+D"), None, "first the copy");
         form.came(done(Vec::new()));
+        assert_eq!(
+            press(&mut form, "Ctrl+Alt+D"),
+            Some(Outcome::Draft("/srv/acme".into()))
+        );
         assert_eq!(
             press(&mut form, "Enter"),
             Some(Outcome::Open("/srv/acme".into()))

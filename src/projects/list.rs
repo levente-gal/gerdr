@@ -211,6 +211,7 @@ mod tests {
             ago: String::new(),
             running: None,
             current: false,
+            home: false,
         };
         (name.into(), row)
     }

@@ -16,8 +16,9 @@ pub fn ignore_line(name: &str) -> String {
     let mut line = String::from("/");
     for c in name.chars() {
         match c {
-            // A line can't hold these: any one character.
-            '\n' | '\r' => line.push('?'),
+            // A line can't hold these (the last: what isn't UTF-8, of any
+            // length): anything.
+            '\n' | '\r' | '\u{FFFD}' => line.push('*'),
             '\\' | '*' | '?' | '[' => line.extend(['\\', c]),
             c => line.push(c),
         }

@@ -1488,6 +1488,10 @@ impl Daemon {
         &mut self.state.homes
     }
 
+    pub(crate) fn engine(&mut self) -> &mut engine::Engine {
+        &mut self.engine
+    }
+
     /// Send `reply` to every client.
     pub(crate) fn tell_everyone(&mut self, reply: Reply) {
         self.state.tell_those(|_| true, || reply);

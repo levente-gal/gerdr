@@ -381,6 +381,9 @@ pub struct Life {
     pub starting: HashSet<String>,
     /// The project to show once its start commands are done.
     pub pending_enter: Option<PendingEnter>,
+    /// A project whose home's `AGENTS.md` an agent is to draft once it is
+    /// shown, by id, and the agent's command.
+    pub home_draft: Option<(String, String)>,
     /// A project just made from a shared file, by id, and the home folder
     /// holding the file: its workspaces open once it is shown.
     pub open_shared: Option<(String, std::path::PathBuf)>,

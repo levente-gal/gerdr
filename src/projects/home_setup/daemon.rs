@@ -7,8 +7,18 @@ use std::sync::{Arc, Mutex, Weak};
 
 use super::steps::{self, Shown};
 use super::{Ask, Author, CopyFile, Plan, RepoFrom, Standing, Step, Work, found};
+use crate::agents::integrations::by_command;
+use crate::feature::agents::with_prompt;
 use crate::flow::{Daemon, Level, Reply};
 use crate::projects::{settings, shared, valid_id, write_atomic};
+
+/// What the agent drafting a home's files is told.
+const DRAFT: &str = "Draft this home repository's files: read the repositories in this folder, \
+then improve AGENTS.md and .gerdr/project.toml here. AGENTS.md is what an agent should know to \
+work across them: what each is for, how they fit together, how to run and test the whole. Do not \
+repeat what a repository's own AGENTS.md says; point to it. Do not copy secrets, tokens or \
+environment values anywhere, and do not open .env files. Keep project.toml's format. Do not \
+commit: the user reviews and commits.";
 
 /// The home setups the daemon holds.
 pub(crate) struct Homes {
@@ -42,7 +52,7 @@ impl Homes {
 }
 
 /// Where project `project`'s standing is kept, under data folder `root`.
-fn path(root: &Path, project: &str) -> PathBuf {
+pub(super) fn path(root: &Path, project: &str) -> PathBuf {
     root.join("home-setup").join(format!("{project}.json"))
 }
 
@@ -73,9 +83,13 @@ fn kept(path: &Path) -> Standing {
 impl Daemon {
     /// Do `ask` for project `project`'s home setup.
     pub(crate) fn home_setup(&mut self, project: &str, ask: Ask) -> Reply {
-        match self.home_ask(project, ask) {
-            Ok(()) => Reply::Done {
-                value: serde_json::Value::Null,
+        let answer = match ask {
+            Ask::Draft { agent } => self.home_draft(project, &agent).map(Into::into),
+            ask => (self.home_ask(project, ask)).map(|()| serde_json::Value::Null),
+        };
+        match answer {
+            Ok(value) => Reply::Done {
+                value,
                 said: Vec::new(),
                 changed: Vec::new(),
             },
@@ -84,6 +98,37 @@ impl Daemon {
                 level: Level::Warning,
             },
         }
+    }
+
+    /// Start the agent CLI `command` in project `project`'s home, set up, to
+    /// draft its files: its pane.
+    fn home_draft(&mut self, project: &str, command: &str) -> Result<String, String> {
+        if !valid_id(project) {
+            return Err(format!("{project:?} isn't a valid project id"));
+        }
+        let Standing::Done { work, .. } = self.home_standing(project) else {
+            return Err("The home isn't set up yet".into());
+        };
+        let engine = self.engine();
+        // It comes from a client: only one of the agents installed.
+        let mut installed = engine.view.cli_agents.iter();
+        let Some(agent) = installed.find(|a| a.command == command).cloned() else {
+            return Err(format!("{command:?} is no agent installed here"));
+        };
+        // Another may read a bare argument as something else.
+        if !by_command(&agent.command).adds_dirs() {
+            return Err(format!("{} can't be told what to do", agent.name));
+        }
+        let home = work.plan.folder.as_path();
+        let title = match work.plan.name.is_empty() {
+            true => project,
+            false => &work.plan.name,
+        };
+        let line = with_prompt(&agent.command, DRAFT);
+        let tab = format!("{} draft", agent.name);
+        (engine.open_tab((project, home, title), &tab, home, &line))
+            .inspect_err(|why| tracing::warn!("home setup of {project}: no draft: {why}"))
+            .map_err(|why| format!("Couldn't open a tab for {}: {why}", agent.name))
     }
 
     fn home_ask(&mut self, project: &str, ask: Ask) -> Result<(), String> {
@@ -99,7 +144,8 @@ impl Daemon {
             return Err("This project's home setup is still at work".into());
         }
         match ask {
-            Ask::Standing => {}
+            // Answered by `home_setup`.
+            Ask::Standing | Ask::Draft { .. } => {}
             Ask::Look {
                 name,
                 folder,
@@ -126,7 +172,14 @@ impl Daemon {
                     project_toml: review.plan.project_toml,
                 };
                 let start = Standing::Working(work.clone());
-                let job = move |w: &Worker| w.run(work, Some(shown), None);
+                let job = move |w: &Worker| {
+                    let mut work = work;
+                    match steps::with_new_urls(&work.plan, &w.gh) {
+                        Ok(text) => work.plan.project_toml = text,
+                        Err(why) => return Standing::Failed { work, why },
+                    }
+                    w.run(work, Some(shown), None)
+                };
                 self.home_work(project, start, job)?;
             }
             Ask::Continue { url } => {
@@ -162,16 +215,19 @@ impl Daemon {
                 self.home_work(project, start, job)?;
             }
             Ask::CopyOffer { home } => {
-                not_failed(&now)?;
+                if now != Standing::Idle {
+                    tracing::info!("home setup of {project}: one stands, no copy is offered");
+                    return Ok(());
+                }
                 home_there(&home)?;
                 let work = Work {
                     plan: plan_of(home),
                     add: true,
                     steps: Vec::new(),
                 };
-                let job = move |w: &Worker| {
-                    let offer = w.offer(&work);
-                    Standing::Done { work, offer }
+                let job = move |w: &Worker| match w.offer(&work) {
+                    offer if offer.is_empty() => Standing::Idle,
+                    offer => Standing::Done { work, offer },
                 };
                 self.home_work(project, Standing::Looking, job)?;
             }
@@ -693,14 +749,21 @@ esac
             folder: folder.into(),
             from: RepoFrom::New { github },
         };
-        let there = Github {
-            owner: "org".into(),
-            name: "lib".into(),
+        // Under the home's owner, then the one the user picks.
+        let lib = |owner: &str| {
+            let (owner, name) = (owner.into(), "lib".into());
+            new("lib", Some(Github { owner, name }))
         };
-        repos.extend([new("lib", Some(there)), new("local", None)]);
-        let plan = look(&daemon, None, Some(repos)).plan;
+        repos.extend([lib(""), new("local", None)]);
+        let mut plan = look(&daemon, None, Some(repos)).plan;
+        let at = plan.repos.iter().position(|r| r.folder == "lib").unwrap();
+        assert_eq!(plan.repos[at], lib("me"));
+        assert!(plan.project_toml.contains("me/lib.git"));
+        plan.repos[at] = lib("org");
         done(&start(&daemon, plan));
         assert!(home.join("api/.git").is_dir());
+        let toml = std::fs::read_to_string(home.join(shared::FILE)).unwrap();
+        assert!(toml.contains("org/lib.git") && !toml.contains("me/lib.git"));
         assert_eq!(
             files_at(&home.join("local"), "HEAD").unwrap(),
             ["README.md"]
@@ -900,8 +963,15 @@ esac
         assert!(why.contains("there already"), "{why}");
         assert!(ask(&daemon, add("../x", clone())).is_err());
 
-        let offered = ask(&daemon, Ask::CopyOffer { home: home.clone() }).unwrap();
-        assert!(matches!(offered, Standing::Done { .. }));
+        // No offer goes over what stands; with none, and nothing to copy,
+        // nothing is left standing.
+        let offer = || Ask::CopyOffer { home: home.clone() };
+        let stands = ask(&daemon, Ask::Standing).unwrap();
+        assert!(matches!(stands, Standing::Failed { .. }));
+        assert_eq!(ask(&daemon, offer()).unwrap(), stands);
+        ask(&daemon, Ask::Dismiss).unwrap();
+        assert_eq!(ask(&daemon, offer()).unwrap(), Standing::Idle);
+        done(&ask(&daemon, add("more", RepoFrom::New { github: None })).unwrap());
         let file = CopyFile {
             from: "/etc/passwd".into(),
             to: home.join("x"),
@@ -909,6 +979,52 @@ esac
         };
         assert!(ask(&daemon, Ask::Copy { files: vec![file] }).is_err());
         done(&ask(&daemon, Ask::Copy { files: Vec::new() }).unwrap());
+    }
+
+    #[test]
+    fn an_agent_drafts_in_a_home_that_is_set_up() {
+        let tmp = TempDir::new();
+        let home = tmp.0.join("home");
+        let (daemon, _said) = daemon(&tmp, &[]);
+        let mut held = daemon.lock().unwrap();
+        let mut shop = crate::projects::hooks::tests::project(&[]);
+        (shop.id, shop.session) = ("shop".into(), "gerdr-shop".into());
+        let herdr = crate::flow::engine::Fake::default();
+        let opened = herdr.opened.clone();
+        let engine = held.engine();
+        engine.herdr = Box::new(herdr);
+        engine.projects.projects.push(shop);
+        engine.view.cli_agents = [("Codex", "codex"), ("OpenCode", "opencode")]
+            .map(|(name, command)| crate::agents::cli::CliAgent {
+                name: name.into(),
+                command: command.into(),
+                icon: crate::agents::icons::AgentIcon::from_agent(command),
+            })
+            .into();
+        let draft = |held: &mut Daemon, agent: &str| {
+            let agent = agent.to_owned();
+            held.home_setup("shop", Ask::Draft { agent })
+        };
+        let refused = |reply| matches!(reply, Reply::Refused { .. });
+        assert!(refused(draft(&mut held, "codex")), "nothing is set up");
+        let work = Work {
+            plan: plan_of(home.clone()),
+            add: false,
+            steps: Vec::new(),
+        };
+        let offer = Vec::new();
+        held.home_stands("shop", Standing::Done { work, offer });
+        assert!(refused(draft(&mut held, "rm -rf x")), "no agent");
+        assert!(refused(draft(&mut held, "opencode")), "it can't be told");
+        assert!(opened.lock().unwrap().is_empty());
+        let Reply::Done { value, .. } = draft(&mut held, "codex") else {
+            panic!("it starts");
+        };
+        assert_eq!(value, "p1");
+        let opened = opened.lock().unwrap();
+        let (session, dir, line) = &opened[0];
+        assert_eq!((session.as_str(), dir), ("gerdr-shop", &home));
+        assert!(line.starts_with("codex ") && line.contains("Do not commit"));
     }
 
     #[test]

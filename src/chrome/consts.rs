@@ -371,8 +371,12 @@ pub(super) const RADIO_SIZE: i32 = 16;
 pub(super) fn error_height() -> i32 {
     line(small_font_size(), 9)
 }
-/// Cancel and Create & switch: labels and widths.
-pub(super) const FORM_BUTTONS: [(&str, i32); 2] = [("Cancel", 84), ("Create & switch", 136)];
+/// The form's buttons: labels and widths.
+pub(super) const FORM_BUTTONS: [(&str, i32); 3] = [
+    ("Set up home\u{2026}", 136),
+    ("Cancel", 84),
+    ("Create & switch", 136),
+];
 
 /// How high a pane's bar is: the band along its pane's top, over its
 /// window, which starts under it. The bar's buttons are this wide, this

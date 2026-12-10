@@ -9,11 +9,11 @@ use super::{
     PROJECT_MENU_PADDING, PROJECT_MENU_TOP, PROJECT_MENU_WIDTH, Painter, Palette, ProjectRow,
     QUIT_BUTTON_GAP, RADIO_SIZE, RENAME_INSET, ROW_BUTTON_GAP, ROW_BUTTON_INSET,
     ROW_HIGHLIGHT_RADIUS, ROW_INSET, Rect, SHADOW, arrow, band, cross, detail_font_size,
-    error_height, field_text, file, focus_ring, folder, font_size, footer_hint_spots, form_field,
-    form_row, hash_mark, hint_at, hint_strs, icon_sdf, kind_height, label_font_size, mix, pencil,
-    phys, plus, project_menu_footer, project_menu_input, project_menu_row, project_menu_section,
-    quit_button, rect_px, rename_field_px, row_button, search::query_text, sliders,
-    small_font_size, stop, suggestion_row,
+    error_height, field_text, file, focus_ring, folder, folder_plus, font_size, footer_hint_spots,
+    form_field, form_row, git_branch, hash_mark, hint_at, hint_strs, icon_sdf, kind_height,
+    label_font_size, mix, pencil, phys, plus, project_menu_footer, project_menu_input,
+    project_menu_row, project_menu_section, quit_button, rect_px, rename_field_px, row_button,
+    search::query_text, sliders, small_font_size, stop, suggestion_row,
 };
 use crate::WorkspaceKind;
 use crate::projects::list::RowTops;
@@ -101,6 +101,8 @@ pub enum FormField {
     Kind,
     /// Where a repository is cloned, in `Kind`'s place.
     Into,
+    /// A home repository for it, set up in its own form.
+    Home,
     Cancel,
     Create,
 }
@@ -115,6 +117,10 @@ pub enum RowButton {
     /// Its shared file in its home folder: written once, then opened.
     Share,
     Rename,
+    /// Its home repository, set up (see `projects::home_setup`).
+    SetUpHome,
+    /// A repository added to its home repository.
+    AddRepository,
     /// Its id, changed (see `project_rename`).
     ChangeId,
     Stop,
@@ -131,6 +137,8 @@ impl RowButton {
                 "Share: write its shared file, or open it once there is one",
                 "Ctrl+Alt+U",
             ),
+            RowButton::SetUpHome => ("Set up home repository", "Ctrl+Alt+H"),
+            RowButton::AddRepository => ("Add repository", "Ctrl+Alt+R"),
             RowButton::Rename => ("Rename", "F2"),
             RowButton::ChangeId => ("Change the id", "Shift+F2"),
             RowButton::Stop => ("Stop its session", "Ctrl+Q"),
@@ -198,6 +206,7 @@ pub struct FormLayout {
     /// The line saying why the project can't be created, under the field at
     /// fault; of no height without an error.
     pub error: Rect,
+    pub home: Rect,
     pub cancel: Rect,
     pub create: Rect,
 }
@@ -407,13 +416,17 @@ impl EntryLook {
 
 /// The buttons a project row shows, selected or under the pointer, left
 /// to right:
-/// settings, its file and rename always; its shared file on the current
-/// one (more buttons would reach over its name); unless it is the current project,
+/// settings, its file and rename always; its shared file and its home
+/// repository on the current one (more buttons would reach over its name); unless it is the current project,
 /// change its id, stop while its session may run, and forget.
 pub(super) fn row_buttons(row: &ProjectRow) -> Vec<RowButton> {
     let mut buttons = vec![RowButton::Settings, RowButton::ProjectFile];
     if row.current {
         buttons.push(RowButton::Share);
+        buttons.push(match row.home {
+            true => RowButton::AddRepository,
+            false => RowButton::SetUpHome,
+        });
     }
     buttons.push(RowButton::Rename);
     if !row.current {
@@ -514,7 +527,7 @@ pub(super) fn form_layout(form: &FormView, x: i32, w: i32, y: &mut i32) -> FormL
     }
     let error = error.unwrap_or_else(|| rect(field_x, *y, field_w, 0));
     *y += FORM_GAP;
-    let [(_, cancel_w), (_, create_w)] = FORM_BUTTONS;
+    let [(_, home_w), (_, cancel_w), (_, create_w)] = FORM_BUTTONS;
     let create = rect(right - create_w, *y, create_w, quit_button());
     let cancel = rect(
         create.loc.x - QUIT_BUTTON_GAP - cancel_w,
@@ -522,6 +535,7 @@ pub(super) fn form_layout(form: &FormView, x: i32, w: i32, y: &mut i32) -> FormL
         cancel_w,
         quit_button(),
     );
+    let home = rect(x + FORM_PADDING, *y, home_w, quit_button());
     *y += quit_button() + FORM_GAP;
     FormLayout {
         name,
@@ -531,6 +545,7 @@ pub(super) fn form_layout(form: &FormView, x: i32, w: i32, y: &mut i32) -> FormL
         into,
         suggestions,
         error,
+        home,
         cancel,
         create,
     }
@@ -571,7 +586,9 @@ impl ProjectMenuLayout {
     pub fn controls(&self) -> Vec<Rect> {
         let mut out: Vec<Rect> = self.hints.iter().map(|(_, rect)| *rect).collect();
         if let Some(f) = &self.form {
-            out.extend([f.name, f.folder, f.browse, f.cancel, f.create, f.into]);
+            out.extend([
+                f.name, f.folder, f.browse, f.home, f.cancel, f.create, f.into,
+            ]);
             out.extend(f.kinds.iter().map(|(_, rect)| *rect));
             out.extend(f.suggestions.iter().copied());
         } else {
@@ -620,6 +637,7 @@ pub fn project_menu_hit(
             (form.folder, FormField::Folder),
             (form.browse, FormField::Browse),
             (form.into, FormField::Into),
+            (form.home, FormField::Home),
             (form.cancel, FormField::Cancel),
             (form.create, FormField::Create),
         ];
@@ -1126,6 +1144,8 @@ impl Painter {
                 RowButton::Settings => sliders(x, y, s),
                 RowButton::ProjectFile => file(x, y, s),
                 RowButton::Share => arrow(true, x, y, s),
+                RowButton::SetUpHome => git_branch(x, y, s),
+                RowButton::AddRepository => folder_plus(x, y, s),
                 RowButton::Rename => pencil(x, y, s),
                 RowButton::ChangeId => hash_mark(x, y, s),
                 RowButton::Stop => stop(x, y, s),
@@ -1321,13 +1341,14 @@ impl Painter {
             );
         }
 
-        let [(cancel_label, _), (create_label, _)] = FORM_BUTTONS;
+        let [(home_label, _), (cancel_label, _), (create_label, _)] = FORM_BUTTONS;
         let create_label = if form.into.is_some() {
             "Clone & switch"
         } else {
             create_label
         };
         for (label, rect, field, primary) in [
+            (home_label, layout.home, FormField::Home, false),
             (cancel_label, layout.cancel, FormField::Cancel, false),
             (create_label, layout.create, FormField::Create, true),
         ] {
@@ -1498,6 +1519,7 @@ mod tests {
             ago: "2h ago".into(),
             running,
             current,
+            home: false,
         }
     }
 
@@ -1845,10 +1867,10 @@ mod tests {
 
         // Row buttons: on the hovered project row (and the selected one),
         // and which depend on whether it is current and runs.
-        use RowButton::{ChangeId, Forget, ProjectFile, Rename, Settings, Share, Stop};
+        use RowButton::{ChangeId, Forget, ProjectFile, Rename, SetUpHome, Settings, Share, Stop};
         let expected: [&[RowButton]; 8] = [
             &[],
-            &[Settings, ProjectFile, Share, Rename],
+            &[Settings, ProjectFile, Share, SetUpHome, Rename],
             &[],
             &[Settings, ProjectFile, Rename, ChangeId, Stop, Forget],
             &[Settings, ProjectFile, Rename, ChangeId, Forget],

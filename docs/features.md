@@ -540,6 +540,10 @@ a plain project. A repository cloned there already isn't cloned again: the
 project starts on it. A url pasted in the menu's search opens the form
 filled in.
 
+Once every repo of a Clone tab is cloned, a form offers the ignored files
+your other checkouts of them have and these lack: `.env` files ticked,
+databases not. Nothing there is overwritten.
+
 Once the home holds the file (written here or brought by a pull), the
 sidebar shows workspaces outside it under **Sides**, after the project's
 own and before the features: gerdr's repository, `~`, the Cursor app (in
@@ -601,6 +605,40 @@ rows = [
 [[workspace.tab]]
 rows = [["https://github.com/o/api/actions"]]
 ```
+
+## Home repositories
+
+A home repository (ADR 0011) holds a project's other repositories, which it
+ignores, and the files that go across them: the shared project file and
+`AGENTS.md`. **Set up home repository** makes one: Ctrl+Alt+H in the project
+menu, the branch button on the project shown's row, or **Set up home…** in
+the new project form.
+
+- **Folder and repositories.** The project's own are listed. Add one by its
+  url or GitHub `owner/repo`, cloned, or by a plain name, made new and empty
+  (Space ticks a private GitHub repository for it). None at all is fine: one
+  is added later. The home goes in the folder the repositories are in, unless
+  it holds other projects' too; then in a new folder, with fresh clones.
+  gerdr never moves a checkout.
+- **Review.** Nothing is written before Start. The shared file and `AGENTS.md`
+  are edited in place. Other things in the folder are ignored by git unless
+  ticked. The commit's author is taken from the repositories. The home gets a
+  private GitHub repository, `<project>-ai-setup`, unless unticked.
+- **Progress.** The flow daemon does the steps, with the form or gerdr closed
+  too; a toast says how it ended. One that fails keeps what is done:
+  **Continue** goes on from there, **Stop here** leaves it. When GitHub
+  refuses, make the repository yourself and paste its url. git has no
+  terminal to ask in: load a key with a passphrase in the ssh agent first.
+
+Once done, the form offers ignored files (`.env`, databases) from your other
+checkouts, then **Open project** opens its workspaces, and **Draft with
+agent…** (Ctrl+Alt+D) also starts an agent in the home that improves its
+files, for you to commit.
+
+With a home repository, the menu's button and Ctrl+Alt+R are **Add
+repository** instead: it clones or makes one in the home and edits
+`.gitignore`, `.graphifyignore` and the shared file's `[[repo]]` list, left
+for you to commit.
 
 ## Settings
 

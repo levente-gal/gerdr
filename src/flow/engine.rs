@@ -1321,16 +1321,29 @@ impl Engine {
         cwd: &Path,
         command: &str,
     ) -> Result<String, String> {
-        let (session, workspace, display) = self.panes_of(feature)?;
+        let (project, dir, title) = (&feature.project, &feature.dir, &feature.title);
+        self.open_tab((project, dir, title), tab, cwd, command)
+    }
+
+    /// Open a tab named `tab` running `command` in `cwd`, in the workspace
+    /// of `project` on `dir`, called `title` if it is made: its pane.
+    pub(crate) fn open_tab(
+        &mut self,
+        (project, dir, title): (&str, &Path, &str),
+        tab: &str,
+        cwd: &Path,
+        command: &str,
+    ) -> Result<String, String> {
+        let (session, workspace, display) = self.panes_in(project, dir)?;
         let at = Place {
             session: &session,
             workspace: workspace.as_deref(),
-            dir: &feature.dir,
-            title: &feature.title,
+            dir,
+            title,
             tab,
         };
         let pane = self.herdr.open(&at, cwd, command, &display)?;
-        let opened = (feature.project.clone(), pane.clone(), Instant::now());
+        let opened = (project.to_owned(), pane.clone(), Instant::now());
         self.opened.push(opened);
         self.facts.here.insert(pane.clone());
         Ok(pane)
@@ -1342,12 +1355,20 @@ impl Engine {
         &mut self,
         feature: &Feature,
     ) -> Result<(String, Option<String>, Display), String> {
-        let (project, dir) = (&feature.project, &feature.dir);
+        self.panes_in(&feature.project, &feature.dir)
+    }
+
+    /// `panes_of`, for the workspace of `project` on `dir`.
+    fn panes_in(
+        &mut self,
+        project: &str,
+        dir: &Path,
+    ) -> Result<(String, Option<String>, Display), String> {
         let session = self.session(project).ok_or("its project is gone")?;
         // The workspace a gerdr made for the folder: its herdr id is in the
         // record, as workspaces made before the folder tokens carry none.
         let workspace = (self.projects.project(project))
-            .and_then(|p| p.workspaces.iter().find(|w| &w.dir == dir))
+            .and_then(|p| p.workspaces.iter().find(|w| w.dir == dir))
             .and_then(|w| w.herdr_id.clone());
         // No gerdr ever told it one: its panes show no windows.
         let display = self.display.clone().unwrap_or_default();

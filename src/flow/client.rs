@@ -1062,12 +1062,22 @@ impl Gerdr {
         project: &str,
         ask: crate::projects::home_setup::Ask,
     ) -> bool {
+        self.flow_home_ask(project, ask).is_some()
+    }
+
+    /// `flow_home_setup`, and what the daemon answers: none when it didn't
+    /// take it.
+    pub(crate) fn flow_home_ask(
+        &mut self,
+        project: &str,
+        ask: crate::projects::home_setup::Ask,
+    ) -> Option<serde_json::Value> {
         let request = Request::HomeSetup {
             project: project.to_owned(),
             ask,
         };
         match self.flow.call(&request, COMMAND_TIME) {
-            Ok(Reply::Done { .. }) => return true,
+            Ok(Reply::Done { value, .. }) => return Some(value),
             Ok(Reply::Refused { why, level }) => self.toast_with(why, toast_level(level), None),
             Ok(Reply::Error { why }) => self.show_error(why),
             Ok(other) => {
@@ -1079,7 +1089,7 @@ impl Gerdr {
                 self.flow_down();
             }
         }
-        false
+        None
     }
 
     /// Take record `held` from the daemon in place of the one here, unless

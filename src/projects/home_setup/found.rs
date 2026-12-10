@@ -132,7 +132,7 @@ pub(super) fn holds_repo(path: &Path) -> bool {
 }
 
 /// What a setup would do.
-pub(super) fn look(ask: Look) -> Result<Review, String> {
+pub(super) fn look(mut ask: Look) -> Result<Review, String> {
     let (gh, name) = (ask.gh, ask.name.trim().to_owned());
     if name.is_empty() {
         return Err("The project has no name".into());
@@ -146,6 +146,26 @@ pub(super) fn look(ask: Look) -> Result<Review, String> {
         Some(_) => Vec::new(),
         None => self::tops(&all.iter().flat_map(dirs).collect::<Vec<_>>()),
     };
+    let mut notes = Vec::new();
+    let owners = owners(gh, &mut notes);
+    let theirs = origins.iter().filter_map(|url| github_owner(url));
+    let owner = { theirs }
+        .find(|owner| owners.contains(owner))
+        .or_else(|| owners.first().cloned());
+    // A new one's owner is the home's, until the user picks another.
+    for repo in ask.repos.iter_mut().flatten() {
+        if let RepoFrom::New { github: Some(new) } = &mut repo.from
+            && new.owner.is_empty()
+        {
+            new.owner = owner.clone().ok_or_else(|| {
+                format!(
+                    "{}: untick {}'s GitHub repository, or sign gh in",
+                    notes.join(". "),
+                    repo.folder
+                )
+            })?;
+        }
+    }
     let asked = ask.repos.as_deref().unwrap_or_default();
     steps::repos_ok(asked)?;
     // The repositories in `folder` that aren't the project's.
@@ -165,7 +185,6 @@ pub(super) fn look(ask: Look) -> Result<Review, String> {
             .collect()
     };
 
-    let mut notes = Vec::new();
     let slug = slugify(&name, &[]);
     let home_name = format!("{slug}-ai-setup");
     // The folder holding the most of the project's repositories.
@@ -308,11 +327,6 @@ pub(super) fn look(ask: Look) -> Result<Review, String> {
 
     let homes = crate::home_dir();
     let who = runner::guess_identity(&tops, homes.as_slice());
-    let owners = owners(gh, &mut notes);
-    let theirs = origins.iter().filter_map(|url| github_owner(url));
-    let owner = { theirs }
-        .find(|owner| owners.contains(owner))
-        .or_else(|| owners.first().cloned());
     let plan = Plan {
         name,
         repos,
