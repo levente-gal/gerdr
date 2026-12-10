@@ -188,8 +188,15 @@ impl Daemon {
                 };
                 let url = (url.map(|u| u.trim().to_owned())).filter(|u| !u.is_empty());
                 url.as_deref().map_or(Ok(()), steps::url_ok)?;
+                // Files edited since are written over only once that was said.
+                let next = work.steps.iter().find(|(_, done)| !done);
+                let said = matches!(next, Some((Step::Files, _)));
+                let shown = (!said).then(|| Shown {
+                    agents_md: work.plan.agents_md.clone(),
+                    project_toml: work.plan.project_toml.clone(),
+                });
                 let start = Standing::Working(work.clone());
-                let job = move |w: &Worker| w.run(work, None, url);
+                let job = move |w: &Worker| w.run(work, shown, url);
                 self.home_work(project, start, job)?;
             }
             Ask::Add { home, repo } => {
@@ -878,6 +885,11 @@ esac
         assert!(work.steps[0].1);
         let old = tmp.0.join("elsewhere/later");
         repo(&tmp, &old);
+        // Edited while it waited: said once before it is written over.
+        std::fs::write(home.join("AGENTS.md"), "mine").unwrap();
+        let (_, why) = failed(go_on(&again, None));
+        assert!(why.contains("changed since"), "{why}");
+        assert_eq!(std::fs::read(home.join("AGENTS.md")).unwrap(), b"mine");
         done(&go_on(&again, None));
         assert!(home.join("later/.git").is_dir());
         assert!(!home.join(".git/gerdr-setup").exists());
