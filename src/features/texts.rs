@@ -341,7 +341,9 @@ pub(super) fn new_feature_view(dialog: &NewFeatureDialog, project: String) -> Ne
     };
     let found = |root: &Root| {
         let n = root.repos.len();
-        if root.multi {
+        if n == 0 {
+            format!("In {} \u{b7} no repositories yet", short_folder(&root.path))
+        } else if root.multi {
             format!("In {} \u{b7} {n} repositories", short_folder(&root.path))
         } else {
             format!("In {}", short_folder(&root.path))
