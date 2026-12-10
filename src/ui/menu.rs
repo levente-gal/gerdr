@@ -32,6 +32,8 @@ pub enum MenuAction {
     EditSetting(crate::projects::settings_panel::Item),
     /// Run project `.0`'s start commands now.
     RunStartCommands(String),
+    /// Show project `.0`'s home setup: its toast's button.
+    HomeSetup(String),
     /// Start the flow daemon again: the toast saying it isn't running.
     RestartFlow,
     /// Put back the files gerdr changed to hear agents live: its toast's
@@ -709,6 +711,7 @@ impl Gerdr {
             }
             MenuAction::GoToVisited(id, back) => self.go_to_visited(id, back),
             MenuAction::ReposAction(button) => self.repos_press(button),
+            MenuAction::HomeSetup(id) => self.show_home_setup(&id),
             MenuAction::SetGitIdentity => self.open_identity(),
             MenuAction::Unstage(root, files) => self.unstage(root, files),
             MenuAction::RaiseInotifyLimit => self.ask_raise_inotify(),

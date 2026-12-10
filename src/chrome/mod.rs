@@ -35,6 +35,7 @@ mod glyphs;
 mod golden;
 mod help;
 mod hints;
+mod home_setup;
 mod identity;
 mod inbox;
 mod layers;
@@ -96,6 +97,7 @@ pub use finding_dialog::*;
 pub use footer::*;
 pub use help::*;
 pub use hints::*;
+pub use home_setup::*;
 pub use identity::*;
 pub use inbox::*;
 pub use layers::ChromeElement;
@@ -194,6 +196,8 @@ pub struct ChromeView {
     /// Set while the name and email dialog is open.
     pub identity: Option<IdentityView>,
     pub machine: Option<MachineView>,
+    /// Set while the home setup form is open.
+    pub home_setup: Option<HomeSetupView>,
     /// Set while the feature panel is open.
     pub features: Option<FeatureTabView>,
     /// Set while the project menu is open.
@@ -266,6 +270,7 @@ pub struct Chrome {
     finding_dialog: Overlay<(FindingDialogView, Size<i32, Logical>, Theme, f64)>,
     identity: Overlay<(IdentityView, Size<i32, Logical>, Theme, f64)>,
     machine: Overlay<(MachineView, Size<i32, Logical>, Theme, f64)>,
+    home_setup: Overlay<(HomeSetupView, Size<i32, Logical>, Theme, f64)>,
     features: FeatureTabLayers,
     project_menu: ProjectMenuLayers,
     worktrees: WorktreesLayers,
@@ -362,6 +367,7 @@ impl Chrome {
             finding_dialog: Overlay::default(),
             identity: Overlay::default(),
             machine: Overlay::default(),
+            home_setup: Overlay::default(),
             features: FeatureTabLayers::default(),
             project_menu: ProjectMenuLayers::default(),
             worktrees: WorktreesLayers::default(),
@@ -609,6 +615,20 @@ impl Chrome {
                     let part = self.machine.part(dialog, now, true, |(v, ..)| {
                         let layout = layout.expect("laid out with its view");
                         painter.machine_dialog_in(v, layout, scale, theme.palette())
+                    });
+                    parts.extend(scrimmed(part, output, theme.palette()));
+                }
+                Kind::HomeSetup => {
+                    let dialog = view.home_setup.take().map(|v| {
+                        let layout = home_setup_layout(&v, output);
+                        let (loc, size) = shadowed(layout.panel);
+                        drawn.home_setup = Some(layout);
+                        ((v, output, theme, scale), loc, size)
+                    });
+                    let layout = drawn.home_setup.as_ref();
+                    let part = self.home_setup.part(dialog, now, true, |(v, ..)| {
+                        let layout = layout.expect("laid out with its view");
+                        painter.home_setup_in(v, layout, scale, theme.palette())
                     });
                     parts.extend(scrimmed(part, output, theme.palette()));
                 }
@@ -1569,6 +1589,7 @@ fn hit_rects(drawn: &Drawn, output: Size<i32, Logical>, footer_h: i32) -> (Vec<R
     }
     // The dialogs: what their pointer is a hand over (`control_at`).
     rects.extend(drawn.identity.iter().flat_map(IdentityLayout::controls));
+    rects.extend(drawn.home_setup.iter().flat_map(HomeSetupLayout::controls));
     rects.extend(
         drawn
             .finding_dialog

@@ -128,7 +128,7 @@ pub fn wrap_field_wheel(spot: &FieldSpot, by: isize) -> Option<(usize, usize)> {
     wheel_rows(
         &spot.line,
         &rows,
-        shown_rows(&spot.line, spot.area.size.w) as i32,
+        shown_rows(&spot.line, spot.area.size.w, most_rows(spot.area)) as i32,
         by,
     )
 }
@@ -139,22 +139,35 @@ fn room(w: i32) -> f32 {
     (w as f32 - 2.0 * PADDING - (CARET_WIDTH + 3) as f32).max(1.0)
 }
 
-/// How many rows a wrapped field `w` wide shows of `text`.
-fn shown_rows(text: &str, w: i32) -> usize {
-    soft_rows(text, room(w)).len().clamp(1, WRAP_MAX_ROWS)
+/// How many rows a wrapped field `w` wide shows of `text`, `most` at most.
+fn shown_rows(text: &str, w: i32, most: usize) -> usize {
+    soft_rows(text, room(w)).len().clamp(1, most)
+}
+
+/// The most rows the wrapped field in `area` shows: more than
+/// `WRAP_MAX_ROWS` where it was laid out higher (`wrap_field_height_upto`).
+fn most_rows(area: Rect) -> usize {
+    let more = (area.size.h - super::quit_button()) / super::field_line();
+    (more.max(0) as usize + 1).max(WRAP_MAX_ROWS)
 }
 
 /// How high a wrapped field `w` wide holding `text` is.
 pub fn wrap_field_height(text: &str, w: i32) -> i32 {
-    field_lines_height(shown_rows(text, w))
+    wrap_field_height_upto(text, w, WRAP_MAX_ROWS)
 }
 
-/// What a wrapped field `w` wide shows of `whole`: its rows in view, each
+/// `wrap_field_height`, for a field showing `most` rows at most.
+pub(super) fn wrap_field_height_upto(text: &str, w: i32, most: usize) -> i32 {
+    field_lines_height(shown_rows(text, w, most))
+}
+
+/// What the wrapped field in `area` shows of `whole`: its rows in view, each
 /// as a line of a field of several (see `sub_lines`), the first one's
 /// index and how many rows there are in all.
-fn view_of(whole: &Line, w: i32) -> (Vec<SubLine>, usize, usize) {
+fn view_of(whole: &Line, area: Rect) -> (Vec<SubLine>, usize, usize) {
+    let w = area.size.w;
     let rows = soft_rows(whole, room(w));
-    let shown = shown_rows(whole, w);
+    let shown = shown_rows(whole, w, most_rows(area));
     let first = first_shown(&rows, whole, shown as i32);
     let caret = row_of(&rows, whole.caret);
     let subs = (rows.iter().enumerate().skip(first).take(shown))
@@ -184,7 +197,7 @@ pub fn wrap_field_spot(
     pos: Point<f64, Logical>,
     scale: f64,
 ) -> (FieldSpot, usize) {
-    let (subs, _, _) = view_of(whole, area.size.w);
+    let (subs, _, _) = view_of(whole, area);
     let at = ((pos.y - area.loc.y as f64) / super::field_line() as f64).floor();
     let sub = &subs[(at.max(0.0) as usize).min(subs.len() - 1)];
     let spot = FieldSpot {
@@ -199,7 +212,7 @@ pub fn wrap_field_spot(
 /// The byte the view of the wrapped field `spot` starts at, as it is drawn
 /// (see `Line::scroll`): the field keeps it for the next frame.
 pub fn wrap_field_first(spot: &FieldSpot) -> usize {
-    let (subs, _, _) = view_of(&spot.line, spot.area.size.w);
+    let (subs, _, _) = view_of(&spot.line, spot.area);
     subs.first().map_or(0, |sub| sub.start)
 }
 
@@ -283,7 +296,7 @@ impl Painter {
         scale: f64,
         p: &Palette,
     ) {
-        let (subs, first, total) = view_of(whole, rect.size.w);
+        let (subs, first, total) = view_of(whole, rect);
         self.sub_lines_in(c, &subs, placeholder, rect, focused, scale, p);
         if let Some(thumb) = wrap_thumb(rect, first, subs.len(), total) {
             self.wrap_bar(c, &thumb, scale, p);
@@ -369,7 +382,7 @@ mod tests {
         // The view follows the caret to the end, and shows the bar.
         let rect = Rectangle::new((0, 0).into(), (w, wrap_field_height(&long, w)).into());
         let end = at(&long, long.len(), 0);
-        let (subs, first, total) = view_of(&end, w);
+        let (subs, first, total) = view_of(&end, rect);
         assert_eq!(subs.len(), WRAP_MAX_ROWS);
         assert_eq!(first + subs.len(), total);
         assert!(subs.last().unwrap().has_caret);
@@ -381,7 +394,7 @@ mod tests {
         assert!(thumb.track.loc.x > rect.loc.x + rect.size.w - PADDING as i32);
         assert!(thumb.track.loc.x + BAR < rect.loc.x + rect.size.w);
         // All of it in view: no bar.
-        let (subs, first, total) = view_of(&at("one", 0, 0), w);
+        let (subs, first, total) = view_of(&at("one", 0, 0), rect);
         assert!(wrap_thumb(rect, first, subs.len(), total).is_none());
     }
 

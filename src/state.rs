@@ -174,6 +174,8 @@ pub struct Overlays {
     /// The connect a machine dialog, while it is open, and what was typed
     /// in it when it closed.
     pub connect: machines::ConnectDialog,
+    /// The home setup form, while it is open, and those closed half filled.
+    pub(crate) home_setup: crate::projects::home_setup::form::HomeSetup,
     /// The new feature dialog, while it is open.
     pub new_feature: Option<crate::features::NewFeatureDialog>,
     /// The serial of the last new feature dialog opened: what

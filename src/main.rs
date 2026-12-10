@@ -6323,22 +6323,7 @@ impl Gerdr {
     /// or project file left behind by a forgotten project isn't reused.
     fn add_project(&mut self, name: &str) -> String {
         let name = name.trim();
-        let mut taken: Vec<String> = self
-            .projects
-            .projects
-            .iter()
-            .map(|p| p.id.clone())
-            .collect();
-        let id = loop {
-            let refs: Vec<&str> = taken.iter().map(String::as_str).collect();
-            let id = projects::slugify(name, &refs);
-            let left_behind = panes::herdr::session_dir(&projects::session_name(&id)).exists()
-                || projects::project_file(&id).exists();
-            if !left_behind || taken.len() > 1000 {
-                break id;
-            }
-            taken.push(id);
-        };
+        let id = self.new_project_id(name);
         let now = crate::sys::clock::now_secs();
         self.projects.projects.push(projects::Project {
             id: id.clone(),
@@ -6356,6 +6341,26 @@ impl Gerdr {
         });
         self.projects.save();
         id
+    }
+
+    /// The id a new project called `name` gets.
+    fn new_project_id(&self, name: &str) -> String {
+        let mut taken: Vec<String> = self
+            .projects
+            .projects
+            .iter()
+            .map(|p| p.id.clone())
+            .collect();
+        loop {
+            let refs: Vec<&str> = taken.iter().map(String::as_str).collect();
+            let id = projects::slugify(name, &refs);
+            let left_behind = panes::herdr::session_dir(&projects::session_name(&id)).exists()
+                || projects::project_file(&id).exists();
+            if !left_behind || taken.len() > 1000 {
+                break id;
+            }
+            taken.push(id);
+        }
     }
 
     /// Start a new project called `name` and show it, opening `folder` in
@@ -6943,6 +6948,7 @@ impl Gerdr {
             finding_dialog: self.finding_dialog_view(),
             identity: self.identity_view(),
             machine: self.machine_view(),
+            home_setup: self.home_setup_view(),
             features: self.feature_tab_view(),
             project_menu: self.project_menu_view(),
             worktrees: self.worktrees_view(),
