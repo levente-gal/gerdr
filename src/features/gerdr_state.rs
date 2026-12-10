@@ -422,7 +422,7 @@ impl Gerdr {
             | Done::Created { .. }
             | Done::IssueTaken { .. }
             | Done::GivenBack { .. }
-            | Done::Undone
+            | Done::Undone { .. }
             | Done::Shipped { .. }
             | Done::Squashed { .. }
             | Done::MemoryKept { .. }
@@ -927,7 +927,10 @@ impl crate::flow::engine::Engine {
                 self.given_back(&key, result);
                 Ok(String::new())
             }
-            Done::Undone => Ok(String::new()),
+            Done::Undone { project, slug, all } => {
+                self.starting_undone(&project, &slug, all);
+                Ok(project)
+            }
             Done::Graphed {
                 project,
                 slug,
@@ -1177,14 +1180,16 @@ pub(crate) fn run_off(
         // begins, for its Starting page.
         if let Some((project, slug, Job::Create)) = waits.clone() {
             let tx = tx.clone();
-            layout::on_repo(Some(Box::new(move |repo: &str| {
-                let _ = tx.send(Done::Progress {
-                    project: project.clone(),
-                    slug: slug.clone(),
-                    job: Job::Create,
-                    what: repo.to_owned(),
-                });
-            })));
+            layout::on_repo(Some(Box::new(
+                move |repo: &layout::Found, _: &std::path::Path| {
+                    let _ = tx.send(Done::Progress {
+                        project: project.clone(),
+                        slug: slug.clone(),
+                        job: Job::Create,
+                        what: repo.name.clone(),
+                    });
+                },
+            )));
         }
         // A repository's turn it waits for shows on its row.
         if let Some((project, slug, job)) = waits {

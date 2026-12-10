@@ -39,7 +39,7 @@ use crate::sys::ipc::{Listener, Stream};
 
 /// What a desktop and the daemon must both speak; a daemon of another is
 /// told to quit.
-pub const PROTOCOL: u32 = 10;
+pub const PROTOCOL: u32 = 11;
 
 /// The command line option that runs the daemon.
 pub const COMMAND: &str = "--flow";
@@ -1105,6 +1105,9 @@ fn serve(path: &Path) -> std::io::Result<()> {
     let (jobs, done) = smithay::reexports::calloop::channel::channel();
     engine.ai_work = crate::ai_work::Live::start(&crate::projects::data_dir(), jobs.clone());
     engine.jobs.done = Some(jobs);
+    let files = crate::features::start_files::StartFiles::new(crate::projects::data_dir());
+    engine.jobs.start_files = Some(files);
+    engine.resume_starts();
     let state = Arc::new(Mutex::new(Daemon {
         state: State::new(None, boot),
         engine,
@@ -1336,6 +1339,9 @@ impl Daemon {
             .collect();
         self.engine.views_tick();
         self.engine.lease_tick();
+        if self.state.any_desktop().is_none() {
+            self.engine.cut_starts_at_dialog();
+        }
         self.live_tick();
         self.said_anywhere();
         self.mirror();
@@ -1368,8 +1374,8 @@ impl Daemon {
         }
     }
 
-    /// End once it has had nothing to do for `IDLE`: no feature unfinished,
-    /// no link to another machine up, and no desktop or other machine's
+    /// End once it has had nothing to do for `IDLE`: no feature unfinished
+    /// or being made, no link to another machine up, and no desktop or other machine's
     /// daemon connected. A desktop starts it again, as does another
     /// machine's daemon.
     fn end_if_idle(&mut self) {
@@ -1378,7 +1384,8 @@ impl Daemon {
         let linked = (self.engine.machines.links.values())
             .any(|link| matches!(link.state, crate::machines::LinkState::Up(_)));
         let connected = CONNECTIONS.load(std::sync::atomic::Ordering::Relaxed) > 0;
-        if self.state.root.is_some() || open || linked || connected {
+        let making = (self.engine.jobs.starting.values()).any(|s| s.failed.is_none());
+        if self.state.root.is_some() || open || making || linked || connected {
             self.idle_since = None;
             return;
         }
@@ -1599,6 +1606,8 @@ impl Daemon {
 
     /// Send the desktops what the flow has under way now.
     fn mirror(&mut self) {
+        self.engine.keep_starts();
+        self.engine.drop_starts();
         self.engine.view.mirror = self.engine.mirror(&self.engine.view.mirror);
         self.state.mirror(self.engine.view.mirror.clone());
     }
@@ -2319,7 +2328,8 @@ mod tests {
         use crate::features::stages::gerdr_sandbox::{Asked, SandboxAct, StopFor};
         // Nothing to run: why comes back to print, none of it to the agent's
         // connection.
-        let Reply::Done { value, said, .. } = daemon.command("p", "a", ask(SandboxAct::Start), ClientKind::Desktop)
+        let Reply::Done { value, said, .. } =
+            daemon.command("p", "a", ask(SandboxAct::Start), ClientKind::Desktop)
         else {
             panic!();
         };
@@ -2333,7 +2343,8 @@ mod tests {
         let stop = SandboxAct::Stop {
             what: StopFor::Stop,
         };
-        let Reply::Done { value, .. } = daemon.command("p", "a", ask(stop), ClientKind::Desktop) else {
+        let Reply::Done { value, .. } = daemon.command("p", "a", ask(stop), ClientKind::Desktop)
+        else {
             panic!();
         };
         let answer: Result<Asked, String> = serde_json::from_value(value).unwrap();

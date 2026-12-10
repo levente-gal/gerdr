@@ -580,6 +580,75 @@ pub fn undo_created(slug: &str, created: &Created) {
     }
 }
 
+/// Take down what a start of feature `slug` cut off left: the worktrees
+/// begun, each `(main worktree, folder)`, their branch `feature/<slug>`,
+/// and the feature folders they are in. Only what is there: each was begun
+/// once `create` saw no such branch nor folder, so both are the start's own.
+/// Blocks; logs what it couldn't, and says whether all went.
+pub fn take_down_left(slug: &str, begun: &[(PathBuf, PathBuf)]) -> bool {
+    let branch = format!("feature/{slug}");
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    let mut all = true;
+    for (main, path) in begun.iter().rev() {
+        // Twice forced: a git killed as it made the worktree left it locked.
+        let p = path.to_string_lossy();
+        let remove = ["worktree", "remove", "--force", "--force", &p];
+        if path.exists()
+            && let Err(err) = runner::run(main, &remove, Reach::Local)
+        {
+            tracing::warn!("taking down {}: {err}", path.display());
+            // What git doesn't know as a worktree: the folder goes below.
+        }
+        // `<root>/.features/<slug>`: the worktree itself, or the folder
+        // holding it.
+        let dir = [Some(path.as_path()), path.parent()]
+            .into_iter()
+            .flatten()
+            .find(|d| {
+                d.file_name().is_some_and(|n| n == slug)
+                    && d.parent()
+                        .and_then(Path::file_name)
+                        .is_some_and(|n| n == FEATURES_DIR)
+            });
+        if let Some(dir) = dir
+            && !dirs.iter().any(|d| d == dir)
+        {
+            dirs.push(dir.to_path_buf());
+        }
+    }
+    for dir in dirs.iter() {
+        if let Err(err) = std::fs::remove_dir_all(dir)
+            && err.kind() != std::io::ErrorKind::NotFound
+        {
+            tracing::warn!("removing {}: {err}", dir.display());
+            all = false;
+        }
+        // Only when empty: a failure means something else is in it.
+        if let Some(features) = dir.parent() {
+            let _ = std::fs::remove_dir(features);
+        }
+    }
+    for (main, path) in begun {
+        // A worktree whose folder is gone, and locked still, isn't pruned.
+        let _ = runner::run(
+            main,
+            &["worktree", "unlock", &path.to_string_lossy()],
+            Reach::Local,
+        );
+        // Before the branch: a worktree git still knows of keeps it.
+        if let Err(err) = runner::run(main, &["worktree", "prune"], Reach::Local) {
+            tracing::warn!("pruning worktrees of {}: {err}", main.display());
+        }
+        if branch_exists(main, &branch)
+            && let Err(err) = runner::run(main, &["branch", "-D", &branch], Reach::Local)
+        {
+            tracing::warn!("deleting {branch} in {}: {err}", main.display());
+            all = false;
+        }
+    }
+    all
+}
+
 /// The link of linked project `project` whose feature folder
 /// `create_linked` made under `root` as `created`.
 pub fn link_of(project: &str, root: &Root, created: &Created) -> Link {
@@ -614,6 +683,10 @@ impl Made {
             {
                 tracing::warn!("taking down {}: {err}", path.display());
             }
+            // A worktree git still knows of keeps its branch.
+            if let Err(err) = runner::run(main, &["worktree", "prune"], Reach::Local) {
+                tracing::warn!("pruning worktrees of {}: {err}", main.display());
+            }
             if !self.kept_branch
                 && let Err(err) = runner::run(main, &["branch", "-D", &self.branch], Reach::Local)
             {
@@ -638,8 +711,9 @@ impl Made {
     }
 }
 
-/// What hears each repository `create` begins (`on_repo`).
-pub type Say = Box<dyn Fn(&str)>;
+/// What hears each repository `create` begins (`on_repo`), with the
+/// folder of its worktree to be.
+pub type Say = Box<dyn Fn(&Found, &Path)>;
 
 /// What making a feature's folders came to: its home folder, then each
 /// linked project's, or why not.
@@ -658,10 +732,15 @@ pub fn on_repo(say: Option<Say>) {
     ON_REPO.with(|o| *o.borrow_mut() = say);
 }
 
-fn on_repo_said(name: &str) {
+/// What this thread's `create` tells now, taken off it.
+pub fn take_on_repo() -> Option<Say> {
+    ON_REPO.with(|o| o.borrow_mut().take())
+}
+
+fn on_repo_said(found: &Found, path: &Path) {
     ON_REPO.with(|o| {
         if let Some(say) = o.borrow().as_ref() {
-            say(name);
+            say(found, path);
         }
     });
 }
@@ -692,7 +771,7 @@ fn build(
         } else {
             dir.to_path_buf()
         };
-        on_repo_said(&found.name);
+        on_repo_said(found, &path);
         repos.push(add_worktree(found, path, project, made)?);
     }
     // The home last, as a feature keeps it (`Feature::insert_repos`).
@@ -728,12 +807,36 @@ fn add_worktree(
         commit_of(&found.main, &found.base).map_err(|err| format!("{}: {err}", found.name))?;
     let branch = made.branch.clone();
     let p = path.to_string_lossy();
-    runner::run(
+    let added = runner::run(
         &found.main,
         &["worktree", "add", "-q", "-b", &branch, &p, &commit],
         Reach::Local,
-    )
-    .map_err(|err| format!("{}: {err}", found.name))?;
+    );
+    if let Err(err) = added {
+        // Git may have made the branch and registered the worktree before
+        // failing (a hook): neither was there before (`create_in` refuses
+        // then), so both go, the worktree first or git keeps the branch.
+        if path.exists() {
+            let p = path.to_string_lossy();
+            if let Err(why) = runner::run(
+                &found.main,
+                &["worktree", "remove", "--force", &p],
+                Reach::Local,
+            ) {
+                tracing::warn!("taking down {}: {why}", path.display());
+            }
+        }
+        if let Err(why) = runner::run(&found.main, &["worktree", "prune"], Reach::Local) {
+            tracing::warn!("pruning worktrees of {}: {why}", found.main.display());
+        }
+        if !made.kept_branch
+            && branch_exists(&found.main, &branch)
+            && let Err(why) = runner::run(&found.main, &["branch", "-D", &branch], Reach::Local)
+        {
+            tracing::warn!("deleting {branch} in {}: {why}", found.main.display());
+        }
+        return Err(format!("{}: {err}", found.name));
+    }
     made.worktrees.push((found.main.clone(), path.clone()));
     Ok(Repo {
         name: found.name.clone(),
@@ -4293,6 +4396,89 @@ mod tests {
         let err = add_repos(&f, None, &root, &["api".into(), "zed".into()]).unwrap_err();
         assert_eq!(err, "zed already has a branch feature/x");
         assert!(!branch_exists(&api, "feature/x"));
+    }
+
+    #[test]
+    fn what_a_cut_off_start_began_is_taken_down_and_only_that() {
+        let t = Temp::new();
+        let two = t.0.join("two");
+        std::fs::create_dir(&two).unwrap();
+        for name in ["a", "b"] {
+            let dir = two.join(name);
+            std::fs::create_dir(&dir).unwrap();
+            run(&dir, &["init", "-q", "-b", "main"]);
+            commit(&dir, "a", "first");
+        }
+        let root = find_root(&two, &[], &[], &[]).unwrap();
+        // As a gerdr killed after a's worktree, before b's.
+        let begun = std::cell::RefCell::new(Vec::new());
+        on_repo(None);
+        let made = create(&root, "x", &["a".into(), "b".into()]).unwrap();
+        for repo in &made.repos {
+            begun
+                .borrow_mut()
+                .push((repo.main.clone(), repo.worktree.clone()));
+        }
+        // Someone's own branch of that name elsewhere stays.
+        let own = t.repo("own", "main");
+        run(&own, &["branch", "feature/x"]);
+        take_down_left("x", &begun.borrow());
+        assert!(!two.join(".features/x").exists());
+        assert!(!two.join(".features").exists());
+        assert!(!branch_exists(&two.join("a"), "feature/x"));
+        assert!(!branch_exists(&two.join("b"), "feature/x"));
+        assert!(branch_exists(&own, "feature/x"));
+        // Again, nothing there: nothing to do.
+        take_down_left("x", &begun.borrow());
+    }
+
+    #[test]
+    fn a_worktree_git_failed_to_finish_leaves_no_branch() {
+        use std::os::unix::fs::PermissionsExt;
+        let t = Temp::new();
+        let repo = t.repo("app", "main");
+        // Git makes the branch and the worktree, then the hook fails it.
+        let hook = repo.join(".git/hooks/post-checkout");
+        std::fs::write(&hook, "#!/bin/sh\nexit 1\n").unwrap();
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let root = find_root(&repo, &[], &[], &[]).unwrap();
+        assert!(create(&root, "x", &[]).is_err());
+        assert!(!branch_exists(&repo, "feature/x"));
+        // What a cut-off start began, the same way, goes too.
+        let path = repo.join(".features/x");
+        run(&repo, &["branch", "feature/x"]);
+        std::fs::create_dir_all(&path).unwrap();
+        let _ = runner::run(
+            &repo,
+            &["worktree", "add", &path.to_string_lossy(), "feature/x"],
+            Reach::Local,
+        );
+        assert!(take_down_left("x", &[(repo.clone(), path.clone())]));
+        assert!(!branch_exists(&repo, "feature/x"));
+        assert!(!repo.join(".features").exists());
+    }
+
+    #[test]
+    fn a_worktree_left_locked_by_a_killed_git_goes_too() {
+        let t = Temp::new();
+        let repo = t.repo("app", "main");
+        let path = repo.join(".features/x");
+        let add = |lock: bool| {
+            let p = path.to_string_lossy().into_owned();
+            run(&repo, &["worktree", "add", "-q", "-b", "feature/x", &p]);
+            if lock {
+                run(&repo, &["worktree", "lock", &p]);
+            }
+        };
+        for folder_gone in [false, true] {
+            add(true);
+            if folder_gone {
+                std::fs::remove_dir_all(&path).unwrap();
+            }
+            assert!(take_down_left("x", &[(repo.clone(), path.clone())]));
+            assert!(!branch_exists(&repo, "feature/x"));
+            assert!(!repo.join(".features").exists());
+        }
     }
 
     #[test]
