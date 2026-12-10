@@ -33,6 +33,8 @@ use crate::{
 
 /// How long a command that talks to a remote may take before it is killed.
 pub const NETWORK_TIMEOUT: Duration = Duration::from_secs(120);
+/// How long a clone may take: a large repository over a slow line.
+const CLONE_TIMEOUT: Duration = Duration::from_secs(60 * 60);
 /// How long a local read may take.
 pub const READ_TIMEOUT: Duration = Duration::from_secs(60);
 /// How long a local write may take: its hooks run in it, and a repository's
@@ -181,12 +183,13 @@ pub enum Verdict {
 /// repository's turn. A `Read` only asks: it takes no lock it can do
 /// without (`GIT_OPTIONAL_LOCKS=0`) and no turn, so it never gets in an
 /// operation's way. `Local` writes here; `Network` talks to a remote, with
-/// ssh in batch mode.
+/// ssh in batch mode; `Clone` as well, with longer to do it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reach {
     Read,
     Local,
     Network,
+    Clone,
 }
 
 /// What a command printed and how it ended.
@@ -261,6 +264,7 @@ fn limit(reach: Reach) -> Duration {
         Reach::Read => READ_TIMEOUT,
         Reach::Local => LOCAL_TIMEOUT,
         Reach::Network => NETWORK_TIMEOUT,
+        Reach::Clone => CLONE_TIMEOUT,
     }
 }
 
@@ -313,7 +317,7 @@ fn exec_fed(dir: &Path, args: &[&str], reach: Reach, input: Option<&[u8]>) -> Ou
     .env("GIT_MERGE_AUTOEDIT", "no");
     // Its own group, so that a kill takes its hooks and ssh too.
     process::new_group(&mut cmd);
-    if reach == Reach::Network
+    if matches!(reach, Reach::Network | Reach::Clone)
         && let Some(ssh) = batch_ssh(dir)
     {
         cmd.env("GIT_SSH_COMMAND", ssh);

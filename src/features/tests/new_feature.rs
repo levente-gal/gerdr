@@ -2024,6 +2024,21 @@ fn the_pickers_rows_take_clicks_its_buttons_dont() {
 }
 
 #[test]
+fn a_home_with_no_repositories_starts_a_feature() {
+    let mut d = NewFeatureDialog::new("acme".into(), 1, "/work".into());
+    let mut home = root(&["work"]);
+    home.multi = true;
+    home.home = home.repos.pop();
+    d.found(Ok(home));
+    type_into(&mut d, "Bulk");
+    let place = short_folder(Path::new("/work"));
+    let view = new_feature_view(&d, "Acme".into());
+    assert_eq!(view.root, format!("In {place} \u{b7} no repositories yet"));
+    let made = dkey(&mut d, key(Keysym::Return));
+    assert!(matches!(made, Some(DialogOutcome::Create { .. })));
+}
+
+#[test]
 fn create_with_nothing_ticked_says_why() {
     let mut d = with_branches(&["api", "web"], &["main"]);
     type_into(&mut d, "Bulk");

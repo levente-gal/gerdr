@@ -825,6 +825,8 @@ pub struct State {
     /// By project: the lock saying a gerdr writes its features here, for
     /// another machine taking one over (`lease::open_script`).
     locks: BTreeMap<String, crate::projects::lock::ProjectLock>,
+    /// The home setups (ADR 0022).
+    homes: crate::projects::home_setup::daemon::Homes,
 }
 
 impl State {
@@ -838,6 +840,7 @@ impl State {
             mirror: Default::default(),
             waiting: BTreeMap::new(),
             locks: BTreeMap::new(),
+            homes: Default::default(),
         }
     }
 
@@ -967,11 +970,13 @@ impl State {
     /// Send `reply` to everyone showing `project`; one that can't take it
     /// is let go.
     fn tell(&mut self, project: &str, reply: impl FnOnce() -> Reply) {
-        if !self
-            .subscribers
-            .iter()
-            .any(|s| s.projects.contains(project))
-        {
+        self.tell_those(|s| s.projects.contains(project), reply);
+    }
+
+    /// Send `reply` to every subscriber `to` says; one that can't take it
+    /// is let go.
+    fn tell_those(&mut self, to: impl Fn(&Subscriber) -> bool, reply: impl FnOnce() -> Reply) {
+        if !self.subscribers.iter().any(&to) {
             return;
         }
         let line = match serde_json::to_string(&reply()) {
@@ -979,7 +984,7 @@ impl State {
             Err(err) => return tracing::warn!("flow: {err}"),
         };
         self.subscribers.retain_mut(|s| {
-            !s.projects.contains(project)
+            !to(s)
                 || writeln!(s.out, "{line}")
                     .inspect_err(|err| tracing::info!("flow: subscriber {} gone: {err}", s.id))
                     .is_ok()
@@ -1168,6 +1173,7 @@ fn serve(path: &Path) -> std::io::Result<()> {
     })?;
     if let Ok(mut daemon) = state.lock() {
         daemon.lines = Some(lines);
+        daemon.homes().daemon = Arc::downgrade(&state);
     }
     let polled = state.clone();
     std::thread::Builder::new()
@@ -1414,8 +1420,8 @@ impl Daemon {
     }
 
     /// End once it has had nothing to do for `IDLE`: no feature unfinished
-    /// or being made, no link to another machine up, and no desktop or other machine's
-    /// daemon connected. A desktop starts it again, as does another
+    /// or being made, no home being set up, no link to another machine up, and
+    /// no desktop or other machine's daemon connected. A desktop starts it again, as does another
     /// machine's daemon.
     fn end_if_idle(&mut self) {
         let open = (self.state.held.values().flat_map(|p| p.values()))
@@ -1424,7 +1430,8 @@ impl Daemon {
             .any(|link| matches!(link.state, crate::machines::LinkState::Up(_)));
         let connected = CONNECTIONS.load(std::sync::atomic::Ordering::Relaxed) > 0;
         let making = (self.engine.jobs.starting.values()).any(|s| s.failed.is_none());
-        if self.state.root.is_some() || open || making || linked || connected {
+        let homes = self.state.homes.busy();
+        if self.state.root.is_some() || open || making || linked || connected || homes {
             self.idle_since = None;
             return;
         }
@@ -1468,8 +1475,22 @@ impl Daemon {
     }
 
     /// Where the projects' files are: the data folder, or a test's.
-    fn data_root(&self) -> PathBuf {
+    pub(crate) fn data_root(&self) -> PathBuf {
         (self.state.root.clone()).unwrap_or_else(crate::projects::data_dir)
+    }
+
+    /// Whether it is of another folder than the user's: a test's.
+    pub(crate) fn of_test(&self) -> bool {
+        self.state.root.is_some()
+    }
+
+    pub(crate) fn homes(&mut self) -> &mut crate::projects::home_setup::daemon::Homes {
+        &mut self.state.homes
+    }
+
+    /// Send `reply` to every client.
+    pub(crate) fn tell_everyone(&mut self, reply: Reply) {
+        self.state.tell_those(|_| true, || reply);
     }
 
     /// Project `project`'s settings, as `Request::Settings` asks.
@@ -1486,7 +1507,7 @@ impl Daemon {
 
     /// Make project `project`'s settings `settings`, as
     /// `Request::SetSettings` asks.
-    fn set_settings(
+    pub(crate) fn set_settings(
         &mut self,
         project: &str,
         settings: crate::projects::settings::ProjectSettings,
@@ -2291,6 +2312,35 @@ fn json(reply: &Reply) -> String {
     serde_json::to_string(reply).unwrap_or_else(|err| {
         serde_json::json!({ "error": { "why": err.to_string() } }).to_string()
     })
+}
+
+#[cfg(test)]
+impl Daemon {
+    /// One whose files are under `root`, and a client hearing all it says
+    /// of no project of its own.
+    pub(crate) fn in_test(root: PathBuf) -> (Self, Stream) {
+        let mut daemon = Self {
+            state: State::new(Some(root), 1),
+            engine: engine::Engine::new(Box::new(engine::Fake::default())),
+            synced: None,
+            settings_at: settings_changed(),
+            listed: None,
+            notifier: None,
+            pusher: None,
+            kept_read: BTreeSet::new(),
+            idle_since: None,
+            lines: None,
+            live: Default::default(),
+        };
+        let (here, there) = Stream::pair().unwrap();
+        daemon.state.subscribe(1, &here, Vec::new());
+        (daemon, there)
+    }
+
+    /// Its client shows project `project`.
+    pub(crate) fn show_in_test(&mut self, project: &str) {
+        self.state.subscribers[0].projects.insert(project.into());
+    }
 }
 
 #[cfg(test)]
