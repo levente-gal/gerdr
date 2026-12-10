@@ -7,10 +7,15 @@
 //!
 //! The Agents section has a row per stage that starts an agent, or runs on
 //! a machine: its agent, the skills its agent is told to use and its
-//! machine. Enter or a click on a row opens a menu choosing them, the one
-//! in use ticked; a pick saves at once, with an Undo on the toast saying
-//! so. A stage with nothing set says what it gets then, and why: "Codex
-//! (first installed but Build's)".
+//! machine. Repos has the project's repositories, Flow how features go,
+//! Sandbox what their sandboxes are told, Project its start and stop
+//! commands, ticket repositories and folders on machines (what they list is
+//! `settings_rows`). Enter or a click on a row opens a menu of what it can
+//! be, the one in use ticked, or edits it in place: Enter saves what was
+//! typed, and so does leaving it; Esc leaves it as it was. F10 opens a
+//! row's menu, with what keeps it and the shared file together. Each change
+//! saves at once, with an Undo on the toast saying so. What is not set says
+//! what it comes to, and why: "Codex (first installed but Build's)".
 //!
 //! What is saved goes in the project's settings (`projects::settings`):
 //! the desktop writes them into its copy, and the flow daemon, their one
@@ -24,260 +29,28 @@ use smithay::{
 
 use crate::{
     Gerdr,
-    chrome::{self, StatsColumn, StatsFocus, StatsHit, StatsRow, StatsView},
-    feature::{Stage, skills},
-    features::stages::agents::{agent_stages, project_agent, unset_agent},
-    machines::load::LEAST_BUSY,
-    ui::key_table::{self, Binding},
-    ui::menu::{MenuAction, MenuItem, MenuSpec},
+    chrome::{self, StatsColumn, StatsEdit, StatsFocus, StatsHit, StatsRow, StatsView},
+    ui::key_table::{self, Binding, alias},
+    ui::menu::{MenuAction, MenuSpec},
     ui::text_field::{Edit, PASTE, TextField},
     ui::toast::{Level, ToastHit},
 };
 
-use super::Workflow;
-
-/// The panel's sections, a tab each.
-const SECTIONS: [&str; 1] = ["Agents"];
-
-/// One stage's settings, as a pick in the menu sets them: none puts the
-/// stage back to what it gets with nothing set.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Setting {
-    /// The agent it starts, by the picker's name.
-    Agent(Option<String>),
-    /// The skills its agent is told to use: an empty list for none.
-    Skills(Option<Vec<String>>),
-    /// The machine it runs on, by its name in `[machines]` or `least busy`.
-    Machine(Option<String>),
-}
-
-/// A change to one of a project's settings: a pick in the panel's menu, a
-/// toast's Undo, or a stage page's "Use … for every feature".
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Change {
-    pub project: String,
-    pub stage: Stage,
-    pub to: Setting,
-    /// Whether the menu it was picked from opens again after: a skill is
-    /// one of several ticked.
-    pub reopen: bool,
-}
-
-/// What `setting` is in `workflow` for `stage` now.
-fn current(workflow: &Workflow, stage: Stage, setting: &Setting) -> Setting {
-    match setting {
-        Setting::Agent(_) => Setting::Agent(workflow.agents.get(&stage).cloned()),
-        Setting::Skills(_) => Setting::Skills(workflow.skills.get(&stage).cloned()),
-        Setting::Machine(_) => Setting::Machine(workflow.machines.get(&stage).cloned()),
-    }
-}
-
-/// Put `to` in `workflow` for `stage`.
-fn put(workflow: &mut Workflow, stage: Stage, to: Setting) {
-    fn set<V>(map: &mut std::collections::BTreeMap<Stage, V>, stage: Stage, value: Option<V>) {
-        match value {
-            Some(value) => map.insert(stage, value),
-            None => map.remove(&stage),
-        };
-    }
-    match to {
-        Setting::Agent(v) => set(&mut workflow.agents, stage, v),
-        Setting::Skills(v) => set(&mut workflow.skills, stage, v),
-        Setting::Machine(v) => set(&mut workflow.machines, stage, v),
-    }
-}
-
-/// What the toast says a change to `stage` came to.
-fn told(stage: Stage, to: &Setting) -> String {
-    let stage = stage.label();
-    match to {
-        Setting::Agent(Some(name)) => format!("{stage} starts {name}"),
-        Setting::Agent(None) => format!("{stage} starts the default agent"),
-        Setting::Skills(None) => format!("{stage} uses the default skills"),
-        Setting::Skills(Some(names)) if names.is_empty() => format!("{stage} uses no skills"),
-        Setting::Skills(Some(names)) => format!("{stage} uses {}", names.join(", ")),
-        Setting::Machine(None) => format!("{stage} runs on this machine"),
-        Setting::Machine(Some(name)) if name == LEAST_BUSY => {
-            format!("{stage} runs on the least busy machine")
-        }
-        Setting::Machine(Some(name)) => format!("{stage} runs on {name}"),
-    }
-}
-
-/// What the Agents section knows past the project: the agents that run
-/// stages, the skills of the config file, the machines saved.
-pub struct Known<'a> {
-    pub agents: &'a [crate::agents::cli::CliAgent],
-    pub skills: &'a skills::Settings,
-    pub machines: Vec<String>,
-}
-
-/// A stage's row: its cells, and what each stage's menu offers.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Row {
-    stage: Stage,
-    cells: Vec<String>,
-}
-
-/// The stages the Agents section has a row for: those a new feature starts
-/// an agent on, and those run on a machine.
-fn agent_rows_stages() -> Vec<Stage> {
-    let agents = agent_stages();
-    (Stage::ALL.into_iter())
-        .filter(|s| agents.contains(s) || s.facts().placed)
-        .collect()
-}
-
-/// Why `stage`'s agent is the one it gets with nothing set.
-fn unset_why(stage: Stage) -> &'static str {
-    match stage {
-        Stage::PlanReview => "first installed but Plan's",
-        Stage::AiReview => "first installed but Build's",
-        _ => "first installed",
-    }
-}
-
-/// The Agents section's rows for `workflow`.
-fn agent_rows(workflow: &Workflow, known: &Known) -> Vec<Row> {
-    let agents = agent_stages();
-    agent_rows_stages()
-        .into_iter()
-        .map(|stage| {
-            let agent = match (agents.contains(&stage), workflow.agents.get(&stage)) {
-                (false, _) => "\u{2014}".to_owned(),
-                // AI review set to Build's agent is refused at its start.
-                (true, Some(name)) => match project_agent(stage, workflow, known.agents) {
-                    Ok(_) => name.clone(),
-                    Err(_) if stage == Stage::AiReview => {
-                        format!("{name} (refused: it is Build's too)")
-                    }
-                    Err(why) => format!("{name} ({why})"),
-                },
-                (true, None) => match unset_agent(stage, workflow, known.agents) {
-                    Ok(name) => format!("{name} ({}, default)", unset_why(stage)),
-                    Err(why) => format!("None: {why}"),
-                },
-            };
-            let skills = match workflow.skills.get(&stage) {
-                Some(names) if names.is_empty() => "None".to_owned(),
-                Some(names) => names.join(", "),
-                None => match known.skills.stages.get(&stage) {
-                    Some(names) if !names.is_empty() => format!("{} (default)", names.join(", ")),
-                    _ => "None (default)".to_owned(),
-                },
-            };
-            let machine = match (stage.facts().placed, workflow.machines.get(&stage)) {
-                (false, _) => "\u{2014}".to_owned(),
-                (true, None) => "This machine (default)".to_owned(),
-                (true, Some(name)) if name == LEAST_BUSY => "Least busy".to_owned(),
-                (true, Some(name)) => name.clone(),
-            };
-            Row {
-                stage,
-                cells: vec![stage.label().to_owned(), agent, skills, machine],
-            }
-        })
-        .collect()
-}
-
-/// The menu choosing `stage`'s settings in project `project`, set as
-/// `workflow` says: the agent, the skills, the machine, the one in use
-/// ticked.
-fn stage_menu(project: &str, stage: Stage, workflow: &Workflow, known: &Known) -> Vec<MenuItem> {
-    let pick = |label: String, on: bool, to: Setting, reopen: bool| {
-        let label = match on {
-            true => format!("\u{2713} {label}"),
-            false => label,
-        };
-        let change = Change {
-            project: project.to_owned(),
-            stage,
-            to,
-            reopen,
-        };
-        MenuItem::new(&label, MenuAction::ProjectSetting(Box::new(change)))
-    };
-    let mut items = Vec::new();
-    if agent_stages().contains(&stage) {
-        items.push(MenuItem::note("Agent"));
-        let set = workflow.agents.get(&stage);
-        let default = unset_agent(stage, workflow, known.agents)
-            .map_or_else(|_| "Default".to_owned(), |n| format!("Default ({n})"));
-        items.push(pick(default, set.is_none(), Setting::Agent(None), false));
-        let runs = (known.agents.iter())
-            .filter(|a| crate::agents::integrations::by_command(&a.command).runs_stages());
-        for agent in runs {
-            let on = set.is_some_and(|s| s.eq_ignore_ascii_case(&agent.name));
-            let to = Setting::Agent(Some(agent.name.clone()));
-            items.push(pick(agent.name.clone(), on, to, false));
-        }
-        items.push(MenuItem::note("Skills"));
-        let set = workflow.skills.get(&stage);
-        let default = known.skills.stages.get(&stage).filter(|n| !n.is_empty());
-        let default = default.map_or_else(
-            || "Default (none)".to_owned(),
-            |n| format!("Default ({})", n.join(", ")),
-        );
-        items.push(pick(default, set.is_none(), Setting::Skills(None), false));
-        let none = set.is_some_and(Vec::is_empty);
-        items.push(pick(
-            "None".into(),
-            none,
-            Setting::Skills(Some(Vec::new())),
-            false,
-        ));
-        // Every skill a stage names, in the config file or the project.
-        let mut names: Vec<&String> = (known.skills.stages.values())
-            .chain(workflow.skills.values())
-            .flatten()
-            .collect();
-        names.sort();
-        names.dedup();
-        // With nothing set, its defaults are what it has.
-        let now = (set.or_else(|| known.skills.stages.get(&stage)))
-            .cloned()
-            .unwrap_or_default();
-        for name in names {
-            let on = now.contains(name);
-            let mut next = now.clone();
-            match on {
-                true => next.retain(|n| n != name),
-                false => next.push(name.clone()),
-            }
-            items.push(pick(name.clone(), on, Setting::Skills(Some(next)), true));
-        }
-    }
-    if stage.facts().placed {
-        items.push(MenuItem::note("Machine"));
-        let set = workflow.machines.get(&stage);
-        items.push(pick(
-            "This machine (default)".into(),
-            set.is_none(),
-            Setting::Machine(None),
-            false,
-        ));
-        for name in &known.machines {
-            let on = set == Some(name);
-            items.push(pick(
-                name.clone(),
-                on,
-                Setting::Machine(Some(name.clone())),
-                false,
-            ));
-        }
-        let on = set.is_some_and(|s| s == LEAST_BUSY);
-        let to = Setting::Machine(Some(LEAST_BUSY.to_owned()));
-        items.push(pick("Least busy".into(), on, to, false));
-    }
-    items
-}
+use super::settings_rows::{self as rows, AGENTS, Known, REPOS, Row, SECTIONS};
+pub use super::settings_rows::{Change, Item, RepoLook, Setting};
 
 /// What a key or a click asks of the panel.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Outcome {
     Close,
-    /// Open the menu choosing `stage`'s settings.
-    Edit(Stage),
+    /// Change this row: in place, or from its menu.
+    Enter(Item),
+    /// Open this row's menu.
+    Menu(Item),
+    /// Take away what this row is set to.
+    Remove(Item),
+    /// Save the field being edited.
+    Save,
 }
 
 /// What a key does, as the panel's table says.
@@ -290,6 +63,8 @@ enum Key {
     Focus { back: bool },
     Pick(isize),
     Enter,
+    Menu,
+    Remove,
     Search,
     Keys,
     Esc,
@@ -299,6 +74,8 @@ enum Key {
 struct KeyCtx {
     searching: bool,
     on_list: bool,
+    /// The selected row is set to something Del takes away.
+    removable: bool,
 }
 
 /// The panel's keys: the handler, the footer and F1 read them.
@@ -391,7 +168,21 @@ const KEYS: &[Binding<KeyCtx, Key>] = &[
         chord: "Enter",
         does: |_| Some(Key::Enter),
         footer: true,
-        f1: "Change the selected row's settings",
+        f1: "Change the selected row",
+    },
+    Binding {
+        chord: "F10",
+        does: |c| c.on_list.then_some(Key::Menu),
+        footer: true,
+        f1: "Open the selected row's menu",
+    },
+    alias("Shift+F10", |c: &KeyCtx| c.on_list.then_some(Key::Menu)),
+    alias("Menu", |c: &KeyCtx| c.on_list.then_some(Key::Menu)),
+    Binding {
+        chord: "Del",
+        does: |c| (c.on_list && !c.searching && c.removable).then_some(Key::Remove),
+        footer: true,
+        f1: "Remove what the selected row is set to, pressed twice",
     },
     Binding {
         chord: "/",
@@ -419,6 +210,24 @@ const KEYS: &[Binding<KeyCtx, Key>] = &[
     },
 ];
 
+/// The keys of a field being edited, past what it takes.
+const EDIT_KEYS: &[Binding<(), Key>] = &[
+    Binding {
+        chord: "Enter",
+        does: |_| Some(Key::Enter),
+        footer: true,
+        f1: "Save what was typed",
+    },
+    Binding {
+        chord: "Esc",
+        does: |_| Some(Key::Esc),
+        footer: true,
+        f1: "Leave it as it was",
+    },
+    alias("Tab", |_| Some(Key::Enter)),
+    alias("Shift+Tab", |_| Some(Key::Enter)),
+];
+
 /// The panel's state, while it is open.
 #[derive(Debug, Default)]
 pub struct SettingsPanel {
@@ -435,6 +244,13 @@ pub struct SettingsPanel {
     searching: bool,
     /// Every key listed (F1), in place of the rows.
     keys: bool,
+    /// The row edited in place, and what is typed there.
+    edit: Option<(Item, TextField)>,
+    /// The row Del was pressed on once.
+    armed: Option<Item>,
+    /// The project's repositories, or why they couldn't be found; none
+    /// while they are looked for.
+    repos: Option<Result<Vec<RepoLook>, String>>,
     pub hover: Option<StatsHit>,
 }
 
@@ -469,8 +285,9 @@ impl SettingsPanel {
         self.first = self.first.min(count.saturating_sub(page));
     }
 
-    fn key_ctx(&self) -> KeyCtx {
+    fn key_ctx(&self, rows: &[Row]) -> KeyCtx {
         KeyCtx {
+            removable: rows.get(self.selected).is_some_and(|r| r.removable),
             searching: self.searching,
             on_list: self.focus == StatsFocus::List,
         }
@@ -478,7 +295,9 @@ impl SettingsPanel {
 
     /// What Esc does now, as the footer says it.
     fn esc_word(&self) -> &'static str {
-        if !self.query.is_empty() {
+        if self.armed.is_some() {
+            "cancel"
+        } else if !self.query.is_empty() {
             "clear"
         } else if self.searching {
             "back"
@@ -504,8 +323,23 @@ impl SettingsPanel {
             }
             return None;
         }
+        if let Some((_, field)) = &mut self.edit {
+            match key_table::press(EDIT_KEYS, &(), mods, sym) {
+                Some(Key::Enter) => return Some(Outcome::Save),
+                Some(_) => self.edit = None,
+                None => {
+                    field.key(mods, sym, typed);
+                }
+            }
+            return None;
+        }
+        if sym.is_modifier_key() {
+            return None;
+        }
+        // Any key but Del again takes back a first Del.
+        let armed = self.armed.take();
         let count = rows.len();
-        let Some(key) = key_table::press(KEYS, &self.key_ctx(), mods, sym) else {
+        let Some(key) = key_table::press(KEYS, &self.key_ctx(rows), mods, sym) else {
             if sym == PASTE {
                 self.searching = true;
             }
@@ -518,6 +352,7 @@ impl SettingsPanel {
         };
         match key {
             Key::Keys => self.keys = true,
+            Key::Esc if armed.is_some() => {}
             Key::Esc if !self.query.is_empty() => {
                 self.query.clear();
                 self.settle(0, count, page);
@@ -542,7 +377,23 @@ impl SettingsPanel {
             Key::Last => self.settle(usize::MAX, count, page),
             Key::Search => self.searching = true,
             Key::Enter if self.focus != StatsFocus::List => self.focus = StatsFocus::List,
-            Key::Enter => return rows.get(self.selected).map(|r| Outcome::Edit(r.stage)),
+            Key::Enter => {
+                return rows
+                    .get(self.selected)
+                    .map(|r| Outcome::Enter(r.item.clone()));
+            }
+            Key::Menu => {
+                return rows
+                    .get(self.selected)
+                    .map(|r| Outcome::Menu(r.item.clone()));
+            }
+            Key::Remove => {
+                let item = rows.get(self.selected)?.item.clone();
+                if armed.as_ref() == Some(&item) {
+                    return Some(Outcome::Remove(item));
+                }
+                self.armed = Some(item);
+            }
         }
         None
     }
@@ -550,6 +401,11 @@ impl SettingsPanel {
     /// Scroll the list of `count` by `rows`. The selection stays on a row
     /// shown, so Enter never acts on one out of sight.
     fn scroll_by(&mut self, rows: isize, count: usize, page: usize) {
+        // The field being edited stays in view.
+        if self.edit.is_some() {
+            return;
+        }
+        self.armed = None;
         let page = page.max(1);
         let last = count.saturating_sub(page);
         self.first = self.first.saturating_add_signed(rows).min(last);
@@ -566,6 +422,7 @@ impl SettingsPanel {
 
     /// A left click on `hit`, over `rows` with `page` of them showing.
     fn click(&mut self, hit: StatsHit, rows: &[Row], page: usize) -> Option<Outcome> {
+        self.armed = None;
         match hit {
             StatsHit::Tab(i) if i < SECTIONS.len() => {
                 self.focus = StatsFocus::Tabs;
@@ -582,7 +439,7 @@ impl SettingsPanel {
                 self.searching = false;
                 self.focus = StatsFocus::List;
                 self.settle(i, rows.len(), page);
-                Some(Outcome::Edit(row.stage))
+                Some(Outcome::Enter(row.item.clone()))
             }
             _ => None,
         }
@@ -590,10 +447,14 @@ impl SettingsPanel {
 
     /// What the panel shows of project `name`, its rows `rows`.
     fn view(&self, name: &str, rows: Vec<Row>) -> StatsView {
+        let ctx = self.key_ctx(&rows);
         let label = |key: &Key| {
             match key {
                 Key::Focus { .. } => "focus",
                 Key::Enter => "change",
+                Key::Menu => "more",
+                Key::Remove if self.armed.is_some() => "again to remove",
+                Key::Remove => "remove",
                 Key::Search => "find",
                 Key::Keys => "keys",
                 Key::Esc => self.esc_word(),
@@ -606,14 +467,57 @@ impl SettingsPanel {
             width,
             right: false,
         };
-        let note = match (rows.is_empty(), self.query.is_empty()) {
-            (true, false) => Some(("No setting matches".to_owned(), false)),
+        let note = match (&self.repos, rows.is_empty(), self.query.is_empty()) {
+            (None, ..) if self.tab == REPOS => {
+                Some(("Looking for the repositories\u{2026}".to_owned(), false))
+            }
+            (Some(Err(why)), ..) if self.tab == REPOS => {
+                Some((format!("Couldn't find the repositories: {why}"), true))
+            }
+            (_, true, false) => Some(("No setting matches".to_owned(), false)),
+            (_, true, true) => Some(("The project has no repositories".to_owned(), false)),
             _ => None,
+        };
+        let edit = self.edit.as_ref().and_then(|(item, field)| {
+            Some(StatsEdit {
+                row: rows.iter().position(|r| r.item == *item)?,
+                cell: 1,
+                line: field.line(),
+                placeholder: item.placeholder().to_owned(),
+            })
+        });
+        let columns = match self.tab {
+            AGENTS => vec![
+                col("Stage", 90),
+                col("Agent", 0),
+                col("Skills", 220),
+                col("Machine", 150),
+            ],
+            REPOS => vec![
+                col("Repository", 180),
+                col("Features start from", 0),
+                col("Features change it", 130),
+                col("Shared", 120),
+            ],
+            _ => vec![col("Setting", 220), col("Value", 0), col("Shared", 120)],
+        };
+        let hints = match self.edit {
+            Some(_) => key_table::hints(EDIT_KEYS, &(), |key| {
+                match key {
+                    Key::Enter => "save",
+                    _ => "leave as it was",
+                }
+                .to_owned()
+            }),
+            None => key_table::hints(KEYS, &ctx, label),
         };
         let selected = (self.focus == StatsFocus::List && !rows.is_empty())
             .then(|| self.selected.min(rows.len() - 1));
         StatsView {
-            title: format!("Project settings \u{b7} {name}"),
+            title: match self.tab {
+                AGENTS => format!("Project settings \u{b7} {name} \u{b7} only yours, never shared"),
+                _ => format!("Project settings \u{b7} {name}"),
+            },
             tabs: SECTIONS.map(String::from).to_vec(),
             tab: self.tab,
             scope: None,
@@ -622,43 +526,57 @@ impl SettingsPanel {
             query: self.query.line(),
             searching: self.searching,
             placeholder: "Find a setting\u{2026}".into(),
-            columns: vec![vec![
-                col("Stage", 90),
-                col("Agent", 0),
-                col("Skills", 220),
-                col("Machine", 150),
-            ]],
+            columns: vec![columns],
             header: true,
             rows: (rows.into_iter())
                 .map(|r| StatsRow {
-                    set: 0,
-                    cells: r.cells,
-                    heading: false,
-                    delete: false,
+                    cells: match self.armed.as_ref() == Some(&r.item) {
+                        // What it is stays said, what Del does in its value.
+                        true => (r.cells.into_iter().enumerate())
+                            .map(|(i, cell)| match i {
+                                1 => "Press Del again to remove it".to_owned(),
+                                _ => cell,
+                            })
+                            .collect(),
+                        false => r.cells,
+                    },
+                    ..StatsRow::default()
                 })
                 .collect(),
             first: self.first,
             selected,
             note,
-            hints: (key_table::hints(KEYS, &self.key_ctx(), label).into_iter())
+            hints: (hints.into_iter())
                 .map(|(k, w)| (k.to_owned(), w))
                 .collect(),
             keys: match self.keys {
                 true => key_table::joined(key_table::f1_rows(KEYS)),
                 false => Vec::new(),
             },
+            keys_title: "Keys in the project settings".into(),
+            edit,
             hover: self.hover,
         }
     }
 }
 
 impl Gerdr {
-    /// What the Agents section knows past the project.
+    /// What the open panel knows past its project.
     fn settings_known(&self) -> Known<'_> {
+        let panel = self.ui.overlays.project_settings.as_ref();
+        let shown = panel.is_some_and(|p| self.project.as_deref() == Some(p.project.as_str()));
+        let repos = panel.and_then(|p| p.repos.as_ref()?.as_deref().ok());
         Known {
             agents: &self.launcher.cli_agents,
             skills: &self.settings.skills,
             machines: self.machines.saved.keys().cloned().collect(),
+            repos: repos.unwrap_or_default(),
+            // Only the shown project is set against its shared file.
+            marks: match shown {
+                true => self.life.shared.marks(),
+                false => &[],
+            },
+            home: crate::home_dir(),
         }
     }
 
@@ -667,7 +585,7 @@ impl Gerdr {
     fn settings_rows(&self) -> Option<(String, Vec<Row>)> {
         let panel = self.ui.overlays.project_settings.as_ref()?;
         let project = self.projects.project(&panel.project)?;
-        let rows = agent_rows(&project.workflow, &self.settings_known());
+        let rows = rows::rows(panel.tab, project, &self.settings_known());
         Some((project.name.clone(), panel.found(rows)))
     }
 
@@ -688,6 +606,9 @@ impl Gerdr {
         if (self.ui.overlays.project_settings.as_ref()).is_some_and(|p| p.project == id) {
             return self.close_project_settings();
         }
+        if !self.save_project_field() {
+            return;
+        }
         self.ui.overlays.switcher = None;
         self.repos.close();
         self.ui.overlays.worktrees.close();
@@ -702,11 +623,55 @@ impl Gerdr {
         self.close_menu();
         self.ui.hover.tooltip.hide();
         self.chrome.drop_tooltip();
-        self.ui.overlays.project_settings = Some(SettingsPanel::new(id));
+        self.ui.overlays.project_settings = Some(SettingsPanel::new(id.clone()));
+        if self.project.as_deref() == Some(id.as_str()) {
+            self.refresh_shared_marks();
+        }
+        self.find_settings_repos(id);
         self.refresh_pointer_focus();
     }
 
+    /// Look for the repositories of project `id`, off the event loop, for
+    /// the panel's Repos section.
+    fn find_settings_repos(&mut self, id: String) {
+        let Some(project) = self.projects.project(&id) else {
+            return;
+        };
+        let (dirs, ignore, bases) = crate::features::root_search(project);
+        let search = rows::Search {
+            dirs,
+            others: self.projects.other_projects_dirs(&id),
+            ignore,
+            bases,
+        };
+        self.feature_work(None, move |_| crate::features::Done::SettingsRepos {
+            result: search.look(),
+            project: id,
+        });
+    }
+
+    /// The repositories of `project` were looked for: dropped when its
+    /// panel closed, as a new one looks again.
+    pub(crate) fn settings_repos_found(
+        &mut self,
+        project: &str,
+        result: Result<Vec<RepoLook>, String>,
+    ) {
+        if let Err(why) = &result {
+            tracing::warn!("finding the repositories of {project}: {why}");
+        }
+        let panel = self.ui.overlays.project_settings.as_mut();
+        if let Some(panel) = panel.filter(|p| p.project == project) {
+            panel.repos = Some(result);
+        }
+    }
+
+    /// Close the panel, what is typed in its field saved first; it stays
+    /// open on what can't be.
     pub(crate) fn close_project_settings(&mut self) {
+        if !self.save_project_field() {
+            return;
+        }
         self.ui.overlays.project_settings = None;
         self.refresh_pointer_focus();
     }
@@ -747,22 +712,132 @@ impl Gerdr {
     fn apply_project_settings(&mut self, outcome: Outcome) {
         match outcome {
             Outcome::Close => self.close_project_settings(),
-            Outcome::Edit(stage) => self.open_stage_settings(stage),
+            Outcome::Enter(item) => self.enter_project_setting(item),
+            Outcome::Menu(item) => self.open_setting_menu(item),
+            Outcome::Remove(item) => {
+                if let Some(project) = self.settings_project()
+                    && let Some(to) = rows::removed(project, &item)
+                {
+                    let project = project.id.clone();
+                    self.change_project_setting(Change {
+                        project,
+                        to,
+                        reopen: false,
+                    });
+                }
+            }
+            Outcome::Save => {
+                self.save_project_field();
+            }
         }
     }
 
-    /// Open the menu choosing `stage`'s settings, under its row.
-    fn open_stage_settings(&mut self, stage: Stage) {
-        let Some(id) = (self.ui.overlays.project_settings.as_ref()).map(|p| p.project.clone())
+    /// The open panel's project.
+    fn settings_project(&self) -> Option<&super::Project> {
+        let panel = self.ui.overlays.project_settings.as_ref()?;
+        self.projects.project(&panel.project)
+    }
+
+    /// Change the row `item`: a switch turns, a line is edited in place,
+    /// the rest is picked from its menu.
+    fn enter_project_setting(&mut self, item: Item) {
+        let Some(project) = self.settings_project() else {
+            return;
+        };
+        match item {
+            Item::Stage(_) | Item::Repo(_) | Item::Ship | Item::Retro => {
+                self.open_setting_menu(item)
+            }
+            Item::SameReviewer => {
+                let to = Setting::SameReviewer(!project.workflow.allow_same_reviewer);
+                let project = project.id.clone();
+                self.change_project_setting(Change {
+                    project,
+                    to,
+                    reopen: false,
+                });
+            }
+            item => self.edit_project_setting(item),
+        }
+    }
+
+    /// Edit the row `item` in place.
+    pub(crate) fn edit_project_setting(&mut self, item: Item) {
+        let Some(project) = self.settings_project() else {
+            return;
+        };
+        let Some(text) = rows::field_text(project, &item) else {
+            if item == Item::Page {
+                self.show_warning(
+                    "The sandbox's pages go over it: edit them in Commands, on the Pages tab"
+                        .into(),
+                );
+            }
+            return;
+        };
+        let at = self.settings_rows().and_then(|(_, rows)| {
+            let at = rows.iter().position(|r| r.item == item)?;
+            Some((at, rows.len()))
+        });
+        let page = self.settings_page();
+        let Some(panel) = self.ui.overlays.project_settings.as_mut() else {
+            return;
+        };
+        panel.searching = false;
+        panel.focus = StatsFocus::List;
+        if let Some((at, count)) = at {
+            panel.settle(at, count, page);
+            panel.edit = Some((item, TextField::from(text)));
+        }
+    }
+
+    /// Save what is typed in the panel's field and leave it: whether it
+    /// was left. What can't be set is said, and stays to be put right.
+    fn save_project_field(&mut self) -> bool {
+        let panel = self.ui.overlays.project_settings.as_ref();
+        let Some((item, text)) = panel
+            .and_then(|p| p.edit.as_ref())
+            .map(|(item, field)| (item.clone(), field.to_string()))
         else {
+            return true;
+        };
+        let to = match self.settings_project() {
+            Some(project) => rows::typed(project, &item, &text, &self.settings_known())
+                .map(|to| to.map(|to| (project.id.clone(), to))),
+            None => Ok(None),
+        };
+        let to = match to {
+            Ok(to) => to,
+            Err(why) => {
+                self.show_error(why);
+                return false;
+            }
+        };
+        if let Some(panel) = self.ui.overlays.project_settings.as_mut() {
+            panel.edit = None;
+        }
+        if let Some((project, to)) = to {
+            self.change_project_setting(Change {
+                project,
+                to,
+                reopen: false,
+            });
+        }
+        true
+    }
+
+    /// Open the menu of the row `item`, under it.
+    fn open_setting_menu(&mut self, item: Item) {
+        let Some(project) = self.settings_project() else {
             return;
         };
-        let Some(project) = self.projects.project(&id) else {
-            return;
-        };
-        let items = stage_menu(&id, stage, &project.workflow, &self.settings_known());
+        let items = rows::menu(project, &item, &self.settings_known());
+        // Nothing to pick: its edit says why, if there is a why.
+        if items.is_empty() {
+            return self.edit_project_setting(item);
+        }
         let anchor = self.settings_rows().and_then(|(_, rows)| {
-            let i = rows.iter().position(|r| r.stage == stage)?;
+            let i = rows.iter().position(|r| r.item == item)?;
             let layout = self.project_settings_drawn()?;
             let (_, rect) = layout.rows.iter().find(|(r, _)| *r == i)?;
             Some(*rect)
@@ -778,35 +853,35 @@ impl Gerdr {
     pub(crate) fn change_project_setting(&mut self, change: Change) {
         let Change {
             project: id,
-            stage,
             to,
             reopen,
         } = change;
         let Some(project) = self.projects.projects.iter_mut().find(|p| p.id == id) else {
             return self.show_error(format!("There is no project {id}"));
         };
-        let was = current(&project.workflow, stage, &to);
+        let was = rows::current(project, &to);
         if was == to {
             return;
         }
-        put(&mut project.workflow, stage, to.clone());
+        rows::put(project, to.clone());
         if !self.projects.save_projects(std::slice::from_ref(&id)) {
             return self.show_error("gerdr couldn't write the project's file".into());
         }
         let undo = Change {
-            project: id,
-            stage,
+            project: id.clone(),
             to: was,
             reopen: false,
         };
         let undo = MenuAction::ProjectSetting(Box::new(undo));
-        self.toast_with(
-            told(stage, &to),
-            Level::Success,
-            Some(("Undo".into(), undo)),
-        );
-        if reopen && self.ui.overlays.project_settings.is_some() {
-            self.open_stage_settings(stage);
+        self.toast_with(rows::told(&to), Level::Success, Some(("Undo".into(), undo)));
+        if self.project.as_deref() == Some(id.as_str()) {
+            self.refresh_shared_marks();
+        }
+        if reopen
+            && self.ui.overlays.project_settings.is_some()
+            && let Setting::Skills(stage, _) = to
+        {
+            self.open_setting_menu(Item::Stage(stage));
         }
     }
 
@@ -818,7 +893,19 @@ impl Gerdr {
         ) else {
             return;
         };
-        let outcome = match chrome::stats_hit(&view, &layout, pos) {
+        let hit = chrome::stats_hit(&view, &layout, pos);
+        // A press in the field places its caret (see `field_spot`); one off
+        // it leaves it, saved, but for a hint, which is its key.
+        match hit {
+            Some(StatsHit::Edit) => return,
+            Some(StatsHit::Hint(_)) | None => {}
+            Some(_) => {
+                if !self.save_project_field() {
+                    return;
+                }
+            }
+        }
+        let outcome = match hit {
             Some(StatsHit::Hint(i)) => {
                 if let Some((keys, _)) = view.hints.get(i) {
                     self.press_hint(crate::overlay::Overlay::ProjectSettings, keys, pos);
@@ -873,6 +960,18 @@ impl Gerdr {
     }
 }
 
+/// Whether the pointer at `pos` is a hand over the panel.
+pub(crate) fn control(
+    view: &StatsView,
+    layout: &chrome::StatsLayout,
+    pos: Point<f64, Logical>,
+) -> bool {
+    matches!(
+        chrome::stats_hit(view, layout, pos),
+        Some(StatsHit::Tab(_) | StatsHit::Row(_) | StatsHit::Hint(_))
+    )
+}
+
 pub(crate) struct SettingsPopup;
 
 impl crate::overlay::Popup for SettingsPopup {
@@ -897,10 +996,7 @@ impl crate::overlay::Popup for SettingsPopup {
         else {
             return false;
         };
-        matches!(
-            chrome::stats_hit(&view, layout, pos),
-            Some(StatsHit::Tab(_) | StatsHit::Row(_) | StatsHit::Hint(_))
-        )
+        control(&view, layout, pos)
     }
 
     fn hover(
@@ -962,106 +1058,82 @@ impl crate::overlay::Popup for SettingsPopup {
     }
 
     fn field_mut<'g>(&self, g: &'g mut Gerdr) -> Option<&'g mut TextField> {
-        Some(&mut g.ui.overlays.project_settings.as_mut()?.query)
+        let panel = g.ui.overlays.project_settings.as_mut()?;
+        match &mut panel.edit {
+            Some((_, field)) => Some(field),
+            None => Some(&mut panel.query),
+        }
+    }
+}
+
+/// The panel as the golden pictures show it.
+#[cfg(test)]
+pub(crate) mod fixtures {
+    use super::*;
+    use crate::projects::shared_sync::{Mark, SharedMark};
+
+    /// Its Repos section, its Flow one armed for Del, and its Project one
+    /// with a line being edited.
+    pub(crate) fn views() -> [StatsView; 3] {
+        let project: crate::projects::Project = serde_json::from_value(serde_json::json!({
+            "id": "app", "name": "app", "session": "app", "created": 0, "last_used": 0,
+            "before_start": "docker compose up -d",
+            "tickets": [{"repo": "acme/board", "project": 3}],
+            "workflow": {
+                "base": {"api": "develop"},
+                "ignore": ["docs"],
+                "verify_timeout": 900,
+                "machine_folders": {"box": {"/home/me/app": "/srv/app"}},
+            },
+        }))
+        .unwrap();
+        let repos: Vec<RepoLook> = [("api", "develop"), ("docs", "main"), ("web", "main")]
+            .map(|(name, base)| RepoLook {
+                name: name.into(),
+                base: base.into(),
+                branches: Ok(vec![base.into()]),
+                optional: true,
+            })
+            .to_vec();
+        let marks = [
+            ("workflow.base", Mark::OnlyYours),
+            ("before_start", Mark::SharedChanged),
+        ]
+        .map(|(key, mark)| SharedMark {
+            key: key.into(),
+            label: key.into(),
+            mark,
+            record: None,
+        });
+        let known = Known {
+            agents: &[],
+            skills: &Default::default(),
+            machines: vec!["box".into()],
+            repos: &repos,
+            marks: &marks,
+            home: Some("/home/me".into()),
+        };
+        [REPOS, 2, 4].map(|tab| {
+            let mut panel = SettingsPanel::new("app".into());
+            panel.tab = tab;
+            panel.repos = Some(Ok(repos.clone()));
+            let rows = rows::rows(tab, &project, &known);
+            match tab {
+                2 => {
+                    panel.selected = 3;
+                    panel.armed = Some(Item::Timeout);
+                }
+                4 => panel.edit = Some((Item::Before, "docker compose up -d --wait".into())),
+                _ => {}
+            }
+            panel.view("app", rows)
+        })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agents::cli::CliAgent;
-
-    fn agent(name: &str, command: &str) -> CliAgent {
-        CliAgent {
-            name: name.into(),
-            command: command.into(),
-            icon: crate::agents::icons::AgentIcon::Generic,
-        }
-    }
-
-    fn known<'a>(agents: &'a [CliAgent], skills: &'a skills::Settings) -> Known<'a> {
-        Known {
-            agents,
-            skills,
-            machines: vec!["box".into()],
-        }
-    }
-
-    #[test]
-    fn an_unset_reviewer_says_which_agent_it_gets_and_why() {
-        let agents = [agent("Claude Code", "claude"), agent("Codex", "codex")];
-        let skills = skills::Settings::default();
-        let rows = agent_rows(&Workflow::default(), &known(&agents, &skills));
-        let ai = rows.iter().find(|r| r.stage == Stage::AiReview).unwrap();
-        assert_eq!(ai.cells[1], "Codex (first installed but Build's, default)");
-        let mut set = Workflow::default();
-        set.agents.insert(Stage::AiReview, "Claude Code".into());
-        let rows = agent_rows(&set, &known(&agents, &skills));
-        let ai = rows.iter().find(|r| r.stage == Stage::AiReview).unwrap();
-        // Build's agent too: AI review would be refused.
-        assert!(ai.cells[1].starts_with("Claude Code (refused"));
-        set.allow_same_reviewer = true;
-        let rows = agent_rows(&set, &known(&agents, &skills));
-        let ai = rows.iter().find(|r| r.stage == Stage::AiReview).unwrap();
-        assert_eq!(ai.cells[1], "Claude Code");
-        // Verify starts no agent, but runs on a machine.
-        let verify = rows.iter().find(|r| r.stage == Stage::Verify).unwrap();
-        assert_eq!(verify.cells[1], "\u{2014}");
-        assert_eq!(verify.cells[3], "This machine (default)");
-    }
-
-    #[test]
-    fn a_change_puts_its_setting_and_its_undo_puts_back_what_was() {
-        let mut w = Workflow::default();
-        let to = Setting::Agent(Some("Claude Code".into()));
-        let was = current(&w, Stage::AiReview, &to);
-        put(&mut w, Stage::AiReview, to.clone());
-        assert_eq!(
-            w.agents.get(&Stage::AiReview).map(String::as_str),
-            Some("Claude Code")
-        );
-        assert_eq!(was, Setting::Agent(None));
-        put(&mut w, Stage::AiReview, was);
-        assert!(w.agents.is_empty());
-    }
-
-    #[test]
-    fn a_skill_picked_is_ticked_and_picked_again_goes() {
-        let agents = [agent("Claude Code", "claude")];
-        let skills = skills::Settings::default();
-        let mut w = Workflow::default();
-        w.skills.insert(Stage::Build, vec!["tdd".into()]);
-        let items = stage_menu("p", Stage::Build, &w, &known(&agents, &skills));
-        let tdd = items.iter().find(|i| i.label == "\u{2713} tdd").unwrap();
-        let MenuAction::ProjectSetting(change) = &tdd.action else {
-            panic!("not a setting");
-        };
-        assert_eq!(change.to, Setting::Skills(Some(Vec::new())));
-        assert!(change.reopen);
-        let other = items.iter().find(|i| i.label == "grilling").unwrap();
-        let MenuAction::ProjectSetting(change) = &other.action else {
-            panic!("not a setting");
-        };
-        let both = vec!["tdd".to_owned(), "grilling".to_owned()];
-        assert_eq!(change.to, Setting::Skills(Some(both)));
-    }
-
-    #[test]
-    fn a_skill_unticked_from_the_defaults_leaves_the_others() {
-        let skills = skills::Settings::default();
-        let items = stage_menu(
-            "p",
-            Stage::Build,
-            &Workflow::default(),
-            &known(&[], &skills),
-        );
-        let tdd = items.iter().find(|i| i.label == "\u{2713} tdd").unwrap();
-        let MenuAction::ProjectSetting(change) = &tdd.action else {
-            panic!("not a setting");
-        };
-        let left = vec!["diagnosing-bugs".to_owned()];
-        assert_eq!(change.to, Setting::Skills(Some(left)));
-    }
 
     #[test]
     fn scrolled_the_selection_stays_on_a_row_shown() {
@@ -1078,7 +1150,71 @@ mod tests {
         let ctxs = [false, true].map(|searching| KeyCtx {
             searching,
             on_list: true,
+            removable: true,
         });
         key_table::check(KEYS, &ctxs);
+    }
+
+    fn row(item: Item) -> Row {
+        Row {
+            item,
+            cells: vec!["A".into(), "B".into(), String::new()],
+            removable: true,
+        }
+    }
+
+    fn press(panel: &mut SettingsPanel, sym: Keysym, rows: &[Row]) -> Option<Outcome> {
+        panel.key(&ModifiersState::default(), sym, sym, rows, 10)
+    }
+
+    #[test]
+    fn a_row_is_removed_by_the_second_del_in_a_row() {
+        let rows = [row(Item::Before), row(Item::After)];
+        let mut panel = SettingsPanel::new("p".into());
+        assert_eq!(press(&mut panel, Keysym::Delete, &rows), None);
+        // Moved off it, the next Del is a first one again.
+        press(&mut panel, Keysym::Down, &rows);
+        assert_eq!(press(&mut panel, Keysym::Delete, &rows), None);
+        let shown = panel.view("app", rows.to_vec());
+        assert_eq!(shown.rows[1].cells[1], "Press Del again to remove it");
+        assert_eq!(
+            press(&mut panel, Keysym::Delete, &rows),
+            Some(Outcome::Remove(Item::After))
+        );
+    }
+
+    #[test]
+    fn a_field_takes_the_keys_until_enter_or_esc() {
+        let rows = [row(Item::Before)];
+        let mut panel = SettingsPanel::new("p".into());
+        panel.edit = Some((Item::Before, "make u".into()));
+        // Keys the list takes are typed, and it can't be scrolled away.
+        press(&mut panel, Keysym::slash, &rows);
+        press(&mut panel, Keysym::p, &rows);
+        panel.scroll_by(3, 20, 4);
+        assert_eq!(panel.first, 0);
+        let shown = panel.view("app", rows.to_vec()).edit.unwrap();
+        assert_eq!((shown.row, shown.cell), (0, 1));
+        assert_eq!(shown.line, "make u/p");
+        assert_eq!(
+            press(&mut panel, Keysym::Return, &rows),
+            Some(Outcome::Save)
+        );
+        // Esc leaves it as it was, and the panel open.
+        assert_eq!(press(&mut panel, Keysym::Escape, &rows), None);
+        assert!(panel.edit.is_none());
+    }
+
+    #[test]
+    fn the_repositories_not_found_say_why() {
+        let mut panel = SettingsPanel::new("p".into());
+        panel.tab = REPOS;
+        let note = |p: &SettingsPanel| p.view("app", Vec::new()).note.unwrap();
+        assert!(note(&panel).0.starts_with("Looking for"));
+        panel.repos = Some(Err("not a git repository".into()));
+        let (text, error) = note(&panel);
+        assert!(error && text.ends_with("not a git repository"));
+        panel.repos = Some(Ok(Vec::new()));
+        assert!(!note(&panel).1);
     }
 }

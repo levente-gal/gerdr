@@ -1,5 +1,5 @@
 //! The project menu under the sidebar header: its list, the new project
-//! form and the project settings form.
+//! form.
 
 use super::layers::{Part, RowCache};
 use super::{
@@ -8,12 +8,12 @@ use super::{
     MENU_MARK_WIDTH, PADDING, POPUP_RADIUS, PROJECT_MENU_MAX_ROWS, PROJECT_MENU_MIN_ROWS,
     PROJECT_MENU_PADDING, PROJECT_MENU_TOP, PROJECT_MENU_WIDTH, Painter, Palette, ProjectRow,
     QUIT_BUTTON_GAP, RADIO_SIZE, RENAME_INSET, ROW_BUTTON_GAP, ROW_BUTTON_INSET,
-    ROW_HIGHLIGHT_RADIUS, ROW_INSET, Rect, SETTINGS_BUTTONS, SHADOW, arrow, band, commands_prompt,
-    cross, detail_font_size, error_height, field_text, file, focus_ring, folder, font_size,
-    footer_hint_spots, form_field, form_row, hash_mark, hint_at, hint_strs, icon_sdf, kind_height,
-    label_font_size, mix, pencil, phys, plus, project_menu_footer, project_menu_input,
-    project_menu_row, project_menu_section, quit_button, rect_px, rename_field_px, row_button,
-    search::query_text, small_font_size, stop, suggestion_row,
+    ROW_HIGHLIGHT_RADIUS, ROW_INSET, Rect, SHADOW, arrow, band, cross, detail_font_size,
+    error_height, field_text, file, focus_ring, folder, font_size, footer_hint_spots, form_field,
+    form_row, hash_mark, hint_at, hint_strs, icon_sdf, kind_height, label_font_size, mix, pencil,
+    phys, plus, project_menu_footer, project_menu_input, project_menu_row, project_menu_section,
+    quit_button, rect_px, rename_field_px, row_button, search::query_text, sliders,
+    small_font_size, stop, suggestion_row,
 };
 use crate::WorkspaceKind;
 use crate::projects::list::RowTops;
@@ -34,8 +34,6 @@ pub struct ProjectMenuView {
     pub hover: Option<MenuHit>,
     /// Set in form mode.
     pub form: Option<FormView>,
-    /// Set in settings mode.
-    pub settings: Option<SettingsView>,
     /// The footer's key hints, as (key, what it does).
     pub hints: Vec<(String, String)>,
     /// How far the hover pill has faded in, 0 to 16.
@@ -47,7 +45,7 @@ pub struct ProjectMenuView {
     /// and one may be shown in part at its bottom.
     pub part: f64,
     /// Where the list stands, for its scrollbar; none while it all shows,
-    /// and in form and settings mode.
+    /// and in form mode.
     pub bar: Option<super::ListBar>,
 }
 
@@ -107,35 +105,10 @@ pub enum FormField {
     Create,
 }
 
-/// The project menu's form for a project's start and stop commands.
-#[derive(Clone, Debug, PartialEq)]
-pub struct SettingsView {
-    /// The project's name.
-    pub name: String,
-    /// Its start commands, as typed.
-    pub before: Line,
-    /// Its stop commands, as typed.
-    pub after: Line,
-    /// Where they run, as "~/Work/app".
-    pub dir: String,
-    pub focus: SettingsField,
-}
-
-/// A part of the project settings form that takes the keyboard, in Tab
-/// order.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SettingsField {
-    Before,
-    After,
-    Cancel,
-    Run,
-    Save,
-}
-
 /// A button shown on a project row of the menu under the pointer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RowButton {
-    /// Its start and stop commands.
+    /// Its settings (see `settings_panel`).
     Settings,
     /// Its file, to edit.
     ProjectFile,
@@ -152,7 +125,7 @@ impl RowButton {
     /// What it does and the key that does the same, for its tooltip.
     pub fn tip(self) -> (&'static str, &'static str) {
         match self {
-            RowButton::Settings => ("Start and stop commands", "Ctrl+E"),
+            RowButton::Settings => ("Project settings", "Ctrl+E"),
             RowButton::ProjectFile => ("Edit the project file", "Ctrl+O"),
             RowButton::Share => (
                 "Share: write its shared file, or open it once there is one",
@@ -184,8 +157,6 @@ pub enum MenuHit {
     /// A button on an entry's row.
     Button(usize, RowButton),
     Field(FormField),
-    /// A part of the settings form.
-    Setting(SettingsField),
     /// One of the form's two "Opens" choices.
     Kind(WorkspaceKind),
     Suggestion(usize),
@@ -204,15 +175,13 @@ pub struct ProjectMenuLayout {
     /// Per entry, its rect and its row buttons' (none when not hovered).
     /// A scrolled list's first and last entries reach out of `list`.
     pub entries: Vec<(Rect, Vec<(RowButton, Rect)>)>,
-    /// Where the entries show (of no height in form and settings mode).
+    /// Where the entries show (of no height in form mode).
     pub list: Rect,
     pub footer: Rect,
     /// The footer's key hints, by index into `ProjectMenuView::hints`.
     pub hints: Vec<(usize, Rect)>,
     /// Set in form mode.
     pub form: Option<FormLayout>,
-    /// Set in settings mode.
-    pub settings: Option<SettingsLayout>,
 }
 
 /// Where the project menu's form parts go, in output coordinates.
@@ -265,18 +234,6 @@ pub(super) fn measured_footer_height(hints: &[(&str, &str)], w: i32) -> i32 {
     project_menu_footer() + (rows - 1) * footer_row()
 }
 
-/// Where the project menu's settings form parts go, in output coordinates.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SettingsLayout {
-    pub before: Rect,
-    pub after: Rect,
-    /// The line saying where the commands run.
-    pub note: Rect,
-    pub cancel: Rect,
-    pub run: Rect,
-    pub save: Rect,
-}
-
 /// Where the parts of the project menu showing `view` go, on an output of
 /// `size`: below the sidebar header, reaching over the apps. The query field
 /// (the title in form mode), the entries or the form, then the footer. The
@@ -288,13 +245,12 @@ pub fn project_menu_layout(view: &ProjectMenuView, size: Size<i32, Logical>) -> 
     let query = Rectangle::new((x, top).into(), (w, project_menu_input()).into());
     let mut y = top + project_menu_input() + PROJECT_MENU_PADDING;
     let start = y;
-    let (mut entries, form, settings) = match (&view.form, &view.settings) {
-        (Some(form), _) => (Vec::new(), Some(form_layout(form, x, w, &mut y)), None),
-        (None, Some(_)) => (Vec::new(), None, Some(settings_layout(x, w, &mut y))),
-        (None, None) => {
+    let (mut entries, form) = match &view.form {
+        Some(form) => (Vec::new(), Some(form_layout(form, x, w, &mut y))),
+        None => {
             let entries = menu_entries(view, x, w, &mut y);
             y = y.min(start + project_menu_room(size));
-            (entries, None, None)
+            (entries, None)
         }
     };
     let footer_h = measured_footer_height(&hint_strs(&view.hints), w);
@@ -303,7 +259,7 @@ pub fn project_menu_layout(view: &ProjectMenuView, size: Size<i32, Logical>) -> 
         .max(top + project_menu_input() + footer_h);
     let footer = Rectangle::new((x, bottom - footer_h).into(), (w, footer_h).into());
     let limit = footer.loc.y - PROJECT_MENU_PADDING;
-    let listed = view.form.is_none() && view.settings.is_none();
+    let listed = view.form.is_none();
     let list_h = if listed { y.min(limit) - start } else { 0 };
     let list = Rectangle::new((x, start).into(), (w, list_h.max(0)).into());
     // Entries out of the list are cut to nothing; those at its edges are
@@ -326,7 +282,6 @@ pub fn project_menu_layout(view: &ProjectMenuView, size: Size<i32, Logical>) -> 
         footer,
         hints: footer_hint_spots(&hint_strs(&view.hints), footer),
         form,
-        settings,
     }
 }
 
@@ -581,47 +536,6 @@ pub(super) fn form_layout(form: &FormView, x: i32, w: i32, y: &mut i32) -> FormL
     }
 }
 
-/// The settings form's parts in a panel `w` wide at `x`, from `y` down
-/// (moved past them): a row each for the start and stop commands, the line
-/// saying where they run, then Cancel, Run now and Save at the right.
-pub(super) fn settings_layout(x: i32, w: i32, y: &mut i32) -> SettingsLayout {
-    let rect = |x: i32, y: i32, w: i32, h: i32| Rectangle::new((x, y).into(), (w.max(0), h).into());
-    let right = x + w - FORM_PADDING;
-    let field_x = x + FORM_PADDING + FORM_LABEL_WIDTH;
-    let field_w = (right - field_x).max(0);
-    let in_row = |y: i32| y + (form_row() - form_field()) / 2;
-
-    let before = rect(field_x, in_row(*y), field_w, form_field());
-    *y += form_row();
-    let after = rect(field_x, in_row(*y), field_w, form_field());
-    *y += form_row();
-    let note = rect(field_x, *y, field_w, error_height());
-    *y += error_height() + FORM_GAP;
-    let [(_, cancel_w), (_, run_w), (_, save_w)] = SETTINGS_BUTTONS;
-    let save = rect(right - save_w, *y, save_w, quit_button());
-    let run = rect(
-        save.loc.x - QUIT_BUTTON_GAP - run_w,
-        *y,
-        run_w,
-        quit_button(),
-    );
-    let cancel = rect(
-        run.loc.x - QUIT_BUTTON_GAP - cancel_w,
-        *y,
-        cancel_w,
-        quit_button(),
-    );
-    *y += quit_button() + FORM_GAP;
-    SettingsLayout {
-        before,
-        after,
-        note,
-        cancel,
-        run,
-        save,
-    }
-}
-
 /// How many rows the project menu's list holds at most on an output of
 /// `size`: as many full rows as fit above its bottom margin, within bounds.
 pub fn project_menu_page(size: Size<i32, Logical>) -> usize {
@@ -652,7 +566,7 @@ fn project_menu_fits(size: Size<i32, Logical>) -> i32 {
 /// `layout`; `None` outside its panel.
 impl ProjectMenuLayout {
     /// What takes a press, for the debug outlines: its hints, then the
-    /// form's or the settings' parts, else the query and the entries with
+    /// form's parts, else the query and the entries with
     /// their buttons, as far as the list shows them.
     pub fn controls(&self) -> Vec<Rect> {
         let mut out: Vec<Rect> = self.hints.iter().map(|(_, rect)| *rect).collect();
@@ -660,8 +574,6 @@ impl ProjectMenuLayout {
             out.extend([f.name, f.folder, f.browse, f.cancel, f.create, f.into]);
             out.extend(f.kinds.iter().map(|(_, rect)| *rect));
             out.extend(f.suggestions.iter().copied());
-        } else if let Some(s) = &self.settings {
-            out.extend([s.before, s.after, s.cancel, s.run, s.save]);
         } else {
             out.push(self.query);
             for (rect, buttons) in &self.entries {
@@ -685,8 +597,7 @@ pub fn project_menu_control(
         MenuHit::Entry(i) => !matches!(view.entries.get(i), None | Some(MenuEntry::Section(_))),
         MenuHit::Panel
         | MenuHit::Query
-        | MenuHit::Field(FormField::Name | FormField::Folder | FormField::Into)
-        | MenuHit::Setting(SettingsField::Before | SettingsField::After) => false,
+        | MenuHit::Field(FormField::Name | FormField::Folder | FormField::Into) => false,
         _ => true,
     })
 }
@@ -724,20 +635,6 @@ pub fn project_menu_hit(
                 let (kind, _) = form.kinds.iter().find(|(_, rect)| over(*rect))?;
                 Some(MenuHit::Kind(*kind))
             });
-        return hit.or(Some(MenuHit::Panel));
-    }
-    if let Some(settings) = &layout.settings {
-        let fields = [
-            (settings.before, SettingsField::Before),
-            (settings.after, SettingsField::After),
-            (settings.cancel, SettingsField::Cancel),
-            (settings.run, SettingsField::Run),
-            (settings.save, SettingsField::Save),
-        ];
-        let hit = fields
-            .iter()
-            .find(|(rect, _)| over(*rect))
-            .map(|(_, field)| MenuHit::Setting(*field));
         return hit.or(Some(MenuHit::Panel));
     }
     if over(layout.query) {
@@ -789,13 +686,6 @@ pub fn project_menu_field(
             FormField::Name => Some(boxed(rects.name, &form.name)),
             FormField::Folder => Some(boxed(rects.folder, &form.folder)),
             FormField::Into => form.into.as_ref().map(|line| boxed(rects.into, line)),
-            _ => None,
-        };
-    }
-    if let (Some(settings), Some(rects)) = (&view.settings, &layout.settings) {
-        return match settings.focus {
-            SettingsField::Before => Some(boxed(rects.before, &settings.before)),
-            SettingsField::After => Some(boxed(rects.after, &settings.after)),
             _ => None,
         };
     }
@@ -883,7 +773,7 @@ impl Painter {
     ) -> MemoryRenderBuffer {
         let layout = project_menu_layout(view, size);
         let mut c = self.project_menu_frame(view, &layout, FrameOf::of(view), scale, p);
-        if layout.form.is_some() || layout.settings.is_some() {
+        if layout.form.is_some() {
             return c.into_buffer(false);
         }
         let px = |v: i32| (v as f64 * scale).round() as i32;
@@ -939,24 +829,8 @@ impl Painter {
         };
 
         let query = shift(layout.query);
-        match (&layout.form, &layout.settings) {
-            (None, Some(settings)) => {
-                if let Some(settings_view) = &view.settings {
-                    let (x, right) = phys(query, scale);
-                    self.text(
-                        &mut c,
-                        &format!("{} · start and stop", settings_view.name),
-                        label_font_size(),
-                        x + (FORM_PADDING as f32 * s).round(),
-                        right,
-                        band(query, scale),
-                        scale,
-                        p.text,
-                    );
-                    self.menu_settings(&mut c, settings_view, view.hover, settings, by, scale, p);
-                }
-            }
-            (Some(form), _) => {
+        match &layout.form {
+            Some(form) => {
                 let (x, right) = phys(query, scale);
                 self.text(
                     &mut c,
@@ -972,7 +846,7 @@ impl Painter {
                     self.menu_form(&mut c, form_view, view.hover, form, by, scale, p);
                 }
             }
-            (None, None) => {
+            None => {
                 let placeholder = "Find or name a project…";
                 self.query_field(&mut c, &view.query, placeholder, query, !renaming, scale, p);
                 if empty {
@@ -1249,7 +1123,7 @@ impl Painter {
                 _ => p.muted,
             };
             icon_sdf(c, rect, scale, color, |x, y| match button {
-                RowButton::Settings => commands_prompt(x, y, s),
+                RowButton::Settings => sliders(x, y, s),
                 RowButton::ProjectFile => file(x, y, s),
                 RowButton::Share => arrow(true, x, y, s),
                 RowButton::Rename => pencil(x, y, s),
@@ -1257,75 +1131,6 @@ impl Painter {
                 RowButton::Stop => stop(x, y, s),
                 RowButton::Forget => cross(x, y, s),
             });
-        }
-    }
-
-    /// The project menu's settings form, its parts at `layout` moved `by`
-    /// into the buffer: the labelled start and stop command fields, where
-    /// they run, and the buttons.
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn menu_settings(
-        &self,
-        c: &mut Canvas,
-        form: &SettingsView,
-        hover: Option<MenuHit>,
-        layout: &SettingsLayout,
-        by: Point<i32, Logical>,
-        scale: f64,
-        p: &Palette,
-    ) {
-        let px = |v: i32| (v as f64 * scale).round() as i32;
-        let shift = |r: Rect| Rectangle::new(r.loc + by, r.size);
-        let focused = |field: SettingsField| form.focus == field;
-        let hovered = |hit: MenuHit| hover == Some(hit);
-        for (label, text, placeholder, rect, field) in [
-            (
-                "Start",
-                &form.before,
-                "e.g. docker compose up -d",
-                layout.before,
-                SettingsField::Before,
-            ),
-            (
-                "Stop",
-                &form.after,
-                "e.g. docker compose down",
-                layout.after,
-                SettingsField::After,
-            ),
-        ] {
-            let rect = shift(rect);
-            let x = px(rect.loc.x - FORM_LABEL_WIDTH) as f32;
-            let end = px(rect.loc.x - FORM_GAP) as f32;
-            let label_band = band(rect, scale);
-            self.text(c, label, font_size(), x, end, label_band, scale, p.muted);
-            if focused(field) {
-                focus_ring(c, rect, BUTTON_RADIUS, p.elevated, scale, p.accent);
-            }
-            self.field(c, text, placeholder, rect, focused(field), scale, p);
-        }
-
-        let note = shift(layout.note);
-        let (x, right) = phys(note, scale);
-        self.text(
-            c,
-            &format!("Run with sh -c in {}", form.dir),
-            small_font_size(),
-            x,
-            right,
-            band(note, scale),
-            scale,
-            p.muted,
-        );
-
-        let [(cancel, _), (run, _), (save, _)] = SETTINGS_BUTTONS;
-        for (label, rect, field, primary) in [
-            (cancel, layout.cancel, SettingsField::Cancel, false),
-            (run, layout.run, SettingsField::Run, false),
-            (save, layout.save, SettingsField::Save, true),
-        ] {
-            let state = (hovered(MenuHit::Setting(field)), focused(field));
-            self.button(c, label, shift(rect), state, primary, scale, p);
         }
     }
 
@@ -1583,7 +1388,7 @@ impl ProjectMenuLayers {
         });
         self.drawn = shown.as_ref().map(|(_, layout)| layout.clone());
         let placed = shown.as_ref().map(|(view, layout)| {
-            let listed = layout.form.is_none() && layout.settings.is_none();
+            let listed = layout.form.is_none();
             let still = ProjectMenuView {
                 entries: Vec::new(),
                 selected: None,
@@ -1673,8 +1478,8 @@ impl ProjectMenuLayers {
 mod tests {
     use super::{
         FormField, FormView, MenuEntry, MenuHit, ProjectMenuLayers, ProjectMenuView, RowButton,
-        SettingsField, SettingsView, project_menu_field, project_menu_hit, project_menu_layout,
-        project_menu_page, project_menu_room, project_menu_section,
+        project_menu_field, project_menu_hit, project_menu_layout, project_menu_page,
+        project_menu_room, project_menu_section,
     };
     use crate::WorkspaceKind;
     use crate::chrome::{
@@ -1724,12 +1529,11 @@ mod tests {
             selected: Some(3),
             hover: None,
             form: None,
-            settings: None,
             hints: vec![
                 ("Enter".into(), "open".into()),
                 ("Ctrl+N".into(), "new".into()),
                 ("F2".into(), "rename".into()),
-                ("Ctrl+E".into(), "commands".into()),
+                ("Ctrl+E".into(), "settings".into()),
                 ("Ctrl+Q".into(), "stop".into()),
                 ("Del".into(), "forget".into()),
                 ("Esc".into(), "close".into()),
@@ -1758,33 +1562,11 @@ mod tests {
                 suggestion: (suggestions > 0).then_some(0),
                 error: error.then(|| (FormField::Name, "A project named blog-v2 exists.".into())),
             }),
-            settings: None,
             hints: vec![
                 ("Tab".into(), "next".into()),
                 ("Enter".into(), "create".into()),
                 ("Esc".into(), "back".into()),
             ],
-            hover_alpha: 0,
-            part: 0.0,
-            bar: None,
-        }
-    }
-
-    fn settings_view(before: &str) -> ProjectMenuView {
-        ProjectMenuView {
-            query: Line::default(),
-            entries: Vec::new(),
-            selected: None,
-            hover: None,
-            form: None,
-            settings: Some(SettingsView {
-                name: "blog".into(),
-                before: before.into(),
-                after: Line::default(),
-                dir: "~/Sites/blog".into(),
-                focus: SettingsField::Before,
-            }),
-            hints: vec![("Esc".into(), "back".into())],
             hover_alpha: 0,
             part: 0.0,
             bar: None,
@@ -1906,7 +1688,8 @@ mod tests {
     fn the_footer_wraps_its_keycap_hints() {
         let size: Size<i32, Logical> = (1280, 800).into();
         let list = list_view();
-        let few = settings_view("");
+        let mut few = list_view();
+        few.hints.truncate(1);
         let tall = project_menu_layout(&list, size).footer;
         let short = project_menu_layout(&few, size).footer;
         assert_eq!(short.size.h, super::footer_height(1));
@@ -2127,33 +1910,6 @@ mod tests {
         }
         let past = l.panel.loc.y as f64 + l.panel.size.h as f64 + 1.0;
         assert_eq!(hit(&view, (100.0, past).into()), None);
-
-        let view = settings_view("docker compose up -d");
-        let l = project_menu_layout(&view, size);
-        assert!(l.entries.is_empty() && l.form.is_none());
-        let f = l.settings.as_ref().unwrap();
-        assert!(below(l.query, f.before) && below(f.before, f.after));
-        assert!(below(f.after, f.note) && below(f.note, f.save));
-        assert!(below(f.save, l.footer));
-        assert!(f.cancel.loc.x + f.cancel.size.w < f.run.loc.x);
-        assert!(f.run.loc.x + f.run.size.w < f.save.loc.x);
-        let fields = [
-            (f.before, SettingsField::Before),
-            (f.after, SettingsField::After),
-            (f.cancel, SettingsField::Cancel),
-            (f.run, SettingsField::Run),
-            (f.save, SettingsField::Save),
-        ];
-        for (rect, field) in fields {
-            assert!(inside(l.panel, rect), "{rect:?} outside the panel");
-            assert_eq!(hit(&view, centre(rect)), Some(MenuHit::Setting(field)));
-        }
-        for nothing in [l.query, f.note] {
-            assert_eq!(hit(&view, centre(nothing)), Some(MenuHit::Panel));
-        }
-        for (i, rect) in &l.hints {
-            assert_eq!(hit(&view, centre(*rect)), Some(MenuHit::Hint(*i)));
-        }
     }
 
     #[test]
@@ -2185,10 +1941,6 @@ mod tests {
             form.focus = FormField::Kind;
         }
         views.push(no_folder);
-        views.push(settings_view(""));
-        let mut long_line = settings_view(&"docker compose up -d && ".repeat(8));
-        long_line.hover = Some(MenuHit::Setting(SettingsField::Run));
-        views.push(long_line);
         let long = "a project with a very long name indeed, longer than the header";
         for theme in [Theme::Dark, Theme::Light] {
             for scale in [1.0, 1.25, 2.0] {
@@ -2262,11 +2014,5 @@ mod tests {
             project_menu_field(&form, &project_menu_layout(&form, size), 1.0),
             None
         );
-
-        let mut settings = settings_view("make up");
-        let st = project_menu_layout(&settings, size).settings.unwrap();
-        assert_eq!(field(&settings).area, st.before);
-        settings.settings.as_mut().unwrap().focus = SettingsField::After;
-        assert_eq!(field(&settings).area, st.after);
     }
 }

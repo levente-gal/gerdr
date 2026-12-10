@@ -23,6 +23,7 @@ pub(crate) mod restart;
 pub(crate) mod services;
 pub(crate) mod settings;
 pub(crate) mod settings_panel;
+mod settings_rows;
 pub(crate) mod shared;
 pub(crate) mod shared_clone;
 mod shared_open;
@@ -434,7 +435,7 @@ pub struct Workflow {
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub prepare: std::collections::BTreeMap<String, Vec<String>>,
     /// Variables set in a sandbox over what its files say: to keep it from
-    /// sending real mail, say. The file is the only place for them.
+    /// sending real mail, say.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub sandbox_env: std::collections::BTreeMap<String, String>,
     /// TCP ports a sandbox reaches outside itself, on its machine, under the

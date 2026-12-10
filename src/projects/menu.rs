@@ -8,8 +8,9 @@
 //! there (see `project_rename`), Ctrl+Q stops its session, Delete twice
 //! forgets it, Ctrl+R reads the projects again. The
 //! form asks for the name, an optional folder (typed, picked from zoxide's,
-//! or browsed for) and what the folder opens as. Ctrl+E edits the selected
-//! project's start and stop commands. Esc backs out one step at a time.
+//! or browsed for) and what the folder opens as. Ctrl+E opens the selected
+//! project's settings (see `settings_panel`). Esc backs out one step at a
+//! time.
 
 use std::{
     cmp::Reverse,
@@ -27,7 +28,6 @@ use crate::{
     Gerdr, WorkspaceKind,
     chrome::{
         self, FormField, FormView, MenuEntry, MenuHit, ProjectMenuView, ProjectRow, RowButton,
-        SettingsField, SettingsView,
     },
     home_dir,
     overlay::Overlay,
@@ -84,9 +84,6 @@ pub struct ProjectMenu {
     confirm_forget: Option<String>,
     /// The form for a new project, while it replaces the list.
     form: Option<Form>,
-    /// The form for a project's start and stop commands, while it replaces
-    /// the list.
-    settings: Option<Settings>,
 }
 
 /// An entry of the list, pointing into the menu's state.
@@ -151,19 +148,6 @@ struct Form {
     error: Option<(FormField, String)>,
 }
 
-/// The form for a project's start and stop commands.
-#[derive(Clone, Debug)]
-struct Settings {
-    id: String,
-    /// The project's name.
-    name: String,
-    before: TextField,
-    after: TextField,
-    /// Where they run, as "~/Work/app".
-    dir: String,
-    focus: SettingsField,
-}
-
 /// What the project menu asks gerdr to do.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Outcome {
@@ -188,7 +172,7 @@ pub enum Outcome {
     ChangeId(String, String),
     /// Stop project `id`'s session; not the shown one.
     Stop(String),
-    /// Open the form for project `id`'s start and stop commands.
+    /// Open project `id`'s settings.
     Settings(String),
     /// Open project `id`'s file, to edit.
     ProjectFile(String),
@@ -197,14 +181,6 @@ pub enum Outcome {
     /// List what of project `id`, the one shown, differs from its shared
     /// file, each to take or port.
     ReviewShared(String),
-    /// Keep project `id`'s start and stop commands, and run the start ones
-    /// now if `run`.
-    SaveSettings {
-        id: String,
-        before: String,
-        after: String,
-        run: bool,
-    },
     /// Forget project `id`; not the shown one.
     Forget(String),
     /// Read the projects, and which of them run, again.
@@ -378,9 +354,6 @@ impl ProjectMenu {
         if self.form.is_some() {
             return self.form_key(mods, sym, typed);
         }
-        if self.settings.is_some() {
-            return self.settings_key(mods, sym, typed);
-        }
         // Any key but Delete again takes back a first Delete.
         let armed = self.confirm_forget.take();
         if self.renaming.is_some() {
@@ -413,7 +386,7 @@ impl ProjectMenu {
             Some(Key::Rename) => self.start_renaming(self.selected, Renamed::Name),
             Some(Key::Refresh) => return Some(Outcome::Refresh),
             Some(Key::Stop) => return self.stop(self.selected),
-            Some(Key::Commands) => return self.edit_settings(self.selected),
+            Some(Key::Settings) => return self.edit_settings(self.selected),
             Some(Key::ProjectFile) => return self.project_file(self.selected),
             Some(Key::Share) => return self.share(self.selected),
             Some(Key::ReviewShared) => return self.review_shared(self.selected),
@@ -535,13 +508,6 @@ impl ProjectMenu {
                 _ => None,
             };
         }
-        if let Some(settings) = &mut self.settings {
-            return match settings.focus {
-                SettingsField::Before => Some(&mut settings.before),
-                SettingsField::After => Some(&mut settings.after),
-                _ => None,
-            };
-        }
         match &mut self.renaming {
             Some(renaming) => Some(&mut renaming.name),
             None => Some(&mut self.query),
@@ -596,7 +562,7 @@ impl ProjectMenu {
         can_stop(row).then(|| Outcome::Stop(id.clone()))
     }
 
-    /// Ask for the form for entry `i`'s project's commands, if it is one.
+    /// Ask for entry `i`'s project's settings, if it is a project.
     fn edit_settings(&self, i: usize) -> Option<Outcome> {
         let Item::Project(p) = *self.items.get(i)? else {
             return None;
@@ -628,24 +594,6 @@ impl ProjectMenu {
         Some(Outcome::ReviewShared(self.projects[p].0.clone()))
     }
 
-    /// Show the form for project `id`'s start and stop commands: `before`
-    /// and `after`, run in `dir`.
-    pub fn open_settings(&mut self, id: &str, before: &str, after: &str, dir: &Path) {
-        let Some((_, row)) = self.projects.iter().find(|(p, _)| p == id) else {
-            return;
-        };
-        self.hover = Hover::default();
-        self.renaming = None;
-        self.settings = Some(Settings {
-            id: id.to_owned(),
-            name: row.name.clone(),
-            before: before.into(),
-            after: after.into(),
-            dir: display(dir, self.home.as_deref(), PATH_CHARS),
-            focus: SettingsField::Before,
-        });
-    }
-
     /// The pointer is over `hit` at `now`.
     fn set_hover(&mut self, hit: Option<MenuHit>, now: Instant) {
         self.hover.track(hit, now);
@@ -654,81 +602,6 @@ impl ProjectMenu {
     /// What the pointer is over.
     fn hovered(&self) -> Option<MenuHit> {
         self.hover.over()
-    }
-
-    /// A key while the settings form is shown.
-    fn settings_key(
-        &mut self,
-        mods: &ModifiersState,
-        sym: Keysym,
-        typed: Keysym,
-    ) -> Option<Outcome> {
-        let settings = self.settings.as_mut()?;
-        let form = settings;
-        match key_table::press(SETTINGS_KEYS, &(), mods, sym) {
-            Some(Key::Esc) => self.settings = None,
-            Some(Key::Next { back }) => {
-                const ORDER: [SettingsField; 5] = [
-                    SettingsField::Before,
-                    SettingsField::After,
-                    SettingsField::Cancel,
-                    SettingsField::Run,
-                    SettingsField::Save,
-                ];
-                let at = ORDER.iter().position(|f| *f == form.focus).unwrap_or(0);
-                let step = if back { ORDER.len() - 1 } else { 1 };
-                form.focus = ORDER[(at + step) % ORDER.len()];
-            }
-            Some(_) => {
-                let field = form.focus;
-                return self.press_setting(field);
-            }
-            None => match form.focus {
-                SettingsField::Before => {
-                    form.before.key(mods, sym, typed);
-                }
-                SettingsField::After => {
-                    form.after.key(mods, sym, typed);
-                }
-                _ => {}
-            },
-        }
-        None
-    }
-
-    /// A click on `hit` while the settings form is shown.
-    fn settings_click(&mut self, hit: MenuHit) -> Option<Outcome> {
-        let settings = self.settings.as_mut()?;
-        match hit {
-            MenuHit::Setting(field @ (SettingsField::Before | SettingsField::After)) => {
-                settings.focus = field;
-                None
-            }
-            MenuHit::Setting(field) => {
-                settings.focus = field;
-                self.press_setting(field)
-            }
-            _ => None,
-        }
-    }
-
-    /// Enter on, or a click on, `field` of the settings form: Cancel closes
-    /// it, Run now saves and runs the start commands, the rest save.
-    fn press_setting(&mut self, field: SettingsField) -> Option<Outcome> {
-        if field == SettingsField::Cancel {
-            self.settings = None;
-            return None;
-        }
-        let Settings {
-            id, before, after, ..
-        } = self.settings.take()?;
-        self.hover = Hover::default();
-        Some(Outcome::SaveSettings {
-            id,
-            before: before.trim().to_owned(),
-            after: after.trim().to_owned(),
-            run: field == SettingsField::Run,
-        })
     }
 
     /// Delete (or the forget button) on entry `i`'s project: the second time
@@ -850,7 +723,7 @@ impl ProjectMenu {
     /// The wheel or the touchpad moved the list at `now`. Nothing on it is
     /// under the pointer while it moves.
     fn scroll(&mut self, motion: Motion, now: Instant) {
-        if self.form.is_some() || self.settings.is_some() {
+        if self.form.is_some() {
             return;
         }
         self.scroll.apply(motion, now, self.bounds());
@@ -863,7 +736,7 @@ impl ProjectMenu {
     /// Stand the list `px` pixels down, as its scrollbar's thumb held
     /// there puts it, the selection dragged along.
     fn stand_at(&mut self, px: f64) {
-        if self.form.is_some() || self.settings.is_some() {
+        if self.form.is_some() {
             return;
         }
         let max = self.bounds().max.max(0.0);
@@ -874,7 +747,7 @@ impl ProjectMenu {
     /// Move the list on to `now`; whether it still moves.
     fn tick(&mut self, now: Instant) -> bool {
         let moving = self.scroll.tick(now, self.bounds());
-        if self.form.is_none() && self.settings.is_none() {
+        if self.form.is_none() {
             self.drag();
             if moving {
                 self.set_hover(None, now);
@@ -887,9 +760,6 @@ impl ProjectMenu {
     fn click(&mut self, hit: MenuHit) -> Option<Outcome> {
         if self.form.is_some() {
             return self.form_click(hit);
-        }
-        if self.settings.is_some() {
-            return self.settings_click(hit);
         }
         let armed = self.confirm_forget.take();
         let first = self.scroll.first();
@@ -939,7 +809,6 @@ impl ProjectMenu {
             | MenuHit::Panel
             | MenuHit::Hint(_)
             | MenuHit::Field(_)
-            | MenuHit::Setting(_)
             | MenuHit::Kind(_)
             | MenuHit::Suggestion(_) => {
                 self.renaming = None;
@@ -1064,8 +933,7 @@ impl ProjectMenu {
             | MenuHit::Panel
             | MenuHit::Hint(_)
             | MenuHit::Entry(_)
-            | MenuHit::Button(..)
-            | MenuHit::Setting(_) => None,
+            | MenuHit::Button(..) => None,
         }
     }
 
@@ -1157,29 +1025,10 @@ impl ProjectMenu {
                 selected: None,
                 hover,
                 form: Some(form.view()),
-                settings: None,
                 hints: hints(FORM_KEYS, |key| match key {
                     Key::Next { .. } => "next",
                     Key::Browse => "browse",
                     Key::Enter => "create",
-                    _ => "back",
-                }),
-                hover_alpha,
-                part: 0.0,
-                bar: None,
-            };
-        }
-        if let Some(settings) = &self.settings {
-            return ProjectMenuView {
-                query: Line::default(),
-                entries: Vec::new(),
-                selected: None,
-                hover,
-                form: None,
-                settings: Some(settings.view()),
-                hints: hints(SETTINGS_KEYS, |key| match key {
-                    Key::Next { .. } => "next",
-                    Key::Enter => "save",
                     _ => "back",
                 }),
                 hover_alpha,
@@ -1260,7 +1109,7 @@ impl ProjectMenu {
                 Key::Enter => "open",
                 Key::New => "new",
                 Key::Rename => "rename",
-                Key::Commands => "commands",
+                Key::Settings => "settings",
                 Key::ProjectFile => "project file",
                 Key::Share => "share",
                 Key::Stop => "stop",
@@ -1274,7 +1123,6 @@ impl ProjectMenu {
             selected: self.selected.checked_sub(first).filter(|i| first + i < end),
             hover,
             form: None,
-            settings: None,
             hints,
             hover_alpha,
             part,
@@ -1282,19 +1130,6 @@ impl ProjectMenu {
                 down: self.places.px(self.scroll.pos()),
                 total: self.places.end(),
             }),
-        }
-    }
-}
-
-impl Settings {
-    /// What the form shows.
-    fn view(&self) -> SettingsView {
-        SettingsView {
-            name: self.name.clone(),
-            before: self.before.line(),
-            after: self.after.line(),
-            dir: self.dir.clone(),
-            focus: self.focus,
         }
     }
 }
@@ -1506,7 +1341,7 @@ enum Key {
     New,
     Rename,
     ChangeId,
-    Commands,
+    Settings,
     ProjectFile,
     Share,
     ReviewShared,
@@ -1557,9 +1392,9 @@ const MENU_KEYS: &[Binding<(), Key>] = &[
     },
     Binding {
         chord: "Ctrl+E",
-        does: |_| Some(Key::Commands),
+        does: |_| Some(Key::Settings),
         footer: true,
-        f1: "Its commands",
+        f1: "Its settings",
     },
     Binding {
         chord: "Ctrl+O",
@@ -1616,7 +1451,7 @@ const MENU_KEYS: &[Binding<(), Key>] = &[
     alias("Alt+Shift+F2", |_| Some(Key::ChangeId)),
     alias("Ctrl+Shift+R", |_| Some(Key::Refresh)),
     alias("Ctrl+Shift+Q", |_| Some(Key::Stop)),
-    alias("Ctrl+Shift+E", |_| Some(Key::Commands)),
+    alias("Ctrl+Shift+E", |_| Some(Key::Settings)),
     alias("Ctrl+Shift+O", |_| Some(Key::ProjectFile)),
     alias("Shift+Del", |_| Some(Key::Forget)),
     alias("Ctrl+Del", |_| Some(Key::Forget)),
@@ -1694,45 +1529,6 @@ const FORM_KEYS: &[Binding<(), Key>] = &[
     alias("Ctrl+Shift+O", |_| Some(Key::Browse)),
 ];
 
-/// The commands form's keys, past what its fields take.
-const SETTINGS_KEYS: &[Binding<(), Key>] = &[
-    Binding {
-        chord: "Tab",
-        does: |_| Some(Key::Next { back: false }),
-        footer: true,
-        f1: "The next field, or the one before",
-    },
-    Binding {
-        chord: "Shift+Tab",
-        does: |_| Some(Key::Next { back: true }),
-        footer: false,
-        f1: "The next field, or the one before",
-    },
-    Binding {
-        chord: "Enter",
-        does: |_| Some(Key::Enter),
-        footer: true,
-        f1: "Save, or press the focused button",
-    },
-    Binding {
-        chord: "Esc",
-        does: |_| Some(Key::Esc),
-        footer: true,
-        f1: "Back, unsaved",
-    },
-    // Aliases: presses the panel took before its keys were a table.
-    alias("Shift+Esc", |_| Some(Key::Esc)),
-    alias("Ctrl+Esc", |_| Some(Key::Esc)),
-    alias("Alt+Esc", |_| Some(Key::Esc)),
-    alias("Shift+Enter", |_| Some(Key::Enter)),
-    alias("Ctrl+Enter", |_| Some(Key::Enter)),
-    alias("Alt+Enter", |_| Some(Key::Enter)),
-    alias("Ctrl+Tab", |_| Some(Key::Next { back: false })),
-    alias("Alt+Tab", |_| Some(Key::Next { back: false })),
-    alias("Ctrl+Shift+Tab", |_| Some(Key::Next { back: true })),
-    alias("Alt+Shift+Tab", |_| Some(Key::Next { back: true })),
-];
-
 impl Gerdr {
     /// Open the project menu, and find out which projects' sessions run.
     pub fn open_project_menu(&mut self) {
@@ -1801,15 +1597,8 @@ impl Gerdr {
             Outcome::ChangeId(id, new) => self.change_project_id(&id, &new),
             Outcome::Stop(id) => self.stop_project(&id, crate::projects::Stops::ALL),
             Outcome::Settings(id) => {
-                let found = self.projects.project(&id).map(|p| {
-                    let dir = super::home::dir(p);
-                    (p.before_start.clone(), p.after_stop.clone(), dir)
-                });
-                if let (Some((before, after, dir)), Some(menu)) =
-                    (found, self.ui.overlays.project_menu.as_mut())
-                {
-                    menu.open_settings(&id, &before, &after, &dir);
-                }
+                self.ui.overlays.project_menu = None;
+                self.toggle_project_settings(Some(id));
             }
             Outcome::ProjectFile(id) => {
                 self.ui.overlays.project_menu = None;
@@ -1829,17 +1618,6 @@ impl Gerdr {
                     self.show_warning(format!(
                         "Switch to {name} first: its review is of the project shown"
                     ));
-                }
-            }
-            Outcome::SaveSettings {
-                id,
-                before,
-                after,
-                run,
-            } => {
-                self.set_project_commands(&id, before, after);
-                if run {
-                    self.run_start_commands(&id);
                 }
             }
             Outcome::Forget(id) => self.forget_project(&id),
@@ -2092,7 +1870,6 @@ mod tests {
         key_table::check(MENU_KEYS, &[()]);
         key_table::check(RENAME_KEYS, &[()]);
         key_table::check(FORM_KEYS, &[()]);
-        key_table::check(SETTINGS_KEYS, &[()]);
     }
 
     /// A home folder that has a `src` folder in it.
@@ -2639,7 +2416,7 @@ mod tests {
     }
 
     #[test]
-    fn ctrl_e_edits_a_projects_commands() {
+    fn ctrl_e_opens_a_projects_settings() {
         let mut m = menu(&["gerdr", "blog"]);
         assert_eq!(
             chord(&mut m, ctrl(), Keysym::e),
@@ -2655,64 +2432,6 @@ mod tests {
             m.click(MenuHit::Button(4, RowButton::Settings)),
             Some(Outcome::Settings("blog".into()))
         );
-
-        m.open_settings("gerdr", "make up", "", Path::new("/work/gerdr"));
-        let settings = |m: &ProjectMenu| view(m).settings.unwrap();
-        let shown = settings(&m);
-        assert_eq!(
-            (
-                shown.name.as_str(),
-                shown.before.as_str(),
-                shown.dir.as_str()
-            ),
-            ("gerdr", "make up", "/work/gerdr")
-        );
-        assert_eq!(shown.focus, SettingsField::Before);
-        type_text(&mut m, " -d");
-        press(&mut m, Keysym::Tab);
-        assert_eq!(settings(&m).focus, SettingsField::After);
-        type_text(&mut m, " make down ");
-        assert_eq!(
-            press(&mut m, Keysym::Return),
-            Some(Outcome::SaveSettings {
-                id: "gerdr".into(),
-                before: "make up -d".into(),
-                after: "make down".into(),
-                run: false,
-            })
-        );
-        // Back to the list.
-        assert!(view(&m).settings.is_none());
-        assert_eq!(selected(&m), "blog");
-    }
-
-    #[test]
-    fn run_now_saves_and_runs_and_cancel_keeps_nothing() {
-        let mut m = menu(&["gerdr"]);
-        m.open_settings("gerdr", "", "", Path::new("/w"));
-        type_text(&mut m, "./up.sh");
-        assert_eq!(
-            m.click(MenuHit::Setting(SettingsField::Run)),
-            Some(Outcome::SaveSettings {
-                id: "gerdr".into(),
-                before: "./up.sh".into(),
-                after: String::new(),
-                run: true,
-            })
-        );
-        m.open_settings("gerdr", "", "", Path::new("/w"));
-        type_text(&mut m, "x");
-        // Back past Save and Run now to Cancel.
-        for _ in 0..3 {
-            press(&mut m, Keysym::ISO_Left_Tab);
-        }
-        assert_eq!(press(&mut m, Keysym::Return), None);
-        assert!(view(&m).settings.is_none());
-        m.open_settings("gerdr", "", "", Path::new("/w"));
-        assert_eq!(press(&mut m, Keysym::Escape), None);
-        assert!(view(&m).settings.is_none());
-        // Esc again closes the menu.
-        assert_eq!(press(&mut m, Keysym::Escape), Some(Outcome::Closed));
     }
 
     #[test]
@@ -2895,7 +2614,7 @@ mod tests {
         );
         m.set_hover(None, start);
         assert_eq!(at(&m, start), (None, 0));
-        // Folders and the settings' folder show squeezed.
+        // Folders show squeezed.
         let long = home().join("a/very/long/way/down/into/the/folders/of/this/home/x");
         m.set_lists(vec![row("aft", true)], vec![long.clone()], HashSet::new());
         chord(&mut m, ctrl(), Keysym::u);
@@ -2906,8 +2625,6 @@ mod tests {
         });
         let squeezed = "~/…/down/into/the/folders/of/this/home/x";
         assert_eq!(folder.as_deref(), Some(squeezed));
-        m.open_settings("aft", "", "", &long);
-        assert_eq!(view(&m).settings.unwrap().dir, squeezed);
     }
 
     #[test]

@@ -380,8 +380,7 @@ impl Gerdr {
         }
         let change = Change {
             project: feature.project.clone(),
-            stage,
-            to: Setting::Agent(Some(lit.clone())),
+            to: Setting::Agent(stage, Some(lit.clone())),
             reopen: false,
         };
         let label = format!("Use {lit} for {} in every feature", stage.label());

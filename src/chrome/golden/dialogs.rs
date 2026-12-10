@@ -654,7 +654,8 @@ pub(super) fn stats_views() -> [crate::chrome::StatsView; 6] {
     [empty, loaded, detail, error, agents, delete].map(|panel| panel.view(fixtures::NOW))
 }
 
-/// The stats panel, case by case of `stats_views`.
+/// The stats panel, case by case of `stats_views`, then the project
+/// settings, painted as it is.
 pub(super) fn stats_cases() -> Vec<Case> {
     let names = [
         "stats_empty",
@@ -663,12 +664,16 @@ pub(super) fn stats_cases() -> Vec<Case> {
         "stats_error",
         "stats_agents",
         "stats_delete_hover",
+        "settings_repos",
+        "settings_flow",
+        "settings_edit",
     ];
     (names.into_iter().enumerate())
         .map(|(i, name)| {
             case(name, move |painter, theme, scale| {
                 let size = STATS_OUTPUT.into();
-                let view = &stats_views()[i];
+                let settings = crate::projects::settings_panel::fixtures::views();
+                let view = &(stats_views().into_iter().chain(settings)).nth(i).unwrap();
                 let panel = crate::chrome::stats_layout(view, size).panel;
                 let buffer = painter.stats_panel(view, size, scale, theme.palette());
                 (buffer, shadowed(panel.size.w, scale))

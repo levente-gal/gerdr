@@ -524,6 +524,22 @@ fn cases() -> Vec<Case> {
         ));
     }
 
+    // The project settings; its search and its field show the caret's
+    // pointer, not a hand.
+    for (i, v) in (crate::projects::settings_panel::fixtures::views().into_iter()).enumerate() {
+        let layout = stats_layout(&v, size);
+        let (a, b, va, vb) = (layout.clone(), layout.clone(), v.clone(), v);
+        out.push(case(
+            format!("project settings {i}"),
+            Drawn {
+                settings: Some(layout),
+                ..Drawn::default()
+            },
+            move |p| stats_hit(&va, &a, p).is_some_and(|h| h != StatsHit::Panel),
+            move |p| crate::projects::settings_panel::control(&vb, &b, p),
+        ));
+    }
+
     for pinned in [false, true] {
         let painter = Painter::new();
         let help = help();

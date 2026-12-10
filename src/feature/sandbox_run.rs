@@ -1335,7 +1335,7 @@ fn sandbox_pairs(text: &str, env: &[(String, String)]) -> Vec<(String, String)> 
 /// about it, to follow its name.
 pub fn out_of_reach_text(found: &[String]) -> String {
     format!(
-        "can't reach what runs outside its project: {}. Give the project its own compose stack, or set workflow.sandbox_env in the project file",
+        "can't reach what runs outside its project: {}. Give the project its own compose stack, or set a variable on the Sandbox tab of its project settings",
         found.join(", ")
     )
 }

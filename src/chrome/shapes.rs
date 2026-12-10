@@ -338,19 +338,14 @@ pub(super) fn hash_mark(x: f32, y: f32, s: f32) -> f32 {
     uprights.min(bars) - STROKE * s
 }
 
-/// Signed distance to a prompt, ">_", centred on the origin: a project's
-/// commands.
-pub(super) fn commands_prompt(x: f32, y: f32, s: f32) -> f32 {
-    let chevron = segment(x, y, -4.2 * s, -3.6 * s, -0.6 * s, 0.0).min(segment(
-        x,
-        y,
-        -0.6 * s,
-        0.0,
-        -4.2 * s,
-        3.6 * s,
-    ));
-    let line = segment(x, y, 1.0 * s, 3.6 * s, 4.6 * s, 3.6 * s);
-    chevron.min(line) - STROKE * s
+/// Signed distance to two sliders, their knobs apart, centred on the
+/// origin: a project's settings.
+pub(super) fn sliders(x: f32, y: f32, s: f32) -> f32 {
+    let slider = |cy: f32, knob: f32| {
+        let bar = segment(x, y, -4.2 * s, cy * s, 4.2 * s, cy * s) - STROKE * s;
+        bar.min((x - knob * s).hypot(y - cy * s) - 1.9 * s)
+    };
+    slider(-2.4, 1.6).min(slider(2.4, -1.6))
 }
 
 /// Signed distance to a page outline centred on the origin, its top right

@@ -373,9 +373,6 @@ pub(super) fn error_height() -> i32 {
 }
 /// Cancel and Create & switch: labels and widths.
 pub(super) const FORM_BUTTONS: [(&str, i32); 2] = [("Cancel", 84), ("Create & switch", 136)];
-/// Cancel, Run now and Save in the project settings form: labels and widths.
-pub(super) const SETTINGS_BUTTONS: [(&str, i32); 3] =
-    [("Cancel", 84), ("Run now", 96), ("Save", 84)];
 
 /// How high a pane's bar is: the band along its pane's top, over its
 /// window, which starts under it. The bar's buttons are this wide, this

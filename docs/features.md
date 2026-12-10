@@ -598,8 +598,10 @@ rows = [["https://github.com/o/api/actions"]]
 
 ## Settings
 
-The workflow settings are in the project's file,
-`~/.local/share/gerdr/projects/<id>.json`, under `"workflow"`:
+The project settings (the prefix, then `.`, or Settings on its row of the
+project menu) list each of them and change them in place, but for the
+commands, pages and ports. They are kept in
+`~/.local/share/gerdr/projects/<id>.settings.json`, under `"workflow"`:
 
 | Key | What it sets |
 | --- | --- |

@@ -780,6 +780,11 @@ pub(crate) enum Done {
         result: Result<Vec<(String, feature::suggest::Suggested)>, String>,
         pages: Vec<String>,
     },
+    /// The repositories of `project`, for its settings panel.
+    SettingsRepos {
+        project: String,
+        result: Result<Vec<crate::projects::settings_panel::RepoLook>, String>,
+    },
     Found {
         serial: u64,
         /// The main worktree of the repository it was opened from, if any.

@@ -677,7 +677,7 @@ enum Pick {
 }
 
 /// Where the user picks AI review's agent, or lets Build's review itself.
-const REVIEWER_SETTING: &str = "pick another agent on AI review's page, or add \"allow_same_reviewer\": true to the \"workflow\" of the project's file";
+const REVIEWER_SETTING: &str = "pick another agent on AI review's page, or allow it on the Flow tab of the project settings";
 
 /// The program a command line runs, without its folder: `claude` for
 /// `/usr/bin/claude --yes`.
@@ -4796,7 +4796,7 @@ mod tests {
             panic!("not refused");
         };
         assert!(why.starts_with("AI review is set to Codex, which built the code"));
-        assert!(why.contains("allow_same_reviewer"));
+        assert!(why.contains("the Flow tab of the project settings"));
         assert_eq!(
             pick_reviewer(Some("Codex"), Some(CODEX), &installed, true),
             codex
@@ -4807,7 +4807,7 @@ mod tests {
             panic!("not refused");
         };
         assert!(why.starts_with("No agent but Codex, which built the code, is installed"));
-        assert!(why.contains("allow_same_reviewer"));
+        assert!(why.contains("the Flow tab of the project settings"));
         assert_eq!(pick_reviewer(None, Some(CODEX), only, true), codex);
         assert_eq!(pick_reviewer(None, None, &[], false), Pick::NoCli);
         // Built by Claude Code set as a command: the same agent.

@@ -13,7 +13,7 @@ use smithay::{
 use super::{
     BUTTON_RADIUS, ButtonStyle, Canvas, FieldSpot, HELP_MARGIN, HELP_PADDING, HINT_KEY_GAP,
     ListBar, POPUP_RADIUS, PROJECT_MENU_PADDING, Painter, Palette, Rect, Rgb, SHADOW, Thumb, band,
-    button_width, focus_ring, font_size, gutter_track, hint_at, hint_spots, hint_strs,
+    button_width, field_text, focus_ring, font_size, gutter_track, hint_at, hint_spots, hint_strs,
     hints_height, icon_sdf, label_font_size, line, measure, phys, project_menu_input, query_text,
     row_button, small_font_size, trash,
 };
@@ -99,6 +99,16 @@ pub struct StatsRow {
     pub delete: bool,
 }
 
+/// A row's cell being edited in place, in the project settings panel.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StatsEdit {
+    /// The row and the cell in it, by index.
+    pub row: usize,
+    pub cell: usize,
+    pub line: Line,
+    pub placeholder: String,
+}
+
 /// The side of a row's trash button.
 const DELETE_BUTTON: i32 = 24;
 /// The width of the column a row's trash button goes in.
@@ -138,6 +148,10 @@ pub struct StatsView {
     /// Every key it takes and what it does, listed in place of the rows
     /// while not empty (F1).
     pub keys: Vec<(String, String)>,
+    /// What they are the keys of, said over them.
+    pub keys_title: String,
+    /// The cell being edited, if one is: its field has the keys.
+    pub edit: Option<StatsEdit>,
     /// What is under the pointer.
     pub hover: Option<StatsHit>,
 }
@@ -152,6 +166,8 @@ pub enum StatsHit {
     Back,
     Query,
     Row(usize),
+    /// The field of the cell being edited.
+    Edit,
     /// A row's trash button.
     Delete(usize),
     Hint(usize),
@@ -177,6 +193,8 @@ pub struct StatsLayout {
     pub rows: Vec<(usize, Rect)>,
     /// The trash buttons of the rows shown that have one (by index).
     pub deletes: Vec<(usize, Rect)>,
+    /// The field of the cell being edited, while its row shows.
+    pub edit: Option<Rect>,
     pub footer: Rect,
     /// Where each of the hints that fit goes, by index.
     pub hints: Vec<(usize, Rect)>,
@@ -286,6 +304,14 @@ pub fn stats_layout(view: &StatsView, size: Size<i32, Logical>) -> StatsLayout {
             Some((i, Rectangle::new((x, y).into(), (side, side).into())))
         })
         .collect();
+    let edit = view.edit.as_ref().and_then(|edit| {
+        let (_, row) = *rows.iter().find(|(i, _)| *i == edit.row)?;
+        let columns = view.columns.get(view.rows[edit.row].set)?;
+        let mut rect = *cells(columns, row).get(edit.cell)?;
+        rect.loc.y += 1;
+        rect.size.h -= 2;
+        Some(rect)
+    });
     let hint_row = Rectangle::new(
         (x + HELP_PADDING, footer.loc.y).into(),
         ((w - 2 * HELP_PADDING).max(0), footer_px()).into(),
@@ -302,6 +328,7 @@ pub fn stats_layout(view: &StatsView, size: Size<i32, Logical>) -> StatsLayout {
         list,
         rows,
         deletes,
+        edit,
         footer,
         hints,
     }
@@ -392,6 +419,9 @@ pub fn stats_hit(
     if on(&layout.query) {
         return Some(StatsHit::Query);
     }
+    if layout.edit.as_ref().is_some_and(on) {
+        return Some(StatsHit::Edit);
+    }
     if let Some((i, _)) = layout.deletes.iter().find(|(_, r)| on(r)) {
         return Some(StatsHit::Delete(*i));
     }
@@ -405,9 +435,18 @@ pub fn stats_hit(
     Some(StatsHit::Panel)
 }
 
-/// The query's field, for the caret and selection, while it has the keys,
-/// in the panel laid out as `layout`.
+/// The field with the keys, for the caret and selection, in the panel laid
+/// out as `layout`: the cell's being edited, else the query's.
 pub fn stats_field(view: &StatsView, layout: &StatsLayout, scale: f64) -> Option<FieldSpot> {
+    if let Some(edit) = &view.edit {
+        let area = layout.edit?;
+        return Some(FieldSpot {
+            size: font_size(),
+            area,
+            text: field_text(area, scale),
+            line: edit.line.clone(),
+        });
+    }
     if !view.searching {
         return None;
     }
@@ -428,6 +467,7 @@ pub(super) fn stats_hit_rects(layout: &StatsLayout) -> Vec<Rect> {
     rects.push(layout.query);
     rects.extend(layout.rows.iter().map(|(_, r)| *r));
     rects.extend(layout.deletes.iter().map(|(_, r)| *r));
+    rects.extend(layout.edit);
     rects.extend(layout.hints.iter().map(|(_, r)| *r));
     rects
 }
@@ -668,6 +708,10 @@ impl Painter {
                 .zip(cells(columns, rect))
                 .enumerate()
             {
+                // Its field goes there.
+                if (view.edit.as_ref()).is_some_and(|e| (e.row, e.cell) == (i, k)) {
+                    continue;
+                }
                 let (font, color) = match (row.heading, k) {
                     (true, 0) => ((small_font_size(), true), p.text),
                     (true, _) => ((small_font_size(), false), p.muted),
@@ -675,6 +719,10 @@ impl Painter {
                 };
                 self.stats_cell(c, cell, spot, column.right, font, scale, color);
             }
+        }
+        if let (Some(edit), Some(rect)) = (&view.edit, layout.edit) {
+            let rect = shift(rect);
+            self.field(c, &edit.line, &edit.placeholder, rect, true, scale, p);
         }
         // Each trash button shows on its row, not only the one pointed at.
         let s = scale as f32;
@@ -702,7 +750,7 @@ impl Painter {
             ((list.size.w - 2 * inset).max(1), keys_heading()).into(),
         );
         let (left, right) = phys(heading, scale);
-        let text = "Keys in the AI work stats";
+        let text = view.keys_title.as_str();
         self.text(
             c,
             text,

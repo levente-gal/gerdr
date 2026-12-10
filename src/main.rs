@@ -6441,21 +6441,6 @@ impl Gerdr {
         self.refresh_project_menu();
     }
 
-    /// Keep project `id`'s start and stop commands, `before` and `after`.
-    pub fn set_project_commands(&mut self, id: &str, before: String, after: String) {
-        let Some(project) = self.projects.project_mut(id) else {
-            return tracing::warn!("no project {id} to keep commands for");
-        };
-        if project.before_start == before && project.after_stop == after {
-            return;
-        }
-        project.before_start = before;
-        project.after_stop = after;
-        let name = project.name.clone();
-        self.projects.save();
-        self.show_success(format!("Saved {name}'s start and stop commands"));
-    }
-
     /// Stop project `id`'s herdr session, off the event loop, and its apps
     /// kept running (see `keep`), as far as `stops` says, without asking
     /// (`stop_project` asks); not the shown one. `project_stopped` takes it

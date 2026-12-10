@@ -956,7 +956,7 @@ impl StatsPanel {
                 self.settle(i, true, page, now);
                 Some(Outcome::Delete(kept))
             }
-            StatsHit::Hint(_) | StatsHit::Panel => None,
+            StatsHit::Hint(_) | StatsHit::Panel | StatsHit::Edit => None,
         }
     }
 
@@ -1007,6 +1007,8 @@ impl StatsPanel {
             .is_some_and(|l| !l.heading)
             .then_some(selected);
         StatsView {
+            keys_title: "Keys in the AI work stats".into(),
+            edit: None,
             title,
             tabs: chrome::STATS_TABS.map(String::from).to_vec(),
             tab: TABS.iter().position(|t| *t == self.scope.tab).unwrap_or(0),

@@ -215,6 +215,9 @@ impl Gerdr {
                 result,
                 pages,
             } => self.commands_found(serial, &project, result, pages),
+            Done::SettingsRepos { project, result } => {
+                self.settings_repos_found(&project, result)
+            }
             Done::Found {
                 serial,
                 from,
