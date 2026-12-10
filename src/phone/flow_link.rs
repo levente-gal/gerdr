@@ -8,8 +8,8 @@
 //! counts as asking while it is open (`keep`), and a minute with none
 //! drops it, so an idle server doesn't keep the daemon up.
 //!
-//! It forwards only `Load`, `Subscribe`, `Command`, `DiffOf` and `Chat` (after its
-//! `Hello`): `forwarded` is the one place that says so.
+//! It forwards only `Load`, `Subscribe`, `Command`, `DiffOf`, `Chat`,
+//! `Settings` and `SetSettings` (after its `Hello`): `forwarded` is the one place that says so.
 
 use std::{
     io::BufRead,
@@ -23,6 +23,7 @@ use std::{
 use crate::{
     feature::Feature,
     flow::{Act, ClientKind, Held, Reply, Request, client::Conn, view::View},
+    projects::settings::ProjectSettings,
     sys::ipc::Stream,
 };
 
@@ -47,6 +48,8 @@ pub(crate) fn forwarded(request: &Request) -> bool {
             | Request::Command { .. }
             | Request::DiffOf { .. }
             | Request::Chat { .. }
+            | Request::Settings { .. }
+            | Request::SetSettings { .. }
     )
 }
 
@@ -294,6 +297,8 @@ fn took(view: &mut View, reply: Reply) {
             slug,
             probe,
         } => view.features.took_probe(&(project, slug), *probe),
+        // Read when a page shows them: it only has to look again.
+        Reply::Settings { .. } => {}
         // What the flow did on its own, and what it asks of desktops, aren't
         // a web client's: the daemon pushes its notifications itself.
         _ => return,
@@ -369,6 +374,49 @@ pub(crate) fn diff_of(
     }
 }
 
+/// Project `project`'s settings as the flow daemon holds them, and their
+/// stamp (`Request::Settings`).
+pub(crate) fn settings(project: &str) -> Result<(ProjectSettings, String), String> {
+    let project = project.to_owned();
+    match settings_call(Request::Settings { project })? {
+        Reply::Settings {
+            settings, stamp, ..
+        } => Ok((*settings, stamp)),
+        Reply::Error { why } => Err(why),
+        other => Err(format!("The flow daemon answered {other:?}")),
+    }
+}
+
+/// Make project `project`'s settings `settings`, changed from those of
+/// stamp `base` (`Request::SetSettings`).
+pub(crate) fn set_settings(
+    project: &str,
+    settings: ProjectSettings,
+    base: String,
+) -> Result<(), String> {
+    let request = Request::SetSettings {
+        project: project.to_owned(),
+        settings: Box::new(settings),
+        base: Some(base),
+    };
+    match settings_call(request)? {
+        Reply::SettingsSaved { .. } => Ok(()),
+        Reply::Settings { .. } => Err("The settings changed meanwhile: look again".into()),
+        Reply::Error { why } => Err(why),
+        other => Err(format!("The flow daemon answered {other:?}")),
+    }
+}
+
+fn settings_call(request: Request) -> Result<Reply, String> {
+    let link = link()?;
+    let reply =
+        (link.conn.lock().unwrap_or_else(PoisonError::into_inner)).call(&request, COMMAND_TIME);
+    reply.map_err(|why| {
+        link.lost.store(true, Ordering::Relaxed);
+        format!("The flow daemon didn't answer: {why}")
+    })
+}
+
 /// What agent pane `pane` of `project` says for its chat, as the flow
 /// daemon holds it, or the desktop running the project's flow
 /// (`Request::Chat`).
@@ -395,7 +443,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_load_subscribe_command_diff_of_and_chat_are_forwarded() {
+    fn only_what_a_web_client_does_is_forwarded() {
         let hello = Request::Hello {
             protocol: crate::flow::PROTOCOL,
             display: None,
@@ -422,6 +470,14 @@ mod tests {
         assert!(forwarded(&Request::Chat {
             project: "p".into(),
             pane: "w1:p2".into(),
+        }));
+        assert!(forwarded(&Request::Settings {
+            project: "p".into()
+        }));
+        assert!(forwarded(&Request::SetSettings {
+            project: "p".into(),
+            settings: Box::default(),
+            base: None,
         }));
         let never = [
             Request::Quit,

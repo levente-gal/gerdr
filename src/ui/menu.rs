@@ -25,6 +25,13 @@ use crate::{
 #[derive(Clone, Debug, PartialEq)]
 pub enum MenuAction {
     NewTerminal,
+    /// Change one of a project's settings (see `settings_panel`): a pick in
+    /// its menu, or a toast's Undo.
+    ProjectSetting(Box<crate::projects::settings_panel::Change>),
+    /// Edit this row of the open project settings panel, in place.
+    EditSetting(crate::projects::settings_panel::Item),
+    /// Run project `.0`'s start commands now.
+    RunStartCommands(String),
     /// Start the flow daemon again: the toast saying it isn't running.
     RestartFlow,
     /// Put back the files gerdr changed to hear agents live: its toast's
@@ -325,13 +332,16 @@ pub enum MenuAction {
         at: usize,
         suggestion: Box<crate::feature::plan_review::Suggestion>,
     },
-    /// Undo a save of the project commands dialog.
-    RestoreProjectCommands(crate::projects::commands::CommandsUndo),
-    /// Open the project commands dialog, for feature `slug` if one is given.
+    /// Undo a change of the checks only one feature runs, or skips.
+    RestoreOwnChecks(Box<crate::features::own_checks::Before>),
+    /// Run the command of a row of the project settings panel.
+    RunSetting(crate::projects::settings_panel::Item),
+    /// Open the project's settings at its commands, for feature `slug` if
+    /// one is given.
     EditCommands {
         project: String,
         slug: Option<String>,
-        tab: crate::chrome::CommandsTab,
+        to: crate::projects::settings_panel::Place,
     },
     /// Ask before removing what sandboxes of gone features left.
     AskRemoveSandboxLeftovers(Vec<crate::features::stages::gerdr_sandbox::LeftStack>),
@@ -587,6 +597,9 @@ impl Gerdr {
     pub fn menu_action(&mut self, action: MenuAction) {
         match action {
             MenuAction::NewTerminal => self.run_action(Action::NewTerminal),
+            MenuAction::ProjectSetting(change) => self.change_project_setting(*change),
+            MenuAction::EditSetting(item) => self.edit_project_setting(item),
+            MenuAction::RunStartCommands(id) => self.run_start_commands(&id),
             MenuAction::UndoLiveHooks(changed) => self.undo_live_hooks(&changed),
             MenuAction::ReviewDoc(project, slug, file) => self.open_doc_tab(&project, &slug, file),
             MenuAction::FeatureOutcome(outcome) => {
@@ -750,10 +763,11 @@ impl Gerdr {
                 triage,
             } => self.inbox_undelete(&project, todo, at, triage),
             MenuAction::ServiceErrorsRestore(before) => self.restore_service_errors(*before),
-            MenuAction::RestoreProjectCommands(before) => self.restore_project_commands(before),
+            MenuAction::RestoreOwnChecks(before) => self.restore_own_checks(*before),
+            MenuAction::RunSetting(item) => self.run_project_setting(item),
             MenuAction::RestartFlow => self.restart_flow(),
-            MenuAction::EditCommands { project, slug, tab } => {
-                self.open_project_commands(&project, slug.as_deref(), tab);
+            MenuAction::EditCommands { project, slug, to } => {
+                self.open_project_commands(&project, slug.as_deref(), to);
             }
             MenuAction::AskRemoveSandboxLeftovers(stacks) => {
                 self.ask_remove_sandbox_leftovers(stacks);

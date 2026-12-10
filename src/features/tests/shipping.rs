@@ -1016,7 +1016,7 @@ fn a_running_build_shows_its_agent_then_its_milestones() {
             ("Set up", PanelOutcome::SetUp),
             (
                 "Commands\u{2026}",
-                PanelOutcome::EditCommands(CommandsTab::Setup)
+                PanelOutcome::EditCommands(Place::Lines(List::Setup))
             ),
             ("Start sandbox\u{2026}", PanelOutcome::StartSandbox),
         ]
@@ -1621,8 +1621,9 @@ fn a_failed_verify_lists_its_failures_and_who_fixes_them() {
             ("Set up", PanelOutcome::SetUp),
             (
                 "Commands\u{2026}",
-                PanelOutcome::EditCommands(CommandsTab::Feature)
+                PanelOutcome::EditCommands(Place::Lines(List::Checks))
             ),
+            ("This feature's checks\u{2026}", PanelOutcome::OwnChecks),
             ("Start sandbox\u{2026}", PanelOutcome::StartSandbox),
         ]
     );

@@ -149,28 +149,6 @@ pub(super) fn field_line_rect(field: Rect, i: usize) -> Rect {
     )
 }
 
-/// The line of `whole`, a field of lines drawn in `area` (`shown` of it in
-/// view), the pointer at `pos` is on, and the byte of `whole` its text
-/// starts at: above or below its lines, the nearest.
-pub fn field_line_spot(
-    area: Rect,
-    shown: Rect,
-    whole: &Line,
-    pos: smithay::utils::Point<f64, Logical>,
-    scale: f64,
-) -> (FieldSpot, usize) {
-    let lines = sub_lines(whole);
-    let at = ((pos.y - area.loc.y as f64) / field_line() as f64).floor();
-    let sub = &lines[(at.max(0.0) as usize).min(lines.len() - 1)];
-    let spot = FieldSpot {
-        area: shown,
-        text: field_text(area, scale),
-        size: font_size(),
-        line: sub.line.clone(),
-    };
-    (spot, sub.start)
-}
-
 /// The text caret at `x`, vertically centred in the band `(top, height)`.
 pub(super) fn caret(c: &mut Canvas, x: f32, (top, height): (i32, i32), scale: f64, color: Rgb) {
     let px = |v: i32| (v as f64 * scale).round() as i32;
@@ -588,25 +566,6 @@ impl Painter {
             scale,
             p,
         );
-    }
-
-    /// A field of lines in `rect`: each as one line of a field is, the
-    /// caret and selection where they are when `focused`, and `placeholder`
-    /// while it is empty.
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn field_of_lines(
-        &self,
-        c: &mut Canvas,
-        whole: &Line,
-        placeholder: &str,
-        rect: Rect,
-        focused: bool,
-        scale: f64,
-        p: &Palette,
-    ) {
-        self.field_box(c, rect, scale, p);
-        let subs = sub_lines(whole);
-        self.sub_lines_in(c, &subs, placeholder, rect, focused, scale, p);
     }
 
     /// A field's box in `rect`: its border, and the element colour in it.

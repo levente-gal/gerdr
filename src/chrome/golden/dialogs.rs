@@ -1,5 +1,4 @@
-//! The dialogs and panels of identity, machines, restart, project commands
-//! and AI work stats.
+//! The dialogs and panels of identity, machines, restart and AI work stats.
 
 use super::*;
 
@@ -74,31 +73,6 @@ pub(super) fn restart_cases() -> Vec<Case> {
             })
         })
         .into()
-}
-
-/// The project commands dialog, case by case of `commands`.
-pub(super) fn commands_cases() -> Vec<Case> {
-    let names = [
-        "commands",
-        "commands_setup",
-        "commands_stale",
-        "commands_low",
-        "commands_run",
-        "commands_feature",
-        "commands_pages",
-        "commands_network",
-    ];
-    (names.into_iter().enumerate())
-        .map(|(i, name)| {
-            case(name, move |painter, theme, scale| {
-                let size = commands_output(i).into();
-                let view = commands(i);
-                let panel = crate::chrome::commands_layout(&view, size).panel;
-                let buffer = painter.commands_dialog(&view, size, scale, theme.palette());
-                (buffer, shadowed(panel.size.w, scale))
-            })
-        })
-        .collect()
 }
 
 /// The git identity dialog: filled from the GitHub account, the pointer
@@ -490,147 +464,6 @@ pub(super) fn restart(sandbox: bool) -> crate::chrome::RestartView {
 /// What the restart dialog is painted on.
 pub(super) const RESTART_OUTPUT: (i32, i32) = (1280, 720);
 
-// ------------------------------------------------------- project commands
-
-/// The project commands dialog, as `case` says: its Checks with a
-/// suggestion and several lines, Setup with two projects, a form error with
-/// the file edited outside gerdr, and on a low output scrolled.
-pub(super) fn commands(case: usize) -> crate::chrome::CommandsView {
-    let row = |label: &str, tag: Option<&str>, suggestion: Option<&str>, text: &str| {
-        crate::chrome::CommandsRow {
-            heading: None,
-            label: label.into(),
-            tag: tag.map(str::to_owned),
-            suggestion: suggestion.map(str::to_owned),
-            borrowed: Vec::new(),
-            line: text.into(),
-        }
-    };
-    let mut view = crate::chrome::CommandsView {
-        tabs: &crate::chrome::COMMANDS_PROJECT_TABS,
-        tab: crate::chrome::CommandsTab::Checks,
-        body: "One per line, at once; in turn within a folder (&& keeps an order). Changing code fails Verify.",
-        note: None,
-        rows: vec![
-            row(
-                "api",
-                Some("in this feature"),
-                None,
-                "cargo test\ncargo clippy -- -D warnings",
-            ),
-            row("web", None, Some("npm test"), ""),
-            row("old", Some("not found"), None, "make check"),
-            row("Whole feature", Some("in the feature folder"), None, ""),
-        ],
-        limit: Some("1200".into()),
-        focus: crate::chrome::CommandsFocus::Row(0),
-        down: 0,
-        error: None,
-        stale: false,
-        hover: None,
-        keys: vec![
-            ("Shift+Enter", "new line"),
-            ("Esc", "close"),
-            ("Tab", "next"),
-        ],
-    };
-    match case {
-        1 => {
-            view.tab = crate::chrome::CommandsTab::Setup;
-            view.body = "One command per line. They run in a new worktree, once it has its files.";
-            view.note = Some(("finding repositories\u{2026}".into(), false));
-            view.rows = vec![
-                row("api", None, None, ""),
-                row("site", None, Some("npm ci"), ""),
-            ];
-            view.rows[0].heading = Some("Home".into());
-            view.rows[1].heading = Some("Linked".into());
-            view.limit = None;
-            view.hover = Some(crate::chrome::CommandsHit::Use(1));
-        }
-        2 => {
-            view.note = Some(("Couldn't look for repositories: no git".into(), true));
-            view.error =
-                Some("The project file was edited outside gerdr. Reload it to save here.".into());
-            view.stale = true;
-            view.focus = crate::chrome::CommandsFocus::Limit;
-            view.hover = Some(crate::chrome::CommandsHit::Button(1));
-        }
-        3 => view.down = 60,
-        4 => {
-            view.tab = crate::chrome::CommandsTab::Run;
-            view.body = "One command per line, each in a terminal of the sandbox. A line starting with # doesn't run.";
-            view.rows = vec![
-                row(
-                    "aft-backend",
-                    Some("in this feature"),
-                    None,
-                    "./runlocal.sh\n./run_celery.sh\n# ./run_celery_beat.sh",
-                ),
-                row("web", None, Some("npx nx run ao-app:serve:local"), ""),
-            ];
-            view.limit = None;
-        }
-        5 => {
-            view.tabs = &crate::chrome::COMMANDS_FEATURE_TABS;
-            view.tab = crate::chrome::CommandsTab::Feature;
-            view.body = crate::projects::commands::FEATURE_BODY;
-            view.rows = vec![
-                row("api", None, None, "./e2e.sh login"),
-                row("web", Some("runs once this feature changes it"), None, ""),
-                row("Whole feature", Some("in the feature folder"), None, ""),
-            ];
-            let borrowed = |command: &str, skipped| crate::chrome::CommandsBorrowed {
-                command: command.into(),
-                skipped,
-            };
-            view.rows[0].borrowed = vec![
-                borrowed("cargo test", false),
-                borrowed("cargo clippy -- -D warnings", true),
-            ];
-            view.rows[1].borrowed = vec![borrowed("npm test", false)];
-            view.limit = None;
-            view.hover = Some(crate::chrome::CommandsHit::Tab(
-                crate::chrome::CommandsTab::Checks,
-            ));
-        }
-        6 => {
-            view.tabs = &crate::chrome::COMMANDS_FEATURE_TABS;
-            view.tab = crate::chrome::CommandsTab::Pages;
-            view.body = crate::projects::commands::PAGES_BODY;
-            view.rows = vec![row(
-                "Sandbox app",
-                Some("listening now: 4200, 8000, 8001"),
-                Some("App http://localhost/, Web app http://localhost:8000/"),
-                "",
-            )];
-            view.limit = None;
-            view.keys.push(("Alt+U", "use"));
-        }
-        7 => {
-            view.tabs = &crate::chrome::COMMANDS_FEATURE_TABS;
-            view.tab = crate::chrome::CommandsTab::Network;
-            view.body = crate::projects::commands::NETWORK_BODY;
-            view.rows = vec![row("Outside ports", None, None, "8080\n5000")];
-            view.limit = None;
-            view.error = Some(
-                "Each outside port is a number from 1 to 65535, one a line: \u{201c}localhost:8080\u{201d} isn't."
-                    .into(),
-            );
-        }
-        _ => {}
-    }
-    view
-}
-
-/// The output each of `COMMANDS` is painted on.
-pub(super) fn commands_output(case: usize) -> (i32, i32) {
-    match case {
-        3 => (640, 420),
-        _ => (870, 720),
-    }
-}
-
 // ------------------------------------------------------------ feature tab
 
 /// An output as small as the panel fits on.
@@ -659,7 +492,8 @@ pub(super) fn stats_views() -> [crate::chrome::StatsView; 6] {
     [empty, loaded, detail, error, agents, delete].map(|panel| panel.view(fixtures::NOW))
 }
 
-/// The stats panel, case by case of `stats_views`.
+/// The stats panel, case by case of `stats_views`, then the project
+/// settings, painted as it is.
 pub(super) fn stats_cases() -> Vec<Case> {
     let names = [
         "stats_empty",
@@ -668,12 +502,17 @@ pub(super) fn stats_cases() -> Vec<Case> {
         "stats_error",
         "stats_agents",
         "stats_delete_hover",
+        "settings_repos",
+        "settings_flow",
+        "settings_edit",
+        "settings_sandbox",
     ];
     (names.into_iter().enumerate())
         .map(|(i, name)| {
             case(name, move |painter, theme, scale| {
                 let size = STATS_OUTPUT.into();
-                let view = &stats_views()[i];
+                let settings = crate::projects::settings_panel::fixtures::views();
+                let view = &(stats_views().into_iter().chain(settings)).nth(i).unwrap();
                 let panel = crate::chrome::stats_layout(view, size).panel;
                 let buffer = painter.stats_panel(view, size, scale, theme.palette());
                 (buffer, shadowed(panel.size.w, scale))

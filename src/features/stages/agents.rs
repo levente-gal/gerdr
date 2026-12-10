@@ -677,7 +677,8 @@ enum Pick {
 }
 
 /// Where the user picks AI review's agent, or lets Build's review itself.
-const REVIEWER_SETTING: &str = "pick another agent on AI review's page, or add \"allow_same_reviewer\": true to the \"workflow\" of the project's file";
+const REVIEWER_SETTING: &str =
+    "pick another agent on AI review's page, or allow it on the Flow tab of the project settings";
 
 /// The program a command line runs, without its folder: `claude` for
 /// `/usr/bin/claude --yes`.
@@ -804,6 +805,56 @@ pub(crate) fn fires(feature: &Feature, stage: Stage) -> bool {
         Stage::AiReview => true,
         Stage::Ship => !feature.is_done(stage) && !feature.posts_review(),
         _ => needs(stage).is_some() && !feature.is_done(stage),
+    }
+}
+
+/// The stages whose agent a project's settings pick: those a new feature
+/// starts one on, but Ship, whose agent is Build's.
+pub(crate) fn agent_stages() -> Vec<Stage> {
+    let feature = Feature::default();
+    (Stage::ALL.into_iter())
+        .filter(|s| *s != Stage::Ship && fires(&feature, *s))
+        .collect()
+}
+
+/// The agent `stage` of a new feature starts when the project's `workflow`
+/// sets none for it: the project settings panel's word for a stage left
+/// unset. Err: why none can.
+pub(crate) fn unset_agent(
+    stage: Stage,
+    workflow: &Workflow,
+    installed: &[CliAgent],
+) -> Result<String, String> {
+    let mut workflow = workflow.clone();
+    workflow.agents.remove(&stage);
+    project_agent(stage, &workflow, installed)
+}
+
+/// The agent `stage` of a new feature starts with the project's `workflow`.
+/// Err: why none can, such as AI review set to Build's.
+pub(crate) fn project_agent(
+    stage: Stage,
+    workflow: &Workflow,
+    installed: &[CliAgent],
+) -> Result<String, String> {
+    let workflow = Some(workflow);
+    let mut feature = Feature::default();
+    // Plan review would rather not have Plan's.
+    if stage == Stage::PlanReview
+        && let Pick::Agent(agent, command) =
+            default_pick(&feature, Stage::Plan, workflow, installed)
+    {
+        let run = StageRun {
+            agent,
+            command,
+            ..StageRun::default()
+        };
+        feature.runs.insert(Stage::Plan, run);
+    }
+    match default_pick(&feature, stage, workflow, installed) {
+        Pick::Agent(name, _) => Ok(name),
+        Pick::NoCli => Err("No coding agent CLI is installed".into()),
+        Pick::Refused(why) => Err(why),
     }
 }
 
@@ -4746,7 +4797,7 @@ mod tests {
             panic!("not refused");
         };
         assert!(why.starts_with("AI review is set to Codex, which built the code"));
-        assert!(why.contains("allow_same_reviewer"));
+        assert!(why.contains("the Flow tab of the project settings"));
         assert_eq!(
             pick_reviewer(Some("Codex"), Some(CODEX), &installed, true),
             codex
@@ -4757,7 +4808,7 @@ mod tests {
             panic!("not refused");
         };
         assert!(why.starts_with("No agent but Codex, which built the code, is installed"));
-        assert!(why.contains("allow_same_reviewer"));
+        assert!(why.contains("the Flow tab of the project settings"));
         assert_eq!(pick_reviewer(None, Some(CODEX), only, true), codex);
         assert_eq!(pick_reviewer(None, None, &[], false), Pick::NoCli);
         // Built by Claude Code set as a command: the same agent.

@@ -548,18 +548,10 @@ impl Gerdr {
                 }
             }
             PanelOutcome::DropFixPlan => self.ask_drop_fix_plan(project.clone(), slug.clone()),
-            PanelOutcome::EditCommands(tab) => {
-                // With nothing to run yet, what a repository always checks
-                // comes first.
-                let any = (self.feature(&project, &slug)).is_some_and(|f| {
-                    self.row_ctx(f).checks || !f.checks.is_empty() || !f.skip_checks.is_empty()
-                });
-                let tab = match tab {
-                    CommandsTab::Feature if !any => CommandsTab::Checks,
-                    tab => tab,
-                };
-                self.open_project_commands(&project, Some(&slug), tab);
+            PanelOutcome::EditCommands(to) => {
+                self.open_project_commands(&project, Some(&slug), to);
             }
+            PanelOutcome::OwnChecks => self.ask_own_checks(&project, &slug),
             PanelOutcome::DecideFinding(id, decision) => {
                 self.decide_finding(&project, &slug, &id, decision);
             }

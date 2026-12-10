@@ -1361,6 +1361,9 @@ pub enum Action {
     ToggleChat,
     /// Open the stats panel on the features' AI work, or close it again.
     AiStats,
+    /// Open the shown project's settings panel, or close it again (see
+    /// `settings_panel`).
+    ProjectSettings,
     /// Give the keys to the criteria strip over the sandbox's app shown,
     /// unfolded, or back to the app (see `criteria_strip`).
     Criteria,
@@ -4522,6 +4525,7 @@ impl Gerdr {
             Action::Scrollback => self.open_focused_scrollback(),
             Action::ToggleChat => self.toggle_chat(),
             Action::AiStats => self.toggle_ai_stats(),
+            Action::ProjectSettings => self.toggle_project_settings(None),
             Action::Criteria => self.toggle_criteria_keys(),
             // Nothing to keep running without a project.
             Action::Quit if self.project.is_none() => self.quit_app(projects::Stops::default()),
@@ -6032,6 +6036,9 @@ impl Gerdr {
         self.ui.overlays.confirm = None;
         self.ui.overlays.tasks_panel = None;
         self.ui.overlays.machines_panel = None;
+        // What was typed there is saved, as by leaving it any way.
+        self.save_project_field();
+        self.ui.overlays.project_settings = None;
         self.ui.overlays.new_feature = None;
         self.ui.overlays.feature_tab.drop_panel();
         self.project = Some(id.to_owned());
@@ -6439,21 +6446,6 @@ impl Gerdr {
         project.name = name.to_owned();
         self.projects.save();
         self.refresh_project_menu();
-    }
-
-    /// Keep project `id`'s start and stop commands, `before` and `after`.
-    pub fn set_project_commands(&mut self, id: &str, before: String, after: String) {
-        let Some(project) = self.projects.project_mut(id) else {
-            return tracing::warn!("no project {id} to keep commands for");
-        };
-        if project.before_start == before && project.after_stop == after {
-            return;
-        }
-        project.before_start = before;
-        project.after_stop = after;
-        let name = project.name.clone();
-        self.projects.save();
-        self.show_success(format!("Saved {name}'s start and stop commands"));
     }
 
     /// Stop project `id`'s herdr session, off the event loop, and its apps
@@ -6951,7 +6943,6 @@ impl Gerdr {
             finding_dialog: self.finding_dialog_view(),
             identity: self.identity_view(),
             machine: self.machine_view(),
-            commands: self.commands_view(),
             features: self.feature_tab_view(),
             project_menu: self.project_menu_view(),
             worktrees: self.worktrees_view(),
@@ -6960,6 +6951,7 @@ impl Gerdr {
             inbox,
             scrollback: self.scrollback_view(),
             stats: self.ai_stats_view(),
+            settings: self.project_settings_view(),
             criteria_strip: self.criteria_strip_view(),
             toasts: self.toast_views(),
             // A file's tab is flat: its page has no bar (see `doc_tab`).
@@ -7283,6 +7275,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // Once all an event did is done: a tab shown on the way to
         // another isn't a visit.
         state.engine_said();
+        state.flow_put_settings();
         state.note_visit();
         let _ = state.display_handle.flush_clients();
     })?;

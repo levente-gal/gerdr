@@ -176,16 +176,9 @@ pub struct Overlays {
     pub connect: machines::ConnectDialog,
     /// The new feature dialog, while it is open.
     pub new_feature: Option<crate::features::NewFeatureDialog>,
-    /// The serial of the last new feature or commands dialog opened: what
+    /// The serial of the last new feature dialog opened: what
     /// is found for an older one is dropped.
     pub(crate) dialog_serial: u64,
-    /// The project commands dialog, while it is open.
-    pub commands: Option<projects::commands::CommandsDialog>,
-    /// What was typed in it and not saved, for its next opening.
-    pub commands_drafts: std::collections::BTreeMap<
-        projects::commands::CommandsScope,
-        projects::commands::CommandsDraft,
-    >,
     /// The dialog asking for a finding's text (see `finding_dialog`).
     pub finding: Option<crate::features::stages::finding_dialog::FindingDialog>,
     /// What was typed in it and left, for its next opening on the same.
@@ -204,6 +197,8 @@ pub struct Overlays {
     pub confirm: Option<ui::confirm::ConfirmDialog>,
     /// The stats panel on the AI work, while it is open (see `stats_panel`).
     pub(crate) ai_stats: Option<ai_work::panel::StatsPanel>,
+    /// A project's settings panel, while it is open (see `settings_panel`).
+    pub(crate) project_settings: Option<crate::projects::settings_panel::SettingsPanel>,
     /// The stats panel as it was when it opened a file in the scrollback
     /// viewer: closing the viewer shows it again.
     pub(crate) ai_stats_behind: Option<ai_work::panel::StatsPanel>,

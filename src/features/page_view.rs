@@ -589,6 +589,7 @@ fn next_section(
 fn in_menu(button: &PageButton, outcome: &PanelOutcome) -> bool {
     match outcome {
         PanelOutcome::StartOver(_) | PanelOutcome::SetUp | PanelOutcome::RemoveSandbox => true,
+        PanelOutcome::OwnChecks => true,
         PanelOutcome::EditCommands(_) => button.style == ButtonStyle::Quiet,
         _ => false,
     }

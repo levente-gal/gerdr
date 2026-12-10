@@ -124,20 +124,6 @@ fn cases() -> Vec<Case> {
         ));
     }
 
-    for n in 0..4 {
-        let layout = commands_layout(&commands(n), size);
-        let (a, b) = (layout.clone(), layout.controls());
-        out.push(case(
-            format!("commands {n}"),
-            Drawn {
-                commands: Some(layout),
-                ..Drawn::default()
-            },
-            move |p| a.hit(p).is_some(),
-            move |p| on(&b, p),
-        ));
-    }
-
     let features = [
         ("new feature", new_feature()),
         ("new feature bases", new_feature_bases()),
@@ -521,6 +507,22 @@ fn cases() -> Vec<Case> {
             },
             move |p| project_menu_hit(&va, &a, p).is_some_and(|h| h != MenuHit::Panel),
             move |p| project_menu_control(&vb, &b, p),
+        ));
+    }
+
+    // The project settings; its search and its field show the caret's
+    // pointer, not a hand.
+    for (i, v) in (crate::projects::settings_panel::fixtures::views().into_iter()).enumerate() {
+        let layout = stats_layout(&v, size);
+        let (a, b, va, vb) = (layout.clone(), layout.clone(), v.clone(), v);
+        out.push(case(
+            format!("project settings {i}"),
+            Drawn {
+                settings: Some(layout),
+                ..Drawn::default()
+            },
+            move |p| stats_hit(&va, &a, p).is_some_and(|h| h != StatsHit::Panel),
+            move |p| crate::projects::settings_panel::control(&vb, &b, p),
         ));
     }
 

@@ -9,7 +9,6 @@
 //! through, the address each machine answered at last) in
 //! `~/.local/share/gerdr/state.json`.
 
-pub(crate) mod commands;
 pub(crate) mod home;
 pub(crate) mod hooks;
 pub(crate) mod list;
@@ -21,6 +20,9 @@ pub(crate) mod reload;
 pub(crate) mod rename;
 pub(crate) mod restart;
 pub(crate) mod services;
+pub(crate) mod settings;
+pub(crate) mod settings_panel;
+pub(crate) mod settings_rows;
 pub(crate) mod shared;
 pub(crate) mod shared_clone;
 mod shared_open;
@@ -205,6 +207,12 @@ struct Books {
     /// What `state.json` held then: the base another gerdr's changes to it
     /// are merged against (see `merge3`).
     state_base: Value,
+    /// Per project id, the stamp of its settings as the flow daemon last
+    /// had them (`settings::ProjectSettings::stamp`).
+    settings: BTreeMap<String, String>,
+    /// The projects whose settings changed here since: the desktop sends
+    /// them to the daemon, the one writer of their file (`settings`).
+    settings_out: BTreeSet<String>,
 }
 
 /// Bookkeeping, not part of what a store holds.
@@ -231,6 +239,13 @@ struct Disk {
     conflict: bool,
     /// The user was told about the conflict.
     told: bool,
+    /// The stamp of the settings the file holds, to tell a hand edit of
+    /// them from others having come from the flow daemon since.
+    settings: Option<String>,
+    /// A digest of the project with settings the daemon sent, and nothing
+    /// else unsaved: not worth a write, which another gerdr showing the
+    /// project would find as an edit.
+    settled: Option<u64>,
 }
 
 fn digest(bytes: &[u8]) -> u64 {
@@ -426,13 +441,12 @@ pub struct Workflow {
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub prepare: std::collections::BTreeMap<String, Vec<String>>,
     /// Variables set in a sandbox over what its files say: to keep it from
-    /// sending real mail, say. The file is the only place for them.
+    /// sending real mail, say.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub sandbox_env: std::collections::BTreeMap<String, String>,
     /// TCP ports a sandbox reaches outside itself, on its machine, under the
     /// same numbers: a service of another project running in its own
-    /// workspace, which the sandbox has no copy of. The file is the only place
-    /// for them.
+    /// workspace, which the sandbox has no copy of.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sandbox_outside: Vec<u16>,
     /// The page a sandbox's Open app opens, when what listens in it doesn't
@@ -746,12 +760,13 @@ impl Store {
     /// if even that failed, never saved over.
     fn load_project(&mut self, id: &str, path: &Path) {
         match read_project(id, path) {
-            Ok((project, written)) => {
+            Ok((mut project, written)) => {
                 let disk = Disk {
                     written: Some(written),
                     ..Disk::default()
                 };
                 self.books.files.insert(project.id.clone(), disk);
+                self.own_settings(&mut project, None);
                 self.projects.push(project);
             }
             Err(err) => {
@@ -869,6 +884,9 @@ impl Store {
                     // Readable again: fixed.
                     store.books.frozen.remove(&project.id);
                     store.books.files.insert(project.id.clone(), disk);
+                    let mut project = project;
+                    let was = self.books.files.get(&id).and_then(|d| d.settings.clone());
+                    store.own_settings(&mut project, was);
                     store.projects.push(project);
                 }
                 Err(err) => {
@@ -942,8 +960,10 @@ impl Store {
         };
         !books.legacy_frozen
             && !books.frozen.contains(id)
-            && (books.files.get(id))
-                .is_some_and(|disk| !disk.conflict && disk.written == Some(digest(&json)))
+            && (books.files.get(id)).is_some_and(|disk| {
+                let now = Some(digest(&json));
+                !disk.conflict && (disk.written == now || disk.settled == now)
+            })
     }
 
     /// Whether project `id`'s file can't take a save now: it changed since
@@ -993,9 +1013,13 @@ impl Store {
                     continue;
                 }
             };
+            let stamp = settings::ProjectSettings::of(project).stamp();
+            if self.books.settings.get(id) != Some(&stamp) {
+                self.books.settings_out.insert(id.clone());
+            }
             let disk = self.books.files.entry(id.clone()).or_default();
             let written = digest(&json);
-            if disk.written == Some(written) {
+            if disk.written == Some(written) || disk.settled == Some(written) {
                 continue;
             }
             if on_disk(&path, disk.written) != disk.written {
@@ -1013,6 +1037,7 @@ impl Store {
                 Ok(()) => {
                     *disk = Disk {
                         written: Some(written),
+                        settings: Some(stamp),
                         ..Disk::default()
                     };
                 }
@@ -1040,9 +1065,96 @@ impl Store {
                 }
                 _ => {}
             }
+            // Its settings go with it, lest a project of its id take them.
+            let own = settings::path(&root, id);
+            if let Err(err) = std::fs::remove_file(&own)
+                && err.kind() != ErrorKind::NotFound
+            {
+                tracing::warn!("removing {}: {err}", own.display());
+            }
             false
         });
         all
+    }
+
+    /// Project `project`, just read from its file: the settings in its
+    /// settings file over the file's (`settings`). But where the file's
+    /// were edited since gerdr read or wrote it (`was` their stamp then),
+    /// they stay, to be sent to the flow daemon: a hand edit of the file
+    /// still works.
+    fn own_settings(&mut self, project: &mut Project, was: Option<String>) {
+        let id = project.id.clone();
+        let own = settings::read(&self.books.root(), &id).unwrap_or_else(|err| {
+            tracing::warn!("reading project {id}'s settings: {err}");
+            None
+        });
+        let file = settings::ProjectSettings::of(project);
+        let stamp = file.stamp();
+        let edited = was.is_some_and(|was| was != stamp);
+        if let Some(disk) = self.books.files.get_mut(&id) {
+            disk.settings = Some(stamp);
+        }
+        let base = own.as_ref().unwrap_or(&file).stamp();
+        self.books.settings.insert(id.clone(), base);
+        if edited {
+            self.books.settings_out.insert(id);
+        } else if let Some(own) = own {
+            own.apply(project);
+        }
+    }
+
+    /// The projects whose settings changed here since the flow daemon had
+    /// them: each id, its settings now, and the stamp of the daemon's last.
+    pub fn settings_to_send(&mut self) -> Vec<(String, settings::ProjectSettings, Option<String>)> {
+        let out = std::mem::take(&mut self.books.settings_out);
+        (out.into_iter())
+            .filter_map(|id| {
+                let now = settings::ProjectSettings::of(self.project(&id)?);
+                let base = self.books.settings.get(&id).cloned();
+                (base.as_deref() != Some(&now.stamp())).then_some((id, now, base))
+            })
+            .collect()
+    }
+
+    /// Have `settings_to_send` look at every project's settings.
+    pub fn settings_all_out(&mut self) {
+        let ids = self.projects.iter().map(|p| p.id.clone());
+        self.books.settings_out.extend(ids);
+    }
+
+    /// The flow daemon holds project `id`'s settings, of stamp `stamp`.
+    pub fn settings_sent(&mut self, id: &str, stamp: String) {
+        self.books.settings.insert(id.to_owned(), stamp);
+    }
+
+    /// The flow daemon's settings of project `id` are `now`: here too, from
+    /// now on. Whether they changed anything.
+    pub fn settings_came(&mut self, id: &str, now: settings::ProjectSettings) -> bool {
+        self.books.settings.insert(id.to_owned(), now.stamp());
+        let Some(project) = self.project_mut(id) else {
+            return false;
+        };
+        if settings::ProjectSettings::of(project) == now {
+            return false;
+        }
+        let json = |p: &Project| serde_json::to_vec_pretty(p).ok().map(|j| digest(&j));
+        let was = json(project);
+        now.apply(project);
+        let settled = json(project);
+        if let Some(disk) = self.books.files.get_mut(id)
+            && was.is_some()
+            && (was == disk.written || was == disk.settled)
+        {
+            disk.settled = settled;
+        }
+        true
+    }
+
+    /// Whether project `id`'s settings are as the flow daemon last had them.
+    pub fn settings_unchanged(&self, id: &str) -> bool {
+        self.project(id).is_some_and(|p| {
+            self.books.settings.get(id) == Some(&settings::ProjectSettings::of(p).stamp())
+        })
     }
 
     /// Write `state.json` if it changed here. If another gerdr wrote it
@@ -1345,6 +1457,9 @@ fn project_files(dir: &Path) -> std::io::Result<Vec<(String, PathBuf)>> {
             continue;
         };
         if name.starts_with('.') {
+            continue;
+        }
+        if name.ends_with(settings::SUFFIX) {
             continue;
         }
         if let Some(id) = name.strip_suffix(".json") {
@@ -2838,6 +2953,69 @@ mod tests {
             },
             ..store
         }
+    }
+
+    #[test]
+    fn settings_come_from_their_file_and_a_change_is_to_send() {
+        let root = scratch("settings");
+        at(&root, two()).save();
+        let mut own = settings::ProjectSettings::of(&two().projects[1]);
+        own.before_start = "make up".into();
+        settings::write(&root, "web", &own).unwrap();
+        let (mut store, _) = Store::load_from(&root, || None);
+        assert_eq!(store.project("web").unwrap().before_start, "make up");
+        // Settings files aren't projects.
+        assert_eq!(store.projects.len(), 2);
+        store.save();
+        assert!(store.settings_to_send().is_empty());
+
+        store
+            .project_mut("web")
+            .unwrap()
+            .workflow
+            .allow_same_reviewer = true;
+        store.save();
+        let out = store.settings_to_send();
+        assert_eq!(out.len(), 1);
+        let (id, now, base) = &out[0];
+        assert_eq!((id.as_str(), base), ("web", &Some(own.stamp())));
+        assert!(now.workflow.allow_same_reviewer);
+        store.settings_sent("web", now.stamp());
+
+        // Changed on the web since: not worth a write, and no hand edit.
+        let before = std::fs::read(root.join("projects/web.json")).unwrap();
+        let mut web = now.clone();
+        web.before_start = "make web".into();
+        settings::write(&root, "web", &web).unwrap();
+        assert!(store.settings_came("web", web.clone()));
+        assert!(store.save_projects(&["web".into()]));
+        assert_eq!(
+            std::fs::read(root.join("projects/web.json")).unwrap(),
+            before
+        );
+        let mut reread = store.reread().store;
+        assert_eq!(reread.project("web").unwrap().before_start, "make web");
+        assert!(reread.settings_to_send().is_empty());
+        let own = web;
+
+        // An edit of the project file by hand stays, to be sent on a reload.
+        let path = root.join("projects/web.json");
+        let mut file: Project = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        file.after_stop = "make down".into();
+        std::fs::write(&path, serde_json::to_vec_pretty(&file).unwrap()).unwrap();
+        let Reread {
+            store: mut reread, ..
+        } = store.reread();
+        assert_eq!(reread.project("web").unwrap().after_stop, "make down");
+        let out = reread.settings_to_send();
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].2, Some(own.stamp()));
+
+        // A project gone takes its settings file along.
+        reread.projects.retain(|p| p.id != "web");
+        reread.save();
+        assert!(!settings::path(&root, "web").exists());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// `sample` with a second project.

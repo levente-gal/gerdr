@@ -253,7 +253,7 @@ function featureCards(d, at = "") {
       fs.map((f) => card(f, d.now, `${f.project}/${f.slug}` === at)).join("") : "";
   const none = d.features.length ? "" : `<p class="quiet">No open features.</p>`;
   return none + group("Waiting for you", waiting) + group("In progress", rest) +
-    `<a class="new-link" href="#/new">New feature</a>`;
+    `<a class="new-link" href="#/new">New feature</a><a class="new-link" href="#/settings">Project settings</a>`;
 }
 
 // The list: wide, its features are the sidebar's, so the page has the rest.
@@ -651,8 +651,9 @@ const settledWord = (xs) => [...new Set(xs.map((x) =>
   .map((w, i) => i ? w.toLowerCase() : w).join(" or ");
 
 // The stage's rare buttons, in a ⋯ menu in the page head.
-const stageMenu = (f) => !f.offer.elsewhere && f.offer.menu?.length ? `<details class="menu"><summary aria-label="More">⋯</summary>
-    <div class="menu-list">${f.offer.menu.map((b) => btn(b)).join("")}</div></details>` : "";
+const stageMenu = (f, p) => `<details class="menu"><summary aria-label="More">⋯</summary>
+    <div class="menu-list">${f.offer.elsewhere ? "" : (f.offer.menu || []).map((b) => btn(b)).join("")}
+      <a href="${href("settings", p)}">Project settings</a></div></details>`;
 
 // A stage's page: what it is for, how it stands (its rare buttons are in
 // the head, see `stageMenu`), its sections as the desktop's page has them,
@@ -773,7 +774,7 @@ async function feature(p, s, stage) {
     html += `<h2>Agents</h2><p class="quiet small">${esc(f.agentsError || "No agent running for it here.")}</p>`;
   }
   html += history(f.history, f.now);
-  return { title: f.title, back: stage === undefined ? "#/" : href("f", p, s), headMenu: stageMenu(f), html };
+  return { title: f.title, back: stage === undefined ? "#/" : href("f", p, s), headMenu: stageMenu(f, p), html };
 }
 
 function actions(offer) {
@@ -851,6 +852,82 @@ async function newForm() {
   </form>`;
   return { title: "New feature", back: "#/", html };
 }
+
+// A project's settings, as the desktop's panel lists them: a card per
+// section, a row per setting, with a menu of what it can be. With no project
+// named, the one there is, else those to pick from.
+let settingsRead = null;
+async function settings(p) {
+  if (!p) {
+    const all = (await get("/api/settings")).projects;
+    if (all.length !== 1) {
+      const links = all.map((x) => `<a class="card" href="${href("settings", x.id)}"><span class="name">${esc(x.name)}</span></a>`);
+      return { title: "Project settings", back: "#/", html: links.join("") || `<p class="quiet">No projects.</p>` };
+    }
+    p = all[0].id;
+  }
+  const d = settingsRead = await get("/api/settings?" + q({ p }));
+  const cell = (title, text) => text && text !== "—" ? `<div class="meta">${esc(title)}: ${esc(text)}</div>` : "";
+  const line = (x, at, r, i) => `<button class="setting" data-setting="${at}.${i}">
+    <span class="name">${esc(r.cells[0])}</span>${r.cells[1] === "—" ? "" : `<span class="value">${esc(r.cells[1])}</span>`}
+    ${r.cells.slice(2).map((text, k) => cell(x.columns[k + 2], text)).join("")}</button>`;
+  const html = (d.error ? `<p class="error small">${esc(d.error)}</p>` : "") + d.sections.map((x, at) =>
+    `<details class="fold"${at ? "" : " open"}><summary><h2>${esc(x.title)}</h2></summary>
+      ${x.error ? `<p class="error small">${esc(x.error)}</p>` : ""}${x.note ? `<p class="quiet small">${esc(x.note)}</p>` : ""}
+      <div class="settings">${x.rows.map((r, i) => line(x, at, r, i)).join("") || `<p class="quiet small">Nothing to set.</p>`}</div></details>`).join("");
+  return { title: `${d.name}: settings`, back: "#/", html };
+}
+
+// The menu of a setting's row: what was picked, by its place, or null.
+function settingMenu(r) {
+  const offers = r.menu.map((m, i) => m.note ? `<p class="caption">${esc(m.label)}</p>`
+    : `<button value="${i}">${esc(m.label)}</button>`).join("");
+  sheet.innerHTML = `<form method="dialog"><h3 class="ask">${esc(r.cells[0])}</h3>
+    <div class="offers">${offers}</div><div class="buttons"><button value="">Cancel</button></div></form>`;
+  sheet.returnValue = "";
+  sheet.showModal();
+  return new Promise((done) => sheet.addEventListener("close", () =>
+    done(sheet.returnValue === "" ? null : Number(sheet.returnValue)), { once: true }));
+}
+
+// A setting's row was pressed: its menu, then what was picked there or
+// typed in its field. A row with a field and nothing else opens the field.
+// The sheet works on the settings as they showed: `base` is their stamp, and
+// gerdr refuses a change made on others.
+document.addEventListener("click", async (e) => {
+  const b = e.target.closest("button[data-setting]");
+  if (!b || !settingsRead) return;
+  const d = settingsRead;
+  const [tab, at] = b.dataset.setting.split(".").map(Number);
+  const r = d.sections[tab].rows[at];
+  const i = r.menu.length === 1 && r.menu[0].edit ? 0 : await settingMenu(r);
+  if (i === null) return;
+  const m = r.menu[i];
+  let body = { p: d.id, base: d.stamp, item: r.item, pick: [i, m.label] };
+  let draft = null;
+  if (m.edit) {
+    draft = `${d.id} ${JSON.stringify(m.edit)} ${m.text}`;
+    const title = m.label === "Add…" || m.label === "Edit…" ? r.cells[0] : m.label;
+    // Several lines stay so; one line takes none.
+    const text = await sheetAsk({ title, field: true, value: m.text, hint: m.hint, go: "Save", keep: m.text.includes("\n"), draft });
+    if (text === null || (!text && !m.text)) return;
+    body = { p: d.id, base: d.stamp, item: m.edit, text };
+  }
+  const path = "/api/settings";
+  let a = await post(path, body);
+  if (a.asks) {
+    if (!(await sheetAsk({ title: a.asks.title, body: a.asks.body, go: a.asks.go }))) return;
+    a = await post(path, { ...body, confirm: true });
+  }
+  if (a.error) {
+    // What was typed is there again the next time.
+    if (draft !== null && body.text) drafts.set(draft, body.text);
+    say([{ text: a.error }], true);
+  } else say(a.said || []);
+  await render(false, true);
+  // One of several ticked: its menu again.
+  if (a.again) main.querySelector(`[data-setting="${tab}.${at}"]`)?.click();
+});
 
 // The issues assigned to you a feature of the picked project can start from,
 // read now; a tap picks one, and its title and text take the form's place.
@@ -1619,6 +1696,7 @@ function route() {
     case "agent": return { load: () => pane(parts[1], "", parts[2]), every: 2000 };
     case "go": return { load: () => go(parts[1]), every: 0 };
     case "new": return { load: newForm, every: 10000 };
+    case "settings": return { load: () => settings(parts[1]), every: 10000 };
     default: return { load: list, every: 5000 };
   }
 }
@@ -1824,11 +1902,11 @@ const sheet = document.getElementById("sheet");
 const drafts = new Map();
 // A field under a question (`label`) keeps its line breaks (`keep`): a
 // commit message.
-function sheetAsk({ title, body, go, other, field, label, keep, value = "", draft }) {
+function sheetAsk({ title, body, go, other, field, label, keep, value = "", hint = "", draft }) {
   const start = drafts.get(draft) ?? value;
   const said = `<h3 class="ask">${esc(title)}</h3>${body ? `<p class="sheet-body">${esc(body)}</p>` : ""}`;
   sheet.innerHTML = `<form method="dialog">${field ? `${label ? said : ""}<label for="sheetText">${esc(label || title)}</label>
-      <textarea id="sheetText" rows="1">${esc(start)}</textarea>`
+      <textarea id="sheetText" rows="1" placeholder="${esc(hint)}">${esc(start)}</textarea>`
     : said}
     <div class="buttons"><button value="">Cancel</button>${other ? `<button value="other">${esc(other)}</button>` : ""}<button class="primary" value="ok">${esc(go)}</button></div></form>`;
   const box = sheet.querySelector("textarea");

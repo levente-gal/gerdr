@@ -44,7 +44,6 @@ mod menu;
 mod painter;
 mod pane_bar;
 mod placeholder;
-mod project_commands;
 mod project_menu;
 mod quit;
 mod repos;
@@ -107,7 +106,6 @@ pub use menu::*;
 pub use painter::*;
 pub use pane_bar::*;
 pub use placeholder::*;
-pub use project_commands::*;
 pub use project_menu::*;
 pub use quit::*;
 pub use repos::*;
@@ -196,8 +194,6 @@ pub struct ChromeView {
     /// Set while the name and email dialog is open.
     pub identity: Option<IdentityView>,
     pub machine: Option<MachineView>,
-    /// Set while the project commands dialog is open.
-    pub commands: Option<CommandsView>,
     /// Set while the feature panel is open.
     pub features: Option<FeatureTabView>,
     /// Set while the project menu is open.
@@ -212,6 +208,9 @@ pub struct ChromeView {
     pub scrollback: Option<ScrollbackView>,
     /// Set while the AI work's stats panel is open.
     pub stats: Option<StatsView>,
+    /// Set while a project's settings panel is open, drawn as the stats
+    /// panel's table.
+    pub settings: Option<StatsView>,
     /// Set while a sandbox's app shows with criteria to try over it.
     pub criteria_strip: Option<CriteriaStripView>,
     /// The toasts showing, oldest first, such as "Switched to gerdr".
@@ -267,7 +266,6 @@ pub struct Chrome {
     finding_dialog: Overlay<(FindingDialogView, Size<i32, Logical>, Theme, f64)>,
     identity: Overlay<(IdentityView, Size<i32, Logical>, Theme, f64)>,
     machine: Overlay<(MachineView, Size<i32, Logical>, Theme, f64)>,
-    commands: Overlay<(CommandsView, Size<i32, Logical>, Theme, f64)>,
     features: FeatureTabLayers,
     project_menu: ProjectMenuLayers,
     worktrees: WorktreesLayers,
@@ -277,6 +275,7 @@ pub struct Chrome {
     inbox: InboxLayers,
     scrollback: ScrollbackLayers,
     stats: Overlay<(StatsView, Size<i32, Logical>, Theme, f64)>,
+    settings: Overlay<(StatsView, Size<i32, Logical>, Theme, f64)>,
     criteria_strip: Overlay<(CriteriaStripView, Theme, f64)>,
     /// One per toast, by id, kept while it fades out.
     toasts: Vec<(u64, ToastOverlay)>,
@@ -363,7 +362,6 @@ impl Chrome {
             finding_dialog: Overlay::default(),
             identity: Overlay::default(),
             machine: Overlay::default(),
-            commands: Overlay::default(),
             features: FeatureTabLayers::default(),
             project_menu: ProjectMenuLayers::default(),
             worktrees: WorktreesLayers::default(),
@@ -373,6 +371,7 @@ impl Chrome {
             inbox: InboxLayers::default(),
             scrollback: ScrollbackLayers::default(),
             stats: Overlay::default(),
+            settings: Overlay::default(),
             criteria_strip: Overlay::default(),
             toasts: Vec::new(),
             placeholders: Vec::new(),
@@ -610,20 +609,6 @@ impl Chrome {
                     let part = self.machine.part(dialog, now, true, |(v, ..)| {
                         let layout = layout.expect("laid out with its view");
                         painter.machine_dialog_in(v, layout, scale, theme.palette())
-                    });
-                    parts.extend(scrimmed(part, output, theme.palette()));
-                }
-                Kind::ProjectCommands => {
-                    let dialog = view.commands.take().map(|v| {
-                        let layout = commands_layout(&v, output);
-                        let (loc, size) = shadowed(layout.panel);
-                        drawn.commands = Some(layout);
-                        ((v, output, theme, scale), loc, size)
-                    });
-                    let layout = drawn.commands.as_ref();
-                    let part = self.commands.part(dialog, now, true, |(v, ..)| {
-                        let layout = layout.expect("laid out with its view");
-                        painter.commands_dialog_in(v, layout, scale, theme.palette())
                     });
                     parts.extend(scrimmed(part, output, theme.palette()));
                 }
@@ -909,6 +894,20 @@ impl Chrome {
                     });
                     let layout = drawn.stats.as_ref();
                     parts.extend(self.stats.part(stats, now, true, |(view, ..)| {
+                        let layout = layout.expect("laid out with its view");
+                        painter.stats_panel_in(view, layout, scale, theme.palette())
+                    }));
+                }
+                // A project's settings, as the stats panel is drawn.
+                Kind::ProjectSettings => {
+                    let settings = view.settings.take().map(|view| {
+                        let layout = stats_layout(&view, output);
+                        let (loc, size) = shadowed(layout.panel);
+                        drawn.settings = Some(layout);
+                        ((view, output, theme, scale), loc, size)
+                    });
+                    let layout = drawn.settings.as_ref();
+                    parts.extend(self.settings.part(settings, now, true, |(view, ..)| {
                         let layout = layout.expect("laid out with its view");
                         painter.stats_panel_in(view, layout, scale, theme.palette())
                     }));
@@ -1562,7 +1561,7 @@ fn hit_rects(drawn: &Drawn, output: Size<i32, Logical>, footer_h: i32) -> (Vec<R
         rects.extend(layout.rows.iter().copied());
         rects.extend(layout.buttons.iter().copied());
     }
-    if let Some(layout) = &drawn.stats {
+    for layout in [&drawn.stats, &drawn.settings].into_iter().flatten() {
         rects.extend(stats_hit_rects(layout));
     }
     if let Some((view, layout)) = &drawn.features {
@@ -1576,7 +1575,6 @@ fn hit_rects(drawn: &Drawn, output: Size<i32, Logical>, footer_h: i32) -> (Vec<R
             .iter()
             .flat_map(FindingDialogLayout::controls),
     );
-    rects.extend(drawn.commands.iter().flat_map(CommandsLayout::controls));
     rects.extend(
         drawn
             .new_feature

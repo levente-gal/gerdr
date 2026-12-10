@@ -98,6 +98,8 @@ pub enum Target {
     ReloadProjects,
     /// The shown project's checks and setup commands, in their dialog.
     ProjectCommands(String),
+    /// The shown project's settings, in their panel (see `settings_panel`).
+    ProjectSettings(String),
     /// A folder, opened as a project unless a workspace has it already.
     Folder(PathBuf),
     /// The command of an app named in the config file or installed, to
@@ -215,6 +217,7 @@ impl Target {
             | Target::ProjectFile(_)
             | Target::ReloadProjects
             | Target::ProjectCommands(_)
+            | Target::ProjectSettings(_)
             | Target::Command(_)
             | Target::RepoPage(_)
             | Target::ImportProfile(_) => Section::Commands,
@@ -254,6 +257,7 @@ impl Target {
             | Target::ProjectFile(_)
             | Target::ReloadProjects
             | Target::ProjectCommands(_)
+            | Target::ProjectSettings(_)
             | Target::Command(_)
             | Target::RepoPage(_)
             | Target::ImportProfile(_) => "command",
@@ -591,6 +595,7 @@ impl Switcher {
                     | Target::ProjectFile(_)
                     | Target::ReloadProjects
                     | Target::ProjectCommands(_)
+                    | Target::ProjectSettings(_)
             ) && item
                 .label
                 .to_lowercase()
@@ -1105,6 +1110,7 @@ fn frecency_key(
         | Target::ProjectFile(_)
         | Target::ReloadProjects
         | Target::ProjectCommands(_)
+        | Target::ProjectSettings(_)
         | Target::TerminalReload
         | Target::Zoom(_)
         | Target::TextSize(_)
@@ -1183,6 +1189,14 @@ fn project_file_items(current: Option<&str>, home: Option<&Path>) -> Vec<Item> {
         "apply what was edited in it",
         Target::ReloadProjects,
     ));
+    items.extend(current.map(|id| {
+        Item::new(
+            ItemIcon::Command,
+            "Project settings",
+            "agents, commands, flow and sandbox",
+            Target::ProjectSettings(id.to_owned()),
+        )
+    }));
     items.extend(current.map(|id| {
         Item::new(
             ItemIcon::Command,
@@ -1937,8 +1951,10 @@ impl Gerdr {
             Target::Settings => self.open_settings(place),
             Target::ProjectFile(id) => self.open_project_file(&id),
             Target::ReloadProjects => self.reload_projects(),
+            Target::ProjectSettings(id) => self.toggle_project_settings(Some(id)),
             Target::ProjectCommands(id) => {
-                self.open_project_commands(&id, None, crate::chrome::CommandsTab::Checks);
+                use crate::projects::settings_panel::{List, Place};
+                self.open_project_commands(&id, None, Place::Lines(List::Checks));
             }
             Target::Folder(dir) => match self.workspaces.iter().position(|ws| ws.dir == dir) {
                 Some(w) => self.switch_workspace(w),
@@ -3342,6 +3358,7 @@ mod tests {
                 "imv",
                 "Project file",
                 "Reload project file",
+                "Project settings",
                 "Project commands\u{2026}"
             ]
         );

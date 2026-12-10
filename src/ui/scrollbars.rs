@@ -24,6 +24,7 @@ pub enum Bar {
     ReposDetail,
     Welcome,
     AiStats,
+    ProjectSettings,
 }
 
 /// A scrollbar's thumb held with the left button: which, and how far
@@ -47,6 +48,7 @@ impl Gerdr {
             Some(Overlay::Switcher) => &[Bar::Switcher],
             Some(Overlay::Welcome) => &[Bar::Welcome],
             Some(Overlay::AiStats) => &[Bar::AiStats],
+            Some(Overlay::ProjectSettings) => &[Bar::ProjectSettings],
             Some(_) => &[],
             None => &[Bar::Sidebar],
         };
@@ -88,6 +90,10 @@ impl Gerdr {
             Bar::AiStats => {
                 let view = self.ai_stats_view()?;
                 chrome::stats_thumb(&view, self.ai_stats_drawn()?)
+            }
+            Bar::ProjectSettings => {
+                let view = self.project_settings_view()?;
+                chrome::stats_thumb(&view, self.project_settings_drawn()?)
             }
             Bar::Scrollback => {
                 let view = self.scrollback_view()?;
@@ -159,6 +165,7 @@ impl Gerdr {
             Bar::ReposDetail => self.repos_scroll_to(at, true),
             Bar::Welcome => self.welcome_scroll_to(at),
             Bar::AiStats => self.ai_stats_scroll_to(at),
+            Bar::ProjectSettings => self.project_settings_scroll_to(at),
         }
     }
 }

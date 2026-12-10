@@ -18,6 +18,7 @@ pub(crate) mod control;
 pub(crate) mod devices;
 mod flow_link;
 pub(crate) mod sandbox_lan;
+mod settings;
 pub(crate) mod web_push;
 
 use std::{
@@ -454,6 +455,7 @@ fn answer(target: &str, icons: &Icons, from: &str) -> Reply {
         "/manifest.webmanifest" => Reply::ok("application/manifest+json", MANIFEST),
         "/api/features" => all_features(),
         "/api/new" => new_offer(),
+        "/api/settings" => settings::page(arg("p")),
         "/api/issues" => issues(arg("p")),
         "/api/pulls" => pulls(arg("p")),
         "/api/feature" => feature_page(arg("p"), arg("s"), arg("stage").parse().ok()),
@@ -542,7 +544,8 @@ fn decode(text: &str) -> String {
 }
 
 /// A press from the page: `/api/new`, `/api/press`, `/api/button` and
-/// `/api/send-back` go to the flow daemon as commands, `/api/answer` to the
+/// `/api/send-back` go to the flow daemon as commands, `/api/settings` as a
+/// project's settings changed, `/api/answer` to the
 /// gerdr on the desktop, `/api/agent` to the agent's pane.
 fn act(target: &str, body: &[u8], host: &str, from: &str) -> Reply {
     if target == "/api/push" {
@@ -587,12 +590,14 @@ fn act(target: &str, body: &[u8], host: &str, from: &str) -> Reply {
     };
     let (project, slug) = (text("p"), text("s"));
     match target {
+        "/api/settings" => settings::change(&project, Value::Object(args)),
         "/api/new" => create(&project, Value::Object(args)),
         "/api/review" => review(&project, Value::Object(args)),
         "/api/press" => press(&project, &slug, &Value::Object(args)),
         "/api/button" => match args.get("button").and_then(Value::as_u64) {
             Some(id) => match handed_back(id) {
-                Some(button) => said_reply(do_button(button)),
+                Some(Handed::Flow(button)) => said_reply(do_button(button)),
+                Some(Handed::Setting(change)) => said_reply(settings::undo(change)),
                 None => Reply::json(&json!({ "error": "That button is gone: look again" })),
             },
             None => Reply::error(400, "Bad request"),
@@ -699,7 +704,7 @@ fn button_json(label: &str, button: &crate::flow::button::Button) -> Option<Valu
     };
     Some(match button {
         Button::Act { .. } | Button::FixAgent { .. } => {
-            json!({ "label": label, "flow": hand_out(button.clone()) })
+            json!({ "label": label, "flow": hand_out(Handed::Flow(button.clone())) })
         }
         Button::Open(Target::Doc {
             project,
@@ -716,8 +721,11 @@ fn button_json(label: &str, button: &crate::flow::button::Button) -> Option<Valu
             let name = crate::features::SANDBOX_LOG;
             json!({ "label": label, "href": link(&["doc", project, slug, name]) })
         }
-        Button::Open(Target::Feature { project, slug } | Target::Checks { project, slug }) => {
+        Button::Open(Target::Feature { project, slug }) => {
             json!({ "label": label, "href": link(&["f", project, slug]) })
+        }
+        Button::Open(Target::Checks { project, .. }) => {
+            json!({ "label": label, "href": link(&["settings", project]) })
         }
         Button::PauseAgents => return None,
     })
@@ -726,18 +734,26 @@ fn button_json(label: &str, button: &crate::flow::button::Button) -> Option<Valu
 /// How long a toast's button handed to the page can be pressed.
 const HANDED_FOR: std::time::Duration = std::time::Duration::from_secs(600);
 
-/// The flow buttons handed to pages, by the id the page sends back: a page
+/// What a toast's button does, pressed on a page.
+#[derive(Clone, Debug, PartialEq)]
+enum Handed {
+    Flow(crate::flow::button::Button),
+    /// A project's setting, put back as it was.
+    Setting(crate::projects::settings_rows::Change),
+}
+
+/// The buttons handed to pages, by the id the page sends back: a page
 /// presses only what it was offered, never a command of its own making.
 static HANDED: LazyLock<Mutex<Handing>> = LazyLock::new(Mutex::default);
 
 #[derive(Default)]
 struct Handing {
     next: u64,
-    out: HashMap<u64, (std::time::Instant, crate::flow::button::Button)>,
+    out: HashMap<u64, (std::time::Instant, Handed)>,
 }
 
 /// Keep `button` for a page to press: its id.
-fn hand_out(button: crate::flow::button::Button) -> u64 {
+fn hand_out(button: Handed) -> u64 {
     let mut handed = HANDED.lock().unwrap_or_else(PoisonError::into_inner);
     let now = std::time::Instant::now();
     handed
@@ -750,7 +766,7 @@ fn hand_out(button: crate::flow::button::Button) -> u64 {
 }
 
 /// The button handed out as `id`, taken: none once pressed or too old.
-fn handed_back(id: u64) -> Option<crate::flow::button::Button> {
+fn handed_back(id: u64) -> Option<Handed> {
     let mut handed = HANDED.lock().unwrap_or_else(PoisonError::into_inner);
     let (at, button) = handed.out.remove(&id)?;
     (at.elapsed() < HANDED_FOR).then_some(button)
@@ -3009,7 +3025,7 @@ mod tests {
         };
         let handed = button_json("Approve", &button).expect("offered");
         let id = handed["flow"].as_u64().expect("an id, not the command");
-        assert_eq!(handed_back(id), Some(button));
+        assert_eq!(handed_back(id), Some(Handed::Flow(button)));
         // Once pressed it is gone, and one never handed out isn't there.
         assert_eq!(handed_back(id), None);
         assert_eq!(handed_back(id + 1000), None);

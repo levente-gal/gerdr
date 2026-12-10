@@ -464,7 +464,7 @@ fn sandbox_actions(
         }
         out.push((
             button("Edit pages\u{2026}", ButtonStyle::Quiet),
-            PanelOutcome::EditCommands(CommandsTab::Pages),
+            PanelOutcome::EditCommands(Place::Pages),
         ));
         // A phone reaches only what runs on this machine.
         if !sandbox_elsewhere(feature) {
@@ -529,7 +529,7 @@ fn sandbox_actions(
     if !offers_setup(feature, stage) {
         out.push((
             button("Commands\u{2026}", ButtonStyle::Quiet),
-            PanelOutcome::EditCommands(commands_tab(stage)),
+            PanelOutcome::EditCommands(commands_place(stage)),
         ));
     }
     out
@@ -781,8 +781,14 @@ fn writers_page_actions(
             true => ButtonStyle::Plain,
             false => ButtonStyle::Quiet,
         };
-        let edit = PanelOutcome::EditCommands(commands_tab(stage));
+        let edit = PanelOutcome::EditCommands(commands_place(stage));
         out.push((button("Commands\u{2026}", style), edit));
+        if can_set_own_checks(feature, stage) {
+            out.push((
+                button("This feature's checks\u{2026}", ButtonStyle::Quiet),
+                PanelOutcome::OwnChecks,
+            ));
+        }
     }
     out.extend(sandbox_actions(feature, stage, ctx));
     // The review pages' are with their own, above.
@@ -933,15 +939,18 @@ fn writers_page_actions(
     out
 }
 
-/// Whether `stage`'s page offers to set `feature`'s worktrees up: those
-/// where tests and builds run, once reached.
-pub(super) fn commands_tab(stage: Stage) -> CommandsTab {
-    match stage {
-        Stage::Build => CommandsTab::Setup,
-        Stage::ManualTest => CommandsTab::Run,
-        Stage::Verify => CommandsTab::Feature,
-        _ => CommandsTab::Checks,
-    }
+/// Whether `stage`'s page asks for the checks only `feature` runs.
+pub(super) fn can_set_own_checks(feature: &Feature, stage: Stage) -> bool {
+    stage == Stage::Verify && feature.status == Status::Open && offers_setup(feature, stage)
+}
+
+/// Where in the project's settings the commands of `stage`'s page are.
+pub(super) fn commands_place(stage: Stage) -> Place {
+    Place::Lines(match stage {
+        Stage::Build => List::Setup,
+        Stage::ManualTest => List::Run,
+        _ => List::Checks,
+    })
 }
 
 /// Whether `stage`'s page of `feature` offers its sandbox: Manual test's

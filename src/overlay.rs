@@ -4,7 +4,7 @@
 //!
 //! From the top: the tooltip, the modal dialogs (quit, restart, checkout,
 //! new feature, the finding dialog, name and email, connect a machine,
-//! the project commands, confirm, the screenshot viewer), a name being
+//! confirm, the screenshot viewer), a name being
 //! typed, the context menu, the toasts, the welcome screen, the help
 //! panel, then the panels (the tasks, the machines, the project menu, the
 //! worktrees popup, the repositories and inbox panels, the AI work's
@@ -45,9 +45,6 @@ pub enum Overlay {
     GitIdentity,
     /// The dialog connecting another machine (see `machines`).
     ConnectMachine,
-    /// A project's Verify checks and setup commands (see
-    /// `project_commands`).
-    ProjectCommands,
     Confirm,
     /// A Manual test criterion's screenshots, one at a time over
     /// everything (see `shot_viewer`).
@@ -76,6 +73,8 @@ pub enum Overlay {
     Inbox,
     /// The stats panel on the AI work (see `stats_panel`).
     AiStats,
+    /// A project's settings (see `settings_panel`).
+    ProjectSettings,
     Scrollback,
     Switcher,
     /// A feature's criteria, over its sandbox's app (see `criteria_strip`).
@@ -251,6 +250,7 @@ impl Facts {
                     | Action::Projects
                     | Action::Inbox
                     | Action::AiStats
+                    | Action::ProjectSettings
                     | Action::Tasks
                     | Action::Machines
                     | Action::Features
@@ -448,7 +448,6 @@ impl Overlay {
         Self::FindingDialog,
         Self::GitIdentity,
         Self::ConnectMachine,
-        Self::ProjectCommands,
         Self::Confirm,
         Self::ShotViewer,
         // Under the dialogs, over the menu: what is typed stays its own.
@@ -465,6 +464,7 @@ impl Overlay {
         Self::Inbox,
         // Under the panels its prefix keys open over it.
         Self::AiStats,
+        Self::ProjectSettings,
         Self::Scrollback,
         Self::Switcher,
         // On the app it is about, under every popup.
@@ -488,7 +488,6 @@ impl Overlay {
             Self::FindingDialog => &crate::features::stages::finding_dialog::FindingPopup,
             Self::GitIdentity => &crate::git::identity::IdentityPopup,
             Self::ConnectMachine => &crate::machines::ConnectPopup,
-            Self::ProjectCommands => &crate::projects::commands::CommandsPopup,
             Self::Confirm => &crate::ui::confirm::ConfirmPopup,
             Self::ShotViewer => &crate::features::stages::shot_viewer::ShotViewerPopup,
             Self::Rename => &crate::ui::rename::RenamePopup,
@@ -505,6 +504,7 @@ impl Overlay {
             Self::Repos => &crate::git::repos::batches::ReposPopup,
             Self::Inbox => &crate::inbox::panel::InboxPopup,
             Self::AiStats => &crate::ai_work::panel::AiStatsPopup,
+            Self::ProjectSettings => &crate::projects::settings_panel::SettingsPopup,
             Self::Scrollback => &crate::panes::scrollback::panel::ScrollbackPopup,
             Self::Switcher => &crate::nav::switcher::SwitcherPopup,
             Self::Criteria => &crate::features::stages::criteria_strip::CriteriaPopup,
@@ -625,6 +625,7 @@ pub(crate) fn opens_panel(action: &Action) -> bool {
         Action::Projects
             | Action::Inbox
             | Action::AiStats
+            | Action::ProjectSettings
             | Action::Repos
             | Action::Worktrees
             | Action::Switcher

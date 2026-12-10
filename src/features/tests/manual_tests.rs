@@ -1065,7 +1065,7 @@ fn the_sandbox_starts_from_build_on_and_its_criteria_stay_on_manual_test() {
     let starts = |f: &Feature, stage| {
         let actions = page_actions(f, stage, ctx);
         let has = |o: &PanelOutcome| (actions.iter()).filter(|(_, x)| x == o).count();
-        let commands = has(&PanelOutcome::EditCommands(commands_tab(stage)));
+        let commands = has(&PanelOutcome::EditCommands(commands_place(stage)));
         assert!(commands <= 1, "{stage:?}: {actions:?}");
         has(&PanelOutcome::StartSandbox) == 1
     };

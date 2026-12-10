@@ -32,6 +32,9 @@ const REJOIN_EVERY: Duration = Duration::from_secs(3);
 /// What the toast says when the daemon doesn't answer.
 pub const NOT_RUNNING: &str = "Flow not running";
 
+/// The source of the problem of project settings that aren't saved.
+const SETTINGS_PROBLEM: &str = "project-settings";
+
 /// What the toast says while a daemon restarted doesn't listen yet.
 const STARTING: &str = "Starting the flow daemon\u{2026}";
 
@@ -168,6 +171,11 @@ pub enum Push {
         project: String,
         slug: String,
         probe: Box<crate::feature::ship::Probe>,
+    },
+    /// Project `project`'s settings, as changed by any client.
+    Settings {
+        project: String,
+        settings: Box<crate::projects::settings::ProjectSettings>,
     },
     /// The daemon went away from subscription `.0`.
     Lost(u64),
@@ -395,6 +403,13 @@ fn subscribe(
                                 return;
                             }
                         }
+                        Ok(Reply::Settings {
+                            project, settings, ..
+                        }) => {
+                            if tx.send(Push::Settings { project, settings }).is_err() {
+                                return;
+                            }
+                        }
                         Ok(_) => {}
                         Err(err) => tracing::warn!("flow: a change unread: {err}"),
                     },
@@ -520,6 +535,124 @@ impl Gerdr {
                 slug,
                 probe,
             } => self.probe_came(project, slug, *probe),
+            Push::Settings { project, settings } => {
+                self.project_settings_came(&project, *settings);
+            }
+        }
+    }
+
+    /// The flow daemon's settings of `project` are `settings`.
+    fn project_settings_came(
+        &mut self,
+        project: &str,
+        settings: crate::projects::settings::ProjectSettings,
+    ) {
+        if !self.projects.settings_came(project, settings) {
+            return;
+        }
+        self.settings_panel_stale(project);
+        // What differs from its shared file may have changed with them.
+        if self.project.as_deref() == Some(project) {
+            self.refresh_shared_marks();
+        }
+    }
+
+    /// Take the settings the flow daemon holds: they may have changed while
+    /// this desktop wasn't subscribed. One changed here too waits to be sent.
+    pub(crate) fn flow_take_settings(&mut self) {
+        let ids: Vec<String> = self
+            .projects
+            .projects
+            .iter()
+            .map(|p| p.id.clone())
+            .collect();
+        for project in ids {
+            if !self.projects.settings_unchanged(&project) {
+                continue;
+            }
+            let request = Request::Settings {
+                project: project.clone(),
+            };
+            match self.flow.call(&request, LOAD_TIME) {
+                Ok(Reply::Settings { settings, .. }) => {
+                    self.project_settings_came(&project, *settings)
+                }
+                Ok(Reply::Error { why }) => {
+                    crate::problems::report(
+                        SETTINGS_PROBLEM,
+                        format!("Couldn't read a project's settings: {why}"),
+                    );
+                }
+                Ok(_) => {}
+                Err(err) => {
+                    tracing::warn!("flow: reading {project}'s settings: {err}");
+                    return;
+                }
+            }
+        }
+    }
+
+    /// Project `project`'s settings changed here weren't taken: no toast
+    /// offers to undo them any more.
+    fn drop_setting_undo(&mut self, project: &str) {
+        self.drop_toasts(|t| {
+            matches!(&t.action, Some((_, MenuAction::ProjectSetting(c))) if c.project == project)
+        });
+    }
+
+    /// Send the flow daemon the project settings changed here: it alone
+    /// writes them (`projects::settings`). Run once all an event did is
+    /// done, as any save may have changed them.
+    pub(crate) fn flow_put_settings(&mut self) {
+        for (project, settings, base) in self.projects.settings_to_send() {
+            let request = Request::SetSettings {
+                project: project.clone(),
+                settings: Box::new(settings),
+                base,
+            };
+            match self.flow.call(&request, PUT_TIME) {
+                Ok(Reply::SettingsSaved { stamp }) => {
+                    self.projects.settings_sent(&project, stamp);
+                    crate::problems::clear(SETTINGS_PROBLEM);
+                }
+                Ok(Reply::Settings { settings, .. }) => {
+                    self.project_settings_came(&project, *settings);
+                    self.drop_setting_undo(&project);
+                    self.toast(
+                        "The project's settings were changed elsewhere: your change wasn't saved"
+                            .into(),
+                        Level::Warning,
+                    );
+                }
+                Ok(Reply::Error { why }) => {
+                    self.drop_setting_undo(&project);
+                    // Each save asks again: told once.
+                    let text = format!("Couldn't save the project's settings: {why}");
+                    let told = crate::problems::list()
+                        .iter()
+                        .any(|p| p.source == SETTINGS_PROBLEM && p.text == text);
+                    if !told {
+                        crate::problems::report(SETTINGS_PROBLEM, text.clone());
+                        self.toast(text, Level::Error);
+                    }
+                }
+                Ok(other) => {
+                    let why = unexpected(&other);
+                    self.toast(
+                        format!("Couldn't save the project's settings: {why}"),
+                        Level::Error,
+                    );
+                }
+                Err(err) => {
+                    // Sent again once it runs (`flow_restarted`).
+                    tracing::warn!("flow: saving {project}'s settings: {err}");
+                    crate::problems::report(
+                        SETTINGS_PROBLEM,
+                        "Project settings changed now are lost if gerdr quits before the flow runs again",
+                    );
+                    self.flow_down();
+                }
+            }
         }
     }
 
@@ -1103,6 +1236,12 @@ impl Gerdr {
             }
         }
         self.flow_subscribe();
+        // What still can't be saved says so again.
+        crate::problems::clear(SETTINGS_PROBLEM);
+        self.flow_take_settings();
+        // What changed while it didn't run.
+        self.projects.settings_all_out();
+        self.flow_put_settings();
         if !self.flow.told {
             crate::problems::clear(PROBLEM);
             self.show_success("Flow running again".into());
@@ -1149,7 +1288,10 @@ fn menu_action(button: super::button::Button) -> Option<MenuAction> {
         Button::Open(Target::Checks { project, slug }) => MenuAction::EditCommands {
             project,
             slug: Some(slug),
-            tab: crate::chrome::CommandsTab::Checks,
+            to: {
+                use crate::projects::settings_panel::{List, Place};
+                Place::Lines(List::Checks)
+            },
         },
         Button::PauseAgents => MenuAction::ToggleAgentsPaused,
         Button::FixAgent { .. } => {
