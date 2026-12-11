@@ -910,6 +910,7 @@ mod tests {
             folded: Some(true),
             side: None,
             restart_choices: Vec::new(),
+            unopened: false,
         }
     }
 

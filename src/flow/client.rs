@@ -7,6 +7,7 @@ mod desktop;
 use std::{
     collections::HashMap,
     io::{BufRead, BufReader, Write},
+    sync::{Mutex, PoisonError},
     time::{Duration, Instant},
 };
 
@@ -15,6 +16,7 @@ use calloop::channel;
 use super::{Act, Display, Held, PROTOCOL, Reply, Request, Version};
 use crate::{
     feature::Feature,
+    projects::keeper::Kept,
     sys::ipc::Stream,
     ui::{menu::MenuAction, toast::Level},
 };
@@ -186,8 +188,43 @@ pub enum Push {
         project: String,
         standing: Box<crate::projects::home_setup::Standing>,
     },
+    /// Project `.0`'s file was saved or removed, by any client.
+    Project(String),
     /// The daemon went away from subscription `.0`.
     Lost(u64),
+}
+
+/// Have the daemon save or remove a project's file, as `request` asks: what
+/// it answered, or why it couldn't be asked. On a connection of its own, as
+/// what holds the projects (`projects::Store`) has no `Client`.
+pub(crate) fn keep(request: &Request) -> Result<Result<Kept, String>, String> {
+    static CONN: Mutex<Option<Conn>> = Mutex::new(None);
+    let mut held = CONN.lock().unwrap_or_else(PoisonError::into_inner);
+    // A daemon started again since ended that one: then on a new one.
+    let first = held.take().and_then(|mut conn| {
+        let reply = conn.call(request, PUT_TIME);
+        let gone = (reply.as_ref()).is_err_and(|err| {
+            use std::io::ErrorKind::{TimedOut, WouldBlock};
+            !matches!(err.kind(), TimedOut | WouldBlock)
+        });
+        (!gone).then_some((conn, reply))
+    });
+    let (conn, reply) = match first {
+        Some(asked) => asked,
+        None => {
+            let (mut conn, ours) = Conn::open(None).map_err(|e| e.to_string())?;
+            ours?;
+            let reply = conn.call(request, PUT_TIME);
+            (conn, reply)
+        }
+    };
+    let reply = reply.map_err(|e| e.to_string())?;
+    *held = Some(conn);
+    match reply {
+        Reply::Kept { kept } => Ok(Ok(kept)),
+        Reply::Error { why } => Ok(Err(why)),
+        other => Ok(Err(unexpected(&other))),
+    }
 }
 
 /// The desktop's link to the daemon.
@@ -421,6 +458,11 @@ fn subscribe(
                         }
                         Ok(Reply::HomeSetup { project, standing }) => {
                             if tx.send(Push::HomeSetup { project, standing }).is_err() {
+                                return;
+                            }
+                        }
+                        Ok(Reply::Project { project }) => {
+                            if tx.send(Push::Project(project)).is_err() {
                                 return;
                             }
                         }

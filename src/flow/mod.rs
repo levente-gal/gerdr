@@ -26,7 +26,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, PoisonError},
     time::Duration,
 };
 
@@ -39,7 +39,7 @@ use crate::sys::ipc::{Listener, Stream};
 
 /// What a desktop and the daemon must both speak; a daemon of another is
 /// told to quit.
-pub const PROTOCOL: u32 = 12;
+pub const PROTOCOL: u32 = 14;
 
 /// The command line option that runs the daemon.
 pub const COMMAND: &str = "--flow";
@@ -133,6 +133,12 @@ pub enum Request {
         slug: String,
         ask: crate::feature::lease::LeaseAsk,
     },
+    /// Start or stop project `project`'s run commands, or say how they
+    /// stand. Answered `Done` or `Refused`.
+    RunCommands {
+        project: String,
+        ask: crate::projects::run_commands::Ask,
+    },
     /// Project `project`'s settings (`projects::settings`), moved out of
     /// its project file first if they weren't yet. Answered `Settings`.
     Settings {
@@ -153,6 +159,22 @@ pub enum Request {
     HomeSetup {
         project: String,
         ask: crate::projects::home_setup::Ask,
+    },
+    /// Save a project's file, which the daemon alone writes (ADR 0024).
+    /// Answered `Kept`; every client is sent `Project` once it is saved.
+    SaveProject {
+        save: crate::projects::keeper::Save,
+    },
+    /// Remove project `project`'s files, last seen as of digest `seen`:
+    /// forgotten. Answered as `SaveProject` is.
+    ForgetProject {
+        project: String,
+        seen: Option<u64>,
+    },
+    /// gerdr's live hooks in the agents' files, for a client with no window
+    /// to add them. Answered `Done` with how they stand, or `Refused`.
+    LiveHooks {
+        ask: crate::agents::integrations::live_hooks::Ask,
     },
     Quit,
 }
@@ -728,6 +750,16 @@ pub enum Reply {
         project: String,
         standing: Box<crate::projects::home_setup::Standing>,
     },
+    /// What became of a project's file (`Request::SaveProject`).
+    Kept {
+        kept: crate::projects::keeper::Kept,
+    },
+    /// Project `project`'s file was saved or removed: sent to every client,
+    /// which reads it. Not what it holds, which may be older than what the
+    /// client saved since.
+    Project {
+        project: String,
+    },
     /// What a probe of a feature read, to the desktops showing its project.
     Probed {
         project: String,
@@ -827,6 +859,8 @@ pub struct State {
     locks: BTreeMap<String, crate::projects::lock::ProjectLock>,
     /// The home setups (ADR 0022).
     homes: crate::projects::home_setup::daemon::Homes,
+    /// The projects' run commands (ADR 0025).
+    runs: crate::projects::run_commands::Runs,
 }
 
 impl State {
@@ -841,6 +875,7 @@ impl State {
             waiting: BTreeMap::new(),
             locks: BTreeMap::new(),
             homes: Default::default(),
+            runs: Default::default(),
         }
     }
 
@@ -1133,6 +1168,9 @@ fn serve(path: &Path) -> std::io::Result<()> {
         .map_or(0, |d| d.as_nanos() as u64)
         ^ u64::from(std::process::id());
     tracing::info!("flow: daemon {boot} on {}", path.display());
+    if let Err(err) = crate::projects::keeper::backup(&crate::projects::data_dir()) {
+        tracing::warn!("flow: copying the projects' files aside: {err}");
+    }
     let mut engine = engine::Engine::reading_projects(Box::new(engine::Sessions::default()));
     let settings_at = settings_changed();
     // The flow's own links to other machines, and their work.
@@ -1388,6 +1426,7 @@ impl Daemon {
             self.engine.cut_starts_at_dialog();
         }
         self.live_tick();
+        self.runs_tick();
         self.said_anywhere();
         self.mirror();
         self.end_if_idle();
@@ -1420,7 +1459,7 @@ impl Daemon {
     }
 
     /// End once it has had nothing to do for `IDLE`: no feature unfinished
-    /// or being made, no home being set up, no link to another machine up, and
+    /// or being made, no home being set up, no run command running, no link to another machine up, and
     /// no desktop or other machine's daemon connected. A desktop starts it again, as does another
     /// machine's daemon.
     fn end_if_idle(&mut self) {
@@ -1431,7 +1470,8 @@ impl Daemon {
         let connected = CONNECTIONS.load(std::sync::atomic::Ordering::Relaxed) > 0;
         let making = (self.engine.jobs.starting.values()).any(|s| s.failed.is_none());
         let homes = self.state.homes.busy();
-        if self.state.root.is_some() || open || making || linked || connected || homes {
+        let runs = self.state.runs.busy();
+        if self.state.root.is_some() || open || making || linked || connected || homes || runs {
             self.idle_since = None;
             return;
         }
@@ -1486,6 +1526,10 @@ impl Daemon {
 
     pub(crate) fn homes(&mut self) -> &mut crate::projects::home_setup::daemon::Homes {
         &mut self.state.homes
+    }
+
+    pub(crate) fn runs(&mut self) -> &mut crate::projects::run_commands::Runs {
+        &mut self.state.runs
     }
 
     pub(crate) fn engine(&mut self) -> &mut engine::Engine {
@@ -1571,6 +1615,16 @@ impl Daemon {
     /// Tell the user `summary` of feature `slug` of `project` with no
     /// desktop there: a desktop notification, and a push to the phones.
     fn notify(&mut self, project: &str, slug: &str, summary: &str) {
+        let (tag, url) = (
+            format!("feature:{project}/{slug}"),
+            format!("/#/f/{project}/{slug}"),
+        );
+        self.notify_at(project, &tag, &url, summary);
+    }
+
+    /// Tell the user `summary` of `project`: a desktop notification, over the
+    /// last one of `tag`, and a push to the phones opening `url`.
+    pub(crate) fn notify_at(&mut self, project: &str, tag: &str, url: &str, summary: &str) {
         let body =
             (self.engine.projects.project(project)).map_or_else(String::new, |p| p.name.clone());
         let settings = crate::config::load_notifications();
@@ -1582,7 +1636,7 @@ impl Daemon {
                 }
             }
             if let Some(notifier) = &mut self.notifier {
-                notifier.send(&format!("feature:{project}/{slug}"), summary, &body);
+                notifier.send(tag, summary, &body);
                 // Its clicks are of no use with no desktop to show; a bus
                 // gone is connected to again next time.
                 if notifier.dispatch().is_err() {
@@ -1594,8 +1648,8 @@ impl Daemon {
         let note = crate::phone::web_push::Note {
             title: summary.to_owned(),
             body,
-            tag: format!("feature:{project}/{slug}"),
-            url: format!("/#/f/{project}/{slug}"),
+            tag: tag.to_owned(),
+            url: url.to_owned(),
         };
         (self
             .pusher
@@ -2195,6 +2249,17 @@ type MachineEvents = (
     calloop::channel::Channel<(String, WorkEvent)>,
 );
 
+/// The writer of the projects' files. Apart from `Daemon`, whose lock long
+/// work may hold.
+static KEEPER: Mutex<crate::projects::keeper::Keeper> =
+    Mutex::new(crate::projects::keeper::Keeper::new());
+
+/// Save or remove a project's file, as `request` asks.
+pub(crate) fn keep(request: &Request) -> Result<crate::projects::keeper::Kept, String> {
+    (KEEPER.lock().unwrap_or_else(PoisonError::into_inner))
+        .done(&crate::projects::data_dir(), request)
+}
+
 /// Answer connection `id`'s requests until it ends.
 fn connection(id: u64, stream: Stream, state: &Mutex<Daemon>, path: &Path) {
     /// Counts the connection in `CONNECTIONS` while it is open.
@@ -2213,6 +2278,7 @@ fn connection(id: u64, stream: Stream, state: &Mutex<Daemon>, path: &Path) {
     let mut kind = ClientKind::Desktop;
     for line in BufReader::new(read).lines() {
         let Ok(line) = line else { break };
+        let mut saved = None;
         let reply = match serde_json::from_str::<Request>(&line) {
             Err(err) => Reply::Error {
                 why: format!("bad request: {err}"),
@@ -2222,6 +2288,22 @@ fn connection(id: u64, stream: Stream, state: &Mutex<Daemon>, path: &Path) {
                 let _ = std::fs::remove_file(path);
                 let _ = writeln!(out, "{}", json(&Reply::Subscribed));
                 std::process::exit(0);
+            }
+            // Off the lock: a window waits for each of these.
+            Ok(request @ (Request::SaveProject { .. } | Request::ForgetProject { .. })) => {
+                match keep(&request) {
+                    Ok(kept) => {
+                        if kept == crate::projects::keeper::Kept::Saved {
+                            saved = match request {
+                                Request::SaveProject { save } => Some((save.project.id, false)),
+                                Request::ForgetProject { project, .. } => Some((project, true)),
+                                _ => None,
+                            };
+                        }
+                        Reply::Kept { kept }
+                    }
+                    Err(why) => Reply::Error { why },
+                }
             }
             // Read off the lock: git may take a while.
             Ok(Request::DiffOf {
@@ -2311,17 +2393,45 @@ fn connection(id: u64, stream: Stream, state: &Mutex<Daemon>, path: &Path) {
                         base,
                     } => daemon.set_settings(&project, *settings, base),
                     Request::HomeSetup { project, ask } => daemon.home_setup(&project, ask),
+                    Request::RunCommands { project, ask } => daemon.run_commands(&project, ask),
+                    Request::LiveHooks { ask } => {
+                        match crate::agents::integrations::live_hooks::answer(ask) {
+                            Ok(value) => Reply::Done {
+                                value,
+                                said: Vec::new(),
+                                changed: Vec::new(),
+                            },
+                            Err(why) => Reply::Refused {
+                                why,
+                                level: Level::Error,
+                            },
+                        }
+                    }
                     Request::Facts { facts } => {
                         if let Some(s) = daemon.state.subscribers.iter_mut().find(|s| s.id == id) {
                             s.facts = Some(*facts);
                         }
                         continue;
                     }
-                    Request::Quit | Request::DiffOf { .. } => unreachable!(),
+                    Request::Quit
+                    | Request::DiffOf { .. }
+                    | Request::SaveProject { .. }
+                    | Request::ForgetProject { .. } => unreachable!(),
                 }
             }
         };
-        if writeln!(out, "{}", json(&reply)).is_err() {
+        let sent = writeln!(out, "{}", json(&reply));
+        // Even if the client went away meanwhile: the others are there.
+        if let Some((project, forgotten)) = saved
+            && let Ok(mut daemon) = state.lock()
+        {
+            if forgotten {
+                daemon.runs_forget(&project);
+            }
+            daemon.engine.projects_changed();
+            daemon.tell_everyone(Reply::Project { project });
+        }
+        if sent.is_err() {
             break;
         }
     }

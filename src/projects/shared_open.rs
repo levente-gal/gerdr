@@ -66,11 +66,7 @@ impl Gerdr {
         let Some(project) = self.projects.project_mut(id) else {
             return tracing::warn!("no project {id} to start from its shared file");
         };
-        project.before_start = shared.before_start.clone();
-        project.after_stop = shared.after_stop.clone();
-        project.tickets = shared.tickets.clone();
-        shared.workflow.apply(&mut project.workflow);
-        project.shared_base = Some(Box::new(shared.clone()));
+        project.take_shared(shared);
         self.projects.save();
         self.life.open_shared = Some((id.to_owned(), home));
     }
@@ -110,7 +106,7 @@ impl Gerdr {
             return;
         }
         tracing::warn!("{} not there yet", missing.join(", "));
-        let repos = super::shared_clone::missing(&home, &shared.repos).len();
+        let repos = super::clones::missing(&home, &shared.repos).len();
         if repos > 0 {
             let text = format!(
                 "{} not there yet: clone the repos they're in",
@@ -135,7 +131,9 @@ impl Gerdr {
     pub(super) fn open_shared_workspace(&mut self, dir: PathBuf, ws: &SharedWorkspace) {
         let dir = dir.canonicalize().unwrap_or(dir);
         let kind = WorkspaceKind::from_record(ws.kind);
-        if (self.workspaces.iter()).any(|open| open.dir == dir && open.kind == kind) {
+        // The run consoles' one is no workspace of the file's.
+        let mine = |open: &&crate::Workspace| !open.record.starts_with("run:");
+        if (self.workspaces.iter().filter(mine)).any(|open| open.dir == dir && open.kind == kind) {
             return;
         }
         let mut open = self.new_workspace(dir.clone(), kind);

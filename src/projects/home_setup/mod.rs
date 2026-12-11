@@ -11,6 +11,8 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+use crate::projects::menu::repo_url;
+
 pub(crate) mod add;
 pub(crate) mod copy;
 pub(crate) mod daemon;
@@ -201,6 +203,61 @@ pub struct Work {
     pub add: bool,
     /// Every step of it, and whether each is done, in order.
     pub steps: Vec<(Step, bool)>,
+}
+
+pub(crate) const NO_OWNERS: &str = "gerdr couldn't reach GitHub: run gh auth login, then go back and look \
+                         again, or untick the GitHub repositories.";
+
+/// Whether `name` can be a repository's and its folder's.
+pub(crate) fn is_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name.starts_with(['.', '-'])
+        && (name.chars()).all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
+}
+
+/// What is typed to add a repository: cloned from a url or GitHub's
+/// `owner/repo`, else a new one of that name.
+pub(crate) fn repo_typed(typed: &str) -> Result<RepoPlan, String> {
+    let typed = typed.trim();
+    if let Some((url, folder)) = repo_url(typed, None) {
+        return Ok(RepoPlan {
+            folder,
+            from: RepoFrom::Clone { url },
+        });
+    }
+    if !is_name(typed) {
+        return Err(
+            "Type a url or GitHub's owner/repo to clone, or a name for a new repository.".into(),
+        );
+    }
+    Ok(RepoPlan {
+        folder: typed.to_owned(),
+        from: RepoFrom::New { github: None },
+    })
+}
+
+/// What step `step` of `work` does, in words.
+pub(crate) fn step_words(step: &Step, work: &Work) -> String {
+    match step {
+        Step::Init => "Make the folder a git repository".into(),
+        Step::Repo(folder) => {
+            let from = work.plan.repos.iter().find(|r| r.folder == *folder);
+            match from.map(|r| &r.from) {
+                Some(RepoFrom::New { github: None }) => format!("Make {folder}"),
+                Some(RepoFrom::New { github: Some(_) }) => {
+                    format!("Make {folder} and its GitHub repository")
+                }
+                Some(RepoFrom::Here { .. }) => format!("Use {folder}, already there"),
+                _ => format!("Clone {folder}"),
+            }
+        }
+        Step::Files if work.add => "Edit the home's files".into(),
+        Step::Files => "Write the home's files".into(),
+        Step::Commit => "Commit them".into(),
+        Step::Github => "Make the private GitHub repository".into(),
+        Step::Push => "Push to it".into(),
+        Step::Settings => "Take its settings into the project".into(),
+    }
 }
 
 /// `project`'s home repository: its Home folder, when that is a repository

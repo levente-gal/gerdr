@@ -1722,6 +1722,7 @@ impl Gerdr {
             folded: None,
             side: None,
             restart_choices: Vec::new(),
+            unopened: false,
         });
         self.projects.save();
         id
@@ -3000,6 +3001,10 @@ impl Gerdr {
         }
 
         let mut record = self.herdr_record(workspace_id).cloned();
+        // The flow daemon's consoles (ADR 0025): shown, with no record.
+        let consoles = record.is_none()
+            && (info.as_ref())
+                .is_some_and(|i| !i.is_gerdr() && i.label == projects::run_commands::WORKSPACE);
         // One made elsewhere on the folder of a saved workspace not shown
         // yet (as at start, before `restore_saved`): that record is its.
         if record.is_none()
@@ -3034,8 +3039,12 @@ impl Gerdr {
                         } else {
                             WorkspaceKind::Terminal
                         };
-                        let id =
-                            self.remember_workspace(&info.label, kind, &dir, Some(workspace_id));
+                        let id = match consoles {
+                            true => format!("run:{workspace_id}"),
+                            false => {
+                                self.remember_workspace(&info.label, kind, &dir, Some(workspace_id))
+                            }
+                        };
                         (dir, kind, id)
                     }
                 };
@@ -3257,6 +3266,7 @@ impl Gerdr {
             .cloned()
             .collect();
         let mut zed_expected = false;
+        let mut unopened = Vec::new();
         for record in records {
             // A feature's workspace comes back with only its panel tab.
             let feature = (self.project.as_ref()).is_some_and(|id| {
@@ -3272,6 +3282,9 @@ impl Gerdr {
             if !feature && !record.tabs.iter().any(|t| t.layout.holds_apps()) {
                 if record.herdr_id.is_none() && !record.keeps_place() {
                     self.forget_workspace(&record.id);
+                    if record.unopened {
+                        unopened.push(record.dir);
+                    }
                 }
                 continue;
             }
@@ -3289,6 +3302,23 @@ impl Gerdr {
         }
         self.prune();
         self.arrange();
+        // Added from a browser: opened now, as if added here.
+        let home = unopened
+            .iter()
+            .find(|dir| dir.join(projects::shared::FILE).is_file())
+            .cloned();
+        match (home, self.project.clone()) {
+            (Some(home), Some(id)) => {
+                let before = self.workspaces.len();
+                self.life.open_shared = Some((id.clone(), home.clone()));
+                self.open_pending_shared(&id);
+                // Its file opens none: its folder isn't lost.
+                if self.workspaces.len() == before {
+                    self.open_project(home);
+                }
+            }
+            _ => unopened.into_iter().for_each(|dir| self.open_project(dir)),
+        }
     }
 
     /// Add `ws` in its record's place in the shown project's order (last
@@ -6020,43 +6050,15 @@ impl Gerdr {
     pub(crate) fn add_project(&mut self, name: &str) -> String {
         let name = name.trim();
         let id = self.new_project_id(name);
-        let now = crate::sys::clock::now_secs();
-        self.projects.projects.push(projects::Project {
-            id: id.clone(),
-            name: name.to_owned(),
-            session: projects::session_name(&id),
-            created: now,
-            last_used: now,
-            state: RunState::Kept,
-            workspaces: Vec::new(),
-            before_start: String::new(),
-            after_stop: String::new(),
-            tickets: Vec::new(),
-            workflow: projects::Workflow::default(),
-            shared_base: None,
-        });
+        let project = projects::Project::new(id.clone(), name.to_owned());
+        self.projects.projects.push(project);
         self.projects.save();
         id
     }
 
     /// The id a new project called `name` gets.
     pub(crate) fn new_project_id(&self, name: &str) -> String {
-        let mut taken: Vec<String> = self
-            .projects
-            .projects
-            .iter()
-            .map(|p| p.id.clone())
-            .collect();
-        loop {
-            let refs: Vec<&str> = taken.iter().map(String::as_str).collect();
-            let id = projects::slugify(name, &refs);
-            let left_behind = panes::herdr::session_dir(&projects::session_name(&id)).exists()
-                || projects::project_file(&id).exists();
-            if !left_behind || taken.len() > 1000 {
-                break id;
-            }
-            taken.push(id);
-        }
+        self.projects.new_id(name)
     }
 
     /// Start a new project called `name` and show it, opening `folder` in
@@ -6071,7 +6073,7 @@ impl Gerdr {
         // sets up: shown, the file its base from then on (see `shared_sync`).
         let sharing = folder
             .as_deref()
-            .and_then(|f| Some((f, self.project_sharing(f)?)));
+            .and_then(|f| Some((f, self.projects.sharing(f)?)));
         if let Some((folder, (id, project))) = sharing {
             let place = crate::sys::paths::tilde(folder, home_dir().as_deref());
             self.show_notice(format!(
@@ -6099,19 +6101,6 @@ impl Gerdr {
             then: projects::quit::Then::Open { folder, kind },
             created: true,
         });
-    }
-
-    /// The project (id and name) whose home is `folder`, when `folder`
-    /// holds a shared file.
-    fn project_sharing(&self, folder: &Path) -> Option<(String, String)> {
-        if !folder.join(projects::shared::FILE).is_file() {
-            return None;
-        }
-        let canon = |dir: PathBuf| dir.canonicalize().unwrap_or(dir);
-        let folder = canon(folder.to_path_buf());
-        let project = (self.projects.projects.iter())
-            .find(|p| projects::home::of(p).is_some_and(|home| canon(home) == folder))?;
-        Some((project.id.clone(), project.name.clone()))
     }
 
     /// Show project `id`, just made, opening `folder` in it as a workspace
@@ -6323,9 +6312,6 @@ impl Gerdr {
         self.record_tabs();
         self.web.close_web_control();
         let stopped = stops.session && self.stop_session();
-        if stops.flow {
-            self.stop_flow();
-        }
         // Its apps kept running go if asked: their windows close with the
         // others (see `close_windows`).
         if stops.apps
@@ -6364,6 +6350,16 @@ impl Gerdr {
         self.projects.dock_share = Some(self.doc_share);
         self.keep_nav(true);
         self.projects.save();
+        // What it couldn't take: once more, of one started now.
+        if self.projects.daemon_down() {
+            self.flow_again();
+            self.projects.daemon_back();
+            self.projects.save();
+        }
+        // Last: it is what saves.
+        if stops.flow {
+            self.stop_flow();
+        }
         self.close_cursor_socket();
         self.loop_signal.stop();
     }
@@ -6912,6 +6908,7 @@ pub(crate) fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
         // another isn't a visit.
         state.engine_said();
         state.flow_put_settings();
+        state.flow_saves_down();
         state.note_visit();
         let _ = state.display_handle.flush_clients();
     })?;
@@ -7494,6 +7491,7 @@ fn start(
         state.doc_share = share.clamp(chrome::DOCK_SHARE_MIN, chrome::DOCK_SHARE_MAX);
     }
     state.projects = store;
+    state.projects.through_daemon();
     state.nav.restore_nav(&state.projects.nav);
     // Before the features, so each is seen as it is at start.
     if let Some(done) = state.feature_sender() {

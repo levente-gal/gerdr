@@ -300,6 +300,17 @@ pub(crate) fn root_search(
     (dirs, project.workflow.ignore.clone(), bases)
 }
 
+/// Where `project`'s repositories are.
+pub(crate) fn project_root(
+    project: &crate::projects::Project,
+) -> Result<crate::feature::layout::Root, String> {
+    let (dirs, ignore, bases) = root_search(project);
+    match dirs.first() {
+        None => Err("It has no workspace folder".to_owned()),
+        Some(from) => crate::feature::layout::find_project_root(from, &dirs, &[], &ignore, &bases),
+    }
+}
+
 /// What a repository row's button does beyond its one word, as its
 /// tooltip says it.
 pub(super) fn repo_button_tip(feature: &Feature, outcome: &PanelOutcome) -> Option<String> {

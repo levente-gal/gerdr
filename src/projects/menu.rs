@@ -1296,7 +1296,7 @@ fn can_stop(row: &ProjectRow) -> bool {
 
 /// The folder `typed` names, `~` being `home`, and a relative one taken from
 /// `home`; `None` when nothing was typed.
-pub(super) fn expand(typed: &str, home: Option<&Path>) -> Option<PathBuf> {
+pub(crate) fn expand(typed: &str, home: Option<&Path>) -> Option<PathBuf> {
     let typed = typed.trim();
     if typed.is_empty() {
         return None;

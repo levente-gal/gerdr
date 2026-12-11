@@ -471,6 +471,7 @@ mod tests {
             folded: None,
             side: None,
             restart_choices: Vec::new(),
+            unopened: false,
         }
     }
 

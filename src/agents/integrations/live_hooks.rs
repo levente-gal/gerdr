@@ -1,0 +1,194 @@
+//! gerdr's live hooks added for a web client, with no window to add them
+//! (ADR 0018): the web asks the user once, the flow daemon adds them, and
+//! what it changed is kept on disk so Undo stays.
+
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use super::common::install::{Changed, dry};
+
+/// What a web client asks of the live hooks (`Request::LiveHooks`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Ask {
+    /// Where they are missing, and what the daemon added: changes nothing.
+    Look,
+    /// Add them, keeping what each file held before.
+    Add,
+    /// Put back the files the daemon changed, and add no more.
+    Undo,
+    /// Add none, now or later: `[ui] agent_hooks = false`.
+    Decline,
+}
+
+/// A file the daemon changed: what it held before and after.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Kept {
+    path: PathBuf,
+    before: Option<String>,
+    after: String,
+}
+
+/// Answer `ask`: a look (`look`), or why it couldn't be done.
+pub fn answer(ask: Ask) -> Result<Value, String> {
+    let home = crate::home_dir().ok_or("No home folder")?;
+    let kept = crate::projects::data_dir().join("live-hooks.json");
+    let wanted = crate::config::load().ui.agent_hooks;
+    match ask {
+        Ask::Look => {}
+        Ask::Add => add(&home, &kept, &all_install)?,
+        // Even when a file stays: no more added, nor asked for.
+        Ask::Undo => {
+            let undone = undo(&kept);
+            decline()?;
+            undone?;
+        }
+        Ask::Decline => decline()?,
+    }
+    let wanted = wanted && !matches!(ask, Ask::Undo | Ask::Decline);
+    Ok(look(&home, &kept, wanted, &all_install))
+}
+
+/// Every agent's hooks added under `home`.
+fn all_install(home: &Path) -> Vec<Result<Option<Changed>, String>> {
+    (super::ALL.iter())
+        .flat_map(|agent| agent.install_live(home))
+        .collect()
+}
+
+type Install<'a> = &'a dyn Fn(&Path) -> Vec<Result<Option<Changed>, String>>;
+
+/// `{ask, missing, added}`: whether to ask (they are `wanted` and some are
+/// missing), the files they'd go in, and the files the daemon changed.
+fn look(home: &Path, kept: &Path, wanted: bool, install: Install) -> Value {
+    let shown = |path: &Path| crate::sys::paths::tilde(path, Some(home));
+    let missing: Vec<String> = (dry(|| install(home)).into_iter())
+        .filter_map(|r| r.ok().flatten())
+        .map(|c| shown(&c.path))
+        .collect();
+    let added: Vec<String> = read(kept).iter().map(|k| shown(&k.path)).collect();
+    json!({ "ask": wanted && !missing.is_empty(), "missing": missing, "added": added })
+}
+
+/// Add the hooks, keeping each changed file's first `before`.
+fn add(home: &Path, kept: &Path, install: Install) -> Result<(), String> {
+    let mut all = read(kept);
+    let mut failed = Vec::new();
+    for result in install(home) {
+        match result {
+            Ok(Some(changed)) => {
+                let after = std::fs::read_to_string(&changed.path).unwrap_or_default();
+                match all.iter_mut().find(|k| k.path == changed.path) {
+                    Some(k) => k.after = after,
+                    None => all.push(Kept {
+                        path: changed.path,
+                        before: changed.before,
+                        after,
+                    }),
+                }
+            }
+            Ok(None) => {}
+            Err(err) => failed.push(err),
+        }
+    }
+    write(kept, &all)?;
+    match failed.first() {
+        Some(err) => Err(format!("Couldn't add gerdr's hooks: {err}")),
+        None => Ok(()),
+    }
+}
+
+/// Put back what the kept files held, unless one changed since: that one
+/// stays as it is, named in the error, and kept for another try.
+fn undo(kept: &Path) -> Result<(), String> {
+    let mut left = Vec::new();
+    let mut failed = Vec::new();
+    for k in read(kept) {
+        let now = std::fs::read_to_string(&k.path).ok();
+        let put_back = if now.as_deref() != Some(k.after.as_str()) {
+            Err(format!("{} changed since gerdr added its hooks", k.path.display()))
+        } else {
+            super::common::install::undo(&Changed {
+                path: k.path.clone(),
+                before: k.before.clone(),
+            })
+        };
+        if let Err(err) = put_back {
+            failed.push(err);
+            left.push(k);
+        }
+    }
+    write(kept, &left)?;
+    match failed.first() {
+        Some(err) => Err(format!("Couldn't take gerdr's hooks out: {err}")),
+        None => Ok(()),
+    }
+}
+
+fn decline() -> Result<(), String> {
+    crate::config::write_bool("ui", "agent_hooks", false)
+        .map_err(|err| format!("Couldn't save that gerdr adds no hooks: {err}"))
+}
+
+fn read(kept: &Path) -> Vec<Kept> {
+    (std::fs::read(kept).ok())
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+fn write(kept: &Path, all: &[Kept]) -> Result<(), String> {
+    if all.is_empty() {
+        return match std::fs::remove_file(kept) {
+            Err(err) if err.kind() != std::io::ErrorKind::NotFound => Err(err.to_string()),
+            _ => Ok(()),
+        };
+    }
+    if let Some(dir) = kept.parent() {
+        std::fs::create_dir_all(dir).map_err(|err| err.to_string())?;
+    }
+    let text = serde_json::to_vec_pretty(all).map_err(|err| err.to_string())?;
+    crate::projects::write_atomic(kept, &text).map_err(|err| err.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::agents::integrations::common::install::install;
+    use crate::chat::live::tests::TempDir;
+
+    fn fake(home: &Path) -> Vec<Result<Option<Changed>, String>> {
+        vec![install(&home.join(".agent/settings.json"), |_| {
+            Ok("{\"hooks\": 1}".into())
+        })]
+    }
+
+    #[test]
+    fn added_once_then_undone_unless_changed_since() {
+        let dir = TempDir::new();
+        let (home, kept) = (dir.path().join("home"), dir.path().join("data/live-hooks.json"));
+        let file = home.join(".agent/settings.json");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "{}").unwrap();
+
+        let before = look(&home, &kept, true, &fake);
+        assert_eq!(before["ask"], true);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "{}", "a look writes nothing");
+        assert_eq!(look(&home, &kept, false, &fake)["ask"], false, "declined");
+
+        add(&home, &kept, &fake).unwrap();
+        let after = look(&home, &kept, true, &fake);
+        assert_eq!(after["ask"], false);
+        assert_eq!(after["added"].as_array().unwrap().len(), 1);
+
+        std::fs::write(&file, "{\"hooks\": 1, \"mine\": 2}").unwrap();
+        assert!(undo(&kept).unwrap_err().contains("changed since"));
+        assert!(kept.exists(), "kept for another try");
+
+        std::fs::write(&file, "{\"hooks\": 1}").unwrap();
+        undo(&kept).unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "{}");
+        assert!(!kept.exists());
+    }
+}

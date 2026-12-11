@@ -9,7 +9,10 @@
 //! drops it, so an idle server doesn't keep the daemon up.
 //!
 //! It forwards only `Load`, `Subscribe`, `Command`, `DiffOf`, `Chat`,
-//! `Settings` and `SetSettings` (after its `Hello`): `forwarded` is the one place that says so.
+//! `Settings`, `SetSettings`, `SaveProject`, `ForgetProject`, `RunCommands`,
+//! `LiveHooks` and a new project's home setup: looked at, started, gone on
+//! with, its files copied and dismissed (after its `Hello`). `forwarded` is the one
+//! place that says so.
 
 use std::{
     io::BufRead,
@@ -23,7 +26,7 @@ use std::{
 use crate::{
     feature::Feature,
     flow::{Act, ClientKind, Held, Reply, Request, client::Conn, view::View},
-    projects::settings::ProjectSettings,
+    projects::{home_setup::Ask, keeper::Kept, settings::ProjectSettings},
     sys::ipc::Stream,
 };
 
@@ -50,6 +53,18 @@ pub(crate) fn forwarded(request: &Request) -> bool {
             | Request::Chat { .. }
             | Request::Settings { .. }
             | Request::SetSettings { .. }
+            | Request::SaveProject { .. }
+            | Request::ForgetProject { .. }
+            | Request::RunCommands { .. }
+            | Request::LiveHooks { .. }
+            | Request::HomeSetup {
+                ask: Ask::Look { .. }
+                    | Ask::Start { .. }
+                    | Ask::Continue { .. }
+                    | Ask::Copy { .. }
+                    | Ask::Dismiss,
+                ..
+            }
     )
 }
 
@@ -208,8 +223,6 @@ fn connect() -> Result<Link, String> {
     }
     let view = Arc::new(Mutex::new(view));
     let lost = Arc::new(AtomicBool::new(false));
-    // shortcut: a project added while linked shows once the link is made
-    // again (after a minute with no page); list projects each load if missed.
     let sub = subscribe(projects, view.clone(), lost.clone())?;
     Ok(Link {
         conn: Mutex::new(conn),
@@ -227,6 +240,7 @@ fn subscribe(
     view: Arc<Mutex<View>>,
     lost: Arc<AtomicBool>,
 ) -> Result<Stream, String> {
+    let known = projects.clone();
     let mut conn = Forward(hello()?);
     match conn.call(&Request::Subscribe { projects }, HELLO_TIME)? {
         Reply::Subscribed => {}
@@ -245,6 +259,15 @@ fn subscribe(
                 match read.read_line(&mut line) {
                     Ok(0) | Err(_) => break,
                     Ok(_) => match serde_json::from_str::<Reply>(&line) {
+                        Ok(Reply::Project { project }) => {
+                            // One added or forgotten: the next page links
+                            // again, to all there are.
+                            let there = crate::projects::project_file(&project).exists();
+                            if known.contains(&project) != there {
+                                lost.store(true, Ordering::Relaxed);
+                            }
+                            CHANGES.bump();
+                        }
                         Ok(reply) => took(
                             &mut view.lock().unwrap_or_else(PoisonError::into_inner),
                             reply,
@@ -378,7 +401,7 @@ pub(crate) fn diff_of(
 /// stamp (`Request::Settings`).
 pub(crate) fn settings(project: &str) -> Result<(ProjectSettings, String), String> {
     let project = project.to_owned();
-    match settings_call(Request::Settings { project })? {
+    match asked(Request::Settings { project })? {
         Reply::Settings {
             settings, stamp, ..
         } => Ok((*settings, stamp)),
@@ -399,7 +422,7 @@ pub(crate) fn set_settings(
         settings: Box::new(settings),
         base: Some(base),
     };
-    match settings_call(request)? {
+    match asked(request)? {
         Reply::SettingsSaved { .. } => Ok(()),
         Reply::Settings { .. } => Err("The settings changed meanwhile: look again".into()),
         Reply::Error { why } => Err(why),
@@ -407,7 +430,7 @@ pub(crate) fn set_settings(
     }
 }
 
-fn settings_call(request: Request) -> Result<Reply, String> {
+fn asked(request: Request) -> Result<Reply, String> {
     let link = link()?;
     let reply =
         (link.conn.lock().unwrap_or_else(PoisonError::into_inner)).call(&request, COMMAND_TIME);
@@ -415,6 +438,52 @@ fn settings_call(request: Request) -> Result<Reply, String> {
         link.lost.store(true, Ordering::Relaxed);
         format!("The flow daemon didn't answer: {why}")
     })
+}
+
+/// Save or forget a project, as `request` asks.
+pub(crate) fn keep_project(request: Request) -> Result<Kept, String> {
+    match asked(request)? {
+        Reply::Kept { kept } => Ok(kept),
+        Reply::Error { why } => Err(why),
+        other => Err(format!("The flow daemon answered {other:?}")),
+    }
+}
+
+/// Do `ask` of project `project`'s run commands: what it answers.
+pub(crate) fn run_commands(
+    project: &str,
+    ask: crate::projects::run_commands::Ask,
+) -> Result<serde_json::Value, String> {
+    let project = project.to_owned();
+    match asked(Request::RunCommands { project, ask })? {
+        Reply::Done { value, .. } => Ok(value),
+        Reply::Refused { why, .. } | Reply::Error { why } => Err(why),
+        other => Err(format!("The flow daemon answered {other:?}")),
+    }
+}
+
+/// Ask `ask` of gerdr's live hooks: how they stand after it, or why not.
+pub(crate) fn live_hooks(
+    ask: crate::agents::integrations::live_hooks::Ask,
+) -> Result<serde_json::Value, String> {
+    match asked(Request::LiveHooks { ask })? {
+        Reply::Done { value, .. } => Ok(value),
+        Reply::Refused { why, .. } | Reply::Error { why } => Err(why),
+        other => Err(format!("The flow daemon answered {other:?}")),
+    }
+}
+
+/// Ask `ask` of project `project`'s home setup: done, or why not.
+pub(crate) fn home_setup(project: &str, ask: Ask) -> Result<(), String> {
+    let request = Request::HomeSetup {
+        project: project.to_owned(),
+        ask,
+    };
+    match asked(request)? {
+        Reply::Done { .. } => Ok(()),
+        Reply::Refused { why, .. } | Reply::Error { why } => Err(why),
+        other => Err(format!("The flow daemon answered {other:?}")),
+    }
 }
 
 /// What agent pane `pane` of `project` says for its chat, as the flow
@@ -481,6 +550,16 @@ mod tests {
         }));
         let never = [
             Request::Quit,
+            Request::HomeSetup {
+                project: "p".into(),
+                ask: Ask::Standing,
+            },
+            Request::HomeSetup {
+                project: "p".into(),
+                ask: Ask::Draft {
+                    agent: "claude".into(),
+                },
+            },
             Request::RetryMachine { name: "m".into() },
             Request::View {
                 project: "p".into(),

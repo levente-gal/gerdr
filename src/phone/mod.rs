@@ -17,6 +17,10 @@ mod chat;
 pub(crate) mod control;
 pub(crate) mod devices;
 mod flow_link;
+mod manage;
+mod clone;
+mod home;
+mod repos;
 pub(crate) mod sandbox_lan;
 mod settings;
 pub(crate) mod web_push;
@@ -438,6 +442,28 @@ fn refuse(request: &Request) -> Option<Reply> {
     }
 }
 
+/// gerdr's live hooks, asked `what` of the flow daemon: how they stand
+/// after it, with what it did said.
+fn hooks(what: &str) -> Reply {
+    use crate::agents::integrations::live_hooks::Ask;
+    let (ask, done) = match what {
+        "look" => (Ask::Look, ""),
+        "add" => (Ask::Add, "Agent chats now hear their agents at once"),
+        "undo" => (Ask::Undo, "gerdr's hooks are out"),
+        "decline" => (Ask::Decline, "gerdr adds no hooks"),
+        _ => return Reply::error(400, "Bad request"),
+    };
+    match flow_link::live_hooks(ask) {
+        Ok(mut look) => {
+            if !done.is_empty() {
+                look["said"] = json!([{ "text": done, "level": "success" }]);
+            }
+            Reply::json(&look)
+        }
+        Err(why) => Reply::error(502, &why),
+    }
+}
+
 fn answer(target: &str, icons: &Icons, from: &str) -> Reply {
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
     let query = parse_query(query);
@@ -454,6 +480,13 @@ fn answer(target: &str, icons: &Icons, from: &str) -> Reply {
         "/icon-512.png" => Reply::ok("image/png", icons.big.clone()),
         "/manifest.webmanifest" => Reply::ok("application/manifest+json", MANIFEST),
         "/api/features" => all_features(),
+        "/api/projects" => manage::list(),
+        "/api/project" => manage::page(arg("p")),
+        "/api/console" => manage::console(arg("p"), arg("c")),
+        "/api/repo" => repos::page(arg("p"), arg("r"), arg("f")),
+        "/api/home" => home::page(arg("p")),
+        "/api/hooks" => hooks("look"),
+        "/api/folders" => manage::folders(arg("d")),
         "/api/new" => new_offer(),
         "/api/settings" => settings::page(arg("p")),
         "/api/issues" => issues(arg("p")),
@@ -592,6 +625,54 @@ fn act(target: &str, body: &[u8], host: &str, from: &str) -> Reply {
     match target {
         "/api/settings" => settings::change(&project, Value::Object(args)),
         "/api/new" => create(&project, Value::Object(args)),
+        "/api/project-add" => manage::add(&text("folder"), &text("name")),
+        "/api/project-clone" => clone::project(&text("url"), &text("into"), &text("name")),
+        "/api/home-look" => {
+            let (name, folder) = (text("name"), text("folder"));
+            home::look(&name, &folder, &text("repos"))
+        }
+        "/api/home-start" => {
+            let (toml, agents, github_name) = (text("toml"), text("agents"), text("github_name"));
+            let author = crate::projects::home_setup::Author {
+                name: text("author_name"),
+                email: text("author_email"),
+            };
+            let edits = home::Edits {
+                toml,
+                agents,
+                commit: bools(args.get("commit")),
+                author,
+                github: args.get("github").and_then(Value::as_bool) == Some(true),
+                owner: args.get("owner").and_then(Value::as_u64).unwrap_or(0) as usize,
+                github_name,
+            };
+            home::start(&project, edits)
+        }
+        "/api/hooks" => hooks(&text("what")),
+        "/api/home" => {
+            let (what, url) = (text("what"), text("url"));
+            home::act(&project, &what, &url, &bools(args.get("ticked")))
+        }
+        "/api/missing" => {
+            let what = text("what");
+            let confirm = args.get("confirm").and_then(Value::as_bool) == Some(true);
+            clone::act(&project, &what, confirm)
+        }
+        "/api/project-rename" => manage::rename(&project, &text("name")),
+        "/api/project-forget" => {
+            let confirm = args.get("confirm").and_then(Value::as_bool) == Some(true);
+            manage::forget(&project, confirm)
+        }
+        "/api/run" => {
+            let (what, command) = (text("what"), text("c"));
+            let confirm = args.get("confirm").and_then(Value::as_bool) == Some(true);
+            manage::run(&project, &what, &command, confirm)
+        }
+        "/api/repo" => {
+            let (repo, what, branch) = (text("r"), text("what"), text("branch"));
+            let confirm = args.get("confirm").and_then(Value::as_bool) == Some(true);
+            repos::act(&project, &repo, &what, branch.trim(), confirm)
+        }
         "/api/review" => review(&project, Value::Object(args)),
         "/api/press" => press(&project, &slug, &Value::Object(args)),
         "/api/button" => match args.get("button").and_then(Value::as_u64) {
@@ -680,6 +761,20 @@ fn said_reply(said: Went) -> Reply {
         Some(why) => Reply::json(&json!({ "error": why })),
         None => Reply::json(&json!({ "said": said.said, "asks": said.asks })),
     }
+}
+
+/// A list of true and false a page sent; anything else is false.
+fn bools(value: Option<&Value>) -> Vec<bool> {
+    (value.and_then(Value::as_array).into_iter().flatten())
+        .map(|b| b.as_bool() == Some(true))
+        .collect()
+}
+
+fn refused(why: String) -> Reply {
+    said_reply(Went {
+        error: Some(why),
+        ..Went::default()
+    })
 }
 
 /// A toast's level as the page's styles name it.
@@ -1617,22 +1712,13 @@ fn new_offer() -> Reply {
     Reply::json(&json!({ "projects": projects, "error": error }))
 }
 
-/// Project `project`'s root as the new feature dialog finds it.
-fn root_of(project: &Project) -> Result<layout::Root, String> {
-    let (dirs, ignore, bases) = crate::features::root_search(project);
-    match dirs.first() {
-        None => Err("It has no workspace folder".to_owned()),
-        Some(from) => layout::find_project_root(from, &dirs, &[], &ignore, &bases),
-    }
-}
-
 /// The open pull requests of each repository of `project` on GitHub, as
 /// the review dialog lists them: the user's own first, then the newest.
 fn pulls(project: &str) -> Reply {
     let Ok(project) = project_of(project) else {
         return Reply::error(404, "gerdr has no such project");
     };
-    let root = match root_of(&project) {
+    let root = match crate::features::project_root(&project) {
         Ok(root) => root,
         Err(why) => return Reply::json(&json!({ "repos": [], "error": why })),
     };
@@ -1693,7 +1779,7 @@ fn review(project: &str, args: Value) -> Reply {
     let Ok(p) = project_of(project) else {
         return Reply::error(404, "gerdr has no such project");
     };
-    let root = match root_of(&p) {
+    let root = match crate::features::project_root(&p) {
         Ok(root) => root,
         Err(why) => return Reply::json(&json!({ "error": why })),
     };

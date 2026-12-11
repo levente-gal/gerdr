@@ -76,7 +76,7 @@ _Avoid_: root repository, parent repository.
 **Home setup**: making a project's home repository: the flow daemon makes the folder a repository, clones or makes the repositories in it, writes and commits its files, and can make it a private GitHub repository. Its **standing** is how far it is, as the daemon sends it. See ADR 0022.
 _Avoid_: bootstrap, init, scaffold.
 
-**Flow daemon**: `gerdr --flow`, one per user: the one writer of features' `feature.json`. A gerdr loads features from it, changes them only by commands, and hears every change. It also runs the flow: its engine watches the stage agents and starts them, on a gerdr's commands and on its own. It links to other machines' flow daemons, and ends after 10 minutes with nothing to do. See ADRs 0013, 0014, 0015 and 0016.
+**Flow daemon**: `gerdr --flow`, one per user: the one writer of features' `feature.json` and of projects' files (ADR 0024). A gerdr loads features from it, changes them only by commands, and hears every change. It also runs the flow: its engine watches the stage agents and starts them, on a gerdr's commands and on its own. It links to other machines' flow daemons, and ends after 10 minutes with nothing to do. See ADRs 0013, 0014, 0015 and 0016.
 
 **Flow view**: what a client holds of the flow: the records, the mirror and the flow settings, as the flow daemon sends them (`flow::View`). A client reads it and changes it only by commands; the daemon's engine holds one too and keeps it current. See ADR 0016.
 _Avoid_: cache, snapshot, client engine.
@@ -127,6 +127,9 @@ _Avoid_: ACP client (gerdr's chat isn't one), bridge.
 
 **Grok**: the agent CLI (`grok`) Cursor's update switched `cursor-agent` to: Cursor's agent underneath, signed in to Cursor, its chats in `~/.grok/agent-host/sessions/<id>/session.sqlite`. An agent of its own in gerdr (`AgentKind::Grok`), beside Cursor; while `cursor-agent` leads into `~/.grok`, Cursor counts as not installed.
 _Avoid_: Grok CLI as a name for xAI's own CLI, Cursor (for a chat Grok ran).
+
+**Run command**: a command of a project's settings (`workflow.run`), by repository. A sandbox runs them from a feature's worktrees; a browser starts them from the main worktrees, each in a console of its own. See ADR 0025.
+_Avoid_: project run (an agent's work for a team).
 
 **Project run**: an agent's work for a team's project, of no one feature: the retro across features (the team's feature records since the last one) or the architecture review (the whole codebase, every so many days, nudging only its owner). It writes proposals; approved, they become issues on the team's tracker, or features, one per proposal.
 _Avoid_: team retro, scheduled run (nothing starts on its own).

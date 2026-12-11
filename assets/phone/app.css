@@ -167,6 +167,10 @@ a.node:active { background: var(--raised); }
 .row > .two > span { overflow: hidden; text-overflow: ellipsis; }
 .group { border: 1px solid var(--line-soft); border-radius: 14px; overflow: hidden; box-shadow: var(--shadow); }
 .group > .row:last-child { border-bottom: 0; }
+.buttons button.danger { color: var(--bad); }
+.run-dot { display: inline-flex; align-items: center; gap: 10px; flex: none; }
+.run-dot.working .sdot { color: var(--ok); }
+.run-dot.failed .sdot { color: var(--bad); }
 a.row:active { background: var(--raised); }
 .chev { color: var(--dim); }
 
@@ -210,6 +214,7 @@ pre .line { display: block; min-height: 1.4em; }
 .stripe-to-decide { border-left: 3px solid var(--wait); }
 /* A pane's output, and its working row right under the last line. */
 .term-box { background: var(--term-bg); margin: 0 -16px; min-height: 60vh; }
+.term-box.short { margin: 0; min-height: 0; border-radius: 8px; }
 .term {
   color: var(--term-text); margin: 0;
   padding: 10px 12px; font: 12px/1.35 ui-monospace, "SF Mono", Menlo, monospace;
@@ -273,6 +278,7 @@ textarea.more-above.more-below { box-shadow: inset 0 12px 10px -10px rgba(0,0,0,
 .form label > input, .form label > select, .form label > textarea { margin-top: 6px; font-weight: 400; }
 .form .checks label { display: flex; align-items: center; gap: 10px; font-weight: 400; margin-top: 8px; }
 .form .checks input { width: auto; min-width: 22px; min-height: 22px; }
+.form textarea.mono { font: 13px/1.4 ui-monospace, "SF Mono", Menlo, monospace; }
 .form .caption { margin-top: 14px; font-size: 14px; font-weight: 600; }
 .new-link {
   display: block; text-align: center; margin: 16px 0 8px; padding: 10px 16px; border-radius: 10px;

@@ -34,6 +34,7 @@ pub(crate) mod cursor;
 mod cursor_acp;
 pub(crate) mod effort;
 pub(crate) mod grok;
+pub(crate) mod live_hooks;
 pub(crate) mod opencode;
 mod pi;
 mod plain;

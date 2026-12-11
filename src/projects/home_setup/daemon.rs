@@ -53,7 +53,7 @@ impl Homes {
 }
 
 /// Where project `project`'s standing is kept, under data folder `root`.
-pub(super) fn path(root: &Path, project: &str) -> PathBuf {
+pub(crate) fn path(root: &Path, project: &str) -> PathBuf {
     root.join("home-setup").join(format!("{project}.json"))
 }
 

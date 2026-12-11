@@ -5,6 +5,20 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
+thread_local! {
+    /// Set by `dry`: `install` writes nothing.
+    static DRY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Run `f` with every `install` in it writing nothing, only saying what it
+/// would change.
+pub fn dry<T>(f: impl FnOnce() -> T) -> T {
+    DRY.set(true);
+    let out = f();
+    DRY.set(false);
+    out
+}
+
 /// A user's file gerdr changed, with what it held before (`None`: it
 /// wasn't there), for Undo (checklist D1).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -27,6 +41,12 @@ pub fn install(
     let merged = merge(before.as_deref()).map_err(|err| format!("{}: {err}", path.display()))?;
     if before.as_deref() == Some(merged.as_str()) {
         return Ok(None);
+    }
+    if DRY.get() {
+        return Ok(Some(Changed {
+            path: path.to_owned(),
+            before,
+        }));
     }
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|err| format!("{}: {err}", dir.display()))?;
@@ -258,5 +278,8 @@ mod tests {
         assert_eq!(install(&path, |t| Ok(t.unwrap().into())).unwrap(), None);
         undo(&changed).unwrap();
         assert!(!path.exists());
+        let would = dry(|| install(&path, |_| Ok("{}".into()))).unwrap().unwrap();
+        assert_eq!(would.path, path);
+        assert!(!path.exists(), "a dry run writes nothing");
     }
 }
