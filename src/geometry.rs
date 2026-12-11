@@ -87,7 +87,7 @@ pub struct Rectangle<N, Kind> {
     pub size: Size<N, Kind>,
 }
 
-impl<N: Coordinate, Kind> Point<N, Kind> {
+impl<N: Coordinate, Kind: Copy> Point<N, Kind> {
     pub fn new(x: N, y: N) -> Self {
         let kind = std::marker::PhantomData;
         Self { x, y, kind }
@@ -98,13 +98,13 @@ impl<N: Coordinate, Kind> Point<N, Kind> {
     }
 }
 
-impl<Kind> Point<f64, Kind> {
+impl<Kind: Copy> Point<f64, Kind> {
     pub fn to_i32_round<N: Coordinate>(self) -> Point<N, Kind> {
         Point::new(N::from_f64(self.x.round()), N::from_f64(self.y.round()))
     }
 }
 
-impl<N: Coordinate, Kind> Size<N, Kind> {
+impl<N: Coordinate, Kind: Copy> Size<N, Kind> {
     /// Panics in a debug build when a side is negative: a layout went wrong.
     pub fn new(w: N, h: N) -> Self {
         debug_assert!(
@@ -134,7 +134,7 @@ impl<N: Coordinate, Kind> Size<N, Kind> {
     }
 }
 
-impl<Kind> Size<f64, Kind> {
+impl<Kind: Copy> Size<f64, Kind> {
     pub fn downscale(self, by: f64) -> Self {
         Self::new(self.w / by, self.h / by)
     }
@@ -214,13 +214,13 @@ impl<N: Coordinate, Kind: Copy> Rectangle<N, Kind> {
     }
 }
 
-impl<N: Coordinate, Kind> From<(N, N)> for Point<N, Kind> {
+impl<N: Coordinate, Kind: Copy> From<(N, N)> for Point<N, Kind> {
     fn from((x, y): (N, N)) -> Self {
         Self::new(x, y)
     }
 }
 
-impl<N: Coordinate, Kind> From<(N, N)> for Size<N, Kind> {
+impl<N: Coordinate, Kind: Copy> From<(N, N)> for Size<N, Kind> {
     fn from((w, h): (N, N)) -> Self {
         Self::new(w, h)
     }
@@ -238,7 +238,7 @@ impl<N, Kind> From<Size<N, Kind>> for (N, N) {
     }
 }
 
-impl<N: Coordinate, Kind> Add for Point<N, Kind> {
+impl<N: Coordinate, Kind: Copy> Add for Point<N, Kind> {
     type Output = Self;
 
     fn add(self, other: Self) -> Self {
@@ -246,7 +246,7 @@ impl<N: Coordinate, Kind> Add for Point<N, Kind> {
     }
 }
 
-impl<N: Coordinate, Kind> Sub for Point<N, Kind> {
+impl<N: Coordinate, Kind: Copy> Sub for Point<N, Kind> {
     type Output = Self;
 
     fn sub(self, other: Self) -> Self {

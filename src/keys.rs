@@ -765,7 +765,6 @@ fn read_hint(keys: &str) -> Option<(ModifiersState, Keysym)> {
         alt: mods.alt,
         shift: mods.shift,
         logo: mods.logo,
-        ..Default::default()
     };
     Some((mods, sym))
 }

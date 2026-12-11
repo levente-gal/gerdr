@@ -1,6 +1,8 @@
 //! The key names without xkb, for a gerdr with no window: it presses none,
 //! but reads the settings' keys.
 
+use std::{collections::HashMap, sync::LazyLock};
+
 use xkeysym::Keysym;
 
 use super::Layout;
@@ -20,13 +22,21 @@ pub(super) fn named(name: &str) -> Keysym {
         "kp_page_down" => "KP_Next",
         _ => name,
     };
-    let called = |same: fn(&str, &str) -> bool| {
-        (0x20..=0xffff)
-            .map(Keysym::new)
-            .find(|sym| bare_name(*sym).is_some_and(|n| same(n, name)))
-    };
-    called(|a, b| a == b)
-        .or_else(|| called(str::eq_ignore_ascii_case))
+    // Every name, as it is and in small letters, read once: there are
+    // thousands, and a web page asks for many.
+    static NAMES: LazyLock<[HashMap<String, Keysym>; 2]> = LazyLock::new(|| {
+        let mut names = [HashMap::new(), HashMap::new()];
+        for sym in (0x20..=0xffff).map(Keysym::new) {
+            if let Some(name) = bare_name(sym) {
+                names[0].entry(name.to_owned()).or_insert(sym);
+                names[1].entry(name.to_ascii_lowercase()).or_insert(sym);
+            }
+        }
+        names
+    });
+    (NAMES[0].get(name))
+        .or_else(|| NAMES[1].get(&name.to_ascii_lowercase()))
+        .copied()
         .unwrap_or(Keysym::NoSymbol)
 }
 

@@ -516,7 +516,9 @@ impl crate::flow::engine::Engine {
                 let idea = idea.trim();
                 if !idea.is_empty() {
                     let path = store::dir(None, &project, &slug).join(feature::artifacts::IDEA);
-                    if let Err(err) = std::fs::write(&path, format!("{idea}\n")) {
+                    let text = format!("{idea}\n");
+                    // Its folder may not be there yet: made with its record.
+                    if let Err(err) = crate::projects::write_atomic(&path, text.as_bytes()) {
                         tracing::warn!("writing {}: {err}", path.display());
                         self.show_error(format!("Couldn't keep what it is for: {err}"));
                     }
