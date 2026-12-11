@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use crate::{
+    agents::icons::AgentIcon,
     feature::{
         ShipMode, Stage, layout,
         sandbox_pages::{self, Page, Ran},
@@ -29,11 +30,36 @@ use crate::{
 use super::{Project, Retro, Workflow};
 
 /// The panel's sections, a tab each, with the titles of their columns.
-pub(crate) const SECTIONS: [&str; 5] = ["Agents", "Repos", "Flow", "Sandbox", "Project"];
+pub(crate) const SECTIONS: [&str; 5] = ["Stages", "Repositories", "Features", "Sandbox", "Project"];
 pub(crate) const AGENTS: usize = 0;
 pub(crate) const REPOS: usize = 1;
 const FLOW: usize = 2;
 pub(super) const SANDBOX: usize = 3;
+
+/// The titles of the columns of what a search found, in every section.
+pub(super) const FOUND: [&str; 4] = ["Section", "Setting", "Value", "Shared"];
+
+/// A page of the panel: a section, or a repository, by its folder's name
+/// (`FEATURE_KEY` for the feature as a whole).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Sheet {
+    Section(usize),
+    Repo(String),
+}
+
+impl Default for Sheet {
+    fn default() -> Self {
+        Sheet::Section(AGENTS)
+    }
+}
+
+/// The titles of the columns of the repositories' own page.
+pub(super) const REPO_COLUMNS: [&str; 4] = [
+    "Repository",
+    "Features start from",
+    "Features change it",
+    "Shared",
+];
 
 /// The titles of section `tab`'s columns.
 pub(crate) fn columns(tab: usize) -> &'static [&'static str] {
@@ -77,6 +103,9 @@ pub(crate) fn pages_changed(
         .collect()
 }
 
+/// What a repository that features leave alone says.
+const LEFT_OUT: &str = "Left out";
+
 /// The most branches a repository's menu lists.
 const BRANCHES: usize = 10;
 
@@ -111,6 +140,18 @@ impl List {
             List::Prepare => "sandbox preparation",
             List::Cleanup => "cleanup command",
             List::Copy => "file to copy",
+        }
+    }
+
+    /// What its lines are called together.
+    fn title(self) -> &'static str {
+        match self {
+            List::Checks => "Checks",
+            List::Setup => "Setup commands",
+            List::Run => "Sandbox commands",
+            List::Prepare => "Sandbox preparation",
+            List::Cleanup => "Cleanup commands",
+            List::Copy => "Files to copy",
         }
     }
 
@@ -198,6 +239,8 @@ pub enum Setting {
     Skills(Stage, Option<Vec<String>>),
     /// The machine it runs on, by its name in `[machines]` or `least busy`.
     Machine(Stage, Option<String>),
+    /// All three of a stage, in that order.
+    Stage(Stage, Option<String>, Option<Vec<String>>, Option<String>),
     /// The branch features start from in a repository.
     Base(String, Option<String>),
     /// Whether features leave a repository out.
@@ -235,8 +278,16 @@ pub struct Change {
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Item {
     Stage(Stage),
+    /// One of a stage's three settings, picked on its own.
+    Agent(Stage),
+    Skills(Stage),
+    Machine(Stage),
     /// A repository, by its folder's name.
     Repo(String),
+    /// The branch features start from in a repository, on its page.
+    Base(String),
+    /// Whether features can change a repository, on its page.
+    InFeatures(String),
     Ship,
     Retro,
     SameReviewer,
@@ -267,6 +318,8 @@ impl Item {
     fn shared(&self) -> &'static [&'static str] {
         match self {
             Item::Repo(_) => &["workflow.base", "workflow.ignore"],
+            Item::Base(_) => &["workflow.base"],
+            Item::InFeatures(_) => &["workflow.ignore"],
             Item::Ship => &["workflow.ship"],
             Item::Retro => &["workflow.retro"],
             Item::Timeout => &["workflow.verify_timeout"],
@@ -284,12 +337,47 @@ impl Item {
             Item::Before => &["before_start"],
             Item::After => &["after_stop"],
             Item::Ticket(_) => &["tickets"],
-            Item::Stage(_) | Item::SameReviewer | Item::Env(_) | Item::Folder(..) => &[],
+            Item::Stage(_)
+            | Item::Agent(_)
+            | Item::Skills(_)
+            | Item::Machine(_)
+            | Item::SameReviewer
+            | Item::Env(_)
+            | Item::Folder(..) => &[],
         }
     }
 
+    /// The repository whose part of those items it shows; none for one
+    /// showing them whole.
+    fn repo(&self) -> Option<&str> {
+        match self {
+            Item::Repo(repo)
+            | Item::Base(repo)
+            | Item::InFeatures(repo)
+            | Item::Line(_, repo, _)
+            | Item::AddLine(repo) => Some(repo),
+            _ => None,
+        }
+    }
+
+    /// Whether Del puts it back to its default, rather than taking it out
+    /// of a list.
+    pub(super) fn resets(&self) -> bool {
+        matches!(
+            self,
+            Item::Stage(_)
+                | Item::Repo(_)
+                | Item::Base(_)
+                | Item::InFeatures(_)
+                | Item::Ship
+                | Item::Retro
+                | Item::SameReviewer
+                | Item::Timeout
+        )
+    }
+
     /// Whether it is a row adding to a list, so nothing of it is set.
-    fn adds(&self) -> bool {
+    pub(crate) fn adds(&self) -> bool {
         matches!(
             self,
             Item::Env(None)
@@ -301,10 +389,84 @@ impl Item {
         )
     }
 
+    /// Whether it is one of a list, which a row adds to.
+    pub(crate) fn listed(&self) -> bool {
+        matches!(
+            self,
+            Item::Env(Some(_))
+                | Item::Ticket(Some(_))
+                | Item::Folder(_, Some(_))
+                | Item::Line(_, _, Some(_))
+                | Item::Page(Some(_))
+                | Item::Port(Some(_))
+        )
+    }
+
+    /// Whether it is of the list that the row of `head` adds to.
+    fn under(&self, head: &Item) -> bool {
+        match (head, self) {
+            (Item::Folder(on, None), Item::Folder(at, Some(_))) => on == at,
+            (Item::Page(None), Item::Page(Some(_)))
+            | (Item::Port(None), Item::Port(Some(_)))
+            | (Item::Env(None), Item::Env(Some(_)))
+            | (Item::Ticket(None), Item::Ticket(Some(_))) => true,
+            _ => false,
+        }
+    }
+
+    /// Which of a stage's settings it is: its stage, and the cell of the
+    /// stage's row that shows it.
+    pub(super) fn of_stage(&self) -> Option<(Stage, usize)> {
+        match self {
+            Item::Agent(stage) => Some((*stage, 1)),
+            Item::Skills(stage) => Some((*stage, 2)),
+            Item::Machine(stage) => Some((*stage, 3)),
+            _ => None,
+        }
+    }
+
+    /// The settings of `stage`, in the order of its row's cells.
+    pub(crate) fn stage_parts(stage: Stage) -> [Item; 3] {
+        [
+            Item::Agent(stage),
+            Item::Skills(stage),
+            Item::Machine(stage),
+        ]
+    }
+
+    /// What it is picked from where each shows at once, with what that
+    /// sets; none for one typed, or picked from a menu.
+    pub(crate) fn choices(&self) -> Vec<(&'static str, Setting)> {
+        match self {
+            Item::InFeatures(repo) => [("Yes", false), ("Left out", true)]
+                .map(|(label, out)| (label, Setting::Ignored(repo.clone(), out)))
+                .to_vec(),
+            Item::SameReviewer => [("No", false), ("Yes", true)]
+                .map(|(label, on)| (label, Setting::SameReviewer(on)))
+                .to_vec(),
+            Item::Ship => [
+                ("Automatic", None),
+                ("Pull request", Some(ShipMode::Pr)),
+                ("Squash", Some(ShipMode::Squash)),
+            ]
+            .map(|(label, mode)| (label, Setting::Ship(mode)))
+            .to_vec(),
+            Item::Retro => [
+                ("Never", Retro::Off),
+                ("When you press Retro", Retro::Offer),
+                ("Once a feature ships", Retro::Auto),
+            ]
+            .map(|(label, retro)| (label, Setting::Retro(retro)))
+            .to_vec(),
+            _ => Vec::new(),
+        }
+    }
+
     /// Whether the row of `row` is where it is edited.
     pub(super) fn edits_at(&self, row: &Item) -> bool {
         match (self, row) {
             (Item::Line(_, repo, None), Item::AddLine(at)) => repo == at,
+            (part, Item::Stage(stage)) if part.of_stage().is_some_and(|(s, _)| s == *stage) => true,
             _ => self == row,
         }
     }
@@ -321,8 +483,8 @@ impl Item {
     /// What its empty field says.
     pub(crate) fn placeholder(&self) -> &'static str {
         match self {
-            Item::Repo(_) => "a branch; empty for its default one",
-            Item::Timeout => "seconds",
+            Item::Repo(_) | Item::Base(_) => "a branch; empty for its default one",
+            Item::Timeout => "e.g. 15 minutes, or 90 seconds",
             Item::Line(List::Checks, ..) => "e.g. cargo test; changing the code fails Verify",
             Item::Line(List::Setup, ..) => "e.g. npm ci; it runs in a new worktree",
             Item::Line(List::Run, ..) => "e.g. npm run dev; with a # in front it starts unticked",
@@ -351,6 +513,12 @@ pub(crate) fn current(project: &Project, setting: &Setting) -> Setting {
         Setting::Agent(s, _) => Setting::Agent(*s, w.agents.get(s).cloned()),
         Setting::Skills(s, _) => Setting::Skills(*s, w.skills.get(s).cloned()),
         Setting::Machine(s, _) => Setting::Machine(*s, w.machines.get(s).cloned()),
+        Setting::Stage(s, ..) => Setting::Stage(
+            *s,
+            w.agents.get(s).cloned(),
+            w.skills.get(s).cloned(),
+            w.machines.get(s).cloned(),
+        ),
         Setting::Base(r, _) => Setting::Base(r.clone(), w.base.get(r).cloned()),
         Setting::Ignored(r, _) => Setting::Ignored(r.clone(), w.ignore.contains(r)),
         Setting::Ship(_) => Setting::Ship(w.ship),
@@ -381,6 +549,11 @@ pub(crate) fn put(project: &mut Project, to: Setting) {
         Setting::Agent(s, v) => set(&mut w.agents, s, v),
         Setting::Skills(s, v) => set(&mut w.skills, s, v),
         Setting::Machine(s, v) => set(&mut w.machines, s, v),
+        Setting::Stage(s, agent, skills, machine) => {
+            set(&mut w.agents, s, agent);
+            set(&mut w.skills, s, skills);
+            set(&mut w.machines, s, machine);
+        }
         Setting::Base(r, v) => set(&mut w.base, r, v),
         Setting::Ignored(r, true) => w.ignore.push(r),
         Setting::Ignored(r, false) => w.ignore.retain(|name| *name != r),
@@ -414,6 +587,8 @@ pub(crate) fn told(to: &Setting) -> String {
             format!("{} runs on the least busy machine", s.label())
         }
         Setting::Machine(s, Some(name)) => format!("{} runs on {name}", s.label()),
+        Setting::Stage(s, None, None, None) => format!("{} uses its defaults", s.label()),
+        Setting::Stage(s, ..) => format!("{} is set as it was", s.label()),
         Setting::Base(r, Some(branch)) => format!("Features of {r} start from {branch}"),
         Setting::Base(r, None) => format!("Features of {r} start from its default branch"),
         Setting::Ignored(r, true) => format!("Features leave {r} out"),
@@ -426,7 +601,7 @@ pub(crate) fn told(to: &Setting) -> String {
         Setting::Retro(Retro::Auto) => "Retros start once a feature ships".into(),
         Setting::SameReviewer(true) => "Build's agent can review its own code".into(),
         Setting::SameReviewer(false) => "Build's agent can't review its own code".into(),
-        Setting::Timeout(Some(s)) => format!("A check can run {s} seconds"),
+        Setting::Timeout(Some(s)) => format!("A check can run {}", time_word(*s)),
         Setting::Timeout(None) => "A check can run the default time".into(),
         Setting::Lines(list, repo, _) => {
             let of = match list {
@@ -577,6 +752,31 @@ pub(crate) struct Row {
     pub item: Item,
     pub cells: Vec<String>,
     pub removable: bool,
+    /// Its command can run now, in a tab.
+    pub runs: bool,
+    /// Which of its `Item::choices` is picked.
+    pub on: usize,
+    /// A stage's agent's icon.
+    pub icon: Option<AgentIcon>,
+}
+
+/// A stage's `cell` where room is short and a default shows as one.
+pub(crate) fn short(cell: &str) -> String {
+    cell.replace(" (default)", "")
+        .replace(" (first installed, default)", "")
+        .replace("(first installed but ", "(not ")
+        .replace(", default)", ")")
+}
+
+/// Whether `cell` says what its setting comes to, not what it is set to.
+pub(crate) fn is_default(cell: &str) -> bool {
+    cell.ends_with("default)") || cell == "\u{2014}"
+}
+
+/// Which of `item`'s choices `project` has.
+fn chosen(project: &Project, item: &Item) -> usize {
+    let mut choices = item.choices().into_iter();
+    (choices.position(|(_, to)| current(project, &to) == to)).unwrap_or(0)
 }
 
 /// The rows of section `tab` for `project`.
@@ -588,10 +788,13 @@ pub(crate) fn rows(tab: usize, project: &Project, known: &Known) -> Vec<Row> {
     let row = |item: Item, mut cells: Vec<String>| {
         cells.push(match item.shared() {
             [] => "Never shared".to_owned(),
-            keys => (mark_of(known.marks, keys)).map_or_else(String::new, |m| m.word().into()),
+            _ => mark_of(w, known.marks, &item).map_or_else(String::new, |m| m.word().into()),
         });
         Row {
             removable: removed(project, &item).is_some(),
+            runs: false,
+            on: chosen(project, &item),
+            icon: None,
             item,
             cells,
         }
@@ -607,7 +810,7 @@ pub(crate) fn rows(tab: usize, project: &Project, known: &Known) -> Vec<Row> {
                     (None, None) => "Its default branch".into(),
                 };
                 let changes = match (w.ignore.contains(&name), found) {
-                    (true, _) => "Left out",
+                    (true, _) => LEFT_OUT,
                     (false, Some(found)) if !found.optional => "Always",
                     _ => "Yes",
                 };
@@ -629,21 +832,13 @@ pub(crate) fn rows(tab: usize, project: &Project, known: &Known) -> Vec<Row> {
                 Some(mode) => ship_word(mode).to_owned(),
                 None => "Pull request on GitHub, else a squash (default)".to_owned(),
             };
-            let reviewer = match w.allow_same_reviewer {
-                true => "Yes",
-                false => "No (default)",
-            };
             let timeout = match w.verify_timeout {
-                Some(s) => format!("{s} seconds"),
-                None => format!("{} seconds (default)", verify::TIMEOUT.as_secs()),
+                Some(s) => time_word(s),
+                None => format!("{} (default)", time_word(verify::TIMEOUT.as_secs())),
             };
             vec![
                 row(Item::Ship, vec!["Features ship as".into(), ship]),
                 row(Item::Retro, vec!["Retro".into(), retro_word(w.retro)]),
-                row(
-                    Item::SameReviewer,
-                    vec!["Build's agent reviews too".into(), reviewer.into()],
-                ),
                 row(Item::Timeout, vec!["A check runs at most".into(), timeout]),
             ]
         }
@@ -741,6 +936,221 @@ pub(crate) fn rows(tab: usize, project: &Project, known: &Known) -> Vec<Row> {
     }
 }
 
+/// The panel's pages in order, each with its name and, for a repository,
+/// what there is to know of it: the repositories under their section.
+pub(crate) fn sheets(project: &Project, known: &Known) -> Vec<(Sheet, String, &'static str)> {
+    let w = &project.workflow;
+    let mut out = Vec::new();
+    for (tab, title) in SECTIONS.into_iter().enumerate() {
+        out.push((Sheet::Section(tab), title.to_owned(), ""));
+        if tab != REPOS {
+            continue;
+        }
+        let names = repo_names(w, known.repos);
+        let whole = !names.is_empty() || w.verify.contains_key(FEATURE_KEY);
+        for name in names {
+            let found = known.repos.iter().any(|r| r.name == name);
+            let tag = match (w.ignore.contains(&name), found) {
+                (true, _) => "left out",
+                // None is found while they are looked for.
+                (false, false) if !known.repos.is_empty() => "not found",
+                _ => "",
+            };
+            out.push((Sheet::Repo(name.clone()), name, tag));
+        }
+        if whole {
+            let name = place(FEATURE_KEY).to_owned();
+            out.push((Sheet::Repo(FEATURE_KEY.to_owned()), name, ""));
+        }
+    }
+    out
+}
+
+/// The rows of page `sheet`, the last cell of each how it stands beside the
+/// shared file.
+pub(crate) fn sheet_rows(sheet: &Sheet, project: &Project, known: &Known) -> Vec<Row> {
+    match sheet {
+        Sheet::Section(REPOS) => {
+            let all = rows(REPOS, project, known);
+            let mut repos: Vec<Row> = (all.iter())
+                .filter(|r| matches!(r.item, Item::Repo(_)))
+                .cloned()
+                .collect();
+            // Its row stands for all of it: the team's change first.
+            for row in &mut repos {
+                let repo = row.item.repo().map(str::to_owned);
+                let marks: Vec<&String> = (all.iter())
+                    .filter(|r| r.item.repo() == repo.as_deref())
+                    .map(|r| &r.cells[3])
+                    .filter(|m| !m.is_empty())
+                    .collect();
+                let shared = Mark::SharedChanged.word();
+                if let Some(m) = (marks.iter().find(|m| **m == shared)).or(marks.first()) {
+                    row.cells[3] = (*m).clone();
+                }
+            }
+            repos
+        }
+        Sheet::Section(FLOW) => {
+            let mut all = rows(FLOW, project, known);
+            for row in &mut all {
+                // What is picked shows in its choice: left is what the
+                // default comes to.
+                if !row.item.choices().is_empty() {
+                    row.cells[1] = match row.item == Item::Ship && row.on == 0 {
+                        true => "PR on GitHub, else squash".into(),
+                        false => String::new(),
+                    };
+                }
+            }
+            all
+        }
+        Sheet::Section(AGENTS) => rows(AGENTS, project, known),
+        Sheet::Section(tab) => listed(rows(*tab, project, known)),
+        Sheet::Repo(name) => repo_rows(name, project, known),
+    }
+}
+
+/// `rows` of a section with the row adding to a list ahead of what the list
+/// has, as its title.
+fn listed(rows: Vec<Row>) -> Vec<Row> {
+    let (heads, rows): (Vec<Row>, Vec<Row>) = rows.into_iter().partition(|r| r.item.adds());
+    let (mut of_lists, mut out): (Vec<Row>, Vec<Row>) =
+        rows.into_iter().partition(|r| r.item.listed());
+    for mut head in heads {
+        let under: Vec<Row> = (of_lists.extract_if(.., |r| r.item.under(&head.item)))
+            .map(|mut row| {
+                let label = std::mem::take(&mut row.cells[0]);
+                if matches!(row.item, Item::Env(_)) {
+                    row.cells[1] = format!("{label}={}", row.cells[1]);
+                }
+                // The list's mark is on its title.
+                row.cells[2].clear();
+                row
+            })
+            .collect();
+        head.cells[0] = match &head.item {
+            Item::Page(_) => "Pages".into(),
+            Item::Port(_) => "Outside ports".into(),
+            Item::Env(_) => "Variables".into(),
+            Item::Ticket(_) => "Ticket repositories".into(),
+            Item::Folder(machine, _) => format!("Folders on {machine}"),
+            _ => std::mem::take(&mut head.cells[0]),
+        };
+        if head.cells[1].is_empty() {
+            head.cells[1] = match (&head.item, under.len()) {
+                (_, 0) => "None yet".into(),
+                (Item::Page(_), 2..) => "Open app opens the first".into(),
+                _ => String::new(),
+            };
+        }
+        out.push(head);
+        out.extend(under);
+    }
+    // Those of a machine no longer saved: nothing adds to them.
+    out.extend(of_lists);
+    out
+}
+
+/// The rows of repository `name`'s page: how features use it, then each of
+/// its lists that has lines, the first row of one adding to it, then what
+/// has none.
+fn repo_rows(name: &str, project: &Project, known: &Known) -> Vec<Row> {
+    let w = &project.workflow;
+    let found = known.repos.iter().find(|r| r.name == name);
+    let row = |item: Item, label: &str, value: String| {
+        // A list's mark is on its first row.
+        let mark = match item {
+            Item::Line(_, _, Some(_)) => None,
+            _ => mark_of(w, known.marks, &item),
+        };
+        Row {
+            removable: removed(project, &item).is_some(),
+            runs: matches!(item, Item::Line(list, ..) if list.runs())
+                && known.shown
+                && found.is_some(),
+            on: chosen(project, &item),
+            icon: None,
+            item,
+            cells: vec![
+                label.to_owned(),
+                value,
+                mark.map_or_else(String::new, |m| m.word().into()),
+            ],
+        }
+    };
+    let mut out = Vec::new();
+    if name != FEATURE_KEY {
+        let base = match (w.base.get(name), found) {
+            (Some(set), _) => set.clone(),
+            (None, Some(found)) => format!("{} (default)", found.base),
+            (None, None) => "Its default branch".into(),
+        };
+        out.push(row(Item::Base(name.into()), "Features start from", base));
+        if w.ignore.iter().any(|n| n == name) || found.is_some_and(|r| r.optional) {
+            let item = Item::InFeatures(name.into());
+            out.push(row(item, "Features can change it", String::new()));
+        }
+    }
+    let mut unset = Vec::new();
+    for list in lists(name) {
+        let lines = lines(w, *list, name);
+        if lines.is_empty() {
+            unset.push(list.title());
+            continue;
+        }
+        let item = Item::Line(*list, name.into(), None);
+        out.push(row(item, list.title(), String::new()));
+        out.extend(lines.into_iter().enumerate().map(|(i, line)| {
+            let item = Item::Line(*list, name.into(), Some(i));
+            row(item, "", line.replace('\n', " "))
+        }));
+    }
+    if !unset.is_empty() {
+        out.push(row(
+            Item::AddLine(name.into()),
+            "None yet",
+            unset.join(", "),
+        ));
+    }
+    out
+}
+
+/// Every section's rows, for a search, in the columns of `FOUND`.
+pub(super) fn all_rows(project: &Project, known: &Known) -> Vec<Row> {
+    let of = |tab: usize| {
+        (rows(tab, project, known).into_iter()).map(move |mut row| {
+            let mut cells = std::mem::take(&mut row.cells).into_iter();
+            let mut next = || cells.next().unwrap_or_default();
+            let (name, mut value) = (next(), next());
+            let shared = match tab {
+                AGENTS if row.item == Item::SameReviewer => "Never shared".to_owned(),
+                AGENTS => {
+                    let (skills, machine) = (format!("skills: {}", next()), next());
+                    // A dash stands for what the stage doesn't have.
+                    let parts = match value.as_str() {
+                        "\u{2014}" => vec![machine],
+                        _ => vec![value, skills, machine],
+                    };
+                    let parts: Vec<_> = (parts.into_iter()).filter(|p| p != "\u{2014}").collect();
+                    value = parts.join("; ");
+                    "Never shared".to_owned()
+                }
+                REPOS => {
+                    if next() == LEFT_OUT {
+                        value.push_str(", left out");
+                    }
+                    next()
+                }
+                _ => next(),
+            };
+            row.cells = vec![SECTIONS[tab].to_owned(), name, value, shared];
+            row
+        })
+    };
+    (0..SECTIONS.len()).flat_map(of).collect()
+}
+
 /// The repositories the Repos section lists: those found, and those a
 /// setting names.
 fn repo_names(w: &Workflow, found: &[RepoLook]) -> Vec<String> {
@@ -790,14 +1200,60 @@ fn line_items(w: &Workflow, repo: &str) -> impl Iterator<Item = (Item, Vec<Strin
     out.into_iter()
 }
 
+/// `seconds` as the panel says them, and `time_of` reads them.
+fn time_word(seconds: u64) -> String {
+    let (count, unit) = match seconds % 60 {
+        0 => (seconds / 60, "minute"),
+        _ => (seconds, "second"),
+    };
+    let s = if count == 1 { "" } else { "s" };
+    format!("{count} {unit}{s}")
+}
+
+/// The seconds `text` says: a number of them, or of the unit after it.
+fn time_of(text: &str) -> Option<u64> {
+    let unit = text.find(|c: char| !c.is_ascii_digit());
+    let (count, unit) = text.split_at(unit.unwrap_or(text.len()));
+    let each = match unit.trim().to_lowercase().as_str() {
+        "" | "s" | "sec" | "second" | "seconds" => 1,
+        "m" | "min" | "minute" | "minutes" => 60,
+        "h" | "hour" | "hours" => 60 * 60,
+        _ => return None,
+    };
+    let seconds = count.parse::<u64>().ok()?.checked_mul(each)?;
+    (seconds > 0).then_some(seconds)
+}
+
 fn join_ports(ports: &[u16]) -> String {
     let ports: Vec<String> = ports.iter().map(u16::to_string).collect();
     ports.join(", ")
 }
 
+/// The page the panel opened at `to` goes to, and the row there: the first
+/// of `repos` with a line of the list, else the row adding one.
+pub(super) fn placed(
+    to: Place,
+    project: &Project,
+    known: &Known,
+    repos: &[String],
+) -> (Sheet, usize) {
+    let section = Sheet::Section(place_tab(to));
+    let all = rows(place_tab(to), project, known);
+    let Some(item) = all.get(place_row(to, &all, repos)).map(|r| &r.item) else {
+        return (section, 0);
+    };
+    let sheet = match (item, item.repo()) {
+        (Item::Line(..) | Item::AddLine(_), Some(repo)) => Sheet::Repo(repo.to_owned()),
+        _ => return (section, 0),
+    };
+    let there = sheet_rows(&sheet, project, known);
+    let at = there.iter().position(|r| r.item == *item).unwrap_or(0);
+    (sheet, at)
+}
+
 /// Where in section rows `items` the panel opened at `to` goes: the section,
 /// and the first of `repos` with a line of the list, else the row adding one.
-pub(super) fn place_row(to: Place, rows: &[Row], repos: &[String]) -> usize {
+fn place_row(to: Place, rows: &[Row], repos: &[String]) -> usize {
     let at = |test: &dyn Fn(&Item) -> bool| rows.iter().position(|r| test(&r.item));
     let found = match to {
         Place::Pages => return 0,
@@ -849,13 +1305,31 @@ fn ticket_text(t: &TicketRepo) -> String {
     }
 }
 
-/// How an item of `keys` differs from the shared file, the team's change
-/// first.
-fn mark_of(marks: &[SharedMark], keys: &[&str]) -> Option<Mark> {
-    let of = || (marks.iter()).filter(|m| keys.contains(&m.key.as_str()));
-    of().find(|m| m.mark == Mark::SharedChanged)
-        .or_else(|| of().next())
-        .map(|m| m.mark)
+/// The marks that `item` shows, each with how its own part stands: a
+/// repository's row shows only what differs of that repository.
+fn marks_of<'a>(w: &Workflow, marks: &'a [SharedMark], item: &Item) -> Vec<(&'a SharedMark, Mark)> {
+    // A list with lines shows its mark on them, not on the row adding one.
+    let on_lines = |key: &str, repo: &str| {
+        matches!(item, Item::AddLine(_))
+            && (List::ALL.into_iter())
+                .any(|l| l.shared().contains(&key) && !lines(w, l, repo).is_empty())
+    };
+    (marks.iter())
+        .filter(|m| item.shared().contains(&m.key.as_str()))
+        .filter_map(|m| match item.repo() {
+            None => Some((m, m.mark)),
+            Some(repo) if on_lines(&m.key, repo) => None,
+            Some(repo) => Some((m, *m.parts.get(repo)?)),
+        })
+        .collect()
+}
+
+/// How `item` differs from the shared file, the team's change first.
+fn mark_of(w: &Workflow, marks: &[SharedMark], item: &Item) -> Option<Mark> {
+    let of = marks_of(w, marks, item);
+    (of.iter().find(|(_, mark)| *mark == Mark::SharedChanged))
+        .or_else(|| of.first())
+        .map(|(_, mark)| *mark)
 }
 
 /// What takes `item` of `project` away: its list without it, or nothing
@@ -863,7 +1337,9 @@ fn mark_of(marks: &[SharedMark], keys: &[&str]) -> Option<Mark> {
 pub(super) fn removed(project: &Project, item: &Item) -> Option<Setting> {
     let w = &project.workflow;
     let to = match item {
-        Item::Repo(name) => Setting::Base(name.clone(), None),
+        Item::Stage(stage) => Setting::Stage(*stage, None, None, None),
+        Item::Repo(name) | Item::Base(name) => Setting::Base(name.clone(), None),
+        Item::InFeatures(name) => Setting::Ignored(name.clone(), false),
         Item::Ship => Setting::Ship(None),
         Item::Retro => Setting::Retro(Retro::Offer),
         Item::SameReviewer => Setting::SameReviewer(false),
@@ -927,8 +1403,8 @@ pub(crate) fn field_text(project: &Project, item: &Item) -> Option<String> {
     let w = &project.workflow;
     Some(match item {
         item if item.adds() => String::new(),
-        Item::Repo(name) => w.base.get(name).cloned().unwrap_or_default(),
-        Item::Timeout => w.verify_timeout.map_or_else(String::new, |s| s.to_string()),
+        Item::Repo(name) | Item::Base(name) => w.base.get(name).cloned().unwrap_or_default(),
+        Item::Timeout => w.verify_timeout.map_or_else(String::new, time_word),
         // One a hand wrote over several lines doesn't fit a field.
         Item::Line(list, repo, Some(i)) => {
             let line = list.of(w).get(repo)?.get(*i)?.clone();
@@ -962,7 +1438,7 @@ pub(crate) fn typed(
         return Ok(removed(project, item));
     }
     Ok(Some(match item {
-        Item::Repo(name) => {
+        Item::Repo(name) | Item::Base(name) => {
             let found = known.repos.iter().find(|r| r.name == *name);
             if let Some(Ok(branches)) = found.map(|r| &r.branches)
                 && !branches.iter().any(|b| b == text)
@@ -971,9 +1447,9 @@ pub(crate) fn typed(
             }
             Setting::Base(name.clone(), Some(text.to_owned()))
         }
-        Item::Timeout => match text.parse::<u64>() {
-            Ok(s) if s > 0 => Setting::Timeout(Some(s)),
-            _ => return Err("The time is a whole number of seconds above 0".into()),
+        Item::Timeout => match time_of(text) {
+            Some(s) => Setting::Timeout(Some(s)),
+            None => return Err("A time is written as 15 minutes, or 90 seconds".into()),
         },
         Item::Line(list, repo, at) => {
             let mut lines = lines(w, *list, repo);
@@ -1081,7 +1557,14 @@ pub(crate) fn typed(
             let there = Some(there.trim_end_matches('/').to_owned());
             Setting::Folders(folder_set(&w.machine_folders, machine, &here, there))
         }
-        Item::Stage(_) | Item::Ship | Item::Retro | Item::SameReviewer => return Ok(None),
+        Item::Stage(_)
+        | Item::Agent(_)
+        | Item::Skills(_)
+        | Item::Machine(_)
+        | Item::InFeatures(_)
+        | Item::Ship
+        | Item::Retro
+        | Item::SameReviewer => return Ok(None),
     }))
 }
 
@@ -1110,8 +1593,18 @@ pub(crate) fn menu(project: &Project, item: &Item, known: &Known) -> Vec<MenuIte
     let w = &project.workflow;
     let edit = |label: &str| MenuItem::new(label, MenuAction::EditSetting(item.clone()));
     let mut items = match item {
-        Item::Stage(stage) => stage_menu(project, *stage, known),
-        Item::Repo(name) => {
+        Item::Stage(stage) => {
+            let mut items = stage_menu(project, *stage, known);
+            if let Some(to) = removed(project, item) {
+                items.push(MenuItem::note("All of them"));
+                items.push(tick(project, "Reset to the defaults", false, to, false));
+            }
+            items
+        }
+        Item::Agent(stage) => agent_menu(project, *stage, known),
+        Item::Skills(stage) => skills_menu(project, *stage, known),
+        Item::Machine(stage) => machine_menu(project, *stage, known),
+        Item::Repo(name) | Item::Base(name) => {
             let base = |to: Option<String>| Setting::Base(name.clone(), to);
             let found = known.repos.iter().find(|r| r.name == *name);
             let default = match found.filter(|_| !w.base.contains_key(name)) {
@@ -1133,7 +1626,8 @@ pub(crate) fn menu(project: &Project, item: &Item, known: &Known) -> Vec<MenuIte
                 (names.into_iter()).map(|b| pick(project, b, base(Some(b.clone())), false)),
             );
             items.push(edit("Type a branch\u{2026}"));
-            if w.ignore.contains(name) || found.is_some_and(|r| r.optional) {
+            let whole = matches!(item, Item::Repo(_));
+            if whole && (w.ignore.contains(name) || found.is_some_and(|r| r.optional)) {
                 items.push(MenuItem::note("Features can change it"));
                 for (label, out) in [("Yes", false), ("Leave it out", true)] {
                     items.push(pick(
@@ -1146,6 +1640,9 @@ pub(crate) fn menu(project: &Project, item: &Item, known: &Known) -> Vec<MenuIte
             }
             items
         }
+        Item::InFeatures(name) => [("Yes", false), ("Leave it out", true)]
+            .map(|(label, out)| pick(project, label, Setting::Ignored(name.clone(), out), false))
+            .to_vec(),
         Item::Ship => {
             let default = "Pull request on GitHub, else a squash (default)";
             let mut items = vec![pick(project, default, Setting::Ship(None), false)];
@@ -1223,14 +1720,17 @@ pub(crate) fn menu(project: &Project, item: &Item, known: &Known) -> Vec<MenuIte
                 }
             }
             if let Some(to) = removed(project, item) {
-                items.push(tick(project, "Remove", false, to, false));
+                let label = match item.resets() {
+                    true => "Reset to the default",
+                    false => "Remove",
+                };
+                items.push(tick(project, label, false, to, false));
             }
             items
         }
     };
-    let marks = (known.marks.iter()).filter(|m| item.shared().contains(&m.key.as_str()));
-    let shared: Vec<MenuItem> = marks
-        .map(|m| match m.mark {
+    let shared: Vec<MenuItem> = (marks_of(w, known.marks, item).into_iter())
+        .map(|(m, _)| match m.mark {
             Mark::SharedChanged => MenuItem::new(
                 &format!("Take shared {}", m.label),
                 MenuAction::TakeShared(Some(m.key.clone())),
@@ -1273,7 +1773,7 @@ pub(super) fn run_of(
     list.runs().then_some((dir, line))
 }
 
-/// The stages the Agents section has a row for: those a new feature starts
+/// The stages the Stages section has a row for: those a new feature starts
 /// an agent on, and those run on a machine.
 fn agent_rows_stages() -> Vec<Stage> {
     let agents = agent_stages();
@@ -1291,12 +1791,21 @@ fn unset_why(stage: Stage) -> &'static str {
     }
 }
 
-/// The Agents section's rows for `workflow`.
+/// The Stages section's rows for `workflow`.
 fn agent_rows(workflow: &Workflow, known: &Known) -> Vec<Row> {
     let agents = agent_stages();
     agent_rows_stages()
         .into_iter()
-        .map(|stage| {
+        .flat_map(|stage| {
+            let starts = match (agents.contains(&stage), workflow.agents.get(&stage)) {
+                (false, _) => None,
+                (true, Some(name)) => Some(name.clone()),
+                (true, None) => unset_agent(stage, workflow, known.agents).ok(),
+            };
+            let icon = starts.and_then(|name| {
+                let mut all = known.agents.iter();
+                Some(all.find(|a| a.name.eq_ignore_ascii_case(&name))?.icon)
+            });
             let agent = match (agents.contains(&stage), workflow.agents.get(&stage)) {
                 (false, _) => "\u{2014}".to_owned(),
                 // AI review set to Build's agent is refused at its start.
@@ -1313,6 +1822,7 @@ fn agent_rows(workflow: &Workflow, known: &Known) -> Vec<Row> {
                 },
             };
             let skills = match workflow.skills.get(&stage) {
+                _ if !agents.contains(&stage) => "\u{2014}".to_owned(),
                 Some(names) if names.is_empty() => "None".to_owned(),
                 Some(names) => names.join(", "),
                 None => match known.skills.stages.get(&stage) {
@@ -1326,11 +1836,32 @@ fn agent_rows(workflow: &Workflow, known: &Known) -> Vec<Row> {
                 (true, Some(name)) if name == LEAST_BUSY => "Least busy".to_owned(),
                 (true, Some(name)) => name.clone(),
             };
-            Row {
+            let row = Row {
                 item: Item::Stage(stage),
-                removable: false,
+                removable: workflow.agents.contains_key(&stage)
+                    || workflow.skills.contains_key(&stage)
+                    || workflow.machines.contains_key(&stage),
+                runs: false,
+                on: 0,
+                icon,
                 cells: vec![stage.label().to_owned(), agent, skills, machine],
-            }
+            };
+            // What its agent can be.
+            let same = workflow.allow_same_reviewer;
+            let reviewer = (stage == Stage::AiReview).then(|| Row {
+                item: Item::SameReviewer,
+                removable: same,
+                runs: false,
+                on: usize::from(same),
+                icon: None,
+                cells: vec![
+                    "Build's agent reviews too".into(),
+                    if same { "Yes" } else { "No (default)" }.into(),
+                    String::new(),
+                    String::new(),
+                ],
+            });
+            std::iter::once(row).chain(reviewer)
         })
         .collect()
 }
@@ -1338,96 +1869,123 @@ fn agent_rows(workflow: &Workflow, known: &Known) -> Vec<Row> {
 /// The menu choosing `stage`'s settings in `project`: the agent, the
 /// skills, the machine, the one in use ticked.
 fn stage_menu(project: &Project, stage: Stage, known: &Known) -> Vec<MenuItem> {
+    let mut items = Vec::new();
+    if agent_stages().contains(&stage) {
+        items.push(MenuItem::note("Agent"));
+        items.extend(agent_menu(project, stage, known));
+        items.push(MenuItem::note("Skills"));
+        items.extend(skills_menu(project, stage, known));
+    }
+    if stage.facts().placed {
+        items.push(MenuItem::note("Machine"));
+        items.extend(machine_menu(project, stage, known));
+    }
+    items
+}
+
+/// The agents `stage` can start.
+fn agent_menu(project: &Project, stage: Stage, known: &Known) -> Vec<MenuItem> {
     let workflow = &project.workflow;
     let pick =
         |label: String, on: bool, to: Setting, reopen: bool| tick(project, &label, on, to, reopen);
     let mut items = Vec::new();
-    if agent_stages().contains(&stage) {
-        items.push(MenuItem::note("Agent"));
-        let set = workflow.agents.get(&stage);
-        let default = unset_agent(stage, workflow, known.agents)
-            .map_or_else(|_| "Default".to_owned(), |n| format!("Default ({n})"));
-        items.push(pick(
-            default,
-            set.is_none(),
-            Setting::Agent(stage, None),
-            false,
-        ));
-        let runs = (known.agents.iter())
-            .filter(|a| crate::agents::integrations::by_command(&a.command).runs_stages());
-        for agent in runs {
-            let on = set.is_some_and(|s| s.eq_ignore_ascii_case(&agent.name));
-            let to = Setting::Agent(stage, Some(agent.name.clone()));
-            items.push(pick(agent.name.clone(), on, to, false));
-        }
-        items.push(MenuItem::note("Skills"));
-        let set = workflow.skills.get(&stage);
-        let default = known.skills.stages.get(&stage).filter(|n| !n.is_empty());
-        let default = default.map_or_else(
-            || "Default (none)".to_owned(),
-            |n| format!("Default ({})", n.join(", ")),
-        );
-        items.push(pick(
-            default,
-            set.is_none(),
-            Setting::Skills(stage, None),
-            false,
-        ));
-        let none = set.is_some_and(Vec::is_empty);
-        items.push(pick(
-            "None".into(),
-            none,
-            Setting::Skills(stage, Some(Vec::new())),
-            false,
-        ));
-        // Every skill a stage names, in the config file or the project.
-        let mut names: Vec<&String> = (known.skills.stages.values())
-            .chain(workflow.skills.values())
-            .flatten()
-            .collect();
-        names.sort();
-        names.dedup();
-        // With nothing set, its defaults are what it has.
-        let now = (set.or_else(|| known.skills.stages.get(&stage)))
-            .cloned()
-            .unwrap_or_default();
-        for name in names {
-            let on = now.contains(name);
-            let mut next = now.clone();
-            match on {
-                true => next.retain(|n| n != name),
-                false => next.push(name.clone()),
-            }
-            items.push(pick(
-                name.clone(),
-                on,
-                Setting::Skills(stage, Some(next)),
-                true,
-            ));
-        }
+    let set = workflow.agents.get(&stage);
+    let default = unset_agent(stage, workflow, known.agents)
+        .map_or_else(|_| "Default".to_owned(), |n| format!("Default ({n})"));
+    items.push(pick(
+        default,
+        set.is_none(),
+        Setting::Agent(stage, None),
+        false,
+    ));
+    let runs = (known.agents.iter())
+        .filter(|a| crate::agents::integrations::by_command(&a.command).runs_stages());
+    for agent in runs {
+        let on = set.is_some_and(|s| s.eq_ignore_ascii_case(&agent.name));
+        let to = Setting::Agent(stage, Some(agent.name.clone()));
+        items.push(pick(agent.name.clone(), on, to, false));
     }
-    if stage.facts().placed {
-        items.push(MenuItem::note("Machine"));
-        let set = workflow.machines.get(&stage);
+    items
+}
+
+/// The skills `stage`'s agent can be told to use.
+fn skills_menu(project: &Project, stage: Stage, known: &Known) -> Vec<MenuItem> {
+    let workflow = &project.workflow;
+    let pick =
+        |label: String, on: bool, to: Setting, reopen: bool| tick(project, &label, on, to, reopen);
+    let mut items = Vec::new();
+    let set = workflow.skills.get(&stage);
+    let default = known.skills.stages.get(&stage).filter(|n| !n.is_empty());
+    let default = default.map_or_else(
+        || "Default (none)".to_owned(),
+        |n| format!("Default ({})", n.join(", ")),
+    );
+    items.push(pick(
+        default,
+        set.is_none(),
+        Setting::Skills(stage, None),
+        false,
+    ));
+    let none = set.is_some_and(Vec::is_empty);
+    items.push(pick(
+        "None".into(),
+        none,
+        Setting::Skills(stage, Some(Vec::new())),
+        false,
+    ));
+    // Every skill a stage names, in the config file or the project.
+    let mut names: Vec<&String> = (known.skills.stages.values())
+        .chain(workflow.skills.values())
+        .flatten()
+        .collect();
+    names.sort();
+    names.dedup();
+    // With nothing set, its defaults are what it has.
+    let now = (set.or_else(|| known.skills.stages.get(&stage)))
+        .cloned()
+        .unwrap_or_default();
+    for name in names {
+        let on = now.contains(name);
+        let mut next = now.clone();
+        match on {
+            true => next.retain(|n| n != name),
+            false => next.push(name.clone()),
+        }
         items.push(pick(
-            "This machine (default)".into(),
-            set.is_none(),
-            Setting::Machine(stage, None),
+            name.clone(),
+            on,
+            Setting::Skills(stage, Some(next)),
+            true,
+        ));
+    }
+    items
+}
+
+/// The machines `stage` can run on.
+fn machine_menu(project: &Project, stage: Stage, known: &Known) -> Vec<MenuItem> {
+    let workflow = &project.workflow;
+    let pick =
+        |label: String, on: bool, to: Setting, reopen: bool| tick(project, &label, on, to, reopen);
+    let mut items = Vec::new();
+    let set = workflow.machines.get(&stage);
+    items.push(pick(
+        "This machine (default)".into(),
+        set.is_none(),
+        Setting::Machine(stage, None),
+        false,
+    ));
+    for name in &known.machines {
+        let on = set == Some(name);
+        items.push(pick(
+            name.clone(),
+            on,
+            Setting::Machine(stage, Some(name.clone())),
             false,
         ));
-        for name in &known.machines {
-            let on = set == Some(name);
-            items.push(pick(
-                name.clone(),
-                on,
-                Setting::Machine(stage, Some(name.clone())),
-                false,
-            ));
-        }
-        let on = set.is_some_and(|s| s == LEAST_BUSY);
-        let to = Setting::Machine(stage, Some(LEAST_BUSY.to_owned()));
-        items.push(pick("Least busy".into(), on, to, false));
     }
+    let on = set.is_some_and(|s| s == LEAST_BUSY);
+    let to = Setting::Machine(stage, Some(LEAST_BUSY.to_owned()));
+    items.push(pick("Least busy".into(), on, to, false));
     items
 }
 
@@ -1707,6 +2265,7 @@ mod tests {
             key: "before_start".into(),
             label: "start commands".into(),
             mark: Mark::Changed,
+            parts: BTreeMap::new(),
             record: None,
         }];
         let known = Known {
@@ -1718,6 +2277,23 @@ mod tests {
         let all = rows(4, &p, &known);
         assert_eq!(all[0].cells, ["Start commands", "make up", "Changed"]);
         assert_eq!(all[1].cells[2], "");
+        // A repository's checks, none of its own, mark it in the overview.
+        let checks = [SharedMark {
+            key: "workflow.verify".into(),
+            label: "checks".into(),
+            mark: Mark::Changed,
+            parts: [("api".to_owned(), Mark::Changed)].into(),
+            record: None,
+        }];
+        let mut q = project();
+        q.workflow.base.insert("api".into(), "main".into());
+        let known_checks = Known {
+            marks: &checks,
+            ..self::known(&[], &skills)
+        };
+        let overview = sheet_rows(&Sheet::Section(REPOS), &q, &known_checks);
+        assert_eq!(overview[0].cells[..1], ["api (not found)"]);
+        assert_eq!(overview[0].cells[3], "Changed");
         let folder = all.iter().find(|r| r.item.shared().is_empty()).unwrap();
         assert_eq!(folder.cells[2], "Never shared");
         let actions: Vec<MenuAction> = (menu(&p, &Item::Before, &known).into_iter())
@@ -1725,6 +2301,177 @@ mod tests {
             .collect();
         assert!(actions.contains(&MenuAction::RunStartCommands("p".into())));
         assert!(actions.contains(&MenuAction::PortShared("before_start".into())));
+    }
+
+    #[test]
+    fn a_repository_is_marked_only_for_what_differs_of_it() {
+        let skills = nothing();
+        let mark = |key: &str, repo: &str| SharedMark {
+            key: key.into(),
+            label: key.into(),
+            mark: Mark::SharedChanged,
+            parts: [(repo.to_owned(), Mark::OnlyYours)].into(),
+            record: None,
+        };
+        let marks = [
+            mark("workflow.base", "api"),
+            mark("workflow.verify", "api"),
+            mark("workflow.setup", "web"),
+        ];
+        let known = Known {
+            marks: &marks,
+            ..known(&[], &skills)
+        };
+        let mut p = project();
+        for repo in ["api", "web"] {
+            put(&mut p, Setting::Base(repo.into(), Some("dev".into())));
+            let check = vec!["true".into()];
+            put(&mut p, Setting::Lines(List::Checks, repo.into(), check));
+        }
+        let said: Vec<Vec<String>> = (rows(REPOS, &p, &known).into_iter())
+            .filter(|r| r.cells[3] == "Only yours")
+            .map(|r| r.cells[..1].to_vec())
+            .collect();
+        // web's setup is only in the shared file: the row adding one says so.
+        assert_eq!(
+            said,
+            [["api (not found)"], ["api: check"], ["web: add\u{2026}"]]
+        );
+        let offers = |repo: &str| {
+            (menu(&p, &Item::Repo(repo.into()), &known).iter())
+                .any(|i| matches!(i.action, MenuAction::TakeShared(_)))
+        };
+        assert!(offers("api") && !offers("web"));
+    }
+
+    #[test]
+    fn a_stage_resets_to_its_defaults_and_back() {
+        let skills = nothing();
+        let known = known(&[], &skills);
+        let mut p = project();
+        let item = Item::Stage(Stage::Build);
+        let removable = |p: &Project| {
+            let rows = rows(AGENTS, p, &known);
+            rows.iter().find(|r| r.item == item).unwrap().removable
+        };
+        assert!(!removable(&p));
+        put(&mut p, Setting::Agent(Stage::Build, Some("Codex".into())));
+        put(&mut p, Setting::Machine(Stage::Build, Some("box".into())));
+        assert!(removable(&p));
+        let to = removed(&p, &item).unwrap();
+        let (set, was) = (p.clone(), current(&p, &to));
+        put(&mut p, to);
+        assert_eq!(p, project());
+        put(&mut p, was);
+        assert_eq!(p, set);
+    }
+
+    #[test]
+    fn a_repositorys_page_heads_each_list_it_has_lines_of() {
+        let mut project = project();
+        let w = &mut project.workflow;
+        w.verify
+            .insert("api".into(), vec!["cargo test".into(), "x".into()]);
+        w.ignore.push("api".into());
+        let skills = nothing();
+        let known = known(&[], &skills);
+        let api = Sheet::Repo("api".into());
+        let line = |at| Item::Line(List::Checks, "api".into(), at);
+        let items: Vec<Item> = (sheet_rows(&api, &project, &known).into_iter())
+            .map(|r| r.item)
+            .collect();
+        assert_eq!(
+            items,
+            [
+                Item::Base("api".into()),
+                Item::InFeatures("api".into()),
+                line(None),
+                line(Some(0)),
+                line(Some(1)),
+                Item::AddLine("api".into()),
+            ]
+        );
+        // Opened at its checks, it is on the first; at the rest, where one
+        // is added.
+        let place = |list| placed(Place::Lines(list), &project, &known, &["api".into()]);
+        assert_eq!(place(List::Checks), (api.clone(), 3));
+        assert_eq!(place(List::Setup), (api.clone(), 5));
+        let named = sheets(&project, &known);
+        assert!(named.contains(&(api, "api".into(), "left out")));
+        assert_eq!(
+            removed(&project, &Item::InFeatures("api".into())),
+            Some(Setting::Ignored("api".into(), false))
+        );
+    }
+
+    #[test]
+    fn a_list_is_under_its_title_on_a_page() {
+        let skills = nothing();
+        let known = known(&[], &skills);
+        let mut p = project();
+        p.workflow.sandbox_env.insert("A".into(), "1".into());
+        let gone = BTreeMap::from([("/a".to_owned(), "/b".to_owned())]);
+        p.workflow.machine_folders.insert("gone".into(), gone);
+        let page = |tab| sheet_rows(&Sheet::Section(tab), &p, &known);
+        let sandbox = page(SANDBOX);
+        let items: Vec<&Item> = sandbox.iter().map(|r| &r.item).collect();
+        let a = Item::Env(Some("A".into()));
+        assert_eq!(
+            items,
+            [&Item::Page(None), &Item::Port(None), &Item::Env(None), &a]
+        );
+        assert_eq!(sandbox[3].cells[..2], ["", "A=1"]);
+        // What a section lists, its page does: a machine's no longer saved too.
+        assert_eq!(page(4).len(), rows(4, &p, &known).len());
+        assert_eq!(page(4).last().unwrap().cells[0], "Folder on gone");
+    }
+
+    #[test]
+    fn a_time_said_is_read_again() {
+        for seconds in [1, 59, 60, 90, 900, 3600] {
+            assert_eq!(time_of(&time_word(seconds)), Some(seconds));
+        }
+        assert_eq!(time_of("900"), Some(900));
+        assert_eq!(time_of("1h"), Some(3600));
+        for bad in ["", "0", "-5", "soon", "5 days", "99999999999999999999"] {
+            assert_eq!(time_of(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_stages_settings_are_its_menu_in_parts() {
+        let skills = nothing();
+        let known = known(&[], &skills);
+        let p = project();
+        let of = |item: Item| {
+            menu(&p, &item, &known)
+                .into_iter()
+                .filter(|i| !i.note)
+                .count()
+        };
+        let stage = Stage::Build;
+        let parts = of(Item::Agent(stage)) + of(Item::Skills(stage));
+        let placed = usize::from(stage.facts().placed) * of(Item::Machine(stage));
+        assert_eq!(of(Item::Stage(stage)), parts + placed);
+    }
+
+    #[test]
+    fn a_search_has_every_sections_rows() {
+        let skills = nothing();
+        let known = known(&[], &skills);
+        let mut p = project();
+        p.workflow.ignore = vec!["docs".into()];
+        let all = all_rows(&p, &known);
+        assert!(all.iter().all(|r| r.cells.len() == FOUND.len()));
+        for section in SECTIONS {
+            assert!(all.iter().any(|r| r.cells[0] == section), "{section}");
+        }
+        let verify = Item::Stage(Stage::Verify);
+        let verify = all.iter().find(|r| r.item == verify).unwrap();
+        assert_eq!(verify.cells[2], "This machine (default)");
+        let docs = Item::Repo("docs".into());
+        let docs = all.iter().find(|r| r.item == docs).unwrap();
+        assert!(docs.cells[2].ends_with(", left out"));
     }
 
     #[test]
