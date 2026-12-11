@@ -287,6 +287,7 @@ async function project(p) {
   const mine = all.features.filter((f) => f.project === p);
   const state = [d.running ? "Running" : "Stopped", d.window && "open in a gerdr window"].filter(Boolean).join(" · ");
   const html = `${d.folder ? `<p class="quiet small">${esc(d.folder)}</p>` : ""}<p class="pstatus">${esc(state)}</p>
+    ${runSection(d)}
     <h2>Features <span class="count">${mine.length}</span></h2>
     ${mine.map((f) => card(f, all.now)).join("") || `<p class="quiet">No open features.</p>`}
     <a class="new-link" href="${href("new", p)}">New feature</a>
@@ -308,6 +309,60 @@ document.addEventListener("click", async (e) => {
     const name = await sheetAsk({ title: "Rename the project", field: true, value: was, go: "Rename", draft: `rename ${p}` });
     if (name && name !== was) await ask("/api/project-rename", { p, name });
   } else if (await ask("/api/project-forget", { p })) location.hash = "#/";
+});
+
+// What runs of a project: its run commands, each with its console.
+const runUp = (c) => c.state === "running" || c.state === "starting";
+const runState = (c) => ({ idle: "Not started", starting: "Starting…", running: "Running", stopped: "Stopped",
+  ended: `Ended with exit code ${c.code}` })[c.state];
+const runButton = (what, label, id = "", cls = "") => `<button class="${cls}" data-run="${what}" data-c="${esc(id)}">${label}</button>`;
+function runButtons(c, doing) {
+  if (doing) return "";
+  return runUp(c) ? runButton("stop", "Stop", c.id) + runButton("restart", "Restart", c.id)
+    : runButton("start", "Start", c.id, "primary");
+}
+function runSection(d) {
+  const { commands, doing, failed } = d.run;
+  const up = commands.some(runUp);
+  const several = new Set(commands.map((c) => c.repo)).size > 1;
+  const row = (c) => {
+    const tone = runUp(c) ? "working" : c.state === "ended" && c.code ? "failed" : "idle";
+    return `<a class="row run" href="${href("run", d.id, c.id)}"><span class="two"><span><b>${esc(c.command)}</b></span>
+      <span class="quiet small">${several ? `${esc(c.repo)} · ` : ""}${esc(runState(c))}</span></span>
+      <span class="run-dot ${tone}"><span class="sdot${c.state === "starting" ? " blink" : ""}"></span><span class="chev">›</span></span></a>`;
+  };
+  const start = commands.some((c) => c.on && !runUp(c)) ? runButton("start", up ? "Start the rest" : "Start", "", "primary") : "";
+  const buttons = doing ? "" : start + (up ? runButton("stop", "Stop running") : "")
+    + (d.running ? runButton("stop-project", "Stop project…", "", "danger") : "");
+  return `<h2>Run <span class="count">${commands.length}</span></h2>
+    ${failed ? `<p class="error small">${esc(failed)}</p>` : ""}
+    ${commands.length ? `<div class="group">${commands.map(row).join("")}</div>`
+      : `<p class="quiet">No run commands. Add them in Project settings, under Sandbox.</p>`}
+    ${doing ? `<p class="quiet small">${esc(doing)}</p>` : ""}
+    ${buttons ? `<div class="buttons">${buttons}</div>` : ""}`;
+}
+// Plain addresses in a console's output, as links.
+const linked = (html) => html.replace(/https?:\/\/(?:(?!&quot;|&#x?27;|&#39;|&lt;|&gt;)[^\s<"'])+/g, (url) => {
+  const end = /[.,;:)\]]+$/.exec(url)?.[0] || "";
+  const at = url.slice(0, url.length - end.length);
+  return `<a href="${at}" target="_blank" rel="noopener noreferrer">${at}</a>${end}`;
+});
+// A run command's page: its console's last lines, read only.
+async function runConsole(p, c) {
+  const d = await get("/api/console?" + q({ p, c }));
+  const text = d.text === undefined ? "" : linked(readable(new AnsiUp().ansi_to_html(d.text.replace(/\r\n/g, "\n").trimEnd())));
+  const html = `${d.gone ? `<p class="quiet">${esc(d.gone)}</p>` : `<div class="term-box"><pre class="term">${text}</pre></div>`}
+    ${d.failed ? `<p class="error small">${esc(d.failed)}</p>` : ""}
+    <p class="pstatus">${esc(d.doing || runState(d))} <span class="quiet small">· ${esc(d.repo)}</span></p>
+    <div class="buttons">${runButtons(d, d.doing)}</div>`;
+  return { title: d.command, back: href("p", p), html, follow: true };
+}
+document.addEventListener("click", async (e) => {
+  const b = e.target.closest("button[data-run]");
+  if (!b) return;
+  b.disabled = true;
+  await ask("/api/run", { p: here()[1], what: b.dataset.run, c: b.dataset.c });
+  b.disabled = false;
 });
 
 // Add a project: the folder at `at` (the home folder, if none), picked from
@@ -1780,6 +1835,7 @@ function route() {
     case "agent": return { load: () => pane(parts[1], "", parts[2]), every: 2000 };
     case "go": return { load: () => go(parts[1]), every: 0 };
     case "p": return { load: () => project(parts[1]), every: 5000 };
+    case "run": return { load: () => runConsole(parts[1], parts[2]), every: 2000 };
     case "add": return { load: () => addForm(parts[1]), every: 0 };
     case "new": return { load: () => newForm(parts[1]), every: 10000 };
     case "settings": return { load: () => settings(parts[1]), every: 10000 };
@@ -1942,12 +1998,12 @@ async function render(fresh, force, keepBottom) {
           wrap.querySelector(".node.pulse, .node.waiting, .node.failed, .node.current");
         if (at) wrap.scrollLeft = at.offsetLeft - (wrap.clientWidth - at.offsetWidth) / 2;
       } else if (wrap) wrap.scrollLeft = railX;
-      if (v.pane && (fresh || atEnd)) window.scrollTo(0, document.body.scrollHeight);
+      if ((v.pane || v.follow) && (fresh || atEnd)) window.scrollTo(0, document.body.scrollHeight);
       // Earlier output came in above: what was read stays in view.
       else if (keepBottom) window.scrollTo(0, document.body.scrollHeight - fromBottom);
       else if (!fresh) window.scrollTo(0, y);
     }
-    if (fresh && !v.pane) window.scrollTo(0, 0);
+    if (fresh && !v.pane && !v.follow) window.scrollTo(0, 0);
     // Where the user's words are in the output, found again as it changes.
     const saidNow = v.pane ? `${shown}\0${JSON.stringify(v.said)}` : "";
     if (saidNow !== saidKey) {
@@ -2382,7 +2438,7 @@ window.visualViewport?.addEventListener("scroll", onKeyboard);
 
 function endButton() {
   const below = document.body.scrollHeight - window.innerHeight - window.scrollY;
-  toEnd.hidden = here()[0] !== "pane" || below < 120;
+  toEnd.hidden = !["pane", "run"].includes(here()[0]) || below < 120;
   saidBar(below);
 }
 

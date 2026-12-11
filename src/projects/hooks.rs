@@ -128,22 +128,25 @@ pub fn run(line: &str, dir: &Path, log: &Path, timeout: Duration) -> Result<(), 
     Err(crate::text::last_line(&written).map_or_else(|| status.to_string(), str::to_owned))
 }
 
+/// Run project `id`'s `hook`, `line`, in `dir`, and wait for it. What failed
+/// says where all it wrote is, not only its last line.
+pub fn run_of(id: &str, hook: Hook, line: &str, dir: &Path) -> Result<(), String> {
+    let log = log_file(id, hook);
+    run(line, dir, &log, hook.timeout()).map_err(|err| {
+        let home = crate::home_dir();
+        let at = crate::sys::paths::display(&log, home.as_deref(), 60);
+        tracing::warn!("project {id}'s {} failed: {err}", hook.label());
+        format!("{err} \u{b7} all of it in {at}")
+    })
+}
+
 /// Run project `id`'s `hook`, `line`, in `dir` on a thread of its own; `tx`
 /// gets how it went.
 pub fn spawn(id: String, hook: Hook, line: String, dir: PathBuf, tx: channel::Sender<Done>) {
     let spawned = std::thread::Builder::new()
         .name(format!("project {}", hook.slug()))
         .spawn(move || {
-            let log = log_file(&id, hook);
-            // What failed says where all it wrote is, not only its last line.
-            let result = run(&line, &dir, &log, hook.timeout()).map_err(|err| {
-                let home = crate::home_dir();
-                let at = crate::sys::paths::display(&log, home.as_deref(), 60);
-                format!("{err} \u{b7} all of it in {at}")
-            });
-            if let Err(err) = &result {
-                tracing::warn!("project {id}'s {} failed: {err}", hook.label());
-            }
+            let result = run_of(&id, hook, &line, &dir);
             let _ = tx.send((id, hook, result));
         });
     if let Err(err) = spawned {

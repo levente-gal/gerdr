@@ -13,7 +13,6 @@
 pub(crate) mod fixtures;
 pub(crate) mod home;
 pub(crate) mod home_setup;
-#[cfg(feature = "desktop")]
 pub(crate) mod hooks;
 pub(crate) mod keeper;
 pub(crate) mod list;
@@ -26,6 +25,7 @@ pub(crate) mod records;
 pub(crate) mod reload;
 pub(crate) mod rename;
 pub(crate) mod restart;
+pub(crate) mod run_commands;
 pub(crate) mod services;
 pub(crate) mod settings;
 pub(crate) mod settings_panel;

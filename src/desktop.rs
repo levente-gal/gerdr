@@ -3001,6 +3001,10 @@ impl Gerdr {
         }
 
         let mut record = self.herdr_record(workspace_id).cloned();
+        // The flow daemon's consoles (ADR 0025): shown, with no record.
+        let consoles = record.is_none()
+            && (info.as_ref())
+                .is_some_and(|i| !i.is_gerdr() && i.label == projects::run_commands::WORKSPACE);
         // One made elsewhere on the folder of a saved workspace not shown
         // yet (as at start, before `restore_saved`): that record is its.
         if record.is_none()
@@ -3035,8 +3039,12 @@ impl Gerdr {
                         } else {
                             WorkspaceKind::Terminal
                         };
-                        let id =
-                            self.remember_workspace(&info.label, kind, &dir, Some(workspace_id));
+                        let id = match consoles {
+                            true => format!("run:{workspace_id}"),
+                            false => {
+                                self.remember_workspace(&info.label, kind, &dir, Some(workspace_id))
+                            }
+                        };
                         (dir, kind, id)
                     }
                 };
@@ -3301,10 +3309,11 @@ impl Gerdr {
             .cloned();
         match (home, self.project.clone()) {
             (Some(home), Some(id)) => {
+                let before = self.workspaces.len();
                 self.life.open_shared = Some((id.clone(), home.clone()));
                 self.open_pending_shared(&id);
                 // Its file opens none: its folder isn't lost.
-                if self.workspaces.is_empty() {
+                if self.workspaces.len() == before {
                     self.open_project(home);
                 }
             }

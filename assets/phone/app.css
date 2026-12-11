@@ -167,6 +167,10 @@ a.node:active { background: var(--raised); }
 .row > .two > span { overflow: hidden; text-overflow: ellipsis; }
 .group { border: 1px solid var(--line-soft); border-radius: 14px; overflow: hidden; box-shadow: var(--shadow); }
 .group > .row:last-child { border-bottom: 0; }
+.buttons button.danger { color: var(--bad); }
+.run-dot { display: inline-flex; align-items: center; gap: 10px; flex: none; }
+.run-dot.working .sdot { color: var(--ok); }
+.run-dot.failed .sdot { color: var(--bad); }
 a.row:active { background: var(--raised); }
 .chev { color: var(--dim); }
 

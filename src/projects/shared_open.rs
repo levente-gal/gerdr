@@ -131,7 +131,9 @@ impl Gerdr {
     pub(super) fn open_shared_workspace(&mut self, dir: PathBuf, ws: &SharedWorkspace) {
         let dir = dir.canonicalize().unwrap_or(dir);
         let kind = WorkspaceKind::from_record(ws.kind);
-        if (self.workspaces.iter()).any(|open| open.dir == dir && open.kind == kind) {
+        // The run consoles' one is no workspace of the file's.
+        let mine = |open: &&crate::Workspace| !open.record.starts_with("run:");
+        if (self.workspaces.iter().filter(mine)).any(|open| open.dir == dir && open.kind == kind) {
             return;
         }
         let mut open = self.new_workspace(dir.clone(), kind);

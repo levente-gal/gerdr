@@ -1040,6 +1040,11 @@ impl Engine {
         }
     }
 
+    /// The display the panes it makes show on: none, if no window told it.
+    pub(crate) fn shown_on(&self) -> Display {
+        self.display.clone().unwrap_or_default()
+    }
+
     /// Project `project`'s herdr session.
     pub(crate) fn session(&mut self, project: &str) -> Option<String> {
         if let Some(read) = self.projects_read
@@ -1380,8 +1385,7 @@ impl Engine {
         let workspace = (self.projects.project(project))
             .and_then(|p| p.workspaces.iter().find(|w| w.dir == dir))
             .and_then(|w| w.herdr_id.clone());
-        // No gerdr ever told it one: its panes show no windows.
-        let display = self.display.clone().unwrap_or_default();
+        let display = self.shown_on();
         Ok((session, workspace, display))
     }
 }

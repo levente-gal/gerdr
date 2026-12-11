@@ -457,6 +457,7 @@ fn answer(target: &str, icons: &Icons, from: &str) -> Reply {
         "/api/features" => all_features(),
         "/api/projects" => manage::list(),
         "/api/project" => manage::page(arg("p")),
+        "/api/console" => manage::console(arg("p"), arg("c")),
         "/api/folders" => manage::folders(arg("d")),
         "/api/new" => new_offer(),
         "/api/settings" => settings::page(arg("p")),
@@ -601,6 +602,11 @@ fn act(target: &str, body: &[u8], host: &str, from: &str) -> Reply {
         "/api/project-forget" => {
             let confirm = args.get("confirm").and_then(Value::as_bool) == Some(true);
             manage::forget(&project, confirm)
+        }
+        "/api/run" => {
+            let (what, command) = (text("what"), text("c"));
+            let confirm = args.get("confirm").and_then(Value::as_bool) == Some(true);
+            manage::run(&project, &what, &command, confirm)
         }
         "/api/review" => review(&project, Value::Object(args)),
         "/api/press" => press(&project, &slug, &Value::Object(args)),
@@ -1634,22 +1640,13 @@ fn new_offer() -> Reply {
     Reply::json(&json!({ "projects": projects, "error": error }))
 }
 
-/// Project `project`'s root as the new feature dialog finds it.
-fn root_of(project: &Project) -> Result<layout::Root, String> {
-    let (dirs, ignore, bases) = crate::features::root_search(project);
-    match dirs.first() {
-        None => Err("It has no workspace folder".to_owned()),
-        Some(from) => layout::find_project_root(from, &dirs, &[], &ignore, &bases),
-    }
-}
-
 /// The open pull requests of each repository of `project` on GitHub, as
 /// the review dialog lists them: the user's own first, then the newest.
 fn pulls(project: &str) -> Reply {
     let Ok(project) = project_of(project) else {
         return Reply::error(404, "gerdr has no such project");
     };
-    let root = match root_of(&project) {
+    let root = match crate::features::project_root(&project) {
         Ok(root) => root,
         Err(why) => return Reply::json(&json!({ "repos": [], "error": why })),
     };
@@ -1710,7 +1707,7 @@ fn review(project: &str, args: Value) -> Reply {
     let Ok(p) = project_of(project) else {
         return Reply::error(404, "gerdr has no such project");
     };
-    let root = match root_of(&p) {
+    let root = match crate::features::project_root(&p) {
         Ok(root) => root,
         Err(why) => return Reply::json(&json!({ "error": why })),
     };

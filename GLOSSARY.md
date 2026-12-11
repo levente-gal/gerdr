@@ -128,6 +128,9 @@ _Avoid_: ACP client (gerdr's chat isn't one), bridge.
 **Grok**: the agent CLI (`grok`) Cursor's update switched `cursor-agent` to: Cursor's agent underneath, signed in to Cursor, its chats in `~/.grok/agent-host/sessions/<id>/session.sqlite`. An agent of its own in gerdr (`AgentKind::Grok`), beside Cursor; while `cursor-agent` leads into `~/.grok`, Cursor counts as not installed.
 _Avoid_: Grok CLI as a name for xAI's own CLI, Cursor (for a chat Grok ran).
 
+**Run command**: a command of a project's settings (`workflow.run`), by repository. A sandbox runs them from a feature's worktrees; a browser starts them from the main worktrees, each in a console of its own. See ADR 0025.
+_Avoid_: project run (an agent's work for a team).
+
 **Project run**: an agent's work for a team's project, of no one feature: the retro across features (the team's feature records since the last one) or the architecture review (the whole codebase, every so many days, nudging only its owner). It writes proposals; approved, they become issues on the team's tracker, or features, one per proposal.
 _Avoid_: team retro, scheduled run (nothing starts on its own).
 

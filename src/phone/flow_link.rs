@@ -9,8 +9,8 @@
 //! drops it, so an idle server doesn't keep the daemon up.
 //!
 //! It forwards only `Load`, `Subscribe`, `Command`, `DiffOf`, `Chat`,
-//! `Settings`, `SetSettings`, `SaveProject`, `ForgetProject` and a home setup
-//! dismissed (after its `Hello`): `forwarded` is the one place that says so.
+//! `Settings`, `SetSettings`, `SaveProject`, `ForgetProject`, `RunCommands`
+//! and a home setup dismissed (after its `Hello`): `forwarded` is the one place that says so.
 
 use std::{
     io::BufRead,
@@ -53,6 +53,7 @@ pub(crate) fn forwarded(request: &Request) -> bool {
             | Request::SetSettings { .. }
             | Request::SaveProject { .. }
             | Request::ForgetProject { .. }
+            | Request::RunCommands { .. }
             | Request::HomeSetup {
                 ask: Ask::Dismiss,
                 ..
@@ -437,6 +438,19 @@ pub(crate) fn keep_project(request: Request) -> Result<Kept, String> {
     match asked(request)? {
         Reply::Kept { kept } => Ok(kept),
         Reply::Error { why } => Err(why),
+        other => Err(format!("The flow daemon answered {other:?}")),
+    }
+}
+
+/// Do `ask` of project `project`'s run commands: what it answers.
+pub(crate) fn run_commands(
+    project: &str,
+    ask: crate::projects::run_commands::Ask,
+) -> Result<serde_json::Value, String> {
+    let project = project.to_owned();
+    match asked(Request::RunCommands { project, ask })? {
+        Reply::Done { value, .. } => Ok(value),
+        Reply::Refused { why, .. } | Reply::Error { why } => Err(why),
         other => Err(format!("The flow daemon answered {other:?}")),
     }
 }
