@@ -345,7 +345,7 @@ fn kept_by(name: &str, window: bool, running: bool) -> Option<String> {
 
 /// What forgetting a project with these unfinished features says.
 fn forget_body(unfinished: &[String]) -> String {
-    let files = "Its folders and files stay on disk.";
+    let files = "Its folders and files stay on disk; its gerdr settings go.";
     match unfinished.len() {
         0 => files.to_owned(),
         1 => format!("1 feature isn't finished: {}. {files}", unfinished[0]),
@@ -368,6 +368,9 @@ pub(super) fn forget(id: &str, confirm: bool) -> Reply {
         return refused(why);
     }
     let name = project.name;
+    if super::clone::busy(id) {
+        return refused(super::clone::BUSY.into());
+    }
     if !confirm {
         let unfinished = flow_link::with_view(|view| {
             let all = view.features.all.get(id).map_or(&[][..], Vec::as_slice);
@@ -396,9 +399,12 @@ pub(super) fn forget(id: &str, confirm: bool) -> Reply {
     }
     let project = id.to_owned();
     match flow_link::keep_project(Request::ForgetProject { project, seen }) {
-        Ok(Kept::Saved) => Reply::json(
-            &json!({ "said": [{ "text": format!("Forgot {name}"), "level": "success" }] }),
-        ),
+        Ok(Kept::Saved) => {
+            super::clone::forget(id);
+            Reply::json(
+                &json!({ "said": [{ "text": format!("Forgot {name}"), "level": "success" }] }),
+            )
+        }
         Ok(Kept::Edited) => refused(CHANGED.into()),
         Err(why) => refused(format!("Couldn't forget {name}: {why}")),
     }

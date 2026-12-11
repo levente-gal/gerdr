@@ -26,6 +26,10 @@ use crate::{
 
 /// Project `id`'s home setup, as the daemon last kept it.
 fn standing(id: &str) -> Standing {
+    // The id comes from the page: never a path out of the data folder.
+    if !projects::valid_id(id) {
+        return Standing::Idle;
+    }
     let raw = std::fs::read(daemon::path(&projects::data_dir(), id)).unwrap_or_default();
     serde_json::from_slice(&raw).unwrap_or(Standing::Idle)
 }

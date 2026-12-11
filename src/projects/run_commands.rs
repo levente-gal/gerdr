@@ -295,10 +295,15 @@ impl Daemon {
             let Ok(project) = dir.file_name().into_string() else {
                 continue;
             };
-            let book = (std::fs::read(dir.path().join("book.json")).ok())
-                .and_then(|raw| serde_json::from_slice(&raw).ok());
-            if let Some(book) = book {
-                self.runs().books.insert(project, book);
+            let path = dir.path().join("book.json");
+            let Ok(raw) = std::fs::read(&path) else {
+                continue;
+            };
+            match serde_json::from_slice(&raw) {
+                Ok(book) => {
+                    self.runs().books.insert(project, book);
+                }
+                Err(err) => tracing::warn!("run commands: {}: {err}", path.display()),
             }
         }
     }
@@ -675,7 +680,16 @@ impl Worker {
             seen: Some(seen),
         };
         match flow::keep(&Request::SaveProject { save })? {
-            Kept::Saved => Ok(()),
+            Kept::Saved => {
+                // As a save over the socket is: the window and the web see it.
+                self.with(|d| {
+                    d.engine().projects_changed();
+                    d.tell_everyone(flow::Reply::Project {
+                        project: self.project.clone(),
+                    });
+                });
+                Ok(())
+            }
             Kept::Edited => Err("its file was edited".into()),
         }
     }

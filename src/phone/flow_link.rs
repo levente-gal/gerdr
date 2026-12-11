@@ -9,9 +9,9 @@
 //! drops it, so an idle server doesn't keep the daemon up.
 //!
 //! It forwards only `Load`, `Subscribe`, `Command`, `DiffOf`, `Chat`,
-//! `Settings`, `SetSettings`, `SaveProject`, `ForgetProject`, `RunCommands`
-//! and a new project's home setup: looked at, started, gone on with, its
-//! files copied and dismissed (after its `Hello`). `forwarded` is the one
+//! `Settings`, `SetSettings`, `SaveProject`, `ForgetProject`, `RunCommands`,
+//! `LiveHooks` and a new project's home setup: looked at, started, gone on
+//! with, its files copied and dismissed (after its `Hello`). `forwarded` is the one
 //! place that says so.
 
 use std::{
@@ -56,6 +56,7 @@ pub(crate) fn forwarded(request: &Request) -> bool {
             | Request::SaveProject { .. }
             | Request::ForgetProject { .. }
             | Request::RunCommands { .. }
+            | Request::LiveHooks { .. }
             | Request::HomeSetup {
                 ask: Ask::Look { .. }
                     | Ask::Start { .. }
@@ -455,6 +456,17 @@ pub(crate) fn run_commands(
 ) -> Result<serde_json::Value, String> {
     let project = project.to_owned();
     match asked(Request::RunCommands { project, ask })? {
+        Reply::Done { value, .. } => Ok(value),
+        Reply::Refused { why, .. } | Reply::Error { why } => Err(why),
+        other => Err(format!("The flow daemon answered {other:?}")),
+    }
+}
+
+/// Ask `ask` of gerdr's live hooks: how they stand after it, or why not.
+pub(crate) fn live_hooks(
+    ask: crate::agents::integrations::live_hooks::Ask,
+) -> Result<serde_json::Value, String> {
+    match asked(Request::LiveHooks { ask })? {
         Reply::Done { value, .. } => Ok(value),
         Reply::Refused { why, .. } | Reply::Error { why } => Err(why),
         other => Err(format!("The flow daemon answered {other:?}")),

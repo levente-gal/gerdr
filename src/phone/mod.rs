@@ -442,6 +442,28 @@ fn refuse(request: &Request) -> Option<Reply> {
     }
 }
 
+/// gerdr's live hooks, asked `what` of the flow daemon: how they stand
+/// after it, with what it did said.
+fn hooks(what: &str) -> Reply {
+    use crate::agents::integrations::live_hooks::Ask;
+    let (ask, done) = match what {
+        "look" => (Ask::Look, ""),
+        "add" => (Ask::Add, "Agent chats now hear their agents at once"),
+        "undo" => (Ask::Undo, "gerdr's hooks are out"),
+        "decline" => (Ask::Decline, "gerdr adds no hooks"),
+        _ => return Reply::error(400, "Bad request"),
+    };
+    match flow_link::live_hooks(ask) {
+        Ok(mut look) => {
+            if !done.is_empty() {
+                look["said"] = json!([{ "text": done, "level": "success" }]);
+            }
+            Reply::json(&look)
+        }
+        Err(why) => Reply::error(502, &why),
+    }
+}
+
 fn answer(target: &str, icons: &Icons, from: &str) -> Reply {
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
     let query = parse_query(query);
@@ -463,6 +485,7 @@ fn answer(target: &str, icons: &Icons, from: &str) -> Reply {
         "/api/console" => manage::console(arg("p"), arg("c")),
         "/api/repo" => repos::page(arg("p"), arg("r"), arg("f")),
         "/api/home" => home::page(arg("p")),
+        "/api/hooks" => hooks("look"),
         "/api/folders" => manage::folders(arg("d")),
         "/api/new" => new_offer(),
         "/api/settings" => settings::page(arg("p")),
@@ -625,6 +648,7 @@ fn act(target: &str, body: &[u8], host: &str, from: &str) -> Reply {
             };
             home::start(&project, edits)
         }
+        "/api/hooks" => hooks(&text("what")),
         "/api/home" => {
             let (what, url) = (text("what"), text("url"));
             home::act(&project, &what, &url, &bools(args.get("ticked")))

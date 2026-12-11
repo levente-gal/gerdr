@@ -113,14 +113,18 @@ pub(super) fn missing(project: &Project) -> Value {
                     "log": log_tail(&project.id, n) })
         })
         .collect();
-    let repos = match to_clone(project) {
-        Ok((_, repos)) => repos,
-        Err(_) => Vec::new(),
+    // No shared file is no team project; one that can't be read says so.
+    let (repos, error) = match to_clone(project) {
+        Ok((_, repos)) => (repos, None),
+        Err(_) => {
+            let home = projects::home::of(project);
+            (Vec::new(), home.and_then(|home| shared::read(&home).err()))
+        }
     };
     let missing: Vec<Value> = (repos.iter())
         .map(|(repo, setup)| json!({ "folder": repo.folder, "url": repo.url, "setup": setup }))
         .collect();
-    json!({ "repos": missing, "cloning": cloning })
+    json!({ "repos": missing, "cloning": cloning, "error": error })
 }
 
 /// A repository to clone, with its setup commands.
@@ -176,8 +180,8 @@ pub(super) fn act(id: &str, what: &str, confirm: bool) -> Reply {
         Err(reply) => return reply,
     };
     let before = started(id);
-    if (0..before.len()).any(|n| code(id, n).is_none()) {
-        return refused("Its repositories are still being cloned".into());
+    if busy(id) {
+        return refused(BUSY.into());
     }
     match what {
         "dismiss" => {
@@ -210,6 +214,18 @@ pub(super) fn act(id: &str, what: &str, confirm: bool) -> Reply {
         }
         _ => Reply::error(400, "Bad request"),
     }
+}
+
+pub(super) const BUSY: &str = "Its repositories are still being cloned";
+
+/// Whether a script of project `id`'s runs.
+pub(super) fn busy(id: &str) -> bool {
+    (0..started(id).len()).any(|n| code(id, n).is_none())
+}
+
+/// Remove project `id`'s scripts and their logs: it is forgotten.
+pub(super) fn forget(id: &str) {
+    forget_scripts(id, started(id).len());
 }
 
 fn forget_scripts(id: &str, n: usize) {

@@ -236,10 +236,12 @@ pub(super) fn act(id: &str, name: &str, what: &str, branch: &str, confirm: bool)
         }
         "pull" => (runner::pull(dir, Pull::FastForward), format!("Pulled {on}")),
         "push" => {
+            if status.upstream.is_some() && status.ahead == 0 {
+                return refused(format!("{on} has no commits to push"));
+            }
             if !confirm {
                 let remote = status.remote.clone().unwrap_or_else(|| "its remote".into());
                 let body = match status.upstream {
-                    Some(_) if status.ahead == 0 => format!("{on} has no commits to push."),
                     Some(_) if status.ahead == 1 => format!("1 commit of {name} goes to {remote}."),
                     Some(_) => format!("{} commits of {name} go to {remote}.", status.ahead),
                     None => format!("{on} goes to {remote} as a new branch."),

@@ -258,14 +258,38 @@ function featureCards(d, at = "") {
 
 // The list: wide, its features are the sidebar's, so the page has the rest.
 async function list() {
-  const [d, { projects }] = await Promise.all([features(), get("/api/projects")]);
+  const [d, { projects }, hooks] = await Promise.all([features(), get("/api/projects"),
+    writable ? get("/api/hooks").catch(() => null) : null]);
   let html = d.problems.map((p) => `<p class="error">${esc(p)}</p>`).join("");
+  html += hooksCard(hooks);
   if (!wide()) html += featureCards(d);
   html += projectCards(projects, d.features);
   html += d.agents.map(workspaceAgents).join("");
   html += await pushCard();
   return { title: "gerdr", html };
 }
+
+// gerdr's live hooks, with no window to add them: asked once, then Undo.
+function hooksCard(h) {
+  if (h?.ask) {
+    return `<div class="card"><div class="small">Agent chats can hear their agents at once, and show their questions here.
+      gerdr adds its hooks to ${esc(h.missing.join(", "))} for that.</div>
+      <div class="buttons"><button class="primary" data-hooks="add">Add hooks</button><button data-hooks="decline">No</button></div></div>`;
+  }
+  if (!h?.added.length) return "";
+  return `<div class="card"><div class="quiet small">gerdr added its hooks to ${esc(h.added.join(", "))}.</div>
+    <div class="buttons"><button data-hooks="undo">Undo</button></div></div>`;
+}
+document.addEventListener("click", async (e) => {
+  const b = e.target.closest("button[data-hooks]");
+  if (!b) return;
+  const what = b.dataset.hooks;
+  if (what === "undo" && !(await sheetAsk({ title: "Take gerdr's hooks out?",
+    body: "Each file gets back what it held before. gerdr adds no hooks after this, in a window either.", go: "Take them out" }))) return;
+  if (what === "decline" && !(await sheetAsk({ title: "Add no hooks?",
+    body: "Agent chats then hear their agents only every few seconds. gerdr asks no more, in a window either.", go: "Add none" }))) return;
+  await ask("/api/hooks", { what });
+});
 
 // The projects, the one last used first: each opens its page.
 function projectCards(projects, features) {
@@ -318,13 +342,14 @@ document.addEventListener("click", async (e) => {
 // cloned and set up the last ones went.
 function missingSection(m) {
   const states = { running: "Cloning…", done: "Cloned and set up" };
+  const failed = m.error ? `<p class="error small">Couldn't read its shared file: ${esc(m.error)}</p>` : "";
   const ran = m.cloning.map((c) => `<details class="repo-file" data-id="${esc(`clone ${c.folder}`)}"${repoOpen.has(`clone ${c.folder}`) ? " open" : ""}><summary class="row"><span class="path">${esc(c.folder)}</span>
       <span class="small${c.state === "failed" ? " t-error" : ""}">${esc(states[c.state] || `Failed with exit code ${c.code}`)}</span></summary>
       <div class="term-box short"><pre class="term">${esc(c.log)}</pre></div></details>`).join("");
   const running = m.cloning.some((c) => c.state === "running");
   const repos = m.repos.map((r) => `<div class="row"><span class="two"><span><b>${esc(r.folder)}</b></span>
       <span class="quiet small">${esc(r.url)}${r.setup.length ? ` · then ${esc(r.setup.join("; "))}` : ""}</span></span></div>`).join("");
-  return (ran ? `<h2>Cloning <span class="count">${m.cloning.length}</span></h2>${ran}
+  return failed + (ran ? `<h2>Cloning <span class="count">${m.cloning.length}</span></h2>${ran}
       ${running ? "" : `<div class="buttons"><button data-missing="dismiss">Dismiss</button></div>`}` : "")
     + (m.repos.length ? `<h2>Missing repositories <span class="count">${m.repos.length}</span></h2>
       <p class="quiet small">The project's shared file lists these, but they aren't in its folder yet.</p>
@@ -365,7 +390,7 @@ function runSection(d) {
   return `<h2>Run <span class="count">${commands.length}</span></h2>
     ${failed ? `<p class="error small">${esc(failed)}</p>` : ""}
     ${commands.length ? `<div class="group">${commands.map(row).join("")}</div>`
-      : `<p class="quiet">No run commands. Add them in Project settings, under Sandbox.</p>`}
+      : failed ? "" : `<p class="quiet">No run commands. Add them in Project settings, under Sandbox.</p>`}
     ${doing ? `<p class="quiet small">${esc(doing)}</p>` : ""}
     ${buttons ? `<div class="buttons">${buttons}</div>` : ""}`;
 }

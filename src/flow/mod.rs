@@ -171,6 +171,11 @@ pub enum Request {
         project: String,
         seen: Option<u64>,
     },
+    /// gerdr's live hooks in the agents' files, for a client with no window
+    /// to add them. Answered `Done` with how they stand, or `Refused`.
+    LiveHooks {
+        ask: crate::agents::integrations::live_hooks::Ask,
+    },
     Quit,
 }
 
@@ -2389,6 +2394,19 @@ fn connection(id: u64, stream: Stream, state: &Mutex<Daemon>, path: &Path) {
                     } => daemon.set_settings(&project, *settings, base),
                     Request::HomeSetup { project, ask } => daemon.home_setup(&project, ask),
                     Request::RunCommands { project, ask } => daemon.run_commands(&project, ask),
+                    Request::LiveHooks { ask } => {
+                        match crate::agents::integrations::live_hooks::answer(ask) {
+                            Ok(value) => Reply::Done {
+                                value,
+                                said: Vec::new(),
+                                changed: Vec::new(),
+                            },
+                            Err(why) => Reply::Refused {
+                                why,
+                                level: Level::Error,
+                            },
+                        }
+                    }
                     Request::Facts { facts } => {
                         if let Some(s) = daemon.state.subscribers.iter_mut().find(|s| s.id == id) {
                             s.facts = Some(*facts);
