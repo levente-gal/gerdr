@@ -597,7 +597,8 @@ impl SettingsPanel {
         let mark = match tabular {
             false => cells.pop().unwrap_or_default(),
             true => {
-                if let Some(last) = cells.last_mut().filter(|_| armed) {
+                // The Stages have no such column: there the footer says it.
+                if let Some(last) = cells.last_mut().filter(|_| armed && !stages) {
                     *last = again();
                 }
                 String::new()
@@ -691,7 +692,7 @@ impl SettingsPanel {
         // The forms, of a setting a row, need no titles.
         let (titles, widths): (&[&str], &[i32]) = match self.sheet {
             _ if finding => (&rows::FOUND, &[100, 200, 0, 120]),
-            Sheet::Section(AGENTS) => (rows::columns(AGENTS), &[116, 0, 136, 136]),
+            Sheet::Section(AGENTS) => (rows::columns(AGENTS), &[116, 170, 0, 136]),
             Sheet::Section(REPOS) => (&rows::REPO_COLUMNS, &[170, 0, 130, 120]),
             _ => (&["", ""], &[160, 0]),
         };
@@ -970,6 +971,7 @@ mod tests {
     fn a_row_is_removed_by_the_second_del_in_a_row() {
         let rows = [row(Item::Before), row(Item::After)];
         let mut panel = SettingsPanel::new("p".into());
+        panel.sheet = Sheet::Section(REPOS);
         assert_eq!(press(&mut panel, Keysym::Delete, &rows), None);
         // Moved off it, the next Del is a first one again.
         press(&mut panel, Keysym::Down, &rows);
@@ -984,6 +986,17 @@ mod tests {
             press(&mut panel, Keysym::Delete, &rows),
             Some(Outcome::Remove(Item::After))
         );
+    }
+
+    #[test]
+    fn an_armed_stage_keeps_its_machine() {
+        let mut stage = row(Item::Stage(crate::feature::Stage::Build));
+        stage.cells.push("This machine".into());
+        let rows = [stage];
+        let mut panel = SettingsPanel::new("p".into());
+        press(&mut panel, Keysym::Delete, &rows);
+        let shown = panel.view("app", rows.to_vec(), &sheets());
+        assert_eq!(shown.rows[0].cells[3], "This machine");
     }
 
     #[test]

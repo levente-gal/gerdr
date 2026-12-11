@@ -891,7 +891,7 @@ function settingRows(rows, at, to) {
   const quiet = (x) => x.quiet ? ` class="quiet"` : "";
   const picks = (x, key) => button(key, "menu", "pick", `<span${quiet(x)}>${esc(x.value)}</span>`,
     ` aria-label="${esc(`${x.ask}: ${x.value}`)}"`);
-  const more = (r, key) => button(key, "menu", "more", "⋯", ` aria-label="${esc(`More for ${r.value || r.ask}`)}"`);
+  const more = (r, key) => button(key, "menu", "more", "⋯", ` aria-label="${esc(`More for ${r.ask}`)}"`);
   const choices = (r, key) => `<div class="seg" role="group" aria-label="${esc(r.ask)}">${r.choices.map((c, k) =>
     button(key, k, "", esc(c), ` aria-pressed="${k === r.on}"`)).join("")}</div>`;
   // How it stands beside the shared file.

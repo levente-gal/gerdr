@@ -2261,6 +2261,23 @@ mod tests {
         let all = rows(4, &p, &known);
         assert_eq!(all[0].cells, ["Start commands", "make up", "Changed"]);
         assert_eq!(all[1].cells[2], "");
+        // A repository's checks, none of its own, mark its row adding one.
+        let checks = [SharedMark {
+            key: "workflow.verify".into(),
+            label: "checks".into(),
+            mark: Mark::Changed,
+            parts: [("api".to_owned(), Mark::Changed)].into(),
+            record: None,
+        }];
+        let mut q = project();
+        q.workflow.base.insert("api".into(), "main".into());
+        let known_checks = Known {
+            marks: &checks,
+            ..self::known(&[], &skills)
+        };
+        let overview = rows(REPOS, &q, &known_checks);
+        let adds = overview.iter().find(|r| r.item == Item::AddLine("api".into())).unwrap();
+        assert_eq!(adds.cells[3], "Changed");
         let folder = all.iter().find(|r| r.item.shared().is_empty()).unwrap();
         assert_eq!(folder.cells[2], "Never shared");
         let actions: Vec<MenuAction> = (menu(&p, &Item::Before, &known).into_iter())
