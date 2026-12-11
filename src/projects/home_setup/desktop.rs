@@ -3,10 +3,9 @@
 
 use std::path::{Path, PathBuf};
 
-use smithay::{
-    input::keyboard::{Keysym, ModifiersState},
-    utils::{Logical, Point},
-};
+use crate::geometry::{Logical, Point};
+use crate::keys::ModifiersState;
+use xkeysym::Keysym;
 
 use super::form::{self, Kind, Outcome, Page};
 use super::{Ask, Standing};

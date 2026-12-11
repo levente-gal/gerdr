@@ -7,10 +7,9 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use smithay::{
-    input::keyboard::{Keysym, ModifiersState},
-    utils::{Logical, Size},
-};
+use crate::geometry::{Logical, Size};
+use crate::keys::ModifiersState;
+use xkeysym::Keysym;
 
 use super::add::ignore_line;
 use super::{

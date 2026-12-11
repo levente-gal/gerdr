@@ -9,14 +9,19 @@
 //! through, the address each machine answered at last) in
 //! `~/.local/share/gerdr/state.json`.
 
+#[cfg(test)]
+pub(crate) mod fixtures;
 pub(crate) mod home;
 pub(crate) mod home_setup;
+#[cfg(feature = "desktop")]
 pub(crate) mod hooks;
 pub(crate) mod list;
 pub(crate) mod lock;
 pub(crate) mod menu;
 pub(crate) mod quit;
+#[cfg(feature = "desktop")]
 pub(crate) mod records;
+#[cfg(feature = "desktop")]
 pub(crate) mod reload;
 pub(crate) mod rename;
 pub(crate) mod restart;
@@ -25,7 +30,9 @@ pub(crate) mod settings;
 pub(crate) mod settings_panel;
 pub(crate) mod settings_rows;
 pub(crate) mod shared;
+#[cfg(feature = "desktop")]
 pub(crate) mod shared_clone;
+#[cfg(feature = "desktop")]
 mod shared_open;
 pub(crate) mod shared_sync;
 pub(crate) mod team;

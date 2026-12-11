@@ -6,12 +6,7 @@ use std::{
 };
 
 use super::CopyFile;
-use crate::{
-    feature::layout::main_top,
-    git::runner,
-    machines::repos::same_url,
-    sys::fs::private,
-};
+use crate::{feature::layout::main_top, git::runner, machines::repos::same_url, sys::fs::private};
 
 /// Folders nothing is copied out of, with any named a cache.
 const SKIPPED: &[&str] = &[

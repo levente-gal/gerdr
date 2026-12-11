@@ -16,6 +16,8 @@
 //!
 //! The OS seam for the keyring (ADR 0017).
 
+#[cfg(feature = "desktop")]
+mod desktop;
 #[cfg_attr(target_os = "linux", path = "linux.rs")]
 mod imp;
 

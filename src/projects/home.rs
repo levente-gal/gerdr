@@ -98,8 +98,8 @@ impl Shown {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::projects::hooks::tests::TempDir;
-    use crate::projects::hooks::tests::project;
+    use crate::projects::fixtures::TempDir;
+    use crate::projects::fixtures::project;
 
     #[test]
     fn commands_run_in_the_folder_holding_the_workspaces() {

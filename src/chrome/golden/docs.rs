@@ -551,7 +551,7 @@ pub(super) fn doc_tab_buffer(
     theme: Theme,
     scale: f64,
 ) -> MemoryRenderBuffer {
-    let area = smithay::utils::Rectangle::from_size((w, TAB_HEIGHT).into());
+    let area = crate::geometry::Rectangle::from_size((w, TAB_HEIGHT).into());
     painter.repos(view, area, scale, theme.page_palette())
 }
 
@@ -565,7 +565,7 @@ pub(super) fn doc_pages() -> [(&'static str, crate::chrome::DocPageView); 5] {
               Kept for a day.\n\n| Tries | Wait |\n|---|---|\n| 5 | 1 min |\n";
     let blocks = Arc::new(crate::text::markdown::blocks(md));
     let page = |w: i32, top: f64| crate::chrome::DocPageView {
-        rect: smithay::utils::Rectangle::from_size((w, 560).into()),
+        rect: crate::geometry::Rectangle::from_size((w, 560).into()),
         blocks: blocks.clone(),
         was: None,
         top,

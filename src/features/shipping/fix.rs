@@ -6,11 +6,11 @@
 //! staged, a folder on the wrong branch, a login) goes to an agent of the
 //! feature's own, told what failed and where git's output is.
 
+#[cfg(feature = "desktop")]
+mod desktop;
+
+use crate::feature::{self, Feature, Stage, ship};
 use crate::features::shipping::change::ShipChange;
-use crate::{
-    Gerdr,
-    feature::{self, Feature, Stage, ship},
-};
 
 /// What a fix round from a Ship problem is about, in its toasts, log and
 /// file names.
@@ -44,27 +44,6 @@ fn hook_text(title: &str, why: &str, log: &str) -> String {
     format!(
         "# Ship problem\n\nShipping \u{201c}{title}\u{201d} stopped: a git hook refused it.\n\n```\n{why}\n```\n\ngit's full output is at the end of {log}. Run what the hook runs in the feature's worktrees, find what fails on the feature's code, fix it and commit. Don't push, and never skip the hook.\n"
     )
-}
-
-impl Gerdr {
-    /// Say `text`, why shipping feature `slug` stopped, with a way to have
-    /// an agent plan its fix.
-    pub(crate) fn ship_failed(&mut self, project: &str, slug: &str, text: String) {
-        let action =
-            crate::ui::menu::MenuAction::FixShipProblem(project.to_owned(), slug.to_owned());
-        let fix = Some(("Plan fix".to_owned(), action));
-        self.toast_with(text, crate::ui::toast::Level::Error, fix);
-    }
-
-    /// Have an agent fix why shipping feature `slug` stopped (see the
-    /// flow's own): its tab opens in the feature's workspace.
-    pub(crate) fn fix_ship_problem(&mut self, project: &str, slug: &str, planning: bool) {
-        if self.ensure_feature_workspace(project, slug).is_none() {
-            return;
-        }
-        let run = crate::features::shipping::run::ShipRun::FixProblem { planning };
-        self.ship_run(project, slug, run);
-    }
 }
 
 impl crate::flow::engine::Engine {

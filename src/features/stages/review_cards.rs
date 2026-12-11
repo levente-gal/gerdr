@@ -15,9 +15,10 @@ use crate::{
     },
     features::{PanelOutcome, can_edit_note, shown_notes, stage_mark},
     git::repos::review::Comment,
+    keys::ModifiersState,
     ui::key_table::{self, Binding},
 };
-use smithay::input::keyboard::{Keysym, ModifiersState};
+use xkeysym::Keysym;
 
 /// One item a review stage's page shows as a card.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1340,7 +1341,7 @@ mod tests {
     }
 
     fn at_plan_review(suggestions: Vec<Suggestion>) -> Feature {
-        use crate::features::tests::{feature, repo};
+        use crate::features::fixtures::{feature, repo};
         let mut f = feature("p", vec![repo("api", true)], 2);
         f.plan_review = Some(crate::feature::plan_review::PlanReview {
             n: 1,

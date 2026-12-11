@@ -9,8 +9,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+use calloop::channel;
 use serde_json::Value;
-use smithay::reexports::calloop::channel;
 
 use super::{
     Event, Item, Source,
@@ -1236,8 +1236,7 @@ mod tests {
         drop(tail);
         thread.join().expect("thread ends");
         let mut got = Vec::new();
-        let mut events_loop =
-            smithay::reexports::calloop::EventLoop::<Vec<String>>::try_new().unwrap();
+        let mut events_loop = calloop::EventLoop::<Vec<String>>::try_new().unwrap();
         events_loop
             .handle()
             .insert_source(events, |event, _, got: &mut Vec<String>| {

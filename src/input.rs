@@ -31,25 +31,26 @@
 
 use std::time::{Duration, Instant};
 
+use calloop::timer::{TimeoutAction, Timer};
 use smithay::{
     backend::input::{
         AbsolutePositionEvent, Axis, AxisSource, ButtonState, Event, InputBackend, InputEvent,
         KeyState, KeyboardKeyEvent, PointerAxisEvent, PointerButtonEvent,
     },
     input::{
-        keyboard::{FilterResult, Keycode, Keysym, ModifiersState},
+        keyboard::FilterResult,
         pointer::{AxisFrame, ButtonEvent, MotionEvent},
     },
-    reexports::{
-        calloop::timer::{TimeoutAction, Timer},
-        wayland_server::protocol::wl_surface::WlSurface,
-    },
-    utils::{Logical, Point, SERIAL_COUNTER},
+    reexports::wayland_server::protocol::wl_surface::WlSurface,
+    utils::SERIAL_COUNTER,
 };
+use xkeysym::{KeyCode as Keycode, Keysym};
 
 use crate::{
     Gerdr, REORDER_START, REPEAT_DELAY, REPEAT_RATE, Reorder, Reorderable,
     chrome::{self, BarHit, FieldSpot},
+    geometry::{Logical, Point},
+    keys::ModifiersState,
     overlay,
     ui::menu::MenuAction,
     ui::rename::RenameTarget,
@@ -101,6 +102,11 @@ impl Gerdr {
     }
 
     /// The seat's pointer: added at startup, never taken away.
+    /// Where the pointer is.
+    pub(crate) fn pointer_at(&self) -> Point<f64, Logical> {
+        self.pointer().current_location().into()
+    }
+
     pub(crate) fn pointer(&self) -> smithay::input::pointer::PointerHandle<Gerdr> {
         (self.seat.get_pointer()).expect("the seat gets its pointer at startup")
     }
@@ -139,7 +145,7 @@ impl Gerdr {
                 let output_geo = (self.space.output_geometry(&self.output))
                     .expect("the output is mapped at startup");
                 let pos = event.position_transformed(output_geo.size) + output_geo.loc.to_f64();
-                self.pointer_moved(pos, event.time_msec());
+                self.pointer_moved(pos.into(), event.time_msec());
             }
             InputEvent::PointerButton { event, .. } => {
                 self.button_event(event.button_code(), event.state(), event.time_msec());
@@ -193,7 +199,7 @@ impl Gerdr {
                     .unwrap_or(handle.modified_sym());
                 let key = keys::Key {
                     code,
-                    mods: *mods,
+                    mods: mods.into(),
                     sym,
                     typed: handle.modified_sym(),
                     pressed,
@@ -269,7 +275,7 @@ impl Gerdr {
     /// A button went down or came up: pointer routing decides who gets
     /// it (see `ui::pointer`), then what it asked for is done, in order.
     pub(crate) fn button_event(&mut self, button: u32, state: ButtonState, time: u32) {
-        let at = self.pointer().current_location();
+        let at = self.pointer_at();
         let effects = if state == ButtonState::Released {
             let input = pointer::ReleaseInput {
                 grabbing: self.grabbing_overlay().is_some(),
@@ -604,7 +610,7 @@ impl Gerdr {
     /// Start holding the active workspace's row, the active tab or a pane,
     /// where the pointer is.
     pub(crate) fn hold(&mut self, what: Reorderable) {
-        let from = self.pointer().current_location();
+        let from = self.pointer_at();
         self.ui.mouse.grab = Some(Grab::Reorder(Reorder {
             what,
             from,
@@ -673,9 +679,9 @@ impl Gerdr {
         }
         pointer.motion(
             self,
-            under,
+            under.map(|(surface, at)| (surface, at.into())),
             &MotionEvent {
-                location: pos,
+                location: pos.into(),
                 serial,
                 time,
             },
@@ -739,14 +745,14 @@ impl Gerdr {
     /// Re-run pointer focus after the windows under the cursor changed.
     pub fn refresh_pointer_focus(&mut self) {
         let pointer = self.pointer();
-        let location = pointer.current_location();
+        let location = self.pointer_at();
         let under = self.pointer_client(location);
         let time = self.start_time.elapsed().as_millis() as u32;
         pointer.motion(
             self,
-            under,
+            under.map(|(surface, at)| (surface, at.into())),
             &MotionEvent {
-                location,
+                location: location.into(),
                 serial: SERIAL_COUNTER.next_serial(),
                 time,
             },

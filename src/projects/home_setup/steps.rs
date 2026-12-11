@@ -566,8 +566,8 @@ fn holds(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::projects::fixtures::TempDir;
     use crate::projects::home_setup::Entry;
-    use crate::projects::hooks::tests::TempDir;
 
     #[test]
     fn what_is_not_ticked_is_ignored_whatever_its_name() {

@@ -1156,13 +1156,30 @@ fn a_double_click_on_the_bar_presses_no_other_button() {
     let last = (t, at, "Fix".to_owned());
     let soon = t + Duration::from_millis(150);
     // The button changed under the pointer: the second press is not it.
-    assert!(other_button_again(&last, soon, at, "Review in diff"));
+    assert!(crate::features::desktop::other_button_again(
+        &last,
+        soon,
+        at,
+        "Review in diff"
+    ));
     // The same button again, a late press, a press elsewhere: all taken.
-    assert!(!other_button_again(&last, soon, at, "Fix"));
+    assert!(!crate::features::desktop::other_button_again(
+        &last, soon, at, "Fix"
+    ));
     let late = t + crate::input::MULTI_CLICK;
-    assert!(!other_button_again(&last, late, at, "Review in diff"));
+    assert!(!crate::features::desktop::other_button_again(
+        &last,
+        late,
+        at,
+        "Review in diff"
+    ));
     let off: Point<f64, Logical> = (800.0, 200.0).into();
-    assert!(!other_button_again(&last, soon, off, "Add comment\u{2026}"));
+    assert!(!crate::features::desktop::other_button_again(
+        &last,
+        soon,
+        off,
+        "Add comment\u{2026}"
+    ));
 }
 
 #[test]

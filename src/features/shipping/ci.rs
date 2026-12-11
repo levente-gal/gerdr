@@ -204,7 +204,7 @@ mod tests {
     #[test]
     fn only_open_pull_requests_failed_checks_are_sent() {
         let mut f = Feature::default();
-        f.repos.push(crate::features::tests::repo("api", true));
+        f.repos.push(crate::features::fixtures::repo("api", true));
         f.shipping.prs.push(Pr {
             repo: "api".into(),
             url: "https://github.com/o/api/pull/3".into(),

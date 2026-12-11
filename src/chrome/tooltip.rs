@@ -8,9 +8,9 @@ use super::{
     Painter, Palette, Rect, SHADOW, band, detail_font_size, git_branch, icon_sdf, line, rect_px,
     repos::draw_counted, small_font_size,
 };
+use crate::geometry::{Logical, Rectangle, Size};
 use crate::git::GitStatus;
 use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
-use smithay::utils::{Logical, Rectangle, Size};
 
 /// A tooltip: this high, its text this far in from its ends, the keycap
 /// this far after the text, this far from what it is about, and at least
@@ -308,7 +308,7 @@ mod tests {
         TOOLTIP_GAP, TOOLTIP_MARGIN, TOOLTIP_ROWS_BOTTOM, TooltipRow, TooltipView, tooltip_height,
         tooltip_layout, tooltip_row,
     };
-    use smithay::utils::{Logical, Size};
+    use crate::geometry::{Logical, Size};
 
     fn size(w: i32) -> Size<i32, Logical> {
         (w, tooltip_height()).into()

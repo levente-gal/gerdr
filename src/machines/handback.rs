@@ -10,8 +10,10 @@
 //! Nothing is left behind for later: with the flow daemon there out of reach,
 //! the hand back is refused at once.
 
+#[cfg(feature = "desktop")]
+mod desktop;
+
 use crate::{
-    Gerdr,
     feature::{Status, lease},
     features::{Busy, Done, Job},
     flow::{Reply, engine::Engine},
@@ -72,14 +74,6 @@ fn stale(
         std::cmp::Ordering::Greater => {
             Some("It changed just before: hand it back again".to_owned())
         }
-    }
-}
-
-impl Gerdr {
-    /// Hand feature `slug` back to the machine it was taken over from: the
-    /// flow daemon asks the one there to take it.
-    pub(crate) fn hand_back(&mut self, project: &str, slug: &str) {
-        self.flow_act::<()>(project, slug, crate::flow::Act::HandBack);
     }
 }
 

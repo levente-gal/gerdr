@@ -1052,6 +1052,7 @@ mod tests {
 
     impl Fixture {
         /// Workspace `name` in folder `dir`, of the repository at `git`.
+        #[cfg(feature = "desktop")]
         fn workspace(&mut self, name: &str, dir: &str, git: Option<GitStatus>) {
             let mut view = WorkspaceView::new(name.into(), WorkspaceKind::Project, &[]);
             view.git = git.map(std::sync::Arc::new);
@@ -1180,6 +1181,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "desktop")]
     fn agents_needing_a_look_once_each() {
         let mut f = Fixture::default();
         f.workspace("a", "/a", None);
@@ -1227,6 +1229,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "desktop")]
     fn agent_fingerprints_follow_their_state() {
         let mut f = Fixture::default();
         f.workspace("a", "/a", None);
@@ -1243,6 +1246,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "desktop")]
     fn a_repository_shared_by_workspaces_is_one_item() {
         let mut f = Fixture::default();
         f.workspace("a", "/r", Some(dirty("/r")));
@@ -1261,6 +1265,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "desktop")]
     fn git_needs_a_look_for_any_mark() {
         let mut f = Fixture::default();
         f.workspace(
@@ -1329,6 +1334,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "desktop")]
     fn worktrees_needing_a_look_once_each() {
         let worktree = |path: &str, merged: bool, dirty: bool| Worktree {
             path: path.into(),
@@ -1362,6 +1368,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "desktop")]
     fn ci_lists_failures_and_reviews() {
         let mut f = Fixture::default();
         f.workspace("a", "/r", Some(git("/r")));
@@ -1416,6 +1423,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "desktop")]
     fn the_inbox_button_counts_blocked_agents_reviews_and_long_lived_failures() {
         let mut f = Fixture::default();
         f.workspace("a", "/r", Some(git("/r")));
@@ -1639,6 +1647,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "desktop")]
     fn gates_come_first_and_count_on_the_inbox_button() {
         let mut f = Fixture::default();
         f.workspace("a", "/r", Some(git("/r")));
@@ -1669,6 +1678,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "desktop")]
     fn issues_of_the_project_and_linear() {
         let mut f = Fixture::default();
         f.workspace("a", "/r", Some(git("/r")));
@@ -1706,6 +1716,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "desktop")]
     fn the_teams_ready_issues_are_listed_once_and_can_start_a_feature() {
         let mut f = Fixture::default();
         f.workspace("a", "/r", Some(git("/r")));
@@ -1769,6 +1780,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "desktop")]
     fn what_couldnt_be_read_says_why_instead_of_staying_empty() {
         let mut f = Fixture::default();
         f.workspace("a", "/r", Some(git("/r")));
@@ -1807,6 +1819,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "desktop")]
     fn ci_that_couldnt_be_read_says_why_under_pull_requests() {
         let mut f = Fixture::default();
         f.workspace("a", "/r", Some(git("/r")));
@@ -1832,6 +1845,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "desktop")]
     fn todos_open_and_linked_by_record() {
         let mut f = Fixture::default();
         f.workspace("a", "/a", None);
@@ -1893,6 +1907,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "desktop")]
     fn tickets_keep_their_board_order() {
         let mut f = Fixture::default();
         // The ticket repository is a workspace too: its issues show once,

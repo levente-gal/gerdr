@@ -7,7 +7,8 @@
 //! read with `keys::hint_key`, which gives the key's own symbol, as a press
 //! has it (K8): rows match on that and the modifiers, never on `typed`.
 
-use smithay::input::keyboard::{Keysym, ModifiersState};
+use crate::keys::ModifiersState;
+use xkeysym::Keysym;
 
 /// One key of a panel, for context `C`, doing `A`.
 pub struct Binding<C, A> {

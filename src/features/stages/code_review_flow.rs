@@ -654,7 +654,7 @@ mod tests {
             .expect("stage");
         let f = Feature {
             repos: feature(&api).repos,
-            ..crate::features::tests::feature("f", Vec::new(), at)
+            ..crate::features::fixtures::feature("f", Vec::new(), at)
         };
         let store = crate::projects::Store::default();
         let list = diff_of(&f, &store, None, None);

@@ -213,6 +213,9 @@ Ctrl+R in it draws it again).
 cargo test
 ```
 
+`cargo build --no-default-features` builds a gerdr with no window, for
+`gerdr --flow` and `gerdr --web` only. `./check-headless.sh` checks it.
+
 To try a change at near-release speed, `cargo build --profile fast` builds
 `target/fast/gerdr`. After a one-file change it rebuilds in about a
 quarter of the time. Its painting is about twice as slow as release, so

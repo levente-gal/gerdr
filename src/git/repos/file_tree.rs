@@ -9,13 +9,14 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use smithay::input::keyboard::{Keysym, ModifiersState};
+use xkeysym::Keysym;
 
 use crate::{
     chrome::{Check, Density, DirLine, FileLine, LineState, RepoLine, ReposView, TreeLine},
     git::Change,
     git::diff_view::{CheckOf, DiffView, Moved, Place, Section, bounds, in_dir, move_to, showing},
     git::repos::{Grouping, Selected, key, standing},
+    keys::ModifiersState,
     ui::key_table::{self, Binding},
     ui::scroll::{Bounds, Scroll},
 };

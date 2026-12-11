@@ -1,5 +1,10 @@
 //! A stage's page and the feature tab's whole view.
 
+#[cfg(feature = "desktop")]
+mod desktop;
+#[cfg(feature = "desktop")]
+pub(super) use desktop::tab_bounds;
+
 use super::*;
 
 /// `stage`'s page of `feature`, its buttons `actions`.
@@ -1442,20 +1447,6 @@ pub(super) fn tab_view(
         view.review_keys = !panel.rail_keys;
     }
     view
-}
-
-/// How far `col` of the tab laid out as `layout` scrolls, for its
-/// `Scroll`: in pixels, a notch as the sidebar's.
-pub(super) fn tab_bounds(layout: &chrome::FeatureTabLayout, col: TabColumn) -> Bounds {
-    let view = layout.columns[col as usize].map_or(0, |r| r.size.h);
-    Bounds {
-        max: f64::from(layout.scroll_room(col)),
-        notch: TAB_NOTCH,
-        unit: 1.0,
-        next: 1.0,
-        prev: 1.0,
-        view: f64::from(view),
-    }
 }
 
 /// What AI review says merging `feature` risks, where it says it: in the

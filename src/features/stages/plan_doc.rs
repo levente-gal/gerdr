@@ -10,10 +10,12 @@
 //! written from them, and once Plan review is done, they are frozen: only to
 //! read, each key saying why.
 
+#[cfg(feature = "desktop")]
+mod desktop;
+
 use std::path::Path;
 
 use crate::{
-    Gerdr,
     feature::{
         Feature, Stage, Status,
         plan_review::{Placed, Source, State, Suggestion, place},
@@ -21,10 +23,11 @@ use crate::{
         review_items::{self, ItemOf},
     },
     features::stages::doc_review::DocFile,
-    features::stages::review_cards::ItemAct,
-    git::diff::FileDiff,
-    git::repos::review::{self, Comment, Flag, Quoted},
-    git::worktrees::diff::{Env, WorktreeDiff},
+    git::{
+        diff::FileDiff,
+        repos::review::{self, Comment, Flag, Quoted},
+        worktrees::diff::{Env, WorktreeDiff},
+    },
 };
 
 /// Why the suggestions can't be decided while the final plan is written,
@@ -254,135 +257,6 @@ impl WorktreeDiff {
     }
 }
 
-impl Gerdr {
-    /// Review feature `slug`'s suggestions where they apply in the plan:
-    /// its Suggestions tab, the cursor on the first still to decide.
-    pub(crate) fn review_in_plan(&mut self, project: &str, slug: &str) {
-        let first = (self.feature(project, slug))
-            .and_then(|f| f.plan_review.as_ref()?.first_open())
-            .map(|s| s.id.clone());
-        self.open_suggestions(project, slug, first);
-    }
-
-    /// Show suggestion `id` of feature `slug` where it applies in the plan,
-    /// the cursor on it.
-    pub(crate) fn show_in_plan(&mut self, project: &str, slug: &str, id: &str) {
-        self.open_suggestions(project, slug, Some(id.to_owned()));
-    }
-
-    /// Open (or show) feature `slug`'s Suggestions tab, the cursor going to
-    /// `focus` if given.
-    fn open_suggestions(&mut self, project: &str, slug: &str, focus: Option<String>) {
-        self.open_doc_tab(project, slug, DocFile::Suggestions);
-        self.suggestions_follow(Some((project, slug)), focus);
-    }
-
-    /// Bring what shows Plan review's suggestions in line with the record:
-    /// as the record changes, and as the watch reads a rewrite in.
-    pub(crate) fn plan_doc_follows(&mut self) {
-        self.suggestions_follow(None, None);
-    }
-
-    /// The Suggestions tabs, of feature `only` or of any: by workspace and
-    /// tab, with their feature.
-    fn suggestion_tabs(&self, only: Option<(&str, &str)>) -> Vec<(usize, usize, String, String)> {
-        let mut tabs = Vec::new();
-        for (w, ws) in self.workspaces.iter().enumerate() {
-            for (t, tab) in ws.tabs.iter().enumerate() {
-                let Some(doc) = tab.review().and_then(|r| r.wd.doc()) else {
-                    continue;
-                };
-                let wanted = only.is_none_or(|(p, s)| doc.project == p && doc.slug == s);
-                if doc.file == DocFile::Suggestions && wanted {
-                    tabs.push((w, t, doc.project.clone(), doc.slug.clone()));
-                }
-            }
-        }
-        tabs
-    }
-
-    /// Lay the suggestions again in the Suggestions tabs (of feature `only`,
-    /// or of any) whose record changed, or, with `focus`, the cursor going
-    /// to it. A comment being written there waits: they are laid once it is
-    /// kept.
-    fn suggestions_follow(&mut self, only: Option<(&str, &str)>, focus: Option<String>) {
-        for (w, t, project, slug) in self.suggestion_tabs(only) {
-            let fresh = SuggestionsOf::of(self.feature(&project, &slug), focus.clone());
-            let Some(mode) = self.workspaces[w].tabs[t].review().map(|r| r.mode) else {
-                continue;
-            };
-            let env = self.doc_env(mode);
-            let Some(review) = self.workspaces[w].tabs[t].review_mut() else {
-                continue;
-            };
-            let wd = &mut review.wd;
-            let Some(doc) = wd.kind.doc_mut() else {
-                continue;
-            };
-            if wd.diff.editing.is_some() || doc.suggestions.as_ref() == Some(&fresh) {
-                continue;
-            }
-            doc.suggestions = Some(fresh);
-            wd.place_suggestions(env);
-        }
-    }
-
-    /// The feature whose Suggestions tab shows.
-    fn shown_suggestions(&self) -> Option<(String, String)> {
-        let doc = self.wd()?.doc()?;
-        (doc.file == DocFile::Suggestions).then(|| (doc.project.clone(), doc.slug.clone()))
-    }
-
-    /// Suggestion `id`, flagged on the plan, decided: in the findings' words
-    /// (Fix is accept, Dismiss reject, Reopen clear). Decided, the cursor
-    /// goes on to the next still to decide.
-    pub(crate) fn plan_doc_decide(&mut self, id: &str, decision: Decision) {
-        let Some((project, slug)) = self.shown_suggestions() else {
-            return;
-        };
-        let next = (!matches!(decision, Decision::Reopen))
-            .then(|| self.wd()?.diff.next_undecided(id))
-            .flatten();
-        let before = self.suggestion_of(&project, &slug, id).cloned();
-        self.apply_suggestion(&project, &slug, id, ItemAct::Decide(decision));
-        // Refused, or a question's answer field opened: the cursor stays.
-        if next.is_some() && self.suggestion_of(&project, &slug, id) != before.as_ref() {
-            self.suggestions_follow(Some((&project, &slug)), next);
-        }
-    }
-
-    /// The user's own suggestion `id`, flagged on the plan, deleted (with
-    /// Undo).
-    pub(crate) fn plan_doc_delete_own(&mut self, id: &str) {
-        if let Some((project, slug)) = self.shown_suggestions() {
-            self.apply_suggestion(&project, &slug, id, ItemAct::DeleteOwn);
-        }
-    }
-
-    /// Suggestion `id`, flagged on the plan, reworded in its dialog: its
-    /// change, or what one of the user's own says.
-    pub(crate) fn plan_doc_edit(&mut self, id: &str) {
-        if let Some((project, slug)) = self.shown_suggestions() {
-            self.apply_suggestion(&project, &slug, id, ItemAct::Edit);
-        }
-    }
-
-    /// The user's comment on suggestion `id`, written on the plan, kept: a
-    /// question's answer. Emptied, it is deleted (with Undo).
-    pub(crate) fn plan_doc_note(&mut self, id: &str, text: &str) {
-        let Some((project, slug)) = self.shown_suggestions() else {
-            return;
-        };
-        match text.is_empty() {
-            true => self.apply_suggestion(&project, &slug, id, ItemAct::DeleteComment),
-            false => {
-                self.note_suggestion(&project, &slug, id, text);
-                self.plan_doc_follows();
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -521,7 +395,7 @@ mod tests {
 
     #[test]
     fn suggestions_freeze_while_written_from_and_once_done() {
-        let mut f = crate::features::tests::feature("login", Vec::new(), 2);
+        let mut f = crate::features::fixtures::feature("login", Vec::new(), 2);
         f.plan_review = Some(PlanReview {
             n: 1,
             stamp: Some((1, 1)),
@@ -533,7 +407,7 @@ mod tests {
         assert_eq!(frozen(Some(&f)).is_none(), open);
         f.plan_review.as_mut().unwrap().writing = true;
         assert_eq!(frozen(Some(&f)), Some(WRITING));
-        let mut done = crate::features::tests::feature("login", Vec::new(), 3);
+        let mut done = crate::features::fixtures::feature("login", Vec::new(), 3);
         done.plan_review = f.plan_review.clone();
         assert_eq!(frozen(Some(&done)), Some(DONE));
         assert_eq!(frozen(None), Some("That feature is gone"));
@@ -589,8 +463,8 @@ mod tests {
         wd
     }
 
-    fn press(wd: &mut WorktreeDiff, shift: bool, sym: smithay::input::keyboard::Keysym) {
-        let mods = smithay::input::keyboard::ModifiersState {
+    fn press(wd: &mut WorktreeDiff, shift: bool, sym: xkeysym::Keysym) {
+        let mods = crate::keys::ModifiersState {
             shift,
             ..Default::default()
         };
@@ -629,7 +503,7 @@ mod tests {
 
     #[test]
     fn a_suggestions_keys_say_its_words_and_signal_its_kind() {
-        use smithay::input::keyboard::Keysym;
+        use xkeysym::Keysym;
         let mut wd = flagged(vec![suggestion("r1-1")], None);
         assert_eq!(on(&wd).as_deref(), Some("r1-1"));
         let shown = labels(&wd);
@@ -700,7 +574,7 @@ mod tests {
 
     #[test]
     fn a_question_is_answered_before_it_is_accepted() {
-        use smithay::input::keyboard::Keysym;
+        use xkeysym::Keysym;
         let question = Suggestion {
             kind: Kind::Question,
             ..suggestion("r1-1")
@@ -727,7 +601,7 @@ mod tests {
 
     #[test]
     fn a_frozen_suggestion_refuses_every_key_saying_why() {
-        use smithay::input::keyboard::Keysym;
+        use xkeysym::Keysym;
         let noted = Suggestion {
             note: "Mine".into(),
             ..suggestion("r1-1")

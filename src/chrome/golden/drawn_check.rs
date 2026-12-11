@@ -5,6 +5,7 @@
 
 use super::super::*;
 use super::*;
+use crate::geometry::{Point, Size};
 
 /// The output the surfaces are laid out on.
 fn output() -> Size<i32, Logical> {

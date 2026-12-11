@@ -477,8 +477,8 @@ mod tests {
 
     use super::*;
     use crate::git::runner::{self, Reach};
+    use crate::projects::fixtures::TempDir;
     use crate::projects::home_setup::{Github, RepoPlan, Review};
-    use crate::projects::hooks::tests::TempDir;
     use crate::sys::ipc::Stream;
 
     fn git(dir: &Path, args: &[&str]) -> String {
@@ -1000,7 +1000,7 @@ esac
         let home = tmp.0.join("home");
         let (daemon, _said) = daemon(&tmp, &[]);
         let mut held = daemon.lock().unwrap();
-        let mut shop = crate::projects::hooks::tests::project(&[]);
+        let mut shop = crate::projects::fixtures::project(&[]);
         (shop.id, shop.session) = ("shop".into(), "gerdr-shop".into());
         let herdr = crate::flow::engine::Fake::default();
         let opened = herdr.opened.clone();

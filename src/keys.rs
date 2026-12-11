@@ -21,16 +21,35 @@
 //! action's old name are reported (see `problems`), and the defaults stand
 //! in for what they spoil.
 
+#[cfg(feature = "desktop")]
+mod desktop;
+#[cfg(not(feature = "desktop"))]
+mod headless;
+
 use std::{collections::BTreeMap, sync::Arc};
 
 use serde::Deserialize;
-use smithay::input::keyboard::{Keysym, ModifiersState, xkb};
+use xkeysym::Keysym;
 
 use crate::{
     Action, ZoomStep,
     chrome::{Help, HelpPress},
     panes::layout::{Dir, Side},
 };
+#[cfg(feature = "desktop")]
+use desktop::{char_of, name_of, named, typed_as};
+#[cfg(not(feature = "desktop"))]
+use headless::{char_of, name_of, named, typed_as};
+
+/// The modifiers held as a key comes, read from the keyboard's state.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ModifiersState {
+    pub ctrl: bool,
+    pub alt: bool,
+    pub shift: bool,
+    /// The Super (Windows) key.
+    pub logo: bool,
+}
 
 const DEFAULT_PREFIX: &str = "Ctrl+B";
 
@@ -746,7 +765,6 @@ fn read_hint(keys: &str) -> Option<(ModifiersState, Keysym)> {
         alt: mods.alt,
         shift: mods.shift,
         logo: mods.logo,
-        ..Default::default()
     };
     Some((mods, sym))
 }
@@ -774,58 +792,6 @@ struct Layout {
 }
 
 impl Layout {
-    /// The layout xkb compiles from `layout` (and the environment's
-    /// `XKB_DEFAULT_*` when `env`), as the seat's keyboard does with no
-    /// names; `None` without xkb's data.
-    fn compile(layout: &str, env: bool) -> Option<Self> {
-        let flags = match env {
-            true => xkb::CONTEXT_NO_FLAGS,
-            false => xkb::CONTEXT_NO_ENVIRONMENT_NAMES,
-        };
-        let context = xkb::Context::new(flags);
-        let keymap = xkb::Keymap::new_from_names(
-            &context,
-            "",
-            "",
-            layout,
-            "",
-            None,
-            xkb::KEYMAP_COMPILE_NO_FLAGS,
-        )?;
-        let shift = 1 << keymap.mod_get_index(xkb::MOD_NAME_SHIFT);
-        let mut codes = Vec::new();
-        keymap.key_for_each(|_, code| codes.push(code));
-        let layouts = keymap.num_layouts();
-        // The key's own symbol in `group`; one typing something other than
-        // ASCII is taken from another group typing ASCII there, as the
-        // seat does for a key pressed.
-        let own = |code, group| -> Option<Keysym> {
-            let sym = *keymap.key_get_syms_by_level(code, group, 0).first()?;
-            if sym.key_char().is_none_or(|c| c.is_ascii()) {
-                return Some(sym);
-            }
-            let ascii = (0..layouts).filter(|g| *g != group).find_map(|g| {
-                let other = *keymap.key_get_syms_by_level(code, g, 0).first()?;
-                other
-                    .key_char()
-                    .is_some_and(|c| c.is_ascii() && !c.is_ascii_control())
-                    .then_some(other)
-            });
-            Some(ascii.unwrap_or(sym))
-        };
-        let mut keys = Vec::new();
-        for group in 0..layouts {
-            let mut state = xkb::State::new(&keymap);
-            state.update_mask(shift, 0, 0, 0, 0, group);
-            for &code in &codes {
-                if let Some(sym) = own(code, group) {
-                    keys.push((sym, state.key_get_one_sym(code)));
-                }
-            }
-        }
-        Some(Self { keys })
-    }
-
     /// The key typing `sym`, and whether it takes Shift: on a key of its
     /// own first, else with Shift.
     fn typing(&self, sym: Keysym) -> Option<(Keysym, bool)> {
@@ -876,7 +842,7 @@ fn char_label(sym: Keysym) -> String {
 fn key_sym(name: &str) -> Option<Keysym> {
     let mut chars = name.chars();
     let sym = match (chars.next(), chars.next()) {
-        (Some(c), None) => xkb::utf32_to_keysym(c.to_lowercase().next().unwrap_or(c) as u32),
+        (Some(c), None) => typed_as(c.to_lowercase().next().unwrap_or(c)),
         _ => {
             let name = match name.to_ascii_lowercase().as_str() {
                 "esc" => "Escape",
@@ -886,10 +852,7 @@ fn key_sym(name: &str) -> Option<Keysym> {
                 "pgdn" => "Page_Down",
                 _ => name,
             };
-            match xkb::keysym_from_name(name, xkb::KEYSYM_NO_FLAGS) {
-                Keysym::NoSymbol => xkb::keysym_from_name(name, xkb::KEYSYM_CASE_INSENSITIVE),
-                sym => sym,
-            }
+            named(name)
         }
     };
     (sym != Keysym::NoSymbol).then_some(sym)
@@ -905,12 +868,10 @@ fn key_label(sym: Keysym) -> String {
         Keysym::Delete => return "Del".into(),
         _ => {}
     }
-    match char::from_u32(xkb::keysym_to_utf32(sym))
-        .filter(|c| !c.is_control() && !c.is_whitespace())
-    {
+    match char_of(sym).filter(|c| !c.is_control() && !c.is_whitespace()) {
         Some(c) => c.to_uppercase().collect(),
         None => {
-            let name = xkb::keysym_get_name(sym);
+            let name = name_of(sym);
             let mut chars = name.chars();
             chars
                 .next()
@@ -1261,7 +1222,8 @@ fn help(prefix: Chord, bindings: &[(Chord, usize)], reach: Reach) -> Help {
 
 #[cfg(test)]
 mod tests {
-    use smithay::input::keyboard::{Keysym, ModifiersState};
+    use crate::keys::ModifiersState;
+    use xkeysym::Keysym;
 
     use super::{ACTIONS, Chord, Keymap};
     use crate::{
@@ -1283,6 +1245,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "desktop")] // reads a US layout, which takes xkb
     fn default_help() {
         let help = Keymap::default().help();
         let rows: Vec<_> = help

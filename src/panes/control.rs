@@ -32,18 +32,16 @@ use std::{
     time::{Duration, Instant},
 };
 
-use smithay::{
-    reexports::calloop::{
-        channel,
-        timer::{TimeoutAction, Timer},
-    },
-    utils::{Logical, Point, Rectangle},
+use calloop::{
+    channel,
+    timer::{TimeoutAction, Timer},
 };
 
 use crate::{
     Action, Gerdr, Pane, Tab,
     agents::cli,
     chrome::{self, BarButton, BarButtons, BarHit, BarStatus, Help, PaneBarView, Rect},
+    geometry::{Logical, Point, Rectangle},
     panes::herdr::{AgentStatus, Herdr, PaneState, Process, ProcessInfo},
     panes::layout::Dir,
     panes::prepare::{self, Plan, Prep, Shell, Step, Tools},

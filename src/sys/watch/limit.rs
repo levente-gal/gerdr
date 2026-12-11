@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use super::{LIMIT_SOURCE, RAISED_FILE, Usage, raise_line, usage};
 
-use smithay::reexports::calloop::channel;
+use calloop::channel;
 
 use crate::{Gerdr, ui::confirm::Then, ui::menu::MenuAction, ui::toast::Level};
 

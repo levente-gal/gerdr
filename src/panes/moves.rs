@@ -9,10 +9,9 @@
 //! The keys (`move-left` …), the pane bar's menu and a pane dragged by its
 //! bar (see `pane_drag`) all end up here.
 
-use smithay::utils::{Logical, Rectangle};
-
 use crate::{
     DIVIDER, Expected, Gerdr, Pane, SPLIT_RATIO, Tab,
+    geometry::{Logical, Rectangle},
     panes::herdr,
     panes::layout::{self, Dir, Node, Side},
 };

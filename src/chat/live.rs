@@ -28,6 +28,7 @@ use super::Item;
 use crate::panes::herdr::AgentSession;
 
 mod asks;
+#[cfg(feature = "desktop")]
 pub(crate) mod serve;
 
 pub use asks::Asks;

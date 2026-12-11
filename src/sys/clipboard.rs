@@ -12,18 +12,16 @@ use std::{
     sync::Mutex,
 };
 
+use calloop::{LoopHandle, channel};
 use calloop_wayland_source::WaylandSource;
-use smithay::{
-    reexports::calloop::{LoopHandle, channel},
-    wayland::selection::{
-        SelectionTarget,
-        data_device::{
-            SelectionRequestError, clear_data_device_selection,
-            request_data_device_client_selection, set_data_device_selection,
-        },
-        primary_selection::{
-            clear_primary_selection, request_primary_client_selection, set_primary_selection,
-        },
+use smithay::wayland::selection::{
+    SelectionTarget,
+    data_device::{
+        SelectionRequestError, clear_data_device_selection, request_data_device_client_selection,
+        set_data_device_selection,
+    },
+    primary_selection::{
+        clear_primary_selection, request_primary_client_selection, set_primary_selection,
     },
 };
 use wayland_client::{

@@ -10,13 +10,16 @@
 //! `activate`, `clipboard` and `host_idle` are the desktop's (Wayland),
 //! not the OS's; `paths` is plain text.
 
+#[cfg(feature = "desktop")]
 pub(crate) mod activate;
+#[cfg(feature = "desktop")]
 pub(crate) mod clipboard;
 pub(crate) mod clock;
 pub(crate) mod dirs;
 pub(crate) mod elevate;
 pub(crate) mod fs;
 pub(crate) mod host;
+#[cfg(feature = "desktop")]
 pub(crate) mod host_idle;
 pub(crate) mod ipc;
 pub(crate) mod isolate;

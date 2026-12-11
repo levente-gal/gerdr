@@ -1,7 +1,7 @@
 //! The highlight over the place a pane held by its bar would land.
 
+use crate::geometry::{Logical, Size};
 use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
-use smithay::utils::{Logical, Size};
 
 use super::{Canvas, Palette, physical};
 

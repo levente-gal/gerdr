@@ -4,18 +4,22 @@
 //! their body and its squash as its message (`ship::pr_body`,
 //! `ship::squash_message`).
 
+#[cfg(feature = "desktop")]
+mod desktop;
+
 use crate::features::shipping::change::ShipChange;
 use std::path::Path;
 
 use crate::{
-    Gerdr,
     feature::{
         Feature, SUMMARY_FILE, Stage, Status,
         agents::{command_line, with_prompt},
         store,
     },
-    features::prompts,
-    features::stages::agents::{vars, write_prompt},
+    features::{
+        prompts,
+        stages::agents::{vars, write_prompt},
+    },
 };
 
 /// What tells each repository's diff, for the prompt: "- <worktree>: `git
@@ -107,24 +111,5 @@ impl crate::flow::engine::Engine {
         if asked {
             self.show_success(format!("{agent} is writing the summary"));
         }
-    }
-}
-
-impl Gerdr {
-    /// Open feature `slug`'s summary to edit, written or not yet.
-    pub(crate) fn edit_ship_summary(&mut self, project: &str, slug: &str) {
-        // A pull request's review has its own words over its comments.
-        let file = match self.feature(project, slug).and_then(|f| f.pull()) {
-            Some(_) => crate::feature::pr_submit::BODY_FILE,
-            None => SUMMARY_FILE,
-        };
-        let path = store::dir(None, project, slug).join(file);
-        if !path.exists()
-            && let Err(err) = std::fs::write(&path, "")
-        {
-            tracing::warn!("making {}: {err}", path.display());
-            return self.show_error(format!("Couldn't make {}: {err}", path.display()));
-        }
-        self.open_in_zed(&path, crate::panes::launch::Place::Tab, "the summary");
     }
 }

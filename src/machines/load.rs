@@ -12,8 +12,10 @@
 //! for a setup asks where to go once that's over, and by then the setup itself has
 //! made that machine look busy: it would go on to the next, and set up there too.
 
+#[cfg(feature = "desktop")]
+mod desktop;
+
 use crate::{
-    Gerdr,
     feature::{Feature, Stage, now},
     machines::work::Placed,
 };
@@ -96,8 +98,6 @@ fn choose(here: &Seat, machines: &[Seat]) -> Option<String> {
     }
     Some(best.id.clone())
 }
-
-impl Gerdr {}
 
 impl crate::flow::engine::Engine {
     /// What gerdr started lately on machine `id`, `None` for this one.

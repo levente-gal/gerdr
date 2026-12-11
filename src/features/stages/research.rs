@@ -6,10 +6,13 @@
 //! and the agent at rest, gerdr closes its tab, logs it and tells
 //! Discover's agent. The brief cites an answer as `(R1)`.
 
+#[cfg(feature = "desktop")]
+mod desktop;
+
 use std::time::{Duration, Instant};
 
 use crate::{
-    Gerdr, agents,
+    agents,
     ai_work::SendKind,
     feature::{
         Feature, Stage, Status,
@@ -17,8 +20,10 @@ use crate::{
         artifacts::{self, Ask},
         store,
     },
-    features::prompts,
-    features::stages::agents::{stamp, vars, write_prompt},
+    features::{
+        prompts,
+        stages::agents::{stamp, vars, write_prompt},
+    },
     panes::herdr::AgentStatus,
 };
 
@@ -342,19 +347,6 @@ impl crate::flow::engine::Engine {
         };
         self.close_herdr_pane(&pane);
         None
-    }
-}
-
-impl Gerdr {
-    /// Run research `id` of feature `slug` again, from its card: a fresh
-    /// agent once there is room, started by the flow daemon.
-    pub(crate) fn rerun_research(&mut self, project: &str, slug: &str, id: u32) {
-        let change = ResearchChange::Rerun { id };
-        let act = crate::flow::Act::Research { change };
-        let refused: Option<String> = self.flow_act(project, slug, act);
-        if let Some(why) = refused {
-            self.show_warning(why);
-        }
     }
 }
 

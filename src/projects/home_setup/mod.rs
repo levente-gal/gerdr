@@ -14,7 +14,9 @@ use serde::{Deserialize, Serialize};
 pub(crate) mod add;
 pub(crate) mod copy;
 pub(crate) mod daemon;
+#[cfg(feature = "desktop")]
 pub(crate) mod desktop;
+#[cfg(feature = "desktop")]
 pub(crate) mod form;
 pub(crate) mod found;
 pub(crate) mod steps;
@@ -220,7 +222,7 @@ pub(crate) fn home_of(project: &super::Project) -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use crate::projects::hooks::tests::{TempDir, project};
+    use crate::projects::fixtures::{TempDir, project};
 
     #[test]
     fn a_home_repository_holds_others_or_says_it_will() {

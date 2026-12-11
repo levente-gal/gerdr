@@ -2,9 +2,12 @@
 //! and the state kept with it (ADR 0009 "Panel jobs"). `Gerdr` reads its
 //! fields, but changes them only through these.
 
+#[cfg(feature = "desktop")]
+mod desktop;
+
 use std::time::Instant;
 
-use smithay::utils::{Logical, Point};
+use crate::geometry::{Logical, Point};
 
 use super::{Asked, CardNote, FeaturePanel, FeatureTab, RepoSource};
 use crate::chrome::{self, FeatureTabHit, MatchKey, TabArea, TabColumn, TextSpot};
@@ -139,19 +142,6 @@ impl FeaturePanel {
     /// Its review, made or not.
     pub(crate) fn review_mut(&mut self) -> Option<&mut crate::git::worktrees::diff::WorktreeDiff> {
         self.review.as_deref_mut()
-    }
-
-    /// A press at `pos` on the bar's button `label`: whether it is the
-    /// other half of a press on another button just now
-    /// (`other_button_again`), kept as the last press when not.
-    pub(crate) fn press_bar(&mut self, pos: Point<f64, Logical>, label: String) -> bool {
-        let now = Instant::now();
-        let again = (self.bar_press.as_ref())
-            .is_some_and(|last| super::other_button_again(last, now, pos, &label));
-        if !again {
-            self.bar_press = Some((now, pos, label));
-        }
-        again
     }
 
     /// The pointer is over `hit` of the tab, or none.
@@ -330,6 +320,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "desktop")]
     fn a_press_on_another_bar_button_just_now_is_its_other_half() {
         let mut p = panel("p", "a");
         let at = Point::from((10.0, 10.0));

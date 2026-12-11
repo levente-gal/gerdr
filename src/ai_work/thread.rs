@@ -24,9 +24,9 @@ use std::{
     time::{Duration, Instant, UNIX_EPOCH},
 };
 
+use calloop::channel;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use smithay::reexports::calloop::channel;
 
 use super::{
     AgentKind, BlobRef, Chat, Event, FORMAT, Line, Report, blobs,

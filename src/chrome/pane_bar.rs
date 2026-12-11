@@ -21,9 +21,9 @@ use super::{
     pane_bar_height, physical, rect_px, restart_arrow, rounded_rect, segment, send, status_dot,
     status_mark, stop, terminal, text_lines, zoom_corners,
 };
+use crate::geometry::{Logical, Point, Rectangle, Size};
 use crate::panes::herdr::AgentStatus;
 use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
-use smithay::utils::{Logical, Point, Rectangle, Size};
 
 /// The strip along the top edge of the focused pane's bar: this high.
 pub const FOCUS_STRIP: i32 = 2;

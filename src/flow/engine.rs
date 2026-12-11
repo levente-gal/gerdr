@@ -16,7 +16,7 @@ use super::{Act, Display, Level, Reply, State};
 use crate::feature::Feature;
 use crate::features::FeatureJobs;
 use crate::{
-    Theme,
+    chrome::Theme,
     panes::{herdr::AgentStatus, layout::Dir, prepare::Prep},
 };
 
@@ -713,13 +713,11 @@ impl Engine {
 
     /// Whether this machine is `id`.
     pub(crate) fn is_this_machine(id: &str) -> bool {
-        crate::Gerdr::is_this_machine(id)
+        crate::machines::views::own_id().as_deref() == Some(id)
     }
 
     /// Where the threads send what they came to (set up by the daemon).
-    pub(crate) fn feature_sender(
-        &self,
-    ) -> Option<smithay::reexports::calloop::channel::Sender<crate::features::Done>> {
+    pub(crate) fn feature_sender(&self) -> Option<calloop::channel::Sender<crate::features::Done>> {
         self.jobs.done.clone()
     }
 
@@ -1773,7 +1771,7 @@ mod tests {
     fn the_patch_watch_probes_the_watched_and_shown_features_once_at_a_time() {
         let root = root("watch");
         let (mut engine, _) = engine(&root);
-        let (tx, _rx) = smithay::reexports::calloop::channel::channel();
+        let (tx, _rx) = calloop::channel::channel();
         engine.jobs.done = Some(tx);
         let feature = |slug: &str| Feature {
             project: "p".into(),
@@ -2125,7 +2123,7 @@ mod tests {
         let f = Feature {
             project: "p".into(),
             slug: "a".into(),
-            repos: vec![crate::features::tests::repo("r", true)],
+            repos: vec![crate::features::fixtures::repo("r", true)],
             ..Default::default()
         };
         engine.view.features.all.insert("p".into(), vec![f]);

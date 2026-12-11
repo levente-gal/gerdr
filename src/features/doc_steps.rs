@@ -8,8 +8,9 @@
 
 use std::time::Instant;
 
-use smithay::input::keyboard::{Keysym, ModifiersState};
-use smithay::utils::{Logical, Point};
+use crate::geometry::{Logical, Point};
+use crate::keys::ModifiersState;
+use xkeysym::Keysym;
 
 use super::doc_tab::{DocMode, Pane, ReviewTab};
 use super::file_page::{self, CardOf, Spot};

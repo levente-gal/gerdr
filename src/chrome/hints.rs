@@ -7,7 +7,7 @@ use super::{
     Painter, Palette, Rect, band, footer_row, footer_rows, key_font_size, keycap_text, line,
     measure, rect_px, small_font_size,
 };
-use smithay::utils::{Logical, Point, Rectangle};
+use crate::geometry::{Logical, Point, Rectangle};
 
 /// How high the ground under a hovered hint is at most.
 fn hint_hover_height() -> i32 {
@@ -201,7 +201,7 @@ impl Painter {
 mod tests {
     use super::{footer_hint_spots, hint_at, hint_spots};
     use crate::chrome::{Rect, footer_height, footer_row};
-    use smithay::utils::Rectangle;
+    use crate::geometry::Rectangle;
 
     fn rect(x: i32, y: i32, w: i32, h: i32) -> Rect {
         Rectangle::new((x, y).into(), (w, h).into())

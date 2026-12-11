@@ -11,10 +11,11 @@
 //! every key but the prefix, which acts over them as far as they let it;
 //! a chat takes the keys the prefix doesn't.
 
-use smithay::input::keyboard::{Keycode, Keysym, ModifiersState};
+use xkeysym::{KeyCode as Keycode, Keysym};
 
 use crate::{
     Action,
+    keys::ModifiersState,
     overlay::{Keys, Overlay},
     state::KeyState,
     ui::{Ui, text_field},

@@ -3,7 +3,7 @@
 
 use std::{io::Read, path::Path};
 
-use smithay::reexports::calloop::{
+use calloop::{
     Interest, Mode, PostAction,
     generic::Generic,
     timer::{TimeoutAction, Timer},
@@ -106,12 +106,7 @@ impl Gerdr {
 
     /// Take in what pane `event.pane`'s agent says, by connection `conn`
     /// (`stream`, to answer an ask on).
-    pub(crate) fn live_event(
-        &mut self,
-        mut event: LiveEvent,
-        conn: u64,
-        stream: Option<Stream>,
-    ) {
+    pub(crate) fn live_event(&mut self, mut event: LiveEvent, conn: u64, stream: Option<Stream>) {
         let now = super::now_ms();
         if event.at_ms <= 0 || event.at_ms > now {
             event.at_ms = now;

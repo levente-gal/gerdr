@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 use super::{
     Canvas, Painter, Palette, Rect, font_size, icon_sdf, line, physical, small_font_size, spinner,
 };
+use crate::geometry::{Logical, Point, Rectangle, Size};
 use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
-use smithay::utils::{Logical, Point, Rectangle, Size};
 
 /// The spinner: its side, the gap under it, and how long one turn takes.
 pub const SPINNER_SIZE: i32 = 24;
@@ -199,7 +199,7 @@ impl Painter {
 mod tests {
     use super::{PlaceholderButton, PlaceholderView, SPINNER_SIZE, placeholder_layout};
     use crate::chrome::{Rect, inside};
-    use smithay::utils::{Logical, Point};
+    use crate::geometry::{Logical, Point};
     use std::time::Instant;
 
     #[test]

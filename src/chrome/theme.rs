@@ -602,6 +602,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "desktop")]
     fn code_colours_read_on_every_row_of_a_diff() {
         use super::super::repos::{DIFF_TINT, DIFF_WORD_TINT, PICKED_LIT};
         use super::super::search::{CARET_TINT, CHOSEN_TINT};
@@ -697,6 +698,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "desktop")]
     fn status_colours_read_as_text_marks_and_badges() {
         for (name, p) in [
             ("One Dark", &ONE_DARK),

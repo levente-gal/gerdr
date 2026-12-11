@@ -19,7 +19,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use smithay::input::keyboard::{Keysym, ModifiersState};
+use xkeysym::Keysym;
 
 use crate::{
     chrome::{
@@ -34,6 +34,7 @@ use crate::{
     git::repos::diff_edit::{FileEdit, Put, Register},
     git::repos::review::{self, Comment, Quoted, Review},
     git::repos::{key, unpad},
+    keys::ModifiersState,
     text::find,
     ui::key_table::{self, Binding},
     ui::scroll::{Bounds, Scroll},

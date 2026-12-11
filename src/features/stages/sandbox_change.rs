@@ -2,6 +2,9 @@
 //! (`flow::Act::Sandbox`): the desktop starts and stops it and says what
 //! came of it; the daemon keeps it.
 
+#[cfg(feature = "desktop")]
+mod desktop;
+
 use serde_json::{Value, json};
 
 use crate::feature::{self, sandbox_run::SandboxRun};
@@ -33,24 +36,6 @@ pub enum SandboxChange {
     Pages {
         pages: Vec<crate::feature::sandbox_pages::Page>,
     },
-}
-
-impl crate::Gerdr {
-    /// Have the flow daemon make `change` to feature `slug`: its answer.
-    pub(crate) fn sandbox_change<T: serde::de::DeserializeOwned + Default>(
-        &mut self,
-        project: &str,
-        slug: &str,
-        change: SandboxChange,
-    ) -> T {
-        self.flow_act(
-            project,
-            slug,
-            crate::flow::Act::Sandbox {
-                change: Box::new(change),
-            },
-        )
-    }
 }
 
 impl crate::flow::engine::Engine {

@@ -904,6 +904,7 @@ name = "gerdr"
 version = "0.1.0"
 dependencies = [
  "aes-gcm",
+ "calloop 0.14.5",
  "calloop-wayland-source 0.4.1",
  "comrak",
  "cosmic-text",
@@ -930,6 +931,7 @@ dependencies = [
  "wayland-client",
  "wayland-protocols",
  "wayland-protocols-wlr",
+ "xkeysym",
  "zstd",
  "zune-jpeg",
 ]

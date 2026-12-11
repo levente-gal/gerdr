@@ -276,7 +276,10 @@ How to use it:
 ## G. Gate before merge
 
 - **G1** `cargo build`, `cargo clippy` and `cargo test --bin gerdr` with 0
-  warnings.
+  warnings. Then `./check-headless.sh`: gerdr still builds without the
+  window, and its tests pass (ADR 0023). Code that needs the window goes in
+  a `desktop.rs` behind the `desktop` feature; a test that needs it gets
+  `#[cfg(feature = "desktop")]`.
 - **G2** A new or changed surface has a golden case (a group's cases in
   `chrome/golden/<area>.rs`, hashes in `chrome/golden/hashes.txt`). Bless
   a hash (`GERDR_BLESS=1 cargo test --bin gerdr chrome::golden`) only after

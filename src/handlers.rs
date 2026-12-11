@@ -84,7 +84,7 @@ impl CompositorHandler for Gerdr {
                 window.on_commit();
                 // Drawn at its new size: now it goes where that size fits.
                 if let Some(&(was, loc)) = self.pending_place.get(&root.id())
-                    && window.geometry().size != was
+                    && window.geometry().size != was.into()
                 {
                     self.pending_place.remove(&root.id());
                     self.space.map_element(window, loc, false);
