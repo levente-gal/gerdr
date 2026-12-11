@@ -15,7 +15,7 @@ use super::{
     gutter_track, hints_height, label_font_size, line, project_menu_input, query_text,
     small_font_size,
 };
-use crate::ui::text_field::Line;
+use crate::{agents::icons::AgentIcon, ui::text_field::Line};
 
 #[cfg(feature = "desktop")]
 pub use desktop::*;
@@ -66,6 +66,11 @@ const RAIL_UNDER: i32 = 16;
 /// The room either side of a row's button's label, and the widest the box
 /// opening a row's menu gets.
 const ROW_ACTION_PAD: i32 = 8;
+/// The room the line down the rows takes of their first cells, and its dots'
+/// size; a cell's icon's.
+const STOP_ROOM: i32 = 22;
+const STOP_DOT: i32 = 8;
+const CELL_ICON: i32 = 14;
 const MENU_BOX: i32 = 320;
 /// The room either side of a segment's label.
 const SEGMENT_PAD: i32 = 24;
@@ -117,17 +122,32 @@ pub struct StatsRow {
     pub mark: (String, bool),
     /// Its buttons, at its right end.
     pub buttons: Vec<&'static str>,
-    /// What its last cell is picked with, in place of its text alone.
-    pub control: Option<StatsControl>,
+    /// What its cells (by index) are set with, in place of their text alone.
+    pub controls: Vec<(usize, StatsControl)>,
+    /// An icon ahead of a cell's text, by the cell's index.
+    pub icon: Option<(usize, AgentIcon)>,
+    /// Where it is on the line down the first cells.
+    pub stop: Option<StatsStop>,
 }
 
-/// What a row's last cell is picked with.
+/// A row on a line from the first row to the last: the line starts or ends
+/// there, or the row is beside a stop without being one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StatsStop {
+    pub first: bool,
+    pub last: bool,
+    pub aside: bool,
+}
+
+/// What a row's cell is set with.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StatsControl {
     /// A box that opens its menu.
     Menu,
+    /// A box it is typed in.
+    Field,
     /// One of these, the one picked by index.
-    Choice([&'static str; 2], usize),
+    Choice(Vec<&'static str>, usize),
 }
 
 /// A page the rail lists: its name, what to know of it, and whether it is
@@ -216,7 +236,8 @@ pub enum StatsHit {
     Delete(usize),
     /// A row's button, by its index there.
     Button(usize, usize),
-    /// A row's control: its choice by index, or the box opening its menu.
+    /// A row's control: its choice by index, or the box of a cell by the
+    /// cell's.
     Control(usize, usize),
     Hint(usize),
     /// Anywhere else on it.

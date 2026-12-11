@@ -6,10 +6,10 @@
 //! section each and a repository each, the rows of the one picked right of
 //! them, and over those the search, which looks in every section.
 //!
-//! The Agents section has a row per stage that starts an agent, or runs on
-//! a machine: its agent, the skills its agent is told to use and its
-//! machine. Repositories lists the project's, and the page of each what it
-//! checks, sets up, runs in a sandbox, cleans up and copies; Flow how
+//! The Stages section has a row per stage that starts an agent, or runs on
+//! a machine, down a line as they go: its agent, the skills its agent is
+//! told to use and its machine, a box each opening its menu. Repositories lists the project's, and the page of each what it
+//! checks, sets up, runs in a sandbox, cleans up and copies; Features how
 //! features go, Sandbox what their sandboxes are told, Project its start and stop
 //! commands, ticket repositories and folders on machines (what they list is
 //! `settings_rows`). Enter or a click on a row opens a menu of what it can
@@ -34,7 +34,7 @@ use xkeysym::Keysym;
 use crate::{
     chrome::{
         self, StatsColumn, StatsControl, StatsEdit, StatsFocus, StatsHit, StatsPage, StatsRow,
-        StatsView,
+        StatsStop, StatsView,
     },
     geometry::{Logical, Point},
     keys::ModifiersState,
@@ -59,6 +59,8 @@ pub(crate) enum Outcome {
     Remove(Item),
     /// Run this row's command.
     Run(Item),
+    /// Set this.
+    Set(Setting),
     /// Save the field being edited.
     Save,
 }
@@ -267,6 +269,8 @@ pub struct SettingsPanel {
     keys: bool,
     /// The row edited in place, and what is typed there.
     edit: Option<(Item, TextField)>,
+    /// What the menu opened last is of.
+    menu_of: Option<Item>,
     /// What the row edited held as it opened: it isn't saved over another.
     edit_was: String,
     /// The row Del was pressed on once.
@@ -534,9 +538,15 @@ impl SettingsPanel {
                         MORE => Some(Outcome::Menu(item)),
                         _ => self.enter(item),
                     },
-                    // The one picked already stays.
-                    StatsHit::Control(_, k) => match row_control(row) {
-                        Some(StatsControl::Choice(_, on)) if on == k => None,
+                    StatsHit::Control(_, k) => match (&item, item.choices().get(k)) {
+                        (Item::Stage(stage), _) => Some(Outcome::Menu(match k {
+                            1 => Item::Agent(*stage),
+                            2 => Item::Skills(*stage),
+                            _ => Item::Machine(*stage),
+                        })),
+                        // The one picked already stays.
+                        (_, Some(_)) if row.on == k => None,
+                        (_, Some((_, to))) => Some(Outcome::Set(to.clone())),
                         _ => self.enter(item),
                     },
                     _ => self.enter(item),
@@ -546,16 +556,19 @@ impl SettingsPanel {
         }
     }
 
-    /// The buttons of `row`, on a repository's page.
+    /// The buttons of `row`, on a page that is a form.
     fn buttons(&self, row: &Row) -> Vec<&'static str> {
-        if self.finding() || !matches!(self.sheet, Sheet::Repo(_)) {
+        if self.tabular() {
             return Vec::new();
         }
         match &row.item {
-            Item::Line(_, _, None) | Item::AddLine(_) => vec![ADD],
+            Item::AddLine(_) => vec![ADD],
+            item if item.adds() => vec![ADD],
+            Item::Before if row.removable => vec![RUN, MORE],
+            Item::After if row.removable => vec![MORE],
             Item::Line(..) if row.runs => vec![RUN, MORE],
-            Item::Line(..) => vec![MORE],
-            Item::Base(_) if row.removable => vec![RESET],
+            item if item.listed() => vec![MORE],
+            Item::Base(_) | Item::Timeout if row.removable => vec![RESET],
             _ => Vec::new(),
         }
     }
@@ -568,13 +581,21 @@ impl SettingsPanel {
     /// How `row` is painted, its value in cell `value`.
     fn painted(&self, row: Row, value: usize) -> StatsRow {
         let buttons = self.buttons(&row);
-        let control = row_control(&row);
+        let controls = match self.finding() {
+            true => Vec::new(),
+            false => row_controls(&row),
+        };
+        let stages = self.sheet == Sheet::Section(AGENTS) && !self.finding();
+        // Under its stage, it isn't in the columns.
+        let aside = stages && row.item == Item::SameReviewer;
+        let tabular = self.tabular() && !aside;
+        let icon = row.icon.filter(|_| stages).map(|icon| (1, icon));
         let armed = self.armed.as_ref() == Some(&row.item);
         let mut cells = row.cells;
         // Last is how it stands beside the shared file, in a table a column
         // of its own. What it is set to stays said while armed.
         let again = || "Press Del again".to_owned();
-        let mark = match self.tabular() {
+        let mark = match tabular {
             false => cells.pop().unwrap_or_default(),
             true => {
                 if let Some(last) = cells.last_mut().filter(|_| armed) {
@@ -583,26 +604,40 @@ impl SettingsPanel {
                 String::new()
             }
         };
-        let quiet = (value..cells.len())
+        let quiet: Vec<usize> = (value..cells.len())
             .filter(|k| {
                 let cell = &cells[*k];
                 !row.removable || cell.ends_with("default)") || cell == "\u{2014}"
             })
             .collect();
-        let mark = match armed && !self.tabular() {
+        // Said quietly is said to be a default, where room is short.
+        for cell in cells.iter_mut().filter(|_| stages) {
+            *cell = cell
+                .replace(" (default)", "")
+                .replace(" (first installed, default)", "")
+                .replace("(first installed but ", "(not ")
+                .replace(", default)", ")");
+        }
+        // What is picked shows in its choice.
+        if aside {
+            cells.truncate(1);
+            cells.push(String::new());
+        }
+        let mark = match armed && !tabular {
             true => (again(), true),
             false => (mark, false),
         };
-        let repo = matches!(self.sheet, Sheet::Repo(_)) && !self.finding();
+        // Without a title of its own, one of a list takes the whole row.
+        let untitled = cells.first().is_some_and(String::is_empty);
         StatsRow {
-            // A command takes the whole row, its label's room too.
-            set: usize::from(repo && matches!(row.item, Item::Line(_, _, Some(_)))),
-            group: matches!(row.item, Item::Line(_, _, None)),
+            set: usize::from(aside || (!tabular && untitled && row.item.listed())),
+            group: !tabular && row.item.adds(),
             cells,
             quiet,
             mark,
             buttons,
-            control,
+            controls,
+            icon,
             ..StatsRow::default()
         }
     }
@@ -664,9 +699,9 @@ impl SettingsPanel {
         // The forms, of a setting a row, need no titles.
         let (titles, widths): (&[&str], &[i32]) = match self.sheet {
             _ if finding => (&rows::FOUND, &[100, 200, 0, 120]),
-            Sheet::Section(AGENTS) => (rows::columns(AGENTS), &[90, 0, 160, 120]),
+            Sheet::Section(AGENTS) => (rows::columns(AGENTS), &[116, 0, 136, 136]),
             Sheet::Section(REPOS) => (&rows::REPO_COLUMNS, &[170, 0, 130, 120]),
-            _ => (&["", ""], &[190, 0]),
+            _ => (&["", ""], &[160, 0]),
         };
         let columns = |titles: &[&str], widths: &[i32]| -> Vec<StatsColumn> {
             (titles.iter().zip(widths))
@@ -677,8 +712,9 @@ impl SettingsPanel {
                 })
                 .collect()
         };
-        // A command's, under its list's title.
-        let columns = vec![columns(titles, widths), columns(&["", ""], &[8, 0])];
+        // Those of what a list has, under its title.
+        let under = if in_agents { 160 } else { 8 };
+        let columns = vec![columns(titles, widths), columns(&["", ""], &[under, 0])];
         let hints = match self.edit {
             Some(_) => key_table::hints(EDIT_KEYS, &(), |key| {
                 match key {
@@ -698,6 +734,7 @@ impl SettingsPanel {
         {
             rows[at.row].cells[value - 1] = label;
         }
+        let count = rows.len();
         let selected = (self.focus == StatsFocus::List && !rows.is_empty())
             .then(|| self.selected.min(rows.len() - 1));
         StatsView {
@@ -727,7 +764,19 @@ impl SettingsPanel {
             placeholder: "Find a setting\u{2026}".into(),
             columns,
             header: self.tabular(),
-            rows: (rows.into_iter()).map(|r| self.painted(r, value)).collect(),
+            rows: (rows.into_iter().enumerate())
+                .map(|(i, row)| {
+                    let stop = in_agents.then(|| StatsStop {
+                        first: i == 0,
+                        last: i + 1 == count,
+                        aside: row.item == Item::SameReviewer,
+                    });
+                    StatsRow {
+                        stop,
+                        ..self.painted(row, value)
+                    }
+                })
+                .collect(),
             first: self.first,
             selected,
             note,
@@ -745,16 +794,22 @@ impl SettingsPanel {
     }
 }
 
-/// What `row`'s value is picked with, on a repository's page.
-fn row_control(row: &Row) -> Option<StatsControl> {
+/// What the cells of `row` are set with, on its page.
+fn row_controls(row: &Row) -> Vec<(usize, StatsControl)> {
+    let choices = row.item.choices();
+    if !choices.is_empty() {
+        let labels = choices.into_iter().map(|(label, _)| label).collect();
+        return vec![(1, StatsControl::Choice(labels, row.on))];
+    }
     match row.item {
-        Item::Base(_) => Some(StatsControl::Menu),
-        // Del and its Reset put back what features do by default.
-        Item::InFeatures(_) => Some(StatsControl::Choice(
-            ["Yes", "Left out"],
-            usize::from(row.removable),
-        )),
-        _ => None,
+        // A dash stands for what the stage doesn't have.
+        Item::Stage(_) => (1..row.cells.len())
+            .filter(|k| row.cells[*k] != "\u{2014}")
+            .map(|k| (k, StatsControl::Menu))
+            .collect(),
+        Item::Base(_) => vec![(1, StatsControl::Menu)],
+        Item::Timeout | Item::Before | Item::After => vec![(1, StatsControl::Field)],
+        _ => Vec::new(),
     }
 }
 
@@ -764,12 +819,13 @@ pub(crate) struct SettingsPopup;
 #[cfg(test)]
 pub(crate) mod fixtures {
     use super::*;
+    use crate::agents::{cli::CliAgent, icons::AgentIcon};
     use crate::projects::settings_rows::RepoLook;
     use crate::projects::shared_sync::{Mark, SharedMark};
 
-    /// Its Repositories section, its Flow one armed for Del, and its Project
+    /// Its Repositories section, its Features one armed for Del, and its Project
     /// one with a line being edited; its Sandbox one, and a search; then its
-    /// Agents, and the page of a repository, and of one being added to.
+    /// Stages, and the page of a repository, and of one being added to.
     pub(crate) fn views() -> [StatsView; 8] {
         let project: crate::projects::Project = serde_json::from_value(serde_json::json!({
             "id": "app", "name": "app", "session": "app", "created": 0, "last_used": 0,
@@ -777,6 +833,9 @@ pub(crate) mod fixtures {
             "tickets": [{"repo": "acme/board", "project": 3}],
             "workflow": {
                 "base": {"api": "develop"},
+                "agents": {"ai-review": "Codex"},
+                "machines": {"verify": "least busy"},
+                "sandbox_env": {"DEBUG": "1"},
                 "ignore": ["docs"],
                 "verify_timeout": 900,
                 "verify": {"api": ["cargo test", "cargo clippy -- -D warnings"]},
@@ -808,8 +867,17 @@ pub(crate) mod fixtures {
             parts: [("api".to_owned(), mark)].into(),
             record: None,
         });
+        let agents = [
+            ("Claude Code", "claude", AgentIcon::Claude),
+            ("Codex", "codex", AgentIcon::Codex),
+        ]
+        .map(|(name, command, icon)| CliAgent {
+            name: name.into(),
+            command: command.into(),
+            icon,
+        });
         let known = Known {
-            agents: &[],
+            agents: &agents,
             skills: &Default::default(),
             machines: vec!["box".into()],
             repos: &repos,
@@ -843,7 +911,7 @@ pub(crate) mod fixtures {
             let rows = panel.rows(&project, &known);
             match &panel.sheet {
                 Sheet::Section(2) => {
-                    panel.selected = 3;
+                    panel.selected = 2;
                     panel.armed = Some(Item::Timeout);
                 }
                 Sheet::Repo(name) if name == "docs" => panel.focus = StatsFocus::Tabs,
@@ -887,6 +955,8 @@ mod tests {
             cells: vec!["A".into(), "B".into(), String::new()],
             removable: true,
             runs: true,
+            on: 1,
+            icon: None,
         }
     }
 
@@ -990,8 +1060,19 @@ mod tests {
         assert_eq!(click(StatsHit::Control(1, 1)), None);
         assert_eq!(
             click(StatsHit::Control(1, 0)),
-            Some(Outcome::Enter(features))
+            Some(Outcome::Set(Setting::Ignored("api".into(), false)))
         );
+    }
+
+    #[test]
+    fn a_stages_boxes_open_their_own_menus() {
+        let stage = crate::feature::Stage::Build;
+        let rows = [row(Item::Stage(stage))];
+        let mut panel = SettingsPanel::new("p".into());
+        let mut click = |k| panel.click(StatsHit::Control(0, k), &rows, 10, &sheets());
+        assert_eq!(click(1), Some(Outcome::Menu(Item::Agent(stage))));
+        assert_eq!(click(2), Some(Outcome::Menu(Item::Skills(stage))));
+        assert_eq!(click(3), Some(Outcome::Menu(Item::Machine(stage))));
     }
 
     #[test]

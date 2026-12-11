@@ -2,8 +2,8 @@
 
 use super::super::{
     BUTTON_RADIUS, ButtonStyle, Canvas, HELP_PADDING, HINT_KEY_GAP, POPUP_RADIUS, Painter, Palette,
-    ROW_HIGHLIGHT_RADIUS, Rgb, SHADOW, band, button_width, chevron_down, focus_ring, hint_at,
-    hint_spots, hint_strs, icon_sdf, measure, phys, rect_px, row_button, trash,
+    ROW_HIGHLIGHT_RADIUS, Rgb, SHADOW, agent_icon, band, button_width, chevron_down, focus_ring,
+    hint_at, hint_spots, hint_strs, icon_sdf, measure, phys, rect_px, row_button, trash,
 };
 use super::*;
 use crate::geometry::Point;
@@ -21,7 +21,8 @@ struct RowSpots {
     cells: Vec<Rect>,
     mark: Option<Rect>,
     buttons: Vec<Rect>,
-    control: Vec<Rect>,
+    /// Those of its controls, by the index `StatsHit::Control` has.
+    controls: Vec<(usize, Rect)>,
 }
 
 fn row_spots(columns: &[StatsColumn], row: &StatsRow, rect: Rect) -> RowSpots {
@@ -41,29 +42,59 @@ fn row_spots(columns: &[StatsColumn], row: &StatsRow, rect: Rect) -> RowSpots {
     let mut inner = rect;
     inner.size.w = (right + PAD - rect.loc.x).max(1);
     let cells = cells(columns, inner);
-    let control = match (&row.control, cells.last()) {
-        (Some(StatsControl::Menu), Some(cell)) => {
-            let w = cell.size.w.min(MENU_BOX);
-            vec![Rectangle::new((cell.loc.x, y).into(), (w, h).into())]
-        }
-        (Some(StatsControl::Choice(labels, _)), Some(cell)) => {
-            let mut x = cell.loc.x;
-            (labels.iter())
-                .map(|label| {
-                    let w = width(label, small_font_size()) + SEGMENT_PAD;
-                    let spot = Rectangle::new((x, y).into(), (w, h).into());
+    let mut controls = Vec::new();
+    for (k, control) in &row.controls {
+        let Some(cell) = cells.get(*k) else {
+            continue;
+        };
+        let spot = |x: i32, w: i32| Rectangle::new((x, y).into(), (w, h).into());
+        match control {
+            StatsControl::Menu => {
+                controls.push((*k, spot(cell.loc.x, cell.size.w.min(MENU_BOX))));
+            }
+            StatsControl::Field => controls.push((*k, spot(cell.loc.x, cell.size.w))),
+            StatsControl::Choice(labels, _) => {
+                let wants: Vec<i32> = (labels.iter())
+                    .map(|label| width(label, small_font_size()) + SEGMENT_PAD)
+                    .collect();
+                let all = wants.iter().sum::<i32>().max(1);
+                let mut x = cell.loc.x;
+                for (k, want) in wants.into_iter().enumerate() {
+                    // With less room, each takes its share.
+                    let w = want * all.min(cell.size.w) / all;
+                    controls.push((k, spot(x, w)));
                     x += w;
-                    spot
-                })
-                .collect()
+                }
+            }
         }
-        _ => Vec::new(),
-    };
+    }
     RowSpots {
         cells,
         mark,
         buttons,
-        control,
+        controls,
+    }
+}
+
+/// The line past a row in `row`, left in its first cell `cell`, with the dot
+/// of a stop on it.
+fn stop_mark(c: &mut Canvas, row: Rect, cell: Rect, stop: StatsStop, scale: f64, p: &Palette) {
+    let s = scale as f32;
+    let (x, y, _, h) = rect_px(
+        Rectangle::new(
+            (cell.loc.x, row.loc.y).into(),
+            (STOP_DOT, row.size.h).into(),
+        ),
+        scale,
+    );
+    let mid = y + h / 2.0;
+    let dot = STOP_DOT as f32 * s;
+    let top = if stop.first { mid } else { y };
+    let end = if stop.last { mid } else { y + h };
+    let wide = (2.0 * s).round().max(1.0);
+    c.rounded(x + (dot - wide) / 2.0, top, wide, end - top, 0.0, p.border);
+    if !stop.aside {
+        c.rounded(x, mid - dot / 2.0, dot, dot, dot / 2.0, p.muted);
     }
 }
 
@@ -195,7 +226,7 @@ pub fn stats_layout(view: &StatsView, size: Size<i32, Logical>) -> StatsLayout {
         buttons.extend((spots.buttons.into_iter().enumerate()).map(|(k, r)| ((i, k), r)));
         // Its field is over it.
         if view.edit.as_ref().is_none_or(|e| e.row != i) {
-            controls.extend((spots.control.into_iter().enumerate()).map(|(k, r)| ((i, k), r)));
+            controls.extend(spots.controls.into_iter().map(|(k, r)| ((i, k), r)));
         }
     }
     let edit = view.edit.as_ref().and_then(|edit| {
@@ -591,33 +622,43 @@ impl Painter {
                 if edited {
                     continue;
                 }
-                if k + 1 == columns.len() {
-                    match (&row.control, &spots.control[..]) {
-                        (Some(StatsControl::Menu), [rect]) => {
-                            self.field_box(c, *rect, scale, p);
+                let control = row.controls.iter().find(|(cell, _)| *cell == k);
+                let boxed = spots.controls.iter().find(|(cell, _)| *cell == k);
+                match (control.map(|(_, control)| control), boxed) {
+                    (Some(StatsControl::Choice(labels, on)), _) => {
+                        let segments: Vec<(&str, Rect)> = (labels.iter().zip(&spots.controls))
+                            .map(|(label, (_, rect))| (*label, *rect))
+                            .collect();
+                        let Some(first) = segments.first().map(|(_, rect)| *rect) else {
+                            continue;
+                        };
+                        let w = segments.iter().map(|(_, rect)| rect.size.w).sum::<i32>();
+                        let track = Rectangle::new(first.loc, (w, first.size.h).into());
+                        let hover = match view.hover {
+                            Some(StatsHit::Control(r, k)) if r == i => Some(k),
+                            _ => None,
+                        };
+                        self.segmented(c, track, &segments, *on, hover, scale, p);
+                        // Its text goes after it.
+                        spot.loc.x += w + COL_GAP;
+                        spot.size.w = (spot.size.w - w - COL_GAP).max(1);
+                    }
+                    (Some(control), Some((_, rect))) => {
+                        self.field_box(c, *rect, scale, p);
+                        let mut end = rect.loc.x + rect.size.w;
+                        if *control == StatsControl::Menu {
                             let side = rect.size.h;
-                            let end = rect.loc.x + rect.size.w - side;
+                            end -= side;
                             let icon =
                                 Rectangle::new((end, rect.loc.y).into(), (side, side).into());
                             icon_sdf(c, icon, scale, p.muted, |x, y| {
                                 chevron_down(x, y, scale as f32)
                             });
-                            spot.loc.x = rect.loc.x + ROW_ACTION_PAD;
-                            spot.size.w = (end - spot.loc.x).max(1);
                         }
-                        (Some(StatsControl::Choice(labels, on)), [a, b]) => {
-                            let track =
-                                Rectangle::new(a.loc, (a.size.w + b.size.w, a.size.h).into());
-                            let hover = match view.hover {
-                                Some(StatsHit::Control(r, k)) if r == i => Some(k),
-                                _ => None,
-                            };
-                            let segments = [(labels[0], *a), (labels[1], *b)];
-                            self.segmented(c, track, &segments, *on, hover, scale, p);
-                            continue;
-                        }
-                        _ => {}
+                        spot.loc.x = rect.loc.x + ROW_ACTION_PAD;
+                        spot.size.w = (end - spot.loc.x - ROW_ACTION_PAD / 2).max(1);
                     }
+                    _ => {}
                 }
                 let (font, color) = match (row.heading || row.group, k) {
                     (true, 0) => ((small_font_size(), true), p.text),
@@ -625,6 +666,18 @@ impl Painter {
                     (false, k) if row.quiet.contains(&k) => ((small_font_size(), false), p.muted),
                     (false, _) => ((small_font_size(), false), p.text),
                 };
+                if let Some(stop) = row.stop.filter(|_| k == 0) {
+                    stop_mark(c, rect, spot, stop, scale, p);
+                    spot.loc.x += STOP_ROOM;
+                    spot.size.w = (spot.size.w - STOP_ROOM).max(1);
+                }
+                if let Some((_, icon)) = row.icon.filter(|(cell, _)| *cell == k) {
+                    let at = Rectangle::new(spot.loc, (CELL_ICON, spot.size.h).into());
+                    agent_icon(c, at, CELL_ICON, icon, color, scale);
+                    let room = CELL_ICON + ROW_ACTION_PAD / 2;
+                    spot.loc.x += room;
+                    spot.size.w = (spot.size.w - room).max(1);
+                }
                 self.stats_cell(c, cell, spot, column.right, font, scale, color);
             }
             if let Some(spot) = spots.mark {

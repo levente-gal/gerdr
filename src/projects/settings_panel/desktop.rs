@@ -316,7 +316,21 @@ impl Gerdr {
             Outcome::Close => self.close_project_settings(),
             Outcome::Enter(item) => self.enter_project_setting(item),
             Outcome::Menu(item) => self.open_setting_menu(item),
+            Outcome::Run(Item::Before) => {
+                if let Some(id) = self.settings_project().map(|p| p.id.clone()) {
+                    self.run_start_commands(&id);
+                }
+            }
             Outcome::Run(item) => self.run_project_setting(item),
+            Outcome::Set(to) => {
+                if let Some(project) = self.settings_project().map(|p| p.id.clone()) {
+                    self.change_project_setting(Change {
+                        project,
+                        to,
+                        reopen: false,
+                    });
+                }
+            }
             Outcome::Remove(item) => {
                 if let Some(project) = self.settings_project()
                     && let Some(to) = rows::removed(project, &item)
@@ -459,7 +473,7 @@ impl Gerdr {
             return self.edit_project_setting(item);
         }
         let anchor = self.settings_rows().and_then(|(_, rows)| {
-            let i = rows.iter().position(|r| r.item == item)?;
+            let i = rows.iter().position(|r| item.edits_at(&r.item))?;
             let layout = self.project_settings_drawn()?;
             // Under the box or the button it was opened with.
             let hover = self.ui.overlays.project_settings.as_ref()?.hover;
@@ -468,8 +482,13 @@ impl Gerdr {
                 (spots.iter()).find(|(at_, _)| at(*at_)).map(|(_, r)| *r)
             };
             let boxed = || {
+                let cell = match (&item, item.of_stage()) {
+                    // All of its settings: no one box's.
+                    (Item::Stage(_), _) => return None,
+                    (_, part) => part.map(|(_, cell)| cell),
+                };
                 let mut boxes = layout.controls.iter();
-                boxes.find(|((r, _), _)| *r == i).map(|(_, r)| *r)
+                (boxes.find(|((r, k), _)| *r == i && cell.is_none_or(|c| c == *k))).map(|(_, r)| *r)
             };
             let row = || layout.rows.iter().find(|(r, _)| *r == i).map(|(_, r)| *r);
             of(&layout.buttons).or_else(boxed).or_else(row)
@@ -477,6 +496,9 @@ impl Gerdr {
         let anchor = anchor.or_else(|| self.project_settings_drawn().map(|l| l.list));
         if let Some(anchor) = anchor {
             self.open_menu(MenuSpec { anchor, items });
+        }
+        if let Some(panel) = self.ui.overlays.project_settings.as_mut() {
+            panel.menu_of = Some(item);
         }
     }
 
@@ -523,10 +545,16 @@ impl Gerdr {
             self.refresh_shared_marks();
         }
         if reopen
-            && self.ui.overlays.project_settings.is_some()
+            && let Some(panel) = self.ui.overlays.project_settings.as_ref()
             && let Setting::Skills(stage, _) = to
         {
-            self.open_setting_menu(Item::Stage(stage));
+            // The menu it was picked from.
+            let alone = Item::Skills(stage);
+            let item = match panel.menu_of.as_ref() == Some(&alone) {
+                true => alone,
+                false => Item::Stage(stage),
+            };
+            self.open_setting_menu(item);
         }
     }
 

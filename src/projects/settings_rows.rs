@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use crate::{
+    agents::icons::AgentIcon,
     feature::{
         ShipMode, Stage, layout,
         sandbox_pages::{self, Page, Ran},
@@ -29,7 +30,7 @@ use crate::{
 use super::{Project, Retro, Workflow};
 
 /// The panel's sections, a tab each, with the titles of their columns.
-pub(crate) const SECTIONS: [&str; 5] = ["Agents", "Repositories", "Flow", "Sandbox", "Project"];
+pub(crate) const SECTIONS: [&str; 5] = ["Stages", "Repositories", "Features", "Sandbox", "Project"];
 pub(crate) const AGENTS: usize = 0;
 pub(crate) const REPOS: usize = 1;
 const FLOW: usize = 2;
@@ -277,6 +278,10 @@ pub struct Change {
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Item {
     Stage(Stage),
+    /// One of a stage's three settings, picked on its own.
+    Agent(Stage),
+    Skills(Stage),
+    Machine(Stage),
     /// A repository, by its folder's name.
     Repo(String),
     /// The branch features start from in a repository, on its page.
@@ -332,7 +337,13 @@ impl Item {
             Item::Before => &["before_start"],
             Item::After => &["after_stop"],
             Item::Ticket(_) => &["tickets"],
-            Item::Stage(_) | Item::SameReviewer | Item::Env(_) | Item::Folder(..) => &[],
+            Item::Stage(_)
+            | Item::Agent(_)
+            | Item::Skills(_)
+            | Item::Machine(_)
+            | Item::SameReviewer
+            | Item::Env(_)
+            | Item::Folder(..) => &[],
         }
     }
 
@@ -366,7 +377,7 @@ impl Item {
     }
 
     /// Whether it is a row adding to a list, so nothing of it is set.
-    fn adds(&self) -> bool {
+    pub(super) fn adds(&self) -> bool {
         matches!(
             self,
             Item::Env(None)
@@ -378,10 +389,75 @@ impl Item {
         )
     }
 
+    /// Whether it is one of a list, which a row adds to.
+    pub(super) fn listed(&self) -> bool {
+        matches!(
+            self,
+            Item::Env(Some(_))
+                | Item::Ticket(Some(_))
+                | Item::Folder(_, Some(_))
+                | Item::Line(_, _, Some(_))
+                | Item::Page(Some(_))
+                | Item::Port(Some(_))
+        )
+    }
+
+    /// Whether it is of the list that the row of `head` adds to.
+    fn under(&self, head: &Item) -> bool {
+        match (head, self) {
+            (Item::Folder(on, None), Item::Folder(at, Some(_))) => on == at,
+            (Item::Page(None), Item::Page(Some(_)))
+            | (Item::Port(None), Item::Port(Some(_)))
+            | (Item::Env(None), Item::Env(Some(_)))
+            | (Item::Ticket(None), Item::Ticket(Some(_))) => true,
+            _ => false,
+        }
+    }
+
+    /// Which of a stage's settings it is: its stage, and the cell of the
+    /// stage's row that shows it.
+    pub(super) fn of_stage(&self) -> Option<(Stage, usize)> {
+        match self {
+            Item::Agent(stage) => Some((*stage, 1)),
+            Item::Skills(stage) => Some((*stage, 2)),
+            Item::Machine(stage) => Some((*stage, 3)),
+            _ => None,
+        }
+    }
+
+    /// What it is picked from where each shows at once, with what that
+    /// sets; none for one typed, or picked from a menu.
+    pub(super) fn choices(&self) -> Vec<(&'static str, Setting)> {
+        match self {
+            Item::InFeatures(repo) => [("Yes", false), ("Left out", true)]
+                .map(|(label, out)| (label, Setting::Ignored(repo.clone(), out)))
+                .to_vec(),
+            Item::SameReviewer => [("No", false), ("Yes", true)]
+                .map(|(label, on)| (label, Setting::SameReviewer(on)))
+                .to_vec(),
+            Item::Ship => [
+                ("Automatic", None),
+                ("Pull request", Some(ShipMode::Pr)),
+                ("Squash", Some(ShipMode::Squash)),
+            ]
+            .map(|(label, mode)| (label, Setting::Ship(mode)))
+            .to_vec(),
+            Item::Retro => [
+                ("Never", Retro::Off),
+                ("When you press Retro", Retro::Offer),
+                ("Once a feature ships", Retro::Auto),
+            ]
+            .map(|(label, retro)| (label, Setting::Retro(retro)))
+            .to_vec(),
+            _ => Vec::new(),
+        }
+    }
+
     /// Whether the row of `row` is where it is edited.
     pub(super) fn edits_at(&self, row: &Item) -> bool {
         match (self, row) {
             (Item::Line(_, repo, None), Item::AddLine(at)) => repo == at,
+            (part, Item::Stage(stage)) if part.of_stage().is_some_and(|(s, _)| s == *stage) => true,
             _ => self == row,
         }
     }
@@ -399,7 +475,7 @@ impl Item {
     pub(crate) fn placeholder(&self) -> &'static str {
         match self {
             Item::Repo(_) | Item::Base(_) => "a branch; empty for its default one",
-            Item::Timeout => "seconds",
+            Item::Timeout => "e.g. 15 minutes, or 90 seconds",
             Item::Line(List::Checks, ..) => "e.g. cargo test; changing the code fails Verify",
             Item::Line(List::Setup, ..) => "e.g. npm ci; it runs in a new worktree",
             Item::Line(List::Run, ..) => "e.g. npm run dev; with a # in front it starts unticked",
@@ -516,7 +592,7 @@ pub(crate) fn told(to: &Setting) -> String {
         Setting::Retro(Retro::Auto) => "Retros start once a feature ships".into(),
         Setting::SameReviewer(true) => "Build's agent can review its own code".into(),
         Setting::SameReviewer(false) => "Build's agent can't review its own code".into(),
-        Setting::Timeout(Some(s)) => format!("A check can run {s} seconds"),
+        Setting::Timeout(Some(s)) => format!("A check can run {}", time_word(*s)),
         Setting::Timeout(None) => "A check can run the default time".into(),
         Setting::Lines(list, repo, _) => {
             let of = match list {
@@ -669,6 +745,16 @@ pub(crate) struct Row {
     pub removable: bool,
     /// Its command can run now, in a tab.
     pub runs: bool,
+    /// Which of its `Item::choices` is picked.
+    pub on: usize,
+    /// A stage's agent's icon.
+    pub icon: Option<AgentIcon>,
+}
+
+/// Which of `item`'s choices `project` has.
+fn chosen(project: &Project, item: &Item) -> usize {
+    let mut choices = item.choices().into_iter();
+    (choices.position(|(_, to)| current(project, &to) == to)).unwrap_or(0)
 }
 
 /// The rows of section `tab` for `project`.
@@ -685,6 +771,8 @@ pub(crate) fn rows(tab: usize, project: &Project, known: &Known) -> Vec<Row> {
         Row {
             removable: removed(project, &item).is_some(),
             runs: false,
+            on: chosen(project, &item),
+            icon: None,
             item,
             cells,
         }
@@ -722,21 +810,13 @@ pub(crate) fn rows(tab: usize, project: &Project, known: &Known) -> Vec<Row> {
                 Some(mode) => ship_word(mode).to_owned(),
                 None => "Pull request on GitHub, else a squash (default)".to_owned(),
             };
-            let reviewer = match w.allow_same_reviewer {
-                true => "Yes",
-                false => "No (default)",
-            };
             let timeout = match w.verify_timeout {
-                Some(s) => format!("{s} seconds"),
-                None => format!("{} seconds (default)", verify::TIMEOUT.as_secs()),
+                Some(s) => time_word(s),
+                None => format!("{} (default)", time_word(verify::TIMEOUT.as_secs())),
             };
             vec![
                 row(Item::Ship, vec!["Features ship as".into(), ship]),
                 row(Item::Retro, vec!["Retro".into(), retro_word(w.retro)]),
-                row(
-                    Item::SameReviewer,
-                    vec!["Build's agent reviews too".into(), reviewer.into()],
-                ),
                 row(Item::Timeout, vec!["A check runs at most".into(), timeout]),
             ]
         }
@@ -873,9 +953,65 @@ pub(super) fn sheet_rows(sheet: &Sheet, project: &Project, known: &Known) -> Vec
             all.retain(|r| matches!(r.item, Item::Repo(_)));
             all
         }
-        Sheet::Section(tab) => rows(*tab, project, known),
+        Sheet::Section(FLOW) => {
+            let mut all = rows(FLOW, project, known);
+            for row in &mut all {
+                // What is picked shows in its choice: left is what the
+                // default comes to.
+                if !row.item.choices().is_empty() {
+                    row.cells[1] = match row.item == Item::Ship && row.on == 0 {
+                        true => "PR on GitHub, else squash".into(),
+                        false => String::new(),
+                    };
+                }
+            }
+            all
+        }
+        Sheet::Section(AGENTS) => rows(AGENTS, project, known),
+        Sheet::Section(tab) => listed(rows(*tab, project, known)),
         Sheet::Repo(name) => repo_rows(name, project, known),
     }
+}
+
+/// `rows` of a section with the row adding to a list ahead of what the list
+/// has, as its title.
+fn listed(rows: Vec<Row>) -> Vec<Row> {
+    let (heads, rows): (Vec<Row>, Vec<Row>) = rows.into_iter().partition(|r| r.item.adds());
+    let (mut of_lists, mut out): (Vec<Row>, Vec<Row>) =
+        rows.into_iter().partition(|r| r.item.listed());
+    for mut head in heads {
+        let under: Vec<Row> = (of_lists.extract_if(.., |r| r.item.under(&head.item)))
+            .map(|mut row| {
+                let label = std::mem::take(&mut row.cells[0]);
+                if matches!(row.item, Item::Env(_)) {
+                    row.cells[1] = format!("{label}={}", row.cells[1]);
+                }
+                // The list's mark is on its title.
+                row.cells[2].clear();
+                row
+            })
+            .collect();
+        head.cells[0] = match &head.item {
+            Item::Page(_) => "Pages".into(),
+            Item::Port(_) => "Outside ports".into(),
+            Item::Env(_) => "Variables".into(),
+            Item::Ticket(_) => "Ticket repositories".into(),
+            Item::Folder(machine, _) => format!("Folders on {machine}"),
+            _ => std::mem::take(&mut head.cells[0]),
+        };
+        if head.cells[1].is_empty() {
+            head.cells[1] = match (&head.item, under.len()) {
+                (_, 0) => "None yet".into(),
+                (Item::Page(_), 2..) => "Open app opens the first".into(),
+                _ => String::new(),
+            };
+        }
+        out.push(head);
+        out.extend(under);
+    }
+    // Those of a machine no longer saved: nothing adds to them.
+    out.extend(of_lists);
+    out
 }
 
 /// The rows of repository `name`'s page: how features use it, then each of
@@ -895,6 +1031,8 @@ fn repo_rows(name: &str, project: &Project, known: &Known) -> Vec<Row> {
             runs: matches!(item, Item::Line(list, ..) if list.runs())
                 && known.shown
                 && found.is_some(),
+            on: chosen(project, &item),
+            icon: None,
             item,
             cells: vec![
                 label.to_owned(),
@@ -948,6 +1086,7 @@ pub(super) fn all_rows(project: &Project, known: &Known) -> Vec<Row> {
             let mut next = || cells.next().unwrap_or_default();
             let (name, mut value) = (next(), next());
             let shared = match tab {
+                AGENTS if row.item == Item::SameReviewer => "Never shared".to_owned(),
                 AGENTS => {
                     let (skills, machine) = (format!("skills: {}", next()), next());
                     // A dash stands for what the stage doesn't have.
@@ -1021,6 +1160,30 @@ fn line_items(w: &Workflow, repo: &str) -> impl Iterator<Item = (Item, Vec<Strin
         ],
     ));
     out.into_iter()
+}
+
+/// `seconds` as the panel says them, and `time_of` reads them.
+fn time_word(seconds: u64) -> String {
+    let (count, unit) = match seconds % 60 {
+        0 => (seconds / 60, "minute"),
+        _ => (seconds, "second"),
+    };
+    let s = if count == 1 { "" } else { "s" };
+    format!("{count} {unit}{s}")
+}
+
+/// The seconds `text` says: a number of them, or of the unit after it.
+fn time_of(text: &str) -> Option<u64> {
+    let unit = text.find(|c: char| !c.is_ascii_digit());
+    let (count, unit) = text.split_at(unit.unwrap_or(text.len()));
+    let each = match unit.trim().to_lowercase().as_str() {
+        "" | "s" | "sec" | "second" | "seconds" => 1,
+        "m" | "min" | "minute" | "minutes" => 60,
+        "h" | "hour" | "hours" => 60 * 60,
+        _ => return None,
+    };
+    let seconds = count.parse::<u64>().ok()?.checked_mul(each)?;
+    (seconds > 0).then_some(seconds)
 }
 
 fn join_ports(ports: &[u16]) -> String {
@@ -1203,7 +1366,7 @@ pub(crate) fn field_text(project: &Project, item: &Item) -> Option<String> {
     Some(match item {
         item if item.adds() => String::new(),
         Item::Repo(name) | Item::Base(name) => w.base.get(name).cloned().unwrap_or_default(),
-        Item::Timeout => w.verify_timeout.map_or_else(String::new, |s| s.to_string()),
+        Item::Timeout => w.verify_timeout.map_or_else(String::new, time_word),
         // One a hand wrote over several lines doesn't fit a field.
         Item::Line(list, repo, Some(i)) => {
             let line = list.of(w).get(repo)?.get(*i)?.clone();
@@ -1246,9 +1409,9 @@ pub(crate) fn typed(
             }
             Setting::Base(name.clone(), Some(text.to_owned()))
         }
-        Item::Timeout => match text.parse::<u64>() {
-            Ok(s) if s > 0 => Setting::Timeout(Some(s)),
-            _ => return Err("The time is a whole number of seconds above 0".into()),
+        Item::Timeout => match time_of(text) {
+            Some(s) => Setting::Timeout(Some(s)),
+            None => return Err("A time is written as 15 minutes, or 90 seconds".into()),
         },
         Item::Line(list, repo, at) => {
             let mut lines = lines(w, *list, repo);
@@ -1356,9 +1519,14 @@ pub(crate) fn typed(
             let there = Some(there.trim_end_matches('/').to_owned());
             Setting::Folders(folder_set(&w.machine_folders, machine, &here, there))
         }
-        Item::Stage(_) | Item::InFeatures(_) | Item::Ship | Item::Retro | Item::SameReviewer => {
-            return Ok(None);
-        }
+        Item::Stage(_)
+        | Item::Agent(_)
+        | Item::Skills(_)
+        | Item::Machine(_)
+        | Item::InFeatures(_)
+        | Item::Ship
+        | Item::Retro
+        | Item::SameReviewer => return Ok(None),
     }))
 }
 
@@ -1395,6 +1563,9 @@ pub(crate) fn menu(project: &Project, item: &Item, known: &Known) -> Vec<MenuIte
             }
             items
         }
+        Item::Agent(stage) => agent_menu(project, *stage, known),
+        Item::Skills(stage) => skills_menu(project, *stage, known),
+        Item::Machine(stage) => machine_menu(project, *stage, known),
         Item::Repo(name) | Item::Base(name) => {
             let base = |to: Option<String>| Setting::Base(name.clone(), to);
             let found = known.repos.iter().find(|r| r.name == *name);
@@ -1564,7 +1735,7 @@ pub(super) fn run_of(
     list.runs().then_some((dir, line))
 }
 
-/// The stages the Agents section has a row for: those a new feature starts
+/// The stages the Stages section has a row for: those a new feature starts
 /// an agent on, and those run on a machine.
 fn agent_rows_stages() -> Vec<Stage> {
     let agents = agent_stages();
@@ -1582,12 +1753,21 @@ fn unset_why(stage: Stage) -> &'static str {
     }
 }
 
-/// The Agents section's rows for `workflow`.
+/// The Stages section's rows for `workflow`.
 fn agent_rows(workflow: &Workflow, known: &Known) -> Vec<Row> {
     let agents = agent_stages();
     agent_rows_stages()
         .into_iter()
-        .map(|stage| {
+        .flat_map(|stage| {
+            let starts = match (agents.contains(&stage), workflow.agents.get(&stage)) {
+                (false, _) => None,
+                (true, Some(name)) => Some(name.clone()),
+                (true, None) => unset_agent(stage, workflow, known.agents).ok(),
+            };
+            let icon = starts.and_then(|name| {
+                let mut all = known.agents.iter();
+                Some(all.find(|a| a.name.eq_ignore_ascii_case(&name))?.icon)
+            });
             let agent = match (agents.contains(&stage), workflow.agents.get(&stage)) {
                 (false, _) => "\u{2014}".to_owned(),
                 // AI review set to Build's agent is refused at its start.
@@ -1604,6 +1784,7 @@ fn agent_rows(workflow: &Workflow, known: &Known) -> Vec<Row> {
                 },
             };
             let skills = match workflow.skills.get(&stage) {
+                _ if !agents.contains(&stage) => "\u{2014}".to_owned(),
                 Some(names) if names.is_empty() => "None".to_owned(),
                 Some(names) => names.join(", "),
                 None => match known.skills.stages.get(&stage) {
@@ -1617,14 +1798,32 @@ fn agent_rows(workflow: &Workflow, known: &Known) -> Vec<Row> {
                 (true, Some(name)) if name == LEAST_BUSY => "Least busy".to_owned(),
                 (true, Some(name)) => name.clone(),
             };
-            Row {
+            let row = Row {
                 item: Item::Stage(stage),
                 removable: workflow.agents.contains_key(&stage)
                     || workflow.skills.contains_key(&stage)
                     || workflow.machines.contains_key(&stage),
                 runs: false,
+                on: 0,
+                icon,
                 cells: vec![stage.label().to_owned(), agent, skills, machine],
-            }
+            };
+            // What its agent can be.
+            let same = workflow.allow_same_reviewer;
+            let reviewer = (stage == Stage::AiReview).then(|| Row {
+                item: Item::SameReviewer,
+                removable: same,
+                runs: false,
+                on: usize::from(same),
+                icon: None,
+                cells: vec![
+                    "Build's agent reviews too".into(),
+                    if same { "Yes" } else { "No (default)" }.into(),
+                    String::new(),
+                    String::new(),
+                ],
+            });
+            std::iter::once(row).chain(reviewer)
         })
         .collect()
 }
@@ -1632,96 +1831,123 @@ fn agent_rows(workflow: &Workflow, known: &Known) -> Vec<Row> {
 /// The menu choosing `stage`'s settings in `project`: the agent, the
 /// skills, the machine, the one in use ticked.
 fn stage_menu(project: &Project, stage: Stage, known: &Known) -> Vec<MenuItem> {
+    let mut items = Vec::new();
+    if agent_stages().contains(&stage) {
+        items.push(MenuItem::note("Agent"));
+        items.extend(agent_menu(project, stage, known));
+        items.push(MenuItem::note("Skills"));
+        items.extend(skills_menu(project, stage, known));
+    }
+    if stage.facts().placed {
+        items.push(MenuItem::note("Machine"));
+        items.extend(machine_menu(project, stage, known));
+    }
+    items
+}
+
+/// The agents `stage` can start.
+fn agent_menu(project: &Project, stage: Stage, known: &Known) -> Vec<MenuItem> {
     let workflow = &project.workflow;
     let pick =
         |label: String, on: bool, to: Setting, reopen: bool| tick(project, &label, on, to, reopen);
     let mut items = Vec::new();
-    if agent_stages().contains(&stage) {
-        items.push(MenuItem::note("Agent"));
-        let set = workflow.agents.get(&stage);
-        let default = unset_agent(stage, workflow, known.agents)
-            .map_or_else(|_| "Default".to_owned(), |n| format!("Default ({n})"));
-        items.push(pick(
-            default,
-            set.is_none(),
-            Setting::Agent(stage, None),
-            false,
-        ));
-        let runs = (known.agents.iter())
-            .filter(|a| crate::agents::integrations::by_command(&a.command).runs_stages());
-        for agent in runs {
-            let on = set.is_some_and(|s| s.eq_ignore_ascii_case(&agent.name));
-            let to = Setting::Agent(stage, Some(agent.name.clone()));
-            items.push(pick(agent.name.clone(), on, to, false));
-        }
-        items.push(MenuItem::note("Skills"));
-        let set = workflow.skills.get(&stage);
-        let default = known.skills.stages.get(&stage).filter(|n| !n.is_empty());
-        let default = default.map_or_else(
-            || "Default (none)".to_owned(),
-            |n| format!("Default ({})", n.join(", ")),
-        );
-        items.push(pick(
-            default,
-            set.is_none(),
-            Setting::Skills(stage, None),
-            false,
-        ));
-        let none = set.is_some_and(Vec::is_empty);
-        items.push(pick(
-            "None".into(),
-            none,
-            Setting::Skills(stage, Some(Vec::new())),
-            false,
-        ));
-        // Every skill a stage names, in the config file or the project.
-        let mut names: Vec<&String> = (known.skills.stages.values())
-            .chain(workflow.skills.values())
-            .flatten()
-            .collect();
-        names.sort();
-        names.dedup();
-        // With nothing set, its defaults are what it has.
-        let now = (set.or_else(|| known.skills.stages.get(&stage)))
-            .cloned()
-            .unwrap_or_default();
-        for name in names {
-            let on = now.contains(name);
-            let mut next = now.clone();
-            match on {
-                true => next.retain(|n| n != name),
-                false => next.push(name.clone()),
-            }
-            items.push(pick(
-                name.clone(),
-                on,
-                Setting::Skills(stage, Some(next)),
-                true,
-            ));
-        }
+    let set = workflow.agents.get(&stage);
+    let default = unset_agent(stage, workflow, known.agents)
+        .map_or_else(|_| "Default".to_owned(), |n| format!("Default ({n})"));
+    items.push(pick(
+        default,
+        set.is_none(),
+        Setting::Agent(stage, None),
+        false,
+    ));
+    let runs = (known.agents.iter())
+        .filter(|a| crate::agents::integrations::by_command(&a.command).runs_stages());
+    for agent in runs {
+        let on = set.is_some_and(|s| s.eq_ignore_ascii_case(&agent.name));
+        let to = Setting::Agent(stage, Some(agent.name.clone()));
+        items.push(pick(agent.name.clone(), on, to, false));
     }
-    if stage.facts().placed {
-        items.push(MenuItem::note("Machine"));
-        let set = workflow.machines.get(&stage);
+    items
+}
+
+/// The skills `stage`'s agent can be told to use.
+fn skills_menu(project: &Project, stage: Stage, known: &Known) -> Vec<MenuItem> {
+    let workflow = &project.workflow;
+    let pick =
+        |label: String, on: bool, to: Setting, reopen: bool| tick(project, &label, on, to, reopen);
+    let mut items = Vec::new();
+    let set = workflow.skills.get(&stage);
+    let default = known.skills.stages.get(&stage).filter(|n| !n.is_empty());
+    let default = default.map_or_else(
+        || "Default (none)".to_owned(),
+        |n| format!("Default ({})", n.join(", ")),
+    );
+    items.push(pick(
+        default,
+        set.is_none(),
+        Setting::Skills(stage, None),
+        false,
+    ));
+    let none = set.is_some_and(Vec::is_empty);
+    items.push(pick(
+        "None".into(),
+        none,
+        Setting::Skills(stage, Some(Vec::new())),
+        false,
+    ));
+    // Every skill a stage names, in the config file or the project.
+    let mut names: Vec<&String> = (known.skills.stages.values())
+        .chain(workflow.skills.values())
+        .flatten()
+        .collect();
+    names.sort();
+    names.dedup();
+    // With nothing set, its defaults are what it has.
+    let now = (set.or_else(|| known.skills.stages.get(&stage)))
+        .cloned()
+        .unwrap_or_default();
+    for name in names {
+        let on = now.contains(name);
+        let mut next = now.clone();
+        match on {
+            true => next.retain(|n| n != name),
+            false => next.push(name.clone()),
+        }
         items.push(pick(
-            "This machine (default)".into(),
-            set.is_none(),
-            Setting::Machine(stage, None),
+            name.clone(),
+            on,
+            Setting::Skills(stage, Some(next)),
+            true,
+        ));
+    }
+    items
+}
+
+/// The machines `stage` can run on.
+fn machine_menu(project: &Project, stage: Stage, known: &Known) -> Vec<MenuItem> {
+    let workflow = &project.workflow;
+    let pick =
+        |label: String, on: bool, to: Setting, reopen: bool| tick(project, &label, on, to, reopen);
+    let mut items = Vec::new();
+    let set = workflow.machines.get(&stage);
+    items.push(pick(
+        "This machine (default)".into(),
+        set.is_none(),
+        Setting::Machine(stage, None),
+        false,
+    ));
+    for name in &known.machines {
+        let on = set == Some(name);
+        items.push(pick(
+            name.clone(),
+            on,
+            Setting::Machine(stage, Some(name.clone())),
             false,
         ));
-        for name in &known.machines {
-            let on = set == Some(name);
-            items.push(pick(
-                name.clone(),
-                on,
-                Setting::Machine(stage, Some(name.clone())),
-                false,
-            ));
-        }
-        let on = set.is_some_and(|s| s == LEAST_BUSY);
-        let to = Setting::Machine(stage, Some(LEAST_BUSY.to_owned()));
-        items.push(pick("Least busy".into(), on, to, false));
     }
+    let on = set.is_some_and(|s| s == LEAST_BUSY);
+    let to = Setting::Machine(stage, Some(LEAST_BUSY.to_owned()));
+    items.push(pick("Least busy".into(), on, to, false));
     items
 }
 
@@ -2121,6 +2347,57 @@ mod tests {
             removed(&project, &Item::InFeatures("api".into())),
             Some(Setting::Ignored("api".into(), false))
         );
+    }
+
+    #[test]
+    fn a_list_is_under_its_title_on_a_page() {
+        let skills = nothing();
+        let known = known(&[], &skills);
+        let mut p = project();
+        p.workflow.sandbox_env.insert("A".into(), "1".into());
+        let gone = BTreeMap::from([("/a".to_owned(), "/b".to_owned())]);
+        p.workflow.machine_folders.insert("gone".into(), gone);
+        let page = |tab| sheet_rows(&Sheet::Section(tab), &p, &known);
+        let sandbox = page(SANDBOX);
+        let items: Vec<&Item> = sandbox.iter().map(|r| &r.item).collect();
+        let a = Item::Env(Some("A".into()));
+        assert_eq!(
+            items,
+            [&Item::Page(None), &Item::Port(None), &Item::Env(None), &a]
+        );
+        assert_eq!(sandbox[3].cells[..2], ["", "A=1"]);
+        // What a section lists, its page does: a machine's no longer saved too.
+        assert_eq!(page(4).len(), rows(4, &p, &known).len());
+        assert_eq!(page(4).last().unwrap().cells[0], "Folder on gone");
+    }
+
+    #[test]
+    fn a_time_said_is_read_again() {
+        for seconds in [1, 59, 60, 90, 900, 3600] {
+            assert_eq!(time_of(&time_word(seconds)), Some(seconds));
+        }
+        assert_eq!(time_of("900"), Some(900));
+        assert_eq!(time_of("1h"), Some(3600));
+        for bad in ["", "0", "-5", "soon", "5 days", "99999999999999999999"] {
+            assert_eq!(time_of(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_stages_settings_are_its_menu_in_parts() {
+        let skills = nothing();
+        let known = known(&[], &skills);
+        let p = project();
+        let of = |item: Item| {
+            menu(&p, &item, &known)
+                .into_iter()
+                .filter(|i| !i.note)
+                .count()
+        };
+        let stage = Stage::Build;
+        let parts = of(Item::Agent(stage)) + of(Item::Skills(stage));
+        let placed = usize::from(stage.facts().placed) * of(Item::Machine(stage));
+        assert_eq!(of(Item::Stage(stage)), parts + placed);
     }
 
     #[test]
