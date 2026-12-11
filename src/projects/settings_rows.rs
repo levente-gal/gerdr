@@ -42,7 +42,7 @@ pub(super) const FOUND: [&str; 4] = ["Section", "Setting", "Value", "Shared"];
 /// A page of the panel: a section, or a repository, by its folder's name
 /// (`FEATURE_KEY` for the feature as a whole).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum Sheet {
+pub(crate) enum Sheet {
     Section(usize),
     Repo(String),
 }
@@ -377,7 +377,7 @@ impl Item {
     }
 
     /// Whether it is a row adding to a list, so nothing of it is set.
-    pub(super) fn adds(&self) -> bool {
+    pub(crate) fn adds(&self) -> bool {
         matches!(
             self,
             Item::Env(None)
@@ -390,7 +390,7 @@ impl Item {
     }
 
     /// Whether it is one of a list, which a row adds to.
-    pub(super) fn listed(&self) -> bool {
+    pub(crate) fn listed(&self) -> bool {
         matches!(
             self,
             Item::Env(Some(_))
@@ -425,9 +425,18 @@ impl Item {
         }
     }
 
+    /// The settings of `stage`, in the order of its row's cells.
+    pub(crate) fn stage_parts(stage: Stage) -> [Item; 3] {
+        [
+            Item::Agent(stage),
+            Item::Skills(stage),
+            Item::Machine(stage),
+        ]
+    }
+
     /// What it is picked from where each shows at once, with what that
     /// sets; none for one typed, or picked from a menu.
-    pub(super) fn choices(&self) -> Vec<(&'static str, Setting)> {
+    pub(crate) fn choices(&self) -> Vec<(&'static str, Setting)> {
         match self {
             Item::InFeatures(repo) => [("Yes", false), ("Left out", true)]
                 .map(|(label, out)| (label, Setting::Ignored(repo.clone(), out)))
@@ -751,6 +760,19 @@ pub(crate) struct Row {
     pub icon: Option<AgentIcon>,
 }
 
+/// A stage's `cell` where room is short and a default shows as one.
+pub(crate) fn short(cell: &str) -> String {
+    cell.replace(" (default)", "")
+        .replace(" (first installed, default)", "")
+        .replace("(first installed but ", "(not ")
+        .replace(", default)", ")")
+}
+
+/// Whether `cell` says what its setting comes to, not what it is set to.
+pub(crate) fn is_default(cell: &str) -> bool {
+    cell.ends_with("default)") || cell == "\u{2014}"
+}
+
 /// Which of `item`'s choices `project` has.
 fn chosen(project: &Project, item: &Item) -> usize {
     let mut choices = item.choices().into_iter();
@@ -916,7 +938,7 @@ pub(crate) fn rows(tab: usize, project: &Project, known: &Known) -> Vec<Row> {
 
 /// The panel's pages in order, each with its name and, for a repository,
 /// what there is to know of it: the repositories under their section.
-pub(super) fn sheets(project: &Project, known: &Known) -> Vec<(Sheet, String, &'static str)> {
+pub(crate) fn sheets(project: &Project, known: &Known) -> Vec<(Sheet, String, &'static str)> {
     let w = &project.workflow;
     let mut out = Vec::new();
     for (tab, title) in SECTIONS.into_iter().enumerate() {
@@ -946,7 +968,7 @@ pub(super) fn sheets(project: &Project, known: &Known) -> Vec<(Sheet, String, &'
 
 /// The rows of page `sheet`, the last cell of each how it stands beside the
 /// shared file.
-pub(super) fn sheet_rows(sheet: &Sheet, project: &Project, known: &Known) -> Vec<Row> {
+pub(crate) fn sheet_rows(sheet: &Sheet, project: &Project, known: &Known) -> Vec<Row> {
     match sheet {
         Sheet::Section(REPOS) => {
             let mut all = rows(REPOS, project, known);

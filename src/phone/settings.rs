@@ -25,7 +25,7 @@ use crate::{
     projects::{
         Project,
         settings::ProjectSettings,
-        settings_rows::{self as rows, Change, Item, Known, Look, Search, Setting},
+        settings_rows::{self as rows, Change, Item, Known, Look, Row, Search, Setting, Sheet},
         shared_sync::{self, Now, SharedMark, SharedSync},
     },
     ui::menu::{MenuAction, MenuItem},
@@ -163,25 +163,28 @@ pub(super) fn page(id: &str) -> Reply {
 
 fn page_json(seen: &Seen) -> Value {
     let known = seen.known();
-    let sections: Vec<Value> = (rows::SECTIONS.iter().enumerate())
-        .map(|(tab, title)| {
-            let rows: Vec<Value> = (rows::rows(tab, &seen.project, &known).into_iter())
-                .map(|row| {
-                    let menu: Vec<Value> = (seen.offers(&row.item).iter())
-                        .map(|i| offer_json(seen, i))
-                        .collect();
-                    json!({ "item": row.item, "cells": row.cells, "menu": menu })
-                })
+    let sheets = rows::sheets(&seen.project, &known);
+    let pages: Vec<Value> = (sheets.into_iter())
+        .map(|(sheet, title, tag)| {
+            // A list's lines are asked for by its title.
+            let mut under = title.clone();
+            let rows: Vec<Value> = (rows::sheet_rows(&sheet, &seen.project, &known).into_iter())
+                .map(|row| row_json(seen, row, &title, &mut under))
                 .collect();
             let error = match &seen.look {
-                Err(why) if tab == rows::REPOS => {
+                Err(why) if sheet == Sheet::Section(rows::REPOS) => {
                     Some(format!("Couldn't find the repositories: {why}"))
                 }
                 _ => None,
             };
-            let note = (tab == rows::AGENTS).then_some("Only yours, never shared");
+            let note =
+                (sheet == Sheet::Section(rows::AGENTS)).then_some("Only yours, never shared");
+            let path = match &sheet {
+                Sheet::Section(tab) => vec![rows::SECTIONS[*tab].to_lowercase()],
+                Sheet::Repo(name) => vec![rows::SECTIONS[rows::REPOS].to_lowercase(), name.clone()],
+            };
             json!({
-                "title": title, "columns": rows::columns(tab), "rows": rows,
+                "path": path, "title": title, "tag": tag, "rows": rows,
                 "error": error, "note": note,
             })
         })
@@ -192,7 +195,69 @@ fn page_json(seen: &Seen) -> Value {
     };
     json!({
         "id": seen.project.id, "name": seen.project.name, "stamp": seen.stamp,
-        "sections": sections, "error": shared_error,
+        "pages": pages, "error": shared_error,
+    })
+}
+
+/// A row of page `title`, with what it is set with: a stage's settings a
+/// part each, a repository's link, a list's title or one of its lines, the
+/// choices shown at once, or a value. `under` is the title it is under.
+fn row_json(seen: &Seen, row: Row, title: &str, under: &mut String) -> Value {
+    let menu = |item: &Item| -> Vec<Value> {
+        let offers = seen.offers(item);
+        offers.iter().map(|i| offer_json(seen, i)).collect()
+    };
+    let label = row.cells[0].clone();
+    if let Item::Stage(stage) = row.item {
+        // A dash stands for what the stage doesn't have.
+        let cells = (["Agent", "Skills", "Machine"].into_iter()).zip(&row.cells[1..]);
+        let parts: Vec<Value> = (Item::stage_parts(stage).iter().zip(cells))
+            .filter(|(_, (_, cell))| *cell != "\u{2014}")
+            .map(|(item, (name, cell))| {
+                json!({
+                    "item": item, "name": name, "ask": format!("{label}: {name}"),
+                    "value": rows::short(cell), "quiet": rows::is_default(cell),
+                    "menu": menu(item),
+                })
+            })
+            .collect();
+        return json!({ "kind": "stage", "label": label, "parts": parts });
+    }
+    let mark = row.cells.last().map_or("", String::as_str);
+    let value = &row.cells[1];
+    if let Item::Repo(name) = &row.item {
+        let about = format!("From {value}; features change it: {}", row.cells[2]);
+        return json!({
+            "kind": "repo", "label": label, "value": about, "mark": mark,
+            "path": [rows::SECTIONS[rows::REPOS].to_lowercase(), name],
+        });
+    }
+    let item = &row.item;
+    let choices: Vec<&str> = item.choices().into_iter().map(|(label, _)| label).collect();
+    let adds = item.adds() || matches!(item, Item::AddLine(_));
+    let kind = match item {
+        _ if adds => "head",
+        _ if item.listed() => "line",
+        Item::SameReviewer => "under",
+        _ if !choices.is_empty() => "choice",
+        _ => "value",
+    };
+    let ask = match item {
+        Item::AddLine(_) => title.to_owned(),
+        _ if adds => {
+            under.clone_from(&label);
+            label.clone()
+        }
+        _ if item.listed() && label.is_empty() => under.clone(),
+        _ => label.clone(),
+    };
+    // Under its stage, the reviewer's other cells are empty; its value
+    // shows in its choices.
+    let value = if kind == "under" { "" } else { value };
+    json!({
+        "kind": kind, "item": item, "label": label, "ask": ask, "value": value,
+        "quiet": !row.removable || rows::is_default(value), "mark": mark,
+        "choices": choices, "on": row.on, "menu": menu(item),
     })
 }
 
@@ -213,8 +278,9 @@ fn offer_json(seen: &Seen, offer: &MenuItem) -> Value {
     }
 }
 
-/// What a page asks of a row: `text` typed in its field, or `pick`, the
-/// place and label of what was picked from its menu.
+/// What a page asks of a row: `text` typed in its field, `pick`, the place
+/// and label of what was picked from its menu, or `choice`, those of one of
+/// the choices it shows.
 #[derive(serde::Deserialize)]
 struct Ask {
     item: Item,
@@ -223,6 +289,8 @@ struct Ask {
     text: Option<String>,
     #[serde(default)]
     pick: Option<(usize, String)>,
+    #[serde(default)]
+    choice: Option<(usize, String)>,
     #[serde(default)]
     confirm: bool,
 }
@@ -244,6 +312,13 @@ pub(super) fn change(id: &str, args: Value) -> Reply {
             Ok(Some(to)) => said_reply(set(seen.project, seen.stamp, to)),
             Ok(None) => said_reply(Went::default()),
             Err(why) => refused(why),
+        };
+    }
+    if let Some((at, label)) = ask.choice {
+        let picked = ask.item.choices().into_iter().nth(at);
+        return match picked.filter(|(is, _)| *is == label) {
+            Some((_, to)) => said_reply(set(seen.project, seen.stamp, to)),
+            None => refused(CHANGED.into()),
         };
     }
     let Some((at, label)) = ask.pick else {
@@ -426,32 +501,74 @@ mod tests {
     }
 
     #[test]
-    fn the_page_has_every_row_of_the_panel_and_only_what_it_can_do() {
+    fn the_page_has_every_page_of_the_panel_and_only_what_it_can_do() {
         let seen = seen();
         let page = page_json(&seen);
-        let sections = page["sections"].as_array().unwrap();
-        assert_eq!(sections.len(), rows::SECTIONS.len());
-        for (tab, section) in sections.iter().enumerate() {
-            let panel = rows::rows(tab, &seen.project, &seen.known());
-            assert_eq!(section["rows"].as_array().unwrap().len(), panel.len());
-            for row in section["rows"].as_array().unwrap() {
-                // Each can be changed, and comes back as the row it is.
-                assert_ne!(row["menu"], json!([]), "{row}");
-                let item: Item = serde_json::from_value(row["item"].clone()).unwrap();
-                assert!(panel.iter().any(|r| r.item == item));
-                // A row's cells have a title each.
-                let cells = row["cells"].as_array().unwrap().len();
-                assert_eq!(cells, section["columns"].as_array().unwrap().len());
+        let pages = page["pages"].as_array().unwrap();
+        let sheets = rows::sheets(&seen.project, &seen.known());
+        assert_eq!(pages.len(), sheets.len());
+        for (page, (sheet, ..)) in pages.iter().zip(&sheets) {
+            let panel = rows::sheet_rows(sheet, &seen.project, &seen.known());
+            let rows = page["rows"].as_array().unwrap();
+            assert_eq!(rows.len(), panel.len());
+            for (row, was) in rows.iter().zip(&panel) {
+                let set: Vec<&Value> = match row["kind"].as_str().unwrap() {
+                    // It leads to its own page.
+                    "repo" => {
+                        assert!(pages.iter().any(|p| p["path"] == row["path"]), "{row}");
+                        continue;
+                    }
+                    "stage" => row["parts"].as_array().unwrap().iter().collect(),
+                    _ => {
+                        let item: Item = serde_json::from_value(row["item"].clone()).unwrap();
+                        assert_eq!(item, was.item);
+                        vec![row]
+                    }
+                };
+                assert_ne!(set.len(), 0, "{row}");
+                for one in set {
+                    assert_ne!(one["menu"], json!([]), "{one}");
+                    assert_ne!(one["ask"], "", "{one}");
+                }
             }
         }
         // What was found wrong is said; nothing runs from here.
-        assert!(
-            sections[rows::REPOS]["error"]
-                .as_str()
-                .unwrap()
-                .contains("no git")
-        );
+        let repos = pages.iter().find(|p| p["path"] == json!(["repositories"]));
+        let error = repos.unwrap()["error"].as_str().unwrap();
+        assert!(error.contains("no git"));
         assert!(!page.to_string().contains("Run now"));
+    }
+
+    #[test]
+    fn a_row_says_what_it_is_set_with() {
+        let page = page_json(&seen());
+        let find = |path: &str, label: &str| {
+            let pages = page["pages"].as_array().unwrap();
+            let of = pages.iter().find(|p| p["path"].to_string().contains(path));
+            let rows = of.unwrap()["rows"].as_array().unwrap();
+            rows.iter().find(|r| r["label"] == label).unwrap().clone()
+        };
+        let parts = |label| {
+            let stage = find("stages", label);
+            let parts = stage["parts"].as_array().unwrap().clone();
+            parts.iter().map(|p| p["name"].clone()).collect::<Vec<_>>()
+        };
+        assert_eq!(parts("Verify"), ["Machine"]);
+        assert_eq!(parts("Build"), ["Agent", "Skills", "Machine"]);
+        assert_eq!(find("stages", "Build's agent reviews too")["kind"], "under");
+        let retro = find("features", "Retro");
+        assert_eq!(
+            (&retro["kind"], &retro["on"]),
+            (&json!("choice"), &json!(1))
+        );
+        assert_eq!(find("project", "Start commands")["kind"], "value");
+        assert_eq!(find("api", "Checks")["kind"], "head");
+        // A line's field says which list it is of.
+        let line = find("api", "");
+        assert_eq!(
+            (&line["kind"], &line["ask"]),
+            (&json!("line"), &json!("Checks"))
+        );
     }
 
     #[test]

@@ -685,12 +685,60 @@ button.tick.box { padding: 0; background: transparent; min-height: 0; border: no
 .shots { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0; }
 .shots img { max-width: 160px; max-height: 120px; border-radius: 6px; border: 1px solid var(--line); }
 
-/* The project settings: a row per setting, pressed to change it. */
-.settings { display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; }
-button.setting { text-align: left; width: 100%; background: var(--card); overflow-wrap: anywhere; font-weight: 400; }
-.setting .name, .setting .value { display: block; }
-.setting .name { font-weight: 600; }
-.setting .meta { color: var(--quiet); font-size: 13px; }
+/* The project settings: the desktop panel's pages over the page's rows, or
+   down its left where it is wide. */
+.set { margin-top: 10px; }
+.set nav { display: flex; flex-wrap: wrap; }
+.set nav a { padding: 11px 6px; border-radius: 10px; color: var(--quiet); font-size: 13px; font-weight: 550; overflow-wrap: anywhere; }
+.set nav a.under { display: none; }
+.set nav a.over { color: var(--text); }
+.set nav a.over, .set nav a[aria-current] { background: var(--selected); color: var(--text); }
+.set h2 { font-size: 18px; margin: 18px 0 6px; }
+.set section > p { margin: 0 0 8px; }
+.set h3 { font-size: 15px; font-weight: 650; color: var(--text); margin: 0; overflow-wrap: anywhere; }
+.set .mark { color: var(--quiet); } .set .mark.differs { color: var(--wait); }
+.set .mark { font-size: 13px; font-weight: 500; }
+.set a.row { border: 1px solid var(--line-soft); border-radius: 10px; margin-bottom: 6px; }
+.set a.row > .two { flex: 1; }
+/* The stages, stops down one line. */
+.set .stop { position: relative; padding: 0 0 20px 24px; }
+.set .stop::before { content: ""; position: absolute; left: 5px; top: 8px; bottom: -8px; width: 2px; background: var(--line); }
+.set .stop:last-child::before { bottom: auto; height: 0; }
+.set .stop::after { content: ""; position: absolute; left: 0; top: 5px; width: 12px; height: 12px; border-radius: 50%; background: var(--bg); border: 2px solid var(--quiet); }
+.set .stop.aside::after { content: none; }
+.set .stop:has(+ .aside) { padding-bottom: 12px; }
+.set .parts { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin-top: 6px; }
+.set .caption { color: var(--quiet); font-size: 13px; margin-bottom: 2px; }
+/* What opens a menu, with its chevron, and what opens a field. */
+.set .pick, .set .field, .set .text { text-align: left; font-weight: 400; background: var(--card); overflow-wrap: anywhere; min-width: 0; }
+.set .pick { width: 100%; display: flex; align-items: center; gap: 8px; padding: 8px 12px; }
+.set .pick::after { content: ""; flex: none; width: 6px; height: 6px; margin: -3px 2px 0 auto; border: solid var(--quiet); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.set .more { flex: none; width: 42px; padding: 0; background: transparent; border-color: transparent; color: var(--quiet); font-size: 20px; }
+.set .add { flex: none; font-size: 14px; }
+/* A setting a row: its name, then what it is. */
+.set .one, .set .stop.aside { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.set .one { padding: 10px 0; }
+.set .label { flex: 1 0 100%; font-weight: 600; }
+.set .one .field, .set .one .pick { flex: 1 1 0; width: auto; }
+.set .one > .small { flex: 1 0 100%; }
+/* A list: its title, then its lines. */
+.set .head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 16px; padding: 6px 0; border-bottom: 1px solid var(--line-soft); }
+.set .head > div { min-width: 0; overflow-wrap: anywhere; }
+.set .line { display: flex; align-items: center; border-bottom: 1px solid var(--line-soft); }
+.set .line .text { flex: 1; border: 0; border-radius: 0; background: transparent; padding: 9px 4px; }
+.set .seg { display: inline-flex; flex-wrap: wrap; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: 11px; }
+.set .seg button { border: 0; border-radius: 9px; background: transparent; color: var(--quiet); font-size: 14px; padding: 6px 12px; }
+.set .seg button[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 22%, var(--card)); color: var(--text); font-weight: 650; }
+@media (min-width: 900px) {
+  .set { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 32px; margin-top: 16px; }
+  .set nav { flex-direction: column; flex-wrap: nowrap; gap: 4px; position: sticky; top: 76px; align-self: start; max-height: calc(100vh - 92px); overflow-y: auto; }
+  .set nav a { padding: 9px 11px; font-size: 14px; }
+  .set nav a.under { display: block; padding-left: 24px; font-weight: 400; }
+  .set nav a.over:not([aria-current]) { background: transparent; }
+  .set h2 { margin-top: 4px; }
+  .set .label { flex: 0 0 200px; }
+  .set .one > .small { flex: 1 1 0; }
+}
 #sheet .offers { display: flex; flex-direction: column; gap: 6px; max-height: 60vh; overflow-y: auto; padding: 4px; }
 #sheet .offers button { text-align: left; overflow-wrap: anywhere; flex: none; }
 #sheet .offers .caption { margin: 8px 0 0; font-weight: 600; }

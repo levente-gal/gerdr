@@ -539,11 +539,10 @@ impl SettingsPanel {
                         _ => self.enter(item),
                     },
                     StatsHit::Control(_, k) => match (&item, item.choices().get(k)) {
-                        (Item::Stage(stage), _) => Some(Outcome::Menu(match k {
-                            1 => Item::Agent(*stage),
-                            2 => Item::Skills(*stage),
-                            _ => Item::Machine(*stage),
-                        })),
+                        (Item::Stage(stage), _) => {
+                            let part = Item::stage_parts(*stage).into_iter().nth(k - 1)?;
+                            Some(Outcome::Menu(part))
+                        }
                         // The one picked already stays.
                         (_, Some(_)) if row.on == k => None,
                         (_, Some((_, to))) => Some(Outcome::Set(to.clone())),
@@ -605,18 +604,11 @@ impl SettingsPanel {
             }
         };
         let quiet: Vec<usize> = (value..cells.len())
-            .filter(|k| {
-                let cell = &cells[*k];
-                !row.removable || cell.ends_with("default)") || cell == "\u{2014}"
-            })
+            .filter(|k| !row.removable || rows::is_default(&cells[*k]))
             .collect();
         // Said quietly is said to be a default, where room is short.
         for cell in cells.iter_mut().filter(|_| stages) {
-            *cell = cell
-                .replace(" (default)", "")
-                .replace(" (first installed, default)", "")
-                .replace("(first installed but ", "(not ")
-                .replace(", default)", ")");
+            *cell = rows::short(cell);
         }
         // What is picked shows in its choice.
         if aside {

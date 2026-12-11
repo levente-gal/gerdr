@@ -853,11 +853,11 @@ async function newForm() {
   return { title: "New feature", back: "#/", html };
 }
 
-// A project's settings, as the desktop's panel lists them: a card per
-// section, a row per setting, with a menu of what it can be. With no project
-// named, the one there is, else those to pick from.
+// A project's settings, on the desktop panel's pages: the sections, and a
+// repository's own. `path` is the page in the address; none is the first.
+// With no project named, the one there is, else those to pick from.
 let settingsRead = null;
-async function settings(p) {
+async function settings(p, path) {
   if (!p) {
     const all = (await get("/api/settings")).projects;
     if (all.length !== 1) {
@@ -867,22 +867,63 @@ async function settings(p) {
     p = all[0].id;
   }
   const d = settingsRead = await get("/api/settings?" + q({ p }));
-  const cell = (title, text) => text && text !== "—" ? `<div class="meta">${esc(title)}: ${esc(text)}</div>` : "";
-  const line = (x, at, r, i) => `<button class="setting" data-setting="${at}.${i}">
-    <span class="name">${esc(r.cells[0])}</span>${r.cells[1] === "—" ? "" : `<span class="value">${esc(r.cells[1])}</span>`}
-    ${r.cells.slice(2).map((text, k) => cell(x.columns[k + 2], text)).join("")}</button>`;
-  const html = (d.error ? `<p class="error small">${esc(d.error)}</p>` : "") + d.sections.map((x, at) =>
-    `<details class="fold"${at ? "" : " open"}><summary><h2>${esc(x.title)}</h2></summary>
-      ${x.error ? `<p class="error small">${esc(x.error)}</p>` : ""}${x.note ? `<p class="quiet small">${esc(x.note)}</p>` : ""}
-      <div class="settings">${x.rows.map((r, i) => line(x, at, r, i)).join("") || `<p class="quiet small">Nothing to set.</p>`}</div></details>`).join("");
-  return { title: `${d.name}: settings`, back: "#/", html };
+  const to = (path) => href("settings", d.id, ...path);
+  const is = (path) => d.pages.findIndex((x) => x.path.join("/") === path.join("/"));
+  // A repository's page that went is at its section.
+  const at = Math.max(0, is(path) < 0 ? is(path.slice(0, 1)) : is(path));
+  const page = d.pages[at];
+  const nav = d.pages.map((x, i) => `<a class="${x.path.length > 1 ? "under" : x.path[0] === page.path[0] ? "over" : ""}" href="${to(x.path)}"${i === at ? ` aria-current="page"` : ""}>${
+    esc(x.title)}${x.tag ? ` <span class="quiet small">${esc(x.tag)}</span>` : ""}</a>`).join("");
+  const why = [d.error, page.error].filter(Boolean).map((x) => `<p class="error small">${esc(x)}</p>`).join("");
+  return { title: `${d.name}: ${page.path.length > 1 ? page.title : "settings"}`,
+    back: page.path.length > 1 ? to(page.path.slice(0, 1)) : "#/",
+    html: `<div class="set"><nav aria-label="Settings pages">${nav}</nav><section>
+      <h2>${esc(page.title)}</h2>${why}${page.note ? `<p class="quiet small">${esc(page.note)}</p>` : ""}
+      ${settingRows(page.rows, at, to) || `<p class="quiet small">Nothing to set.</p>`}</section></div>` };
+}
+
+// A settings page's rows. Each button says the setting it is of, by its
+// place in what was read, and how it sets it: `menu`, `edit`, or the place
+// of a choice.
+function settingRows(rows, at, to) {
+  const button = (key, how, cls, inner, more = "") =>
+    `<button class="${cls}" data-setting="${at}.${key}" data-how="${how}"${more}>${inner}</button>`;
+  const quiet = (x) => x.quiet ? ` class="quiet"` : "";
+  const picks = (x, key) => button(key, "menu", "pick", `<span${quiet(x)}>${esc(x.value)}</span>`,
+    ` aria-label="${esc(`${x.ask}: ${x.value}`)}"`);
+  const more = (r, key) => button(key, "menu", "more", "⋯", ` aria-label="${esc(`More for ${r.value || r.ask}`)}"`);
+  const choices = (r, key) => `<div class="seg" role="group" aria-label="${esc(r.ask)}">${r.choices.map((c, k) =>
+    button(key, k, "", esc(c), ` aria-pressed="${k === r.on}"`)).join("")}</div>`;
+  // How it stands beside the shared file.
+  const mark = (r) => r.mark ? ` <span class="mark${r.mark === "Never shared" ? "" : " differs"}">${esc(r.mark)}</span>` : "";
+  const label = (r) => `<div class="label">${esc(r.label)}${mark(r)}</div>`;
+  // What its menu has past picking it: to put it back, or the shared file's.
+  const shares = (r) => r.mark && r.menu.some((m) => m.note);
+  return rows.map((r, i) => {
+    switch (r.kind) {
+      case "stage": return `<div class="stop"><h3>${esc(r.label)}</h3><div class="parts">${r.parts.map((x, k) =>
+        `<div><div class="caption">${esc(x.name)}</div>${picks(x, `${i}.${k}`)}</div>`).join("")}</div></div>`;
+      case "under": return `<div class="stop aside"><div class="label">${esc(r.label)}</div>${choices(r, i)}</div>`;
+      case "repo": return `<a class="row" href="${to(r.path)}"><span class="two"><span>${esc(r.label)}</span>
+        <span class="quiet small">${esc(r.value)}</span></span>${mark(r)}<span class="chev">›</span></a>`;
+      case "head": return `<div class="head"><div><h3>${esc(r.label)}${mark(r)}</h3>
+        ${r.value ? `<div class="quiet small">${esc(r.value)}</div>` : ""}</div>${
+        button(i, "menu", "add", "Add", ` aria-label="${esc(`Add: ${r.ask}`)}"`)}</div>`;
+      case "line": return `<div class="line">${button(i, "edit", "text", `${r.label ? `<b>${esc(r.label)}</b> ` : ""}${esc(r.value)}`)}${more(r, i)}</div>`;
+      case "choice": return `<div class="one">${label(r)}${choices(r, i)}${shares(r) ? more(r, i) : ""}
+        ${r.value ? `<div class="quiet small">${esc(r.value)}</div>` : ""}</div>`;
+      default: return `<div class="one">${label(r)}${r.menu[0]?.edit
+        ? button(i, "edit", "field", `<span${quiet(r)}>${esc(r.value)}</span>`, ` aria-label="${esc(`${r.ask}: ${r.value}`)}"`) + (r.menu.length > 1 ? more(r, i) : "")
+        : picks(r, i)}</div>`;
+    }
+  }).join("");
 }
 
 // The menu of a setting's row: what was picked, by its place, or null.
 function settingMenu(r) {
   const offers = r.menu.map((m, i) => m.note ? `<p class="caption">${esc(m.label)}</p>`
     : `<button value="${i}">${esc(m.label)}</button>`).join("");
-  sheet.innerHTML = `<form method="dialog"><h3 class="ask">${esc(r.cells[0])}</h3>
+  sheet.innerHTML = `<form method="dialog"><h3 class="ask">${esc(r.ask)}</h3>
     <div class="offers">${offers}</div><div class="buttons"><button value="">Cancel</button></div></form>`;
   sheet.returnValue = "";
   sheet.showModal();
@@ -890,24 +931,36 @@ function settingMenu(r) {
     done(sheet.returnValue === "" ? null : Number(sheet.returnValue)), { once: true }));
 }
 
-// A setting's row was pressed: its menu, then what was picked there or
-// typed in its field. A row with a field and nothing else opens the field.
+// A setting's button was pressed: one of its choices, its field, or its
+// menu, then what was picked there. With a field and nothing else, its menu
+// is the field.
 // The sheet works on the settings as they showed: `base` is their stamp, and
 // gerdr refuses a change made on others.
 document.addEventListener("click", async (e) => {
   const b = e.target.closest("button[data-setting]");
   if (!b || !settingsRead) return;
   const d = settingsRead;
-  const [tab, at] = b.dataset.setting.split(".").map(Number);
-  const r = d.sections[tab].rows[at];
-  const i = r.menu.length === 1 && r.menu[0].edit ? 0 : await settingMenu(r);
-  if (i === null) return;
-  const m = r.menu[i];
-  let body = { p: d.id, base: d.stamp, item: r.item, pick: [i, m.label] };
+  const { setting, how } = b.dataset;
+  const [tab, at, part] = setting.split(".").map(Number);
+  const row = d.pages[tab].rows[at];
+  const r = part === undefined ? row : row.parts[part];
+  let body = { p: d.id, base: d.stamp, item: r.item };
+  let m = {};
+  if (r.choices?.[how] !== undefined) {
+    // The one picked already stays.
+    if (Number(how) === r.on) return;
+    body.choice = [Number(how), r.choices[how]];
+  } else {
+    const field = r.menu.findIndex((x) => x.edit);
+    const i = field >= 0 && (how === "edit" || r.menu.length === 1) ? field : await settingMenu(r);
+    if (i === null) return;
+    m = r.menu[i];
+    body.pick = [i, m.label];
+  }
   let draft = null;
   if (m.edit) {
     draft = `${d.id} ${JSON.stringify(m.edit)} ${m.text}`;
-    const title = m.label === "Add…" || m.label === "Edit…" ? r.cells[0] : m.label;
+    const title = m.label === "Add…" || m.label === "Edit…" ? r.ask : m.label;
     // Several lines stay so; one line takes none.
     const text = await sheetAsk({ title, field: true, value: m.text, hint: m.hint, go: "Save", keep: m.text.includes("\n"), draft });
     if (text === null || (!text && !m.text)) return;
@@ -925,8 +978,11 @@ document.addEventListener("click", async (e) => {
     say([{ text: a.error }], true);
   } else say(a.said || []);
   await render(false, true);
+  const again = main.querySelector(`[data-setting="${setting}"][data-how="${how}"]`);
   // One of several ticked: its menu again.
-  if (a.again) main.querySelector(`[data-setting="${tab}.${at}"]`)?.click();
+  if (a.again) again?.click();
+  // The page was drawn anew: the keys go on from where they were.
+  else if (!document.activeElement || document.activeElement === document.body) again?.focus({ preventScroll: true });
 });
 
 // The issues assigned to you a feature of the picked project can start from,
@@ -1696,7 +1752,7 @@ function route() {
     case "agent": return { load: () => pane(parts[1], "", parts[2]), every: 2000 };
     case "go": return { load: () => go(parts[1]), every: 0 };
     case "new": return { load: newForm, every: 10000 };
-    case "settings": return { load: () => settings(parts[1]), every: 10000 };
+    case "settings": return { load: () => settings(parts[1], parts.slice(2)), every: 10000 };
     default: return { load: list, every: 5000 };
   }
 }
