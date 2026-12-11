@@ -359,7 +359,7 @@ fn finding_json(f: &Finding, on: Value) -> Value {
 }
 
 /// Whether `file`'s diff is of a binary file: listed, not shown.
-fn binary(file: &FileDiff) -> bool {
+pub(crate) fn binary(file: &FileDiff) -> bool {
     file.notes.iter().any(|n| n == "Binary file")
 }
 
@@ -416,7 +416,12 @@ fn file_json(
         out["hunks"] = json!([]);
         return;
     }
-    out["hunks"] = (diff.hunks.iter())
+    out["hunks"] = hunks_json(diff);
+}
+
+/// File `diff`'s hunks as a browser shows them, each line coloured.
+pub(crate) fn hunks_json(diff: &FileDiff) -> Value {
+    (diff.hunks.iter())
         .map(|h| {
             let lines: Vec<Value> = (h.lines.iter())
                 .map(|l| {
@@ -439,7 +444,7 @@ fn file_json(
             json!({ "context": h.context, "lines": lines })
         })
         .collect::<Vec<_>>()
-        .into();
+        .into()
 }
 
 impl crate::flow::view::View {

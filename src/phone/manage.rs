@@ -25,7 +25,7 @@ use crate::{
 /// What a change made on a project since changed says.
 const CHANGED: &str = "The project changed meanwhile: look again";
 
-fn shown(dir: &Path) -> String {
+pub(super) fn shown(dir: &Path) -> String {
     tilde(dir, home_dir().as_deref())
 }
 
@@ -65,7 +65,7 @@ pub(super) fn page(id: &str) -> Reply {
     let run = flow_link::run_commands(id, Ask::Standing)
         .unwrap_or_else(|why| json!({ "commands": [], "failed": why }));
     let repos: Vec<Value> = (repos.iter())
-        .map(|r| json!({ "name": r.name, "folder": shown(&r.main) }))
+        .map(|r| super::repos::line(r, &shown(&r.main)))
         .collect();
     Reply::json(&json!({
         "id": project.id,

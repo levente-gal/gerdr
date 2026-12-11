@@ -18,6 +18,7 @@ pub(crate) mod control;
 pub(crate) mod devices;
 mod flow_link;
 mod manage;
+mod repos;
 pub(crate) mod sandbox_lan;
 mod settings;
 pub(crate) mod web_push;
@@ -458,6 +459,7 @@ fn answer(target: &str, icons: &Icons, from: &str) -> Reply {
         "/api/projects" => manage::list(),
         "/api/project" => manage::page(arg("p")),
         "/api/console" => manage::console(arg("p"), arg("c")),
+        "/api/repo" => repos::page(arg("p"), arg("r"), arg("f")),
         "/api/folders" => manage::folders(arg("d")),
         "/api/new" => new_offer(),
         "/api/settings" => settings::page(arg("p")),
@@ -607,6 +609,11 @@ fn act(target: &str, body: &[u8], host: &str, from: &str) -> Reply {
             let (what, command) = (text("what"), text("c"));
             let confirm = args.get("confirm").and_then(Value::as_bool) == Some(true);
             manage::run(&project, &what, &command, confirm)
+        }
+        "/api/repo" => {
+            let (repo, what, branch) = (text("r"), text("what"), text("branch"));
+            let confirm = args.get("confirm").and_then(Value::as_bool) == Some(true);
+            repos::act(&project, &repo, &what, branch.trim(), confirm)
         }
         "/api/review" => review(&project, Value::Object(args)),
         "/api/press" => press(&project, &slug, &Value::Object(args)),

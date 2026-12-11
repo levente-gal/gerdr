@@ -293,7 +293,8 @@ async function project(p) {
     <a class="new-link" href="${href("new", p)}">New feature</a>
     <h2>Repositories <span class="count">${d.repos.length}</span></h2>
     ${d.error ? `<p class="error small">${esc(d.error)}</p>` : ""}
-    ${d.repos.length ? `<div class="group">${d.repos.map((r) => `<div class="row"><span><b>${esc(r.name)}</b></span><span class="quiet small">${esc(r.folder)}</span></div>`).join("")}</div>` : ""}
+    ${d.repos.length ? `<div class="group">${d.repos.map((r) => `<a class="row" href="${href("repo", p, r.name)}"><span class="two"><span><b>${esc(r.name)}</b></span>
+      <span class="quiet small">${esc(repoState(r))}</span></span><span class="chev">›</span></a>`).join("")}</div>` : ""}
     <a class="new-link" href="${href("settings", p)}">Project settings</a>`;
   const headMenu = `<details class="menu"><summary aria-label="More">⋯</summary><div class="menu-list">
     <button data-project="rename">Rename…</button><button class="danger" data-project="forget">Forget…</button></div></details>`;
@@ -363,6 +364,87 @@ document.addEventListener("click", async (e) => {
   b.disabled = true;
   await ask("/api/run", { p: here()[1], what: b.dataset.run, c: b.dataset.c });
   b.disabled = false;
+});
+
+// Where a repository stands, in a line: its branch, what to push and pull,
+// its changed files, an operation stopped half-way.
+function repoState(r) {
+  if (r.error) return r.error;
+  return [r.branch ? `on ${r.branch}` : "on no branch", r.op && `${r.op} stopped half-way`,
+    r.ahead && `${r.ahead} to push`, r.behind && `${r.behind} to pull`,
+    !r.upstream && r.branch && "no upstream", r.changes && plural(r.changes, "changed file")].filter(Boolean).join(" · ");
+}
+// A repository's page: its main worktree's branch, pull, push, switch to
+// another branch or a new one, and its changed files as a read-only diff.
+const repoOpen = new Set();
+async function repoPage(p, r) {
+  const d = await get("/api/repo?" + q({ p, r }));
+  const open = d.files.filter((f) => repoOpen.has(`${p}/${r}/${f.path}`));
+  const read = await Promise.all(open.map((f) => get("/api/repo?" + q({ p, r, f: f.path }))
+    .then((x) => x.files.find((y) => y.path === f.path)).catch(() => null)));
+  const hunks = new Map(open.map((f, i) => [f.path, read[i]]));
+  const body = (f) => {
+    const x = hunks.get(f.path);
+    if (!x) return `<p class="quiet small">Reading…</p>`;
+    if (x.binary) return `<p class="quiet small">Binary file: not shown</p>`;
+    if (x.too_big) return `<p class="quiet small">Too big to show here: ${x.lines} lines</p>`;
+    const notes = (x.notes || []).map((n) => `<p class="quiet small">${esc(n)}</p>`).join("");
+    return notes + `<table class="diff">` + (x.hunks || []).map((h) => `<tr class="hunk"><td colspan="3">@@ ${esc(h.context)}</td></tr>` +
+      h.lines.map((l) => `<tr class="dl ${l.k}"><td class="ln">${l.o ?? ""}</td><td class="ln">${l.n ?? ""}</td>
+        <td class="code"><span class="sign">${l.k === "a" ? "+" : l.k === "r" ? "−" : " "}</span>${l.h}</td></tr>`).join("")).join("") + `</table>`;
+  };
+  const files = d.files.map((f) => `<details class="rfile repo-file" data-id="${esc(`${p}/${r}/${f.path}`)}"${hunks.has(f.path) ? " open" : ""}>
+      <summary class="row"><span class="path">${esc(f.orig ? `${f.orig} → ${f.path}` : f.path)}</span>
+        <span class="small">${esc(f.code)} <span class="t-success">+${f.added}</span> <span class="t-error">−${f.removed}</span></span></summary>
+      ${hunks.has(f.path) ? body(f) : ""}</details>`).join("");
+  const button = (what, label, cls = "") => `<button class="${cls}" data-repo="${what}">${label}</button>`;
+  const buttons = d.error ? "" : [d.upstream && button("pull", "Pull"), d.branch && d.remote && button("push", "Push…"),
+    button("create", "New branch…")].filter(Boolean).join("");
+  const branch = (b) => `<div class="row"><span>${esc(b.name)}${b.remote ? ` <span class="quiet small">${esc(d.remote || "remote")}</span>` : ""}</span>
+    ${b.here ? `<span class="quiet small">checked out</span>` : `<button data-repo="switch" data-branch="${esc(b.name)}">Switch</button>`}</div>`;
+  const html = `<p class="quiet small">${esc(d.folder)}</p><p class="pstatus">${esc(repoState(d))}</p>
+    ${buttons ? `<div class="buttons">${buttons}</div>` : ""}
+    <h2>Changes <span class="count">${d.files.length}</span></h2>
+    ${d.files.length ? `<div class="group review-files">${files}</div>` : `<p class="quiet">No uncommitted changes.</p>`}
+    <p class="quiet small">Commit, stash or discard in a gerdr window.</p>
+    <h2>Branches <span class="count">${(d.branches || []).length}</span></h2>
+    <div class="group">${(d.branches || []).map(branch).join("")}</div>`;
+  return { title: r, back: href("p", p), html, keep: true };
+}
+main.addEventListener("toggle", (e) => {
+  const d = e.target;
+  if (!d.matches?.("details.repo-file")) return;
+  const k = d.dataset.id;
+  if (d.open && !repoOpen.has(k)) { repoOpen.add(k); render(false, true); }
+  else if (!d.open) repoOpen.delete(k);
+}, true);
+document.addEventListener("click", async (e) => {
+  const b = e.target.closest("button[data-repo]");
+  if (!b) return;
+  const [, p, r] = here();
+  const what = b.dataset.repo;
+  let branch = b.dataset.branch || "";
+  if (what === "create") {
+    branch = await sheetAsk({ title: `New branch in ${r}`, field: true, label: "Branch name", go: "Create and switch", draft: `branch ${p} ${r}` });
+    if (!branch) return;
+  }
+  b.disabled = true;
+  let answer = await post("/api/repo", { p, r, what, branch });
+  if (answer.asks) {
+    const a = answer.asks;
+    if (await sheetAsk({ title: a.title, body: a.body, go: a.go })) answer = await post("/api/repo", { p, r, what, branch, confirm: true });
+    else answer = null;
+  }
+  b.disabled = false;
+  if (!answer) return;
+  if (answer.error) { say([{ text: answer.error }], true); return render(false, true); }
+  say(answer.said || []);
+  render(false, true);
+  // Its commands still run what was checked out before.
+  const up = answer.restart || [];
+  if (up.length && await sheetAsk({ title: `Restart ${r}'s run commands?`,
+    body: `${up.map((c) => c.command).join(", ")} still ${up.length === 1 ? "runs" : "run"} what was there before.`, go: "Restart" }))
+    for (const c of up) await ask("/api/run", { p, what: "restart", c: c.id });
 });
 
 // Add a project: the folder at `at` (the home folder, if none), picked from
@@ -1836,6 +1918,7 @@ function route() {
     case "go": return { load: () => go(parts[1]), every: 0 };
     case "p": return { load: () => project(parts[1]), every: 5000 };
     case "run": return { load: () => runConsole(parts[1], parts[2]), every: 2000 };
+    case "repo": return { load: () => repoPage(parts[1], parts[2]), every: 10000 };
     case "add": return { load: () => addForm(parts[1]), every: 0 };
     case "new": return { load: () => newForm(parts[1]), every: 10000 };
     case "settings": return { load: () => settings(parts[1]), every: 10000 };
