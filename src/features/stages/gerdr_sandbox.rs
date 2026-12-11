@@ -959,7 +959,7 @@ impl crate::flow::engine::Engine {
         }
         if !run.outward.is_empty() {
             self.show_warning(format!(
-                "This sandbox can reach real services: {}. Set its variables on the Sandbox tab of the project settings to change that",
+                "This sandbox can reach real services: {}. Set its variables on the Sandbox page of the project settings to change that",
                 run.outward.join(", ")
             ));
         }

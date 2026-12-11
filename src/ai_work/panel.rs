@@ -916,7 +916,11 @@ impl StatsPanel {
                 self.settle(i, true, page, now);
                 Some(Outcome::Delete(kept))
             }
-            StatsHit::Hint(_) | StatsHit::Panel | StatsHit::Edit => None,
+            StatsHit::Hint(_)
+            | StatsHit::Panel
+            | StatsHit::Edit
+            | StatsHit::Button(..)
+            | StatsHit::Control(..) => None,
         }
     }
 
@@ -970,6 +974,8 @@ impl StatsPanel {
             keys_title: "Keys in the AI work stats".into(),
             edit: None,
             title,
+            rail: Vec::new(),
+            rail_first: None,
             tabs: chrome::STATS_TABS.map(String::from).to_vec(),
             tab: TABS.iter().position(|t| *t == self.scope.tab).unwrap_or(0),
             scope: detail.is_none().then(|| {
@@ -996,6 +1002,7 @@ impl StatsPanel {
                     cells: l.cells,
                     heading: l.heading,
                     delete: l.delete.is_some(),
+                    ..StatsRow::default()
                 })
                 .collect(),
             first: self.first,

@@ -212,7 +212,79 @@ pub fn label(key: &str, values: &[Option<&Value>]) -> String {
         "before_start" => "start commands".into(),
         "after_stop" => "stop commands".into(),
         "tickets" => "ticket repositories".into(),
+        "workflow.ignore" => "repositories left out".into(),
+        "workflow.base" => "base branches".into(),
+        "workflow.ship" => "how features ship".into(),
+        "workflow.setup" => "setup commands".into(),
+        "workflow.cleanup" => "cleanup commands".into(),
+        "workflow.copy" => "files to copy".into(),
+        "workflow.verify" => "checks".into(),
+        "workflow.verify_timeout" => "the checks' time limit".into(),
+        "workflow.run" => "sandbox commands".into(),
+        "workflow.prepare" => "sandbox preparation".into(),
+        "workflow.sandbox_outside" => "outside ports".into(),
+        "workflow.sandbox_url" => "the sandbox's address".into(),
+        "workflow.sandbox_pages" => "sandbox pages".into(),
         key => key.strip_prefix(WORKFLOW).unwrap_or(key).to_owned(),
+    }
+}
+
+/// The entries of a workflow key kept by repository: a map's, or the names
+/// in a list of them.
+fn entries(value: Option<&Value>) -> BTreeMap<&str, &Value> {
+    match value {
+        Some(Value::Object(map)) => map.iter().map(|(k, v)| (k.as_str(), v)).collect(),
+        Some(Value::Array(list)) => (list.iter())
+            .filter_map(|v| Some((v.as_str()?, v)))
+            .collect(),
+        _ => BTreeMap::new(),
+    }
+}
+
+/// How each repository's entry of item `key` that differs stands: what
+/// taking or porting the item changes. None for an item kept whole.
+fn parts(
+    key: &str,
+    shared: Option<&Value>,
+    base: Option<&Value>,
+    mine: Option<&Value>,
+) -> BTreeMap<String, Mark> {
+    if !key.starts_with(WORKFLOW) {
+        return BTreeMap::new();
+    }
+    let (shared, base, mine) = (entries(shared), entries(base), entries(mine));
+    let names: BTreeSet<&str> = shared.keys().chain(mine.keys()).copied().collect();
+    (names.into_iter())
+        .filter_map(|name| {
+            let of = |entries: &BTreeMap<&str, &Value>| entries.get(name).copied().cloned();
+            let (shared, base, mine) = (of(&shared), of(&base), of(&mine));
+            let mark = match step(key, shared.as_ref(), base.as_ref(), mine.as_ref()) {
+                Step::Mark(mark) => mark,
+                // Not taken yet: it waits on the user as well.
+                Step::Take => Mark::SharedChanged,
+                Step::Same | Step::Rebase => return None,
+            };
+            Some((name.to_owned(), mark))
+        })
+        .collect()
+}
+
+/// The most repositories an item's label names.
+const NAMED: usize = 3;
+
+/// `label`, with the repositories whose entries differ (`parts`).
+fn with_parts(label: String, parts: &BTreeMap<String, Mark>) -> String {
+    let name = |repo: &String| match repo.as_str() {
+        crate::feature::verify::FEATURE_KEY => "whole feature".to_owned(),
+        repo => repo.to_owned(),
+    };
+    match parts.len() {
+        0 => label,
+        n if n > NAMED => format!("{label} ({n} repositories)"),
+        _ => {
+            let names: Vec<String> = parts.keys().map(name).collect();
+            format!("{label} ({})", names.join(", "))
+        }
     }
 }
 
@@ -391,6 +463,9 @@ pub struct SharedMark {
     pub key: String,
     pub label: String,
     pub mark: Mark,
+    /// The repositories whose entries differ, for an item kept by
+    /// repository: taking or porting it changes them all.
+    pub parts: BTreeMap<String, Mark>,
     /// The user's workspace it is, for a workspace's item.
     pub record: Option<String>,
 }
@@ -462,6 +537,7 @@ impl Now {
     pub fn porting(&self, key: &str) -> (String, Option<String>) {
         let (shared, mine) = (items(&self.shared), items(&self.mine));
         let name = label(key, &[mine.get(key), shared.get(key)]);
+        let name = with_parts(name, &parts(key, shared.get(key), None, mine.get(key)));
         let body = preview(key, shared.get(key), mine.get(key));
         let body = (!body.is_empty())
             .then(|| format!("{body}\n\nCommit the file for the team to get it."));
@@ -560,8 +636,11 @@ impl SharedSync {
                     Step::Take => Mark::SharedChanged,
                     Step::Same | Step::Rebase => return None,
                 };
+                let parts = parts(&key, shared.get(&key), base.get(&key), mine.get(&key));
+                let name = label(&key, &[mine.get(&key), shared.get(&key)]);
                 Some(SharedMark {
-                    label: label(&key, &[mine.get(&key), shared.get(&key)]),
+                    label: with_parts(name, &parts),
+                    parts,
                     record: records.get(&key).cloned(),
                     key,
                     mark,
@@ -747,6 +826,29 @@ fn take_item(project: &mut Project, now: &Now, key: &str) -> Result<Option<Effec
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn an_item_kept_by_repository_says_which_of_them_differ() {
+        let shared = json!({"api": "main", "web": "main", "docs": "new"});
+        let base = json!({"api": "main", "web": "main", "docs": "old"});
+        let mine = json!({"api": "main", "web": "dev", "docs": "old", "cli": "dev"});
+        let found = parts("workflow.base", Some(&shared), Some(&base), Some(&mine));
+        let want = [
+            ("cli", Mark::OnlyYours),
+            ("docs", Mark::SharedChanged),
+            ("web", Mark::Changed),
+        ];
+        assert_eq!(found, want.map(|(k, m)| (k.to_owned(), m)).into());
+        assert_eq!(
+            with_parts("base branches".into(), &found),
+            "base branches (cli, docs, web)"
+        );
+        let ignored = parts("workflow.ignore", None, None, Some(&json!(["docs"])));
+        assert_eq!(ignored, [("docs".to_owned(), Mark::OnlyYours)].into());
+        // Kept whole: none is a repository's.
+        assert!(parts("workflow.ship", None, None, Some(&json!("pr"))).is_empty());
+        assert!(parts("workspace api", None, None, Some(&json!({"dir": "api"}))).is_empty());
+    }
 
     #[test]
     fn a_home_with_no_repositories_is_no_difference_and_a_port_keeps_it() {
@@ -991,6 +1093,7 @@ mod tests {
                 key: "before_start".into(),
                 label: "start commands".into(),
                 mark: Mark::SharedChanged,
+                parts: BTreeMap::new(),
                 record: None,
             }],
             ..Default::default()
@@ -1008,7 +1111,7 @@ mod tests {
     fn items_are_called_as_the_user_knows_them() {
         let ws = json!({"label": "api", "dir": "api"});
         assert_eq!(label("workspace api", &[Some(&ws)]), "workspace api");
-        assert_eq!(label("workflow.verify", &[]), "verify");
+        assert_eq!(label("workflow.verify", &[]), "checks");
         assert_eq!(label("before_start", &[]), "start commands");
         assert_eq!(
             workspace_key(Path::new("."), Kind::Terminal),
