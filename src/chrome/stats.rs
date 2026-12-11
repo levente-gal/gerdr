@@ -46,6 +46,10 @@ fn footer_px() -> i32 {
 pub fn stats_row() -> i32 {
     line(small_font_size(), 15)
 }
+/// A page of the rail.
+fn rail_row() -> i32 {
+    line(small_font_size(), 17)
+}
 /// The room around the list, and between its columns.
 const PAD: i32 = PROJECT_MENU_PADDING;
 const COL_GAP: i32 = 10;
@@ -56,6 +60,13 @@ const TAB_SEGMENT: i32 = 86;
 const SCOPE_ALL: i32 = 108;
 const SCOPE_MIN: i32 = 96;
 const SCOPE_MAX: i32 = 220;
+/// The rail's width, at most, and a page's inset under another.
+const RAIL: i32 = 210;
+const RAIL_UNDER: i32 = 16;
+/// The room either side of a row's button's label, and the widest the box
+/// opening a row's menu gets.
+const ROW_ACTION_PAD: i32 = 8;
+const MENU_BOX: i32 = 320;
 /// The room either side of a segment's label.
 const SEGMENT_PAD: i32 = 24;
 /// The keys listed (F1): a row's height, the heading's over them, the
@@ -98,6 +109,34 @@ pub struct StatsRow {
     pub cells: Vec<String>,
     pub heading: bool,
     pub delete: bool,
+    /// A form's: its first cell is bold, as it heads the rows under it.
+    pub group: bool,
+    /// The cells said quietly (by index): what nothing was set to.
+    pub quiet: Vec<usize>,
+    /// What its right end says, and whether that wants a look.
+    pub mark: (String, bool),
+    /// Its buttons, at its right end.
+    pub buttons: Vec<&'static str>,
+    /// What its last cell is picked with, in place of its text alone.
+    pub control: Option<StatsControl>,
+}
+
+/// What a row's last cell is picked with.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StatsControl {
+    /// A box that opens its menu.
+    Menu,
+    /// One of these, the one picked by index.
+    Choice([&'static str; 2], usize),
+}
+
+/// A page the rail lists: its name, what to know of it, and whether it is
+/// under the one before.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct StatsPage {
+    pub label: String,
+    pub tag: &'static str,
+    pub under: bool,
 }
 
 /// A row's cell being edited in place, in the project settings panel.
@@ -122,7 +161,11 @@ pub struct StatsView {
     /// The tabs' labels, in order: `STATS_TABS`, or the project settings
     /// panel's sections, which it paints through this panel's table.
     pub tabs: Vec<String>,
-    /// The tab shown, by index into `tabs`.
+    /// The pages listed down the left in the tabs' place, while not empty.
+    pub rail: Vec<StatsPage>,
+    /// The first page of the rail shown; none keeps the one picked in view.
+    pub rail_first: Option<usize>,
+    /// The tab shown, by index into `tabs`, or the page by one into `rail`.
     pub tab: usize,
     /// The scope's choice: the open project's name (none without one) and
     /// whether all projects are shown. `None` in a feature's detail.
@@ -160,7 +203,7 @@ pub struct StatsView {
 /// What the pointer is over in the panel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StatsHit {
-    /// A tab, by index into `StatsView::tabs`.
+    /// A tab, by index into `StatsView::tabs`, or a page of its rail.
     Tab(usize),
     /// The scope's choice: all projects, or the open one.
     Scope(bool),
@@ -171,6 +214,10 @@ pub enum StatsHit {
     Edit,
     /// A row's trash button.
     Delete(usize),
+    /// A row's button, by its index there.
+    Button(usize, usize),
+    /// A row's control: its choice by index, or the box opening its menu.
+    Control(usize, usize),
     Hint(usize),
     /// Anywhere else on it.
     Panel,
@@ -184,8 +231,11 @@ pub struct StatsLayout {
     /// The scope's track, and its segments: the open project's, then all.
     pub scope: Option<(Rect, [Rect; 2])>,
     pub back: Option<Rect>,
-    /// The tabs' track, and a segment each.
+    /// The tabs' track, and a segment each; or the rail, and its pages
+    /// shown.
     pub tabs: (Rect, Vec<Rect>),
+    /// The first page the rail shows; none without a rail.
+    pub rail_first: Option<usize>,
     pub query: Rect,
     /// The first set's column titles.
     pub header: Option<Rect>,
@@ -194,6 +244,9 @@ pub struct StatsLayout {
     pub rows: Vec<(usize, Rect)>,
     /// The trash buttons of the rows shown that have one (by index).
     pub deletes: Vec<(usize, Rect)>,
+    /// The buttons and the controls of the rows shown, by row and index.
+    pub buttons: Vec<((usize, usize), Rect)>,
+    pub controls: Vec<((usize, usize), Rect)>,
     /// The field of the cell being edited, while its row shows.
     pub edit: Option<Rect>,
     pub footer: Rect,
@@ -292,6 +345,8 @@ pub(super) fn stats_hit_rects(layout: &StatsLayout) -> Vec<Rect> {
     rects.push(layout.query);
     rects.extend(layout.rows.iter().map(|(_, r)| *r));
     rects.extend(layout.deletes.iter().map(|(_, r)| *r));
+    rects.extend(layout.buttons.iter().map(|(_, r)| *r));
+    rects.extend(layout.controls.iter().map(|(_, r)| *r));
     rects.extend(layout.edit);
     rects.extend(layout.hints.iter().map(|(_, r)| *r));
     rects

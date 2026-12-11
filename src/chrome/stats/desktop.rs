@@ -2,8 +2,8 @@
 
 use super::super::{
     BUTTON_RADIUS, ButtonStyle, Canvas, HELP_PADDING, HINT_KEY_GAP, POPUP_RADIUS, Painter, Palette,
-    Rgb, SHADOW, band, button_width, focus_ring, hint_at, hint_spots, hint_strs, icon_sdf, measure,
-    phys, row_button, trash,
+    ROW_HIGHLIGHT_RADIUS, Rgb, SHADOW, band, button_width, chevron_down, focus_ring, hint_at,
+    hint_spots, hint_strs, icon_sdf, measure, phys, rect_px, row_button, trash,
 };
 use super::*;
 use crate::geometry::Point;
@@ -14,6 +14,57 @@ fn width(text: &str, size: f32) -> i32 {
     measure(text, size)
         .unwrap_or(text.chars().count() as f32 * size * 0.6)
         .ceil() as i32
+}
+
+/// Where the parts of a row go: its cells, up to what its right end has.
+struct RowSpots {
+    cells: Vec<Rect>,
+    mark: Option<Rect>,
+    buttons: Vec<Rect>,
+    control: Vec<Rect>,
+}
+
+fn row_spots(columns: &[StatsColumn], row: &StatsRow, rect: Rect) -> RowSpots {
+    let mut right = rect.loc.x + rect.size.w - PAD;
+    let h = row_button().min(rect.size.h - 2);
+    let y = rect.loc.y + (rect.size.h - h) / 2;
+    let mut take = |w: i32| {
+        right -= w;
+        let spot = Rectangle::new((right, y).into(), (w, h).into());
+        right -= ROW_ACTION_PAD / 2;
+        spot
+    };
+    let wide = |text: &str| width(text, small_font_size()) + 2 * ROW_ACTION_PAD;
+    let mut buttons: Vec<Rect> = row.buttons.iter().rev().map(|b| take(wide(b))).collect();
+    buttons.reverse();
+    let mark = (!row.mark.0.is_empty()).then(|| take(wide(&row.mark.0)));
+    let mut inner = rect;
+    inner.size.w = (right + PAD - rect.loc.x).max(1);
+    let cells = cells(columns, inner);
+    let control = match (&row.control, cells.last()) {
+        (Some(StatsControl::Menu), Some(cell)) => {
+            let w = cell.size.w.min(MENU_BOX);
+            vec![Rectangle::new((cell.loc.x, y).into(), (w, h).into())]
+        }
+        (Some(StatsControl::Choice(labels, _)), Some(cell)) => {
+            let mut x = cell.loc.x;
+            (labels.iter())
+                .map(|label| {
+                    let w = width(label, small_font_size()) + SEGMENT_PAD;
+                    let spot = Rectangle::new((x, y).into(), (w, h).into());
+                    x += w;
+                    spot
+                })
+                .collect()
+        }
+        _ => Vec::new(),
+    };
+    RowSpots {
+        cells,
+        mark,
+        buttons,
+        control,
+    }
 }
 
 /// Where the parts of `view` go on an output of `size`.
@@ -53,7 +104,40 @@ pub fn stats_layout(view: &StatsView, size: Size<i32, Logical>) -> StatsLayout {
         (x + HELP_PADDING, tab_y).into(),
         (count * TAB_SEGMENT, row_button()).into(),
     );
-    let query_x = tabs_track.loc.x + tabs_track.size.w + COL_GAP;
+    let footer = Rectangle::new(
+        (x, top + panel.size.h - footer_px()).into(),
+        (w, footer_px()).into(),
+    );
+    // A rail takes the left, and the rest its right.
+    let rail = (!view.rail.is_empty()).then(|| {
+        Rectangle::new(
+            (x + PAD, bar_top).into(),
+            (RAIL.min(w / 3), (footer.loc.y - bar_top).max(1)).into(),
+        )
+    });
+    let pages = rail.map(|rail| {
+        let fits = ((rail.size.h / rail_row()).max(1) as usize).min(view.rail.len());
+        let follow = (view.tab + 1).min(view.rail.len()).saturating_sub(fits);
+        let first = (view.rail_first.unwrap_or(follow)).min(view.rail.len() - fits);
+        let pages = (0..fits as i32)
+            .map(|k| {
+                Rectangle::new(
+                    (rail.loc.x, rail.loc.y + k * rail_row()).into(),
+                    (rail.size.w - PAD - GUTTER, rail_row()).into(),
+                )
+            })
+            .collect();
+        (first, pages)
+    });
+    let (rail_first, tabs) = match pages {
+        Some((first, pages)) => (Some(first), (rail.unwrap_or_default(), pages)),
+        None => (None, (tabs_track, (0..count).map(tab).collect())),
+    };
+    let left = rail.map_or(x, |r| r.loc.x + r.size.w);
+    let query_x = match rail {
+        Some(_) => left,
+        None => tabs_track.loc.x + tabs_track.size.w + COL_GAP,
+    };
     let query = Rectangle::new(
         (query_x, bar_top).into(),
         ((x + w - query_x).max(1), bar_px()).into(),
@@ -61,19 +145,19 @@ pub fn stats_layout(view: &StatsView, size: Size<i32, Logical>) -> StatsLayout {
     let mut list_top = bar_top + bar_px();
     let header = view.header.then(|| {
         let rect = Rectangle::new(
-            (x + PAD, list_top).into(),
-            ((w - 2 * PAD).max(1), head()).into(),
+            (left + PAD, list_top).into(),
+            ((x + w - left - 2 * PAD).max(1), head()).into(),
         );
         list_top += head();
         rect
     });
-    let footer = Rectangle::new(
-        (x, top + panel.size.h - footer_px()).into(),
-        (w, footer_px()).into(),
-    );
     let list = Rectangle::new(
-        (x + PAD, list_top).into(),
-        ((w - 2 * PAD).max(1), (footer.loc.y - list_top).max(1)).into(),
+        (left + PAD, list_top).into(),
+        (
+            (x + w - left - 2 * PAD).max(1),
+            (footer.loc.y - list_top).max(1),
+        )
+            .into(),
     );
     let row_w = (list.size.w - 2 * PAD - GUTTER).max(1);
     let fits = ((list.size.h - 2 * PAD) / stats_row()).max(0) as usize;
@@ -101,10 +185,24 @@ pub fn stats_layout(view: &StatsView, size: Size<i32, Logical>) -> StatsLayout {
             Some((i, Rectangle::new((x, y).into(), (side, side).into())))
         })
         .collect();
+    let (mut buttons, mut controls) = (Vec::new(), Vec::new());
+    for &(i, rect) in &rows {
+        let row: &StatsRow = &view.rows[i];
+        let Some(columns) = view.columns.get(row.set) else {
+            continue;
+        };
+        let spots = row_spots(columns, row, rect);
+        buttons.extend((spots.buttons.into_iter().enumerate()).map(|(k, r)| ((i, k), r)));
+        // Its field is over it.
+        if view.edit.as_ref().is_none_or(|e| e.row != i) {
+            controls.extend((spots.control.into_iter().enumerate()).map(|(k, r)| ((i, k), r)));
+        }
+    }
     let edit = view.edit.as_ref().and_then(|edit| {
-        let (_, row) = *rows.iter().find(|(i, _)| *i == edit.row)?;
-        let columns = view.columns.get(view.rows[edit.row].set)?;
-        let mut rect = *cells(columns, row).get(edit.cell)?;
+        let (_, rect) = *rows.iter().find(|(i, _)| *i == edit.row)?;
+        let row = &view.rows[edit.row];
+        let columns = view.columns.get(row.set)?;
+        let mut rect = *row_spots(columns, row, rect).cells.get(edit.cell)?;
         rect.loc.y += 1;
         rect.size.h -= 2;
         Some(rect)
@@ -119,12 +217,15 @@ pub fn stats_layout(view: &StatsView, size: Size<i32, Logical>) -> StatsLayout {
         title,
         scope,
         back,
-        tabs: (tabs_track, (0..count).map(tab).collect()),
+        tabs,
+        rail_first,
         query,
         header,
         list,
         rows,
         deletes,
+        buttons,
+        controls,
         edit,
         footer,
         hints,
@@ -164,7 +265,7 @@ pub fn stats_hit(
         }
     }
     if let Some(i) = layout.tabs.1.iter().position(on) {
-        return Some(StatsHit::Tab(i));
+        return Some(StatsHit::Tab(i + layout.rail_first.unwrap_or(0)));
     }
     if on(&layout.query) {
         return Some(StatsHit::Query);
@@ -174,6 +275,12 @@ pub fn stats_hit(
     }
     if let Some((i, _)) = layout.deletes.iter().find(|(_, r)| on(r)) {
         return Some(StatsHit::Delete(*i));
+    }
+    if let Some(((i, k), _)) = layout.buttons.iter().find(|(_, r)| on(r)) {
+        return Some(StatsHit::Button(*i, *k));
+    }
+    if let Some(((i, k), _)) = layout.controls.iter().find(|(_, r)| on(r)) {
+        return Some(StatsHit::Control(*i, *k));
     }
     if let Some((i, _)) = layout.rows.iter().find(|(_, r)| on(r)) {
         return Some(StatsHit::Row(*i));
@@ -295,9 +402,10 @@ impl Painter {
             );
         }
 
-        // The tabs, and the search beside them.
+        // The tabs or the rail, and the search beside them.
         let (track, tabs) = &layout.tabs;
-        if view.focus == StatsFocus::Tabs {
+        let railed = layout.rail_first.is_some();
+        if view.focus == StatsFocus::Tabs && !railed {
             focus_ring(
                 &mut c,
                 shift(*track),
@@ -315,7 +423,12 @@ impl Painter {
             Some(StatsHit::Tab(i)) => Some(i),
             _ => None,
         };
-        self.segmented(&mut c, shift(*track), &segments, view.tab, hover, scale, p);
+        match layout.rail_first {
+            Some(first) => {
+                self.stats_rail(&mut c, view, (first, shift(*track)), by, tabs, scale, p)
+            }
+            None => self.segmented(&mut c, shift(*track), &segments, view.tab, hover, scale, p),
+        }
         self.query_field(
             &mut c,
             &view.query,
@@ -385,6 +498,60 @@ impl Painter {
         c.into_buffer(false)
     }
 
+    /// The pages of the rail in `track`, from `first` on, in `pages`: the one
+    /// shown lit, and ringed while the keys go there.
+    #[allow(clippy::too_many_arguments)]
+    fn stats_rail(
+        &self,
+        c: &mut Canvas,
+        view: &StatsView,
+        (first, track): (usize, Rect),
+        by: Point<i32, Logical>,
+        pages: &[Rect],
+        scale: f64,
+        p: &Palette,
+    ) {
+        for (k, (page, rect)) in view.rail[first..].iter().zip(pages).enumerate() {
+            let rect = Rectangle::new(rect.loc + by, rect.size);
+            let i = first + k;
+            let on = i == view.tab;
+            if on && view.focus == StatsFocus::Tabs {
+                let radius = ROW_HIGHLIGHT_RADIUS;
+                focus_ring(c, rect, radius, p.elevated, scale, p.accent);
+            }
+            let hover = if view.hover == Some(StatsHit::Tab(i)) {
+                1.0
+            } else {
+                0.0
+            };
+            self.row_highlight(c, rect, (on, hover), scale, p);
+            let inset = PAD + if page.under { RAIL_UNDER } else { 0 };
+            let mut inner = rect;
+            inner.loc.x += inset;
+            inner.size.w = (rect.size.w - inset - PAD).max(1);
+            let font = (small_font_size(), false);
+            if !page.tag.is_empty() {
+                self.stats_cell(c, page.tag, inner, true, font, scale, p.muted);
+                let tag = width(page.tag, small_font_size()) + COL_GAP;
+                inner.size.w = (inner.size.w - tag).max(1);
+            }
+            let color = if page.under && !on { p.muted } else { p.text };
+            self.stats_cell(c, &page.label, inner, false, font, scale, color);
+        }
+        let bar = ListBar {
+            down: (first as i32 * rail_row()) as f64,
+            total: (view.rail.len() as i32 * rail_row()) as f64,
+        };
+        let right = track.loc.x + track.size.w - GUTTER;
+        let shown = (pages.len() as i32 * rail_row()) as f64;
+        if let Some(thumb) = Thumb::of(gutter_track(right, track), shown, bar) {
+            self.thumb_in(c, &thumb, scale, p);
+        }
+        let (x, y, _, h) = rect_px(track, scale);
+        let edge = x + (track.size.w as f64 * scale) as f32;
+        c.rounded(edge, y, (scale as f32).round().max(1.0), h, 0.0, p.border);
+    }
+
     /// The rows shown, the selected one lit, the one under the pointer
     /// lighter; a heading's titles muted. The scrollbar beside them while
     /// they don't all show. `by` moves the layout onto the buffer.
@@ -402,7 +569,9 @@ impl Painter {
             let row = &view.rows[i];
             let rect = shift(rect);
             let on_delete = view.hover == Some(StatsHit::Delete(i));
-            let hovered = (view.hover == Some(StatsHit::Row(i)) || on_delete) && !row.heading;
+            let on_part = |h: StatsHit| matches!(h, StatsHit::Button(r, _) | StatsHit::Control(r, _) if r == i);
+            let over = view.hover == Some(StatsHit::Row(i)) || view.hover.is_some_and(on_part);
+            let hovered = (over || on_delete) && !row.heading;
             let selected = view.selected == Some(i);
             self.row_highlight(
                 c,
@@ -414,23 +583,61 @@ impl Painter {
             let Some(columns) = view.columns.get(row.set) else {
                 continue;
             };
-            for (k, ((cell, column), spot)) in row
-                .cells
-                .iter()
-                .zip(columns)
-                .zip(cells(columns, rect))
-                .enumerate()
-            {
+            let spots = row_spots(columns, row, rect);
+            let cells = row.cells.iter().zip(columns).zip(spots.cells);
+            for (k, ((cell, column), mut spot)) in cells.enumerate() {
                 // Its field goes there.
-                if (view.edit.as_ref()).is_some_and(|e| (e.row, e.cell) == (i, k)) {
+                let edited = (view.edit.as_ref()).is_some_and(|e| (e.row, e.cell) == (i, k));
+                if edited {
                     continue;
                 }
-                let (font, color) = match (row.heading, k) {
+                if k + 1 == columns.len() {
+                    match (&row.control, &spots.control[..]) {
+                        (Some(StatsControl::Menu), [rect]) => {
+                            self.field_box(c, *rect, scale, p);
+                            let side = rect.size.h;
+                            let end = rect.loc.x + rect.size.w - side;
+                            let icon =
+                                Rectangle::new((end, rect.loc.y).into(), (side, side).into());
+                            icon_sdf(c, icon, scale, p.muted, |x, y| {
+                                chevron_down(x, y, scale as f32)
+                            });
+                            spot.loc.x = rect.loc.x + ROW_ACTION_PAD;
+                            spot.size.w = (end - spot.loc.x).max(1);
+                        }
+                        (Some(StatsControl::Choice(labels, on)), [a, b]) => {
+                            let track =
+                                Rectangle::new(a.loc, (a.size.w + b.size.w, a.size.h).into());
+                            let hover = match view.hover {
+                                Some(StatsHit::Control(r, k)) if r == i => Some(k),
+                                _ => None,
+                            };
+                            let segments = [(labels[0], *a), (labels[1], *b)];
+                            self.segmented(c, track, &segments, *on, hover, scale, p);
+                            continue;
+                        }
+                        _ => {}
+                    }
+                }
+                let (font, color) = match (row.heading || row.group, k) {
                     (true, 0) => ((small_font_size(), true), p.text),
                     (true, _) => ((small_font_size(), false), p.muted),
+                    (false, k) if row.quiet.contains(&k) => ((small_font_size(), false), p.muted),
                     (false, _) => ((small_font_size(), false), p.text),
                 };
                 self.stats_cell(c, cell, spot, column.right, font, scale, color);
+            }
+            if let Some(spot) = spots.mark {
+                let color = if row.mark.1 { p.error } else { p.muted };
+                self.centered(c, &row.mark.0, small_font_size(), spot, scale, color);
+            }
+            for (k, (label, spot)) in row.buttons.iter().zip(spots.buttons).enumerate() {
+                let on = view.hover == Some(StatsHit::Button(i, k));
+                if on {
+                    self.button(c, "", spot, (true, false), ButtonStyle::Plain, scale, p);
+                }
+                let color = if on { p.text } else { p.muted };
+                self.centered(c, label, small_font_size(), spot, scale, color);
             }
         }
         if let (Some(edit), Some(rect)) = (&view.edit, layout.edit) {
@@ -529,8 +736,8 @@ mod tests {
                 .map(|i| StatsRow {
                     set: 0,
                     cells: vec![i.to_string()],
-                    heading: false,
                     delete: i == 1,
+                    ..StatsRow::default()
                 })
                 .collect(),
             hints: vec![

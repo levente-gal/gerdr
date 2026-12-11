@@ -41,6 +41,14 @@ impl Gerdr {
         Some((project.name.clone(), rows))
     }
 
+    /// The open panel's pages.
+    fn settings_sheets(&self) -> Sheets {
+        match self.settings_project() {
+            Some(project) => rows::sheets(project, &self.settings_known()),
+            None => Vec::new(),
+        }
+    }
+
     /// How many rows the panel's list shows.
     fn settings_page(&self) -> usize {
         chrome::stats_page(self.output_size())
@@ -101,29 +109,37 @@ impl Gerdr {
         if let Some(panel) = self.ui.overlays.project_settings.as_mut()
             && panel.project == project
         {
-            panel.query.clear();
-            panel.searching = false;
             panel.focus = StatsFocus::List;
-            panel.tab = rows::place_tab(to);
-            panel.at = Some((to, repos));
+            let section = Sheet::Section(rows::place_tab(to));
+            panel.go_to(section.clone());
+            panel.at = Some((to, repos, section));
         }
         self.settle_settings_place();
     }
 
     /// Select the row the panel was opened at.
     fn settle_settings_place(&mut self) {
-        let Some((_, all)) = self.settings_rows() else {
-            return;
-        };
         let page = self.settings_page();
-        if let Some(panel) = self.ui.overlays.project_settings.as_mut()
-            && let Some((to, repos)) = &panel.at
+        let placed = self.settings_project().and_then(|project| {
+            let panel = self.ui.overlays.project_settings.as_ref()?;
+            let (to, repos, at) = panel.at.as_ref()?;
             // Gone elsewhere meanwhile, the selection stays there.
-            && panel.tab == rows::place_tab(*to)
-            && !panel.finding()
+            if panel.sheet != *at || panel.finding() {
+                return None;
+            }
+            let known = self.settings_known();
+            let (sheet, row) = rows::placed(*to, project, &known, repos);
+            let count = rows::sheet_rows(&sheet, project, &known).len();
+            Some((sheet, row, count))
+        });
+        if let Some((sheet, row, count)) = placed
+            && let Some(panel) = self.ui.overlays.project_settings.as_mut()
         {
-            let at = rows::place_row(*to, &all, repos);
-            panel.settle(at, all.len(), page);
+            if let Some((_, _, at)) = &mut panel.at {
+                *at = sheet.clone();
+            }
+            panel.go_to(sheet);
+            panel.settle(row, count, page);
         }
     }
 
@@ -222,7 +238,7 @@ impl Gerdr {
             panel.repos = Some(result);
             // What it was opened for shows no note saying so.
             if let Some(why) = failed
-                && panel.tab == REPOS
+                && matches!(panel.sheet, Sheet::Section(REPOS) | Sheet::Repo(_))
             {
                 self.show_error(format!("Couldn't find the repositories: {why}"));
             }
@@ -269,12 +285,13 @@ impl Gerdr {
     /// What the panel shows, while it is open.
     pub(crate) fn project_settings_view(&self) -> Option<StatsView> {
         let (name, rows) = self.settings_rows()?;
+        let sheets = self.settings_sheets();
         Some(
             self.ui
                 .overlays
                 .project_settings
                 .as_ref()?
-                .view(&name, rows),
+                .view(&name, rows, &sheets),
         )
     }
 
@@ -289,8 +306,9 @@ impl Gerdr {
         let Some((_, rows)) = self.settings_rows() else {
             return Some(Outcome::Close);
         };
+        let sheets = self.settings_sheets();
         let panel = self.ui.overlays.project_settings.as_mut()?;
-        panel.key(mods, sym, typed, &rows, page)
+        panel.key(mods, sym, typed, &rows, page, &sheets)
     }
 
     fn apply_project_settings(&mut self, outcome: Outcome) {
@@ -298,6 +316,7 @@ impl Gerdr {
             Outcome::Close => self.close_project_settings(),
             Outcome::Enter(item) => self.enter_project_setting(item),
             Outcome::Menu(item) => self.open_setting_menu(item),
+            Outcome::Run(item) => self.run_project_setting(item),
             Outcome::Remove(item) => {
                 if let Some(project) = self.settings_project()
                     && let Some(to) = rows::removed(project, &item)
@@ -329,15 +348,25 @@ impl Gerdr {
             return;
         };
         match item {
-            Item::Stage(_) | Item::Repo(_) | Item::AddLine(_) | Item::Ship | Item::Retro => {
-                self.open_setting_menu(item)
-            }
+            Item::Stage(_)
+            | Item::Repo(_)
+            | Item::Base(_)
+            | Item::AddLine(_)
+            | Item::Ship
+            | Item::Retro => self.open_setting_menu(item),
             // A page found can be picked.
             Item::Page(None) if !self.settings_known().pages.is_empty() => {
                 self.open_setting_menu(item)
             }
-            Item::SameReviewer => {
-                let to = Setting::SameReviewer(!project.workflow.allow_same_reviewer);
+            Item::SameReviewer | Item::InFeatures(_) => {
+                let w = &project.workflow;
+                let to = match item {
+                    Item::InFeatures(repo) => {
+                        let out = w.ignore.contains(&repo);
+                        Setting::Ignored(repo, !out)
+                    }
+                    _ => Setting::SameReviewer(!w.allow_same_reviewer),
+                };
                 let project = project.id.clone();
                 self.change_project_setting(Change {
                     project,
@@ -432,8 +461,18 @@ impl Gerdr {
         let anchor = self.settings_rows().and_then(|(_, rows)| {
             let i = rows.iter().position(|r| r.item == item)?;
             let layout = self.project_settings_drawn()?;
-            let (_, rect) = layout.rows.iter().find(|(r, _)| *r == i)?;
-            Some(*rect)
+            // Under the box or the button it was opened with.
+            let hover = self.ui.overlays.project_settings.as_ref()?.hover;
+            let of = |spots: &[((usize, usize), chrome::Rect)]| {
+                let at = |h| matches!(hover, Some(StatsHit::Button(r, k)) if r == i && (r, k) == h);
+                (spots.iter()).find(|(at_, _)| at(*at_)).map(|(_, r)| *r)
+            };
+            let boxed = || {
+                let mut boxes = layout.controls.iter();
+                boxes.find(|((r, _), _)| *r == i).map(|(_, r)| *r)
+            };
+            let row = || layout.rows.iter().find(|(r, _)| *r == i).map(|(_, r)| *r);
+            of(&layout.buttons).or_else(boxed).or_else(row)
         });
         let anchor = anchor.or_else(|| self.project_settings_drawn().map(|l| l.list));
         if let Some(anchor) = anchor {
@@ -523,8 +562,9 @@ impl Gerdr {
                 let Some((_, rows)) = self.settings_rows() else {
                     return;
                 };
+                let sheets = self.settings_sheets();
                 let panel = self.ui.overlays.project_settings.as_mut();
-                panel.and_then(|panel| panel.click(hit, &rows, page))
+                panel.and_then(|panel| panel.click(hit, &rows, page, &sheets))
             }
             None => match self.toast_press(pos) {
                 Some(ToastHit::Action(action)) => {
@@ -542,6 +582,20 @@ impl Gerdr {
 
     /// The wheel or the touchpad moved the list.
     fn project_settings_scroll(&mut self, motion: crate::ui::scroll::Motion) {
+        // Over the pages, theirs; the layout keeps them in their list.
+        let pages = self.settings_sheets().len();
+        let rail = self.project_settings_drawn();
+        let rail = rail.and_then(|l| Some((l.rail_first?, pages.saturating_sub(l.tabs.1.len()))));
+        let panel = self.ui.overlays.project_settings.as_ref();
+        if let Some((first, last)) = rail
+            && panel.is_some_and(|p| matches!(p.hover, Some(StatsHit::Tab(_))))
+        {
+            let by = self.motion_rows(motion, chrome::stats_row() as f64);
+            if let Some(panel) = self.ui.overlays.project_settings.as_mut() {
+                panel.rail_first = Some(first.saturating_add_signed(by).min(last));
+            }
+            return;
+        }
         let rows = self.motion_rows(motion, chrome::stats_row() as f64);
         let page = self.settings_page();
         let Some((_, all)) = self.settings_rows() else {
@@ -666,6 +720,12 @@ pub(crate) fn control(
 ) -> bool {
     matches!(
         chrome::stats_hit(view, layout, pos),
-        Some(StatsHit::Tab(_) | StatsHit::Row(_) | StatsHit::Hint(_))
+        Some(
+            StatsHit::Tab(_)
+                | StatsHit::Row(_)
+                | StatsHit::Button(..)
+                | StatsHit::Control(..)
+                | StatsHit::Hint(_)
+        )
     )
 }

@@ -29,7 +29,7 @@ use crate::{
 use super::{Project, Retro, Workflow};
 
 /// The panel's sections, a tab each, with the titles of their columns.
-pub(crate) const SECTIONS: [&str; 5] = ["Agents", "Repos", "Flow", "Sandbox", "Project"];
+pub(crate) const SECTIONS: [&str; 5] = ["Agents", "Repositories", "Flow", "Sandbox", "Project"];
 pub(crate) const AGENTS: usize = 0;
 pub(crate) const REPOS: usize = 1;
 const FLOW: usize = 2;
@@ -37,6 +37,28 @@ pub(super) const SANDBOX: usize = 3;
 
 /// The titles of the columns of what a search found, in every section.
 pub(super) const FOUND: [&str; 4] = ["Section", "Setting", "Value", "Shared"];
+
+/// A page of the panel: a section, or a repository, by its folder's name
+/// (`FEATURE_KEY` for the feature as a whole).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Sheet {
+    Section(usize),
+    Repo(String),
+}
+
+impl Default for Sheet {
+    fn default() -> Self {
+        Sheet::Section(AGENTS)
+    }
+}
+
+/// The titles of the columns of the repositories' own page.
+pub(super) const REPO_COLUMNS: [&str; 4] = [
+    "Repository",
+    "Features start from",
+    "Features change it",
+    "Shared",
+];
 
 /// The titles of section `tab`'s columns.
 pub(crate) fn columns(tab: usize) -> &'static [&'static str] {
@@ -117,6 +139,18 @@ impl List {
             List::Prepare => "sandbox preparation",
             List::Cleanup => "cleanup command",
             List::Copy => "file to copy",
+        }
+    }
+
+    /// What its lines are called together.
+    fn title(self) -> &'static str {
+        match self {
+            List::Checks => "Checks",
+            List::Setup => "Setup commands",
+            List::Run => "Sandbox commands",
+            List::Prepare => "Sandbox preparation",
+            List::Cleanup => "Cleanup commands",
+            List::Copy => "Files to copy",
         }
     }
 
@@ -245,6 +279,10 @@ pub enum Item {
     Stage(Stage),
     /// A repository, by its folder's name.
     Repo(String),
+    /// The branch features start from in a repository, on its page.
+    Base(String),
+    /// Whether features can change a repository, on its page.
+    InFeatures(String),
     Ship,
     Retro,
     SameReviewer,
@@ -275,6 +313,8 @@ impl Item {
     fn shared(&self) -> &'static [&'static str] {
         match self {
             Item::Repo(_) => &["workflow.base", "workflow.ignore"],
+            Item::Base(_) => &["workflow.base"],
+            Item::InFeatures(_) => &["workflow.ignore"],
             Item::Ship => &["workflow.ship"],
             Item::Retro => &["workflow.retro"],
             Item::Timeout => &["workflow.verify_timeout"],
@@ -300,7 +340,11 @@ impl Item {
     /// showing them whole.
     fn repo(&self) -> Option<&str> {
         match self {
-            Item::Repo(repo) | Item::Line(_, repo, _) | Item::AddLine(repo) => Some(repo),
+            Item::Repo(repo)
+            | Item::Base(repo)
+            | Item::InFeatures(repo)
+            | Item::Line(_, repo, _)
+            | Item::AddLine(repo) => Some(repo),
             _ => None,
         }
     }
@@ -312,6 +356,8 @@ impl Item {
             self,
             Item::Stage(_)
                 | Item::Repo(_)
+                | Item::Base(_)
+                | Item::InFeatures(_)
                 | Item::Ship
                 | Item::Retro
                 | Item::SameReviewer
@@ -352,7 +398,7 @@ impl Item {
     /// What its empty field says.
     pub(crate) fn placeholder(&self) -> &'static str {
         match self {
-            Item::Repo(_) => "a branch; empty for its default one",
+            Item::Repo(_) | Item::Base(_) => "a branch; empty for its default one",
             Item::Timeout => "seconds",
             Item::Line(List::Checks, ..) => "e.g. cargo test; changing the code fails Verify",
             Item::Line(List::Setup, ..) => "e.g. npm ci; it runs in a new worktree",
@@ -621,6 +667,8 @@ pub(crate) struct Row {
     pub item: Item,
     pub cells: Vec<String>,
     pub removable: bool,
+    /// Its command can run now, in a tab.
+    pub runs: bool,
 }
 
 /// The rows of section `tab` for `project`.
@@ -636,6 +684,7 @@ pub(crate) fn rows(tab: usize, project: &Project, known: &Known) -> Vec<Row> {
         });
         Row {
             removable: removed(project, &item).is_some(),
+            runs: false,
             item,
             cells,
         }
@@ -785,6 +834,112 @@ pub(crate) fn rows(tab: usize, project: &Project, known: &Known) -> Vec<Row> {
     }
 }
 
+/// The panel's pages in order, each with its name and, for a repository,
+/// what there is to know of it: the repositories under their section.
+pub(super) fn sheets(project: &Project, known: &Known) -> Vec<(Sheet, String, &'static str)> {
+    let w = &project.workflow;
+    let mut out = Vec::new();
+    for (tab, title) in SECTIONS.into_iter().enumerate() {
+        out.push((Sheet::Section(tab), title.to_owned(), ""));
+        if tab != REPOS {
+            continue;
+        }
+        let names = repo_names(w, known.repos);
+        let whole = !names.is_empty() || w.verify.contains_key(FEATURE_KEY);
+        for name in names {
+            let found = known.repos.iter().any(|r| r.name == name);
+            let tag = match (w.ignore.contains(&name), found) {
+                (true, _) => "left out",
+                // None is found while they are looked for.
+                (false, false) if !known.repos.is_empty() => "not found",
+                _ => "",
+            };
+            out.push((Sheet::Repo(name.clone()), name, tag));
+        }
+        if whole {
+            let name = place(FEATURE_KEY).to_owned();
+            out.push((Sheet::Repo(FEATURE_KEY.to_owned()), name, ""));
+        }
+    }
+    out
+}
+
+/// The rows of page `sheet`, the last cell of each how it stands beside the
+/// shared file.
+pub(super) fn sheet_rows(sheet: &Sheet, project: &Project, known: &Known) -> Vec<Row> {
+    match sheet {
+        Sheet::Section(REPOS) => {
+            let mut all = rows(REPOS, project, known);
+            all.retain(|r| matches!(r.item, Item::Repo(_)));
+            all
+        }
+        Sheet::Section(tab) => rows(*tab, project, known),
+        Sheet::Repo(name) => repo_rows(name, project, known),
+    }
+}
+
+/// The rows of repository `name`'s page: how features use it, then each of
+/// its lists that has lines, the first row of one adding to it, then what
+/// has none.
+fn repo_rows(name: &str, project: &Project, known: &Known) -> Vec<Row> {
+    let w = &project.workflow;
+    let found = known.repos.iter().find(|r| r.name == name);
+    let row = |item: Item, label: &str, value: String| {
+        // A list's mark is on its first row.
+        let mark = match item {
+            Item::Line(_, _, Some(_)) => None,
+            _ => mark_of(w, known.marks, &item),
+        };
+        Row {
+            removable: removed(project, &item).is_some(),
+            runs: matches!(item, Item::Line(list, ..) if list.runs())
+                && known.shown
+                && found.is_some(),
+            item,
+            cells: vec![
+                label.to_owned(),
+                value,
+                mark.map_or_else(String::new, |m| m.word().into()),
+            ],
+        }
+    };
+    let mut out = Vec::new();
+    if name != FEATURE_KEY {
+        let base = match (w.base.get(name), found) {
+            (Some(set), _) => set.clone(),
+            (None, Some(found)) => format!("{} (default)", found.base),
+            (None, None) => "Its default branch".into(),
+        };
+        out.push(row(Item::Base(name.into()), "Features start from", base));
+        if w.ignore.iter().any(|n| n == name) || found.is_some_and(|r| r.optional) {
+            let item = Item::InFeatures(name.into());
+            out.push(row(item, "Features can change it", String::new()));
+        }
+    }
+    let mut unset = Vec::new();
+    for list in lists(name) {
+        let lines = lines(w, *list, name);
+        if lines.is_empty() {
+            unset.push(list.title());
+            continue;
+        }
+        let item = Item::Line(*list, name.into(), None);
+        out.push(row(item, list.title(), String::new()));
+        out.extend(lines.into_iter().enumerate().map(|(i, line)| {
+            let item = Item::Line(*list, name.into(), Some(i));
+            row(item, "", line.replace('\n', " "))
+        }));
+    }
+    if !unset.is_empty() {
+        out.push(row(
+            Item::AddLine(name.into()),
+            "None yet",
+            unset.join(", "),
+        ));
+    }
+    out
+}
+
 /// Every section's rows, for a search, in the columns of `FOUND`.
 pub(super) fn all_rows(project: &Project, known: &Known) -> Vec<Row> {
     let of = |tab: usize| {
@@ -873,9 +1028,31 @@ fn join_ports(ports: &[u16]) -> String {
     ports.join(", ")
 }
 
+/// The page the panel opened at `to` goes to, and the row there: the first
+/// of `repos` with a line of the list, else the row adding one.
+pub(super) fn placed(
+    to: Place,
+    project: &Project,
+    known: &Known,
+    repos: &[String],
+) -> (Sheet, usize) {
+    let section = Sheet::Section(place_tab(to));
+    let all = rows(place_tab(to), project, known);
+    let Some(item) = all.get(place_row(to, &all, repos)).map(|r| &r.item) else {
+        return (section, 0);
+    };
+    let sheet = match (item, item.repo()) {
+        (Item::Line(..) | Item::AddLine(_), Some(repo)) => Sheet::Repo(repo.to_owned()),
+        _ => return (section, 0),
+    };
+    let there = sheet_rows(&sheet, project, known);
+    let at = there.iter().position(|r| r.item == *item).unwrap_or(0);
+    (sheet, at)
+}
+
 /// Where in section rows `items` the panel opened at `to` goes: the section,
 /// and the first of `repos` with a line of the list, else the row adding one.
-pub(super) fn place_row(to: Place, rows: &[Row], repos: &[String]) -> usize {
+fn place_row(to: Place, rows: &[Row], repos: &[String]) -> usize {
     let at = |test: &dyn Fn(&Item) -> bool| rows.iter().position(|r| test(&r.item));
     let found = match to {
         Place::Pages => return 0,
@@ -960,7 +1137,8 @@ pub(super) fn removed(project: &Project, item: &Item) -> Option<Setting> {
     let w = &project.workflow;
     let to = match item {
         Item::Stage(stage) => Setting::Stage(*stage, None, None, None),
-        Item::Repo(name) => Setting::Base(name.clone(), None),
+        Item::Repo(name) | Item::Base(name) => Setting::Base(name.clone(), None),
+        Item::InFeatures(name) => Setting::Ignored(name.clone(), false),
         Item::Ship => Setting::Ship(None),
         Item::Retro => Setting::Retro(Retro::Offer),
         Item::SameReviewer => Setting::SameReviewer(false),
@@ -1024,7 +1202,7 @@ pub(crate) fn field_text(project: &Project, item: &Item) -> Option<String> {
     let w = &project.workflow;
     Some(match item {
         item if item.adds() => String::new(),
-        Item::Repo(name) => w.base.get(name).cloned().unwrap_or_default(),
+        Item::Repo(name) | Item::Base(name) => w.base.get(name).cloned().unwrap_or_default(),
         Item::Timeout => w.verify_timeout.map_or_else(String::new, |s| s.to_string()),
         // One a hand wrote over several lines doesn't fit a field.
         Item::Line(list, repo, Some(i)) => {
@@ -1059,7 +1237,7 @@ pub(crate) fn typed(
         return Ok(removed(project, item));
     }
     Ok(Some(match item {
-        Item::Repo(name) => {
+        Item::Repo(name) | Item::Base(name) => {
             let found = known.repos.iter().find(|r| r.name == *name);
             if let Some(Ok(branches)) = found.map(|r| &r.branches)
                 && !branches.iter().any(|b| b == text)
@@ -1178,7 +1356,9 @@ pub(crate) fn typed(
             let there = Some(there.trim_end_matches('/').to_owned());
             Setting::Folders(folder_set(&w.machine_folders, machine, &here, there))
         }
-        Item::Stage(_) | Item::Ship | Item::Retro | Item::SameReviewer => return Ok(None),
+        Item::Stage(_) | Item::InFeatures(_) | Item::Ship | Item::Retro | Item::SameReviewer => {
+            return Ok(None);
+        }
     }))
 }
 
@@ -1215,7 +1395,7 @@ pub(crate) fn menu(project: &Project, item: &Item, known: &Known) -> Vec<MenuIte
             }
             items
         }
-        Item::Repo(name) => {
+        Item::Repo(name) | Item::Base(name) => {
             let base = |to: Option<String>| Setting::Base(name.clone(), to);
             let found = known.repos.iter().find(|r| r.name == *name);
             let default = match found.filter(|_| !w.base.contains_key(name)) {
@@ -1237,7 +1417,8 @@ pub(crate) fn menu(project: &Project, item: &Item, known: &Known) -> Vec<MenuIte
                 (names.into_iter()).map(|b| pick(project, b, base(Some(b.clone())), false)),
             );
             items.push(edit("Type a branch\u{2026}"));
-            if w.ignore.contains(name) || found.is_some_and(|r| r.optional) {
+            let whole = matches!(item, Item::Repo(_));
+            if whole && (w.ignore.contains(name) || found.is_some_and(|r| r.optional)) {
                 items.push(MenuItem::note("Features can change it"));
                 for (label, out) in [("Yes", false), ("Leave it out", true)] {
                     items.push(pick(
@@ -1250,6 +1431,9 @@ pub(crate) fn menu(project: &Project, item: &Item, known: &Known) -> Vec<MenuIte
             }
             items
         }
+        Item::InFeatures(name) => [("Yes", false), ("Leave it out", true)]
+            .map(|(label, out)| pick(project, label, Setting::Ignored(name.clone(), out), false))
+            .to_vec(),
         Item::Ship => {
             let default = "Pull request on GitHub, else a squash (default)";
             let mut items = vec![pick(project, default, Setting::Ship(None), false)];
@@ -1438,6 +1622,7 @@ fn agent_rows(workflow: &Workflow, known: &Known) -> Vec<Row> {
                 removable: workflow.agents.contains_key(&stage)
                     || workflow.skills.contains_key(&stage)
                     || workflow.machines.contains_key(&stage),
+                runs: false,
                 cells: vec![stage.label().to_owned(), agent, skills, machine],
             }
         })
@@ -1898,6 +2083,44 @@ mod tests {
         assert_eq!(p, project());
         put(&mut p, was);
         assert_eq!(p, set);
+    }
+
+    #[test]
+    fn a_repositorys_page_heads_each_list_it_has_lines_of() {
+        let mut project = project();
+        let w = &mut project.workflow;
+        w.verify
+            .insert("api".into(), vec!["cargo test".into(), "x".into()]);
+        w.ignore.push("api".into());
+        let skills = nothing();
+        let known = known(&[], &skills);
+        let api = Sheet::Repo("api".into());
+        let line = |at| Item::Line(List::Checks, "api".into(), at);
+        let items: Vec<Item> = (sheet_rows(&api, &project, &known).into_iter())
+            .map(|r| r.item)
+            .collect();
+        assert_eq!(
+            items,
+            [
+                Item::Base("api".into()),
+                Item::InFeatures("api".into()),
+                line(None),
+                line(Some(0)),
+                line(Some(1)),
+                Item::AddLine("api".into()),
+            ]
+        );
+        // Opened at its checks, it is on the first; at the rest, where one
+        // is added.
+        let place = |list| placed(Place::Lines(list), &project, &known, &["api".into()]);
+        assert_eq!(place(List::Checks), (api.clone(), 3));
+        assert_eq!(place(List::Setup), (api.clone(), 5));
+        let named = sheets(&project, &known);
+        assert!(named.contains(&(api, "api".into(), "left out")));
+        assert_eq!(
+            removed(&project, &Item::InFeatures("api".into())),
+            Some(Setting::Ignored("api".into(), false))
+        );
     }
 
     #[test]

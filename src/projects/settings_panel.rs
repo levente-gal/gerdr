@@ -2,13 +2,14 @@
 //! setting left unset comes to, changed in place without editing the
 //! project file by hand. It opens with the prefix, then `.`, or "Project
 //! settings" in the switcher, on the shown project, and is painted through
-//! the stats panel's table (`chrome::stats`): a tab per section, the rows
-//! under it, and the search beside the tabs, which looks in every section.
+//! the stats panel's table (`chrome::stats`): its pages down the left, a
+//! section each and a repository each, the rows of the one picked right of
+//! them, and over those the search, which looks in every section.
 //!
 //! The Agents section has a row per stage that starts an agent, or runs on
 //! a machine: its agent, the skills its agent is told to use and its
-//! machine. Repos has the project's repositories, each with what it checks,
-//! sets up, runs in a sandbox, cleans up and copies, a line a row; Flow how
+//! machine. Repositories lists the project's, and the page of each what it
+//! checks, sets up, runs in a sandbox, cleans up and copies; Flow how
 //! features go, Sandbox what their sandboxes are told, Project its start and stop
 //! commands, ticket repositories and folders on machines (what they list is
 //! `settings_rows`). Enter or a click on a row opens a menu of what it can
@@ -31,7 +32,10 @@ pub(crate) use desktop::control;
 use xkeysym::Keysym;
 
 use crate::{
-    chrome::{self, StatsColumn, StatsEdit, StatsFocus, StatsHit, StatsRow, StatsView},
+    chrome::{
+        self, StatsColumn, StatsControl, StatsEdit, StatsFocus, StatsHit, StatsPage, StatsRow,
+        StatsView,
+    },
     geometry::{Logical, Point},
     keys::ModifiersState,
     ui::{
@@ -40,7 +44,7 @@ use crate::{
     },
 };
 
-use super::settings_rows::{self as rows, AGENTS, Known, REPOS, Row, SECTIONS};
+use super::settings_rows::{self as rows, AGENTS, Known, REPOS, Row, Sheet};
 pub use super::settings_rows::{Change, Item, List, Look, Place, Setting};
 
 /// What a key or a click asks of the panel.
@@ -53,9 +57,20 @@ pub(crate) enum Outcome {
     Menu(Item),
     /// Take away what this row is set to.
     Remove(Item),
+    /// Run this row's command.
+    Run(Item),
     /// Save the field being edited.
     Save,
 }
+
+/// A row's buttons.
+const RESET: &str = "Reset";
+const ADD: &str = "Add";
+const RUN: &str = "Run";
+const MORE: &str = "\u{22ef}";
+
+/// The panel's pages, in order: each with its name and what to know of it.
+type Sheets = Vec<(Sheet, String, &'static str)>;
 
 /// What a key does, as the panel's table says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -146,15 +161,15 @@ const KEYS: &[Binding<KeyCtx, Key>] = &[
     },
     Binding {
         chord: "Left",
-        does: |c| (!c.on_list && !c.searching).then_some(Key::Pick(-1)),
+        does: |c| (c.on_list && !c.searching).then_some(Key::Focus { back: true }),
         footer: false,
-        f1: "Pick the section that has focus",
+        f1: "Go to the pages, or back to the list",
     },
     Binding {
         chord: "Right",
-        does: |c| (!c.on_list && !c.searching).then_some(Key::Pick(1)),
+        does: |c| (!c.on_list && !c.searching).then_some(Key::Focus { back: false }),
         footer: false,
-        f1: "Pick the section that has focus",
+        f1: "Go to the pages, or back to the list",
     },
     Binding {
         chord: "Ctrl+PgUp",
@@ -237,8 +252,10 @@ const EDIT_KEYS: &[Binding<(), Key>] = &[
 pub struct SettingsPanel {
     /// The project it shows, by id.
     pub project: String,
-    /// The section shown, by index into `SECTIONS`.
-    tab: usize,
+    /// The page shown.
+    sheet: Sheet,
+    /// The first page the rail shows, once the wheel moved it.
+    rail_first: Option<usize>,
     focus: StatsFocus,
     /// The selected row, of those the search leaves.
     selected: usize,
@@ -257,9 +274,9 @@ pub struct SettingsPanel {
     /// The project's repositories, or why they couldn't be found; none
     /// while they are looked for.
     repos: Option<Result<Look, String>>,
-    /// Where it was opened at, and the repositories that come first there,
-    /// until they are found.
-    at: Option<(Place, Vec<String>)>,
+    /// Where it was opened at, the repositories that come first there and
+    /// the page that came to, until they are found.
+    at: Option<(Place, Vec<String>, Sheet)>,
     /// The feature whose sandbox goes on starting once it closes: it was
     /// opened for want of commands.
     then_sandbox: Option<String>,
@@ -283,7 +300,7 @@ impl SettingsPanel {
     /// finds.
     fn rows(&self, project: &super::Project, known: &Known) -> Vec<Row> {
         if !self.finding() {
-            return rows::rows(self.tab, project, known);
+            return rows::sheet_rows(&self.sheet, project, known);
         }
         let query = self.query.to_lowercase();
         (rows::all_rows(project, known).into_iter())
@@ -291,12 +308,32 @@ impl SettingsPanel {
             .collect()
     }
 
-    /// Go to section `tab`, leaving the search.
-    fn go_to(&mut self, tab: usize) {
-        self.tab = tab;
+    /// Go to page `sheet`, leaving the search.
+    fn go_to(&mut self, sheet: Sheet) {
+        self.sheet = sheet;
+        self.rail_first = None;
         self.query.clear();
         self.searching = false;
         (self.first, self.selected) = (0, 0);
+    }
+
+    /// Where the page shown is in `sheets`; one gone is at its section.
+    fn at_sheet(&self, sheets: &Sheets) -> usize {
+        let at = |sheet: &Sheet| sheets.iter().position(|(s, ..)| s == sheet);
+        at(&self.sheet)
+            .or_else(|| at(&Sheet::Section(REPOS)))
+            .unwrap_or(0)
+    }
+
+    /// Change the row `item`; a repository listed opens its page.
+    fn enter(&mut self, item: Item) -> Option<Outcome> {
+        match item {
+            Item::Repo(name) if !self.finding() => {
+                self.go_to(Sheet::Repo(name));
+                None
+            }
+            item => Some(Outcome::Enter(item)),
+        }
     }
 
     /// Put the selection on row `at` of `count`, in view of `page` rows.
@@ -333,7 +370,7 @@ impl SettingsPanel {
     }
 
     /// A key, `typed` with Shift and the layout applied, over `rows` with
-    /// `page` of them showing.
+    /// `page` of them showing, and the panel's pages.
     fn key(
         &mut self,
         mods: &ModifiersState,
@@ -341,6 +378,7 @@ impl SettingsPanel {
         typed: Keysym,
         rows: &[Row],
         page: usize,
+        sheets: &Sheets,
     ) -> Option<Outcome> {
         let bare = !(mods.ctrl || mods.alt || mods.logo || mods.shift);
         if self.keys {
@@ -395,8 +433,21 @@ impl SettingsPanel {
                 };
             }
             Key::Pick(by) => {
-                let n = SECTIONS.len() as isize;
-                self.go_to((self.tab as isize + by).rem_euclid(n) as usize);
+                let at = self.at_sheet(sheets) as isize + by;
+                let at = at.rem_euclid(sheets.len().max(1) as isize) as usize;
+                self.go_to(sheets.get(at)?.0.clone());
+            }
+            // On the pages, they pick one.
+            Key::Step(_) | Key::Page(_) | Key::First | Key::Last
+                if self.focus != StatsFocus::List && !self.searching =>
+            {
+                let last = sheets.len().saturating_sub(1);
+                let at = match key {
+                    Key::Step(by) => (self.at_sheet(sheets).saturating_add_signed(by)).min(last),
+                    Key::Page(-1) | Key::First => 0,
+                    _ => last,
+                };
+                self.go_to(sheets.get(at)?.0.clone());
             }
             Key::Step(by) => self.step(by, count, page),
             Key::Page(by) => self.step(by * page.max(1) as isize, count, page),
@@ -405,9 +456,8 @@ impl SettingsPanel {
             Key::Search => self.searching = true,
             Key::Enter if self.focus != StatsFocus::List => self.focus = StatsFocus::List,
             Key::Enter => {
-                return rows
-                    .get(self.selected)
-                    .map(|r| Outcome::Enter(r.item.clone()));
+                let item = rows.get(self.selected)?.item.clone();
+                return self.enter(item);
             }
             Key::Menu => {
                 return rows
@@ -447,32 +497,119 @@ impl SettingsPanel {
         self.settle(at as usize, count, page);
     }
 
-    /// A left click on `hit`, over `rows` with `page` of them showing.
-    fn click(&mut self, hit: StatsHit, rows: &[Row], page: usize) -> Option<Outcome> {
+    /// A left click on `hit`, over `rows` with `page` of them showing, and
+    /// the panel's pages.
+    fn click(
+        &mut self,
+        hit: StatsHit,
+        rows: &[Row],
+        page: usize,
+        sheets: &Sheets,
+    ) -> Option<Outcome> {
         self.armed = None;
         match hit {
-            StatsHit::Tab(i) if i < SECTIONS.len() => {
+            StatsHit::Tab(i) => {
+                let (sheet, ..) = sheets.get(i)?;
                 self.focus = StatsFocus::Tabs;
-                self.go_to(i);
+                let first = self.rail_first;
+                self.go_to(sheet.clone());
+                // It stays under the pointer.
+                self.rail_first = first;
                 None
             }
             StatsHit::Query => {
                 self.searching = true;
                 None
             }
-            StatsHit::Row(i) => {
+            StatsHit::Row(i) | StatsHit::Button(i, _) | StatsHit::Control(i, _) => {
                 let row = rows.get(i)?;
+                let item = row.item.clone();
                 self.searching = false;
                 self.focus = StatsFocus::List;
                 self.settle(i, rows.len(), page);
-                Some(Outcome::Enter(row.item.clone()))
+                match hit {
+                    StatsHit::Button(_, k) => match *self.buttons(row).get(k)? {
+                        RESET => Some(Outcome::Remove(item)),
+                        RUN => Some(Outcome::Run(item)),
+                        MORE => Some(Outcome::Menu(item)),
+                        _ => self.enter(item),
+                    },
+                    // The one picked already stays.
+                    StatsHit::Control(_, k) => match row_control(row) {
+                        Some(StatsControl::Choice(_, on)) if on == k => None,
+                        _ => self.enter(item),
+                    },
+                    _ => self.enter(item),
+                }
             }
             _ => None,
         }
     }
 
-    /// What the panel shows of project `name`, its rows `rows`.
-    fn view(&self, name: &str, rows: Vec<Row>) -> StatsView {
+    /// The buttons of `row`, on a repository's page.
+    fn buttons(&self, row: &Row) -> Vec<&'static str> {
+        if self.finding() || !matches!(self.sheet, Sheet::Repo(_)) {
+            return Vec::new();
+        }
+        match &row.item {
+            Item::Line(_, _, None) | Item::AddLine(_) => vec![ADD],
+            Item::Line(..) if row.runs => vec![RUN, MORE],
+            Item::Line(..) => vec![MORE],
+            Item::Base(_) if row.removable => vec![RESET],
+            _ => Vec::new(),
+        }
+    }
+
+    /// Whether its rows are a table, with titled columns.
+    fn tabular(&self) -> bool {
+        self.finding() || matches!(self.sheet, Sheet::Section(AGENTS | REPOS))
+    }
+
+    /// How `row` is painted, its value in cell `value`.
+    fn painted(&self, row: Row, value: usize) -> StatsRow {
+        let buttons = self.buttons(&row);
+        let control = row_control(&row);
+        let armed = self.armed.as_ref() == Some(&row.item);
+        let mut cells = row.cells;
+        // Last is how it stands beside the shared file, in a table a column
+        // of its own. What it is set to stays said while armed.
+        let again = || "Press Del again".to_owned();
+        let mark = match self.tabular() {
+            false => cells.pop().unwrap_or_default(),
+            true => {
+                if let Some(last) = cells.last_mut().filter(|_| armed) {
+                    *last = again();
+                }
+                String::new()
+            }
+        };
+        let quiet = (value..cells.len())
+            .filter(|k| {
+                let cell = &cells[*k];
+                !row.removable || cell.ends_with("default)") || cell == "\u{2014}"
+            })
+            .collect();
+        let mark = match armed && !self.tabular() {
+            true => (again(), true),
+            false => (mark, false),
+        };
+        let repo = matches!(self.sheet, Sheet::Repo(_)) && !self.finding();
+        StatsRow {
+            // A command takes the whole row, its label's room too.
+            set: usize::from(repo && matches!(row.item, Item::Line(_, _, Some(_)))),
+            group: matches!(row.item, Item::Line(_, _, None)),
+            cells,
+            quiet,
+            mark,
+            buttons,
+            control,
+            ..StatsRow::default()
+        }
+    }
+
+    /// What the panel shows of project `name`, its rows `rows` and its
+    /// pages `sheets`.
+    fn view(&self, name: &str, rows: Vec<Row>, sheets: &Sheets) -> StatsView {
         let ctx = self.key_ctx(&rows);
         let finding = self.finding();
         let resets = (rows.get(self.selected)).is_some_and(|r| r.item.resets());
@@ -496,7 +633,8 @@ impl SettingsPanel {
             }
             .to_owned()
         };
-        let in_repos = self.tab == REPOS && !finding;
+        let in_repos = self.sheet == Sheet::Section(REPOS) && !finding;
+        let in_agents = self.sheet == Sheet::Section(AGENTS) && !finding;
         let note = match (&self.repos, rows.is_empty(), !finding) {
             // Theirs may be what it looks for.
             (Some(Err(why)), true, false) => Some((
@@ -523,23 +661,24 @@ impl SettingsPanel {
                 placeholder: item.placeholder().to_owned(),
             })
         });
-        let widths: &[i32] = match self.tab {
-            _ if finding => &[80, 220, 0, 120],
-            AGENTS => &[90, 0, 220, 150],
-            REPOS => &[230, 0, 130, 120],
-            _ => &[220, 0, 120],
+        // The forms, of a setting a row, need no titles.
+        let (titles, widths): (&[&str], &[i32]) = match self.sheet {
+            _ if finding => (&rows::FOUND, &[100, 200, 0, 120]),
+            Sheet::Section(AGENTS) => (rows::columns(AGENTS), &[90, 0, 160, 120]),
+            Sheet::Section(REPOS) => (&rows::REPO_COLUMNS, &[170, 0, 130, 120]),
+            _ => (&["", ""], &[190, 0]),
         };
-        let titles = match finding {
-            true => &rows::FOUND,
-            false => rows::columns(self.tab),
+        let columns = |titles: &[&str], widths: &[i32]| -> Vec<StatsColumn> {
+            (titles.iter().zip(widths))
+                .map(|(title, width)| StatsColumn {
+                    title: (*title).to_owned(),
+                    width: *width,
+                    right: false,
+                })
+                .collect()
         };
-        let columns = (titles.iter().zip(widths))
-            .map(|(title, width)| StatsColumn {
-                title: (*title).to_owned(),
-                width: *width,
-                right: false,
-            })
-            .collect();
+        // A command's, under its list's title.
+        let columns = vec![columns(titles, widths), columns(&["", ""], &[8, 0])];
         let hints = match self.edit {
             Some(_) => key_table::hints(EDIT_KEYS, &(), |key| {
                 match key {
@@ -554,45 +693,41 @@ impl SettingsPanel {
         if let Some((item, _)) = &self.edit
             && let Some(label) = item.editing()
             && let Some(at) = &edit
+            // Its list's title says it already.
+            && rows[at.row].item != *item
         {
             rows[at.row].cells[value - 1] = label;
         }
         let selected = (self.focus == StatsFocus::List && !rows.is_empty())
             .then(|| self.selected.min(rows.len() - 1));
         StatsView {
-            title: match self.tab {
-                AGENTS if !finding => {
-                    format!("Project settings \u{b7} {name} \u{b7} only yours, never shared")
-                }
-                _ => format!("Project settings \u{b7} {name}"),
+            title: match in_agents {
+                true => format!("Project settings \u{b7} {name} \u{b7} only yours, never shared"),
+                false => format!("Project settings \u{b7} {name}"),
             },
-            tabs: SECTIONS.map(String::from).to_vec(),
-            // Found ones are of no one section: none is lit.
-            tab: if finding { SECTIONS.len() } else { self.tab },
+            tabs: Vec::new(),
+            rail: (sheets.iter())
+                .map(|(sheet, label, tag)| StatsPage {
+                    label: label.clone(),
+                    tag,
+                    under: matches!(sheet, Sheet::Repo(_)),
+                })
+                .collect(),
+            rail_first: self.rail_first,
+            // Found ones are of no one page: none is lit.
+            tab: match finding {
+                true => sheets.len(),
+                false => self.at_sheet(sheets),
+            },
             scope: None,
             back: false,
             focus: self.focus,
             query: self.query.line(),
             searching: self.searching,
             placeholder: "Find a setting\u{2026}".into(),
-            columns: vec![columns],
-            header: true,
-            rows: (rows.into_iter())
-                .map(|r| StatsRow {
-                    cells: match self.armed.as_ref() == Some(&r.item) {
-                        // What it is set to stays said.
-                        true => {
-                            let mut cells = r.cells;
-                            if let Some(last) = cells.last_mut() {
-                                *last = "Press Del again".to_owned();
-                            }
-                            cells
-                        }
-                        false => r.cells,
-                    },
-                    ..StatsRow::default()
-                })
-                .collect(),
+            columns,
+            header: self.tabular(),
+            rows: (rows.into_iter()).map(|r| self.painted(r, value)).collect(),
             first: self.first,
             selected,
             note,
@@ -610,6 +745,19 @@ impl SettingsPanel {
     }
 }
 
+/// What `row`'s value is picked with, on a repository's page.
+fn row_control(row: &Row) -> Option<StatsControl> {
+    match row.item {
+        Item::Base(_) => Some(StatsControl::Menu),
+        // Del and its Reset put back what features do by default.
+        Item::InFeatures(_) => Some(StatsControl::Choice(
+            ["Yes", "Left out"],
+            usize::from(row.removable),
+        )),
+        _ => None,
+    }
+}
+
 pub(crate) struct SettingsPopup;
 
 /// The panel as the golden pictures show it.
@@ -619,9 +767,10 @@ pub(crate) mod fixtures {
     use crate::projects::settings_rows::RepoLook;
     use crate::projects::shared_sync::{Mark, SharedMark};
 
-    /// Its Repos section, its Flow one armed for Del, and its Project one
-    /// with a line being edited; its Sandbox one, and a search.
-    pub(crate) fn views() -> [StatsView; 5] {
+    /// Its Repositories section, its Flow one armed for Del, and its Project
+    /// one with a line being edited; its Sandbox one, and a search; then its
+    /// Agents, and the page of a repository, and of one being added to.
+    pub(crate) fn views() -> [StatsView; 8] {
         let project: crate::projects::Project = serde_json::from_value(serde_json::json!({
             "id": "app", "name": "app", "session": "app", "created": 0, "last_used": 0,
             "before_start": "docker compose up -d",
@@ -670,9 +819,21 @@ pub(crate) mod fixtures {
             shown: true,
             home: Some("/home/me".into()),
         };
-        [(REPOS, ""), (2, ""), (4, ""), (3, ""), (AGENTS, "command")].map(|(tab, query)| {
+        let repo = |name: &str| Sheet::Repo(name.to_owned());
+        let section = Sheet::Section;
+        [
+            (section(REPOS), ""),
+            (section(2), ""),
+            (section(4), ""),
+            (section(3), ""),
+            (section(AGENTS), "command"),
+            (section(AGENTS), ""),
+            (repo("api"), ""),
+            (repo("docs"), ""),
+        ]
+        .map(|(sheet, query)| {
             let mut panel = SettingsPanel::new("app".into());
-            panel.tab = tab;
+            panel.sheet = sheet;
             panel.query = query.into();
             panel.searching = !query.is_empty();
             panel.repos = Some(Ok(Look {
@@ -680,15 +841,18 @@ pub(crate) mod fixtures {
                 pages: Vec::new(),
             }));
             let rows = panel.rows(&project, &known);
-            match tab {
-                2 => {
+            match &panel.sheet {
+                Sheet::Section(2) => {
                     panel.selected = 3;
                     panel.armed = Some(Item::Timeout);
                 }
-                4 => panel.edit = Some((Item::Before, "docker compose up -d --wait".into())),
+                Sheet::Repo(name) if name == "docs" => panel.focus = StatsFocus::Tabs,
+                Sheet::Section(4) => {
+                    panel.edit = Some((Item::Before, "docker compose up -d --wait".into()))
+                }
                 _ => {}
             }
-            panel.view("app", rows)
+            panel.view("app", rows, &rows::sheets(&project, &known))
         })
     }
 }
@@ -722,11 +886,22 @@ mod tests {
             item,
             cells: vec!["A".into(), "B".into(), String::new()],
             removable: true,
+            runs: true,
         }
     }
 
+    /// Its sections, and a repository under its own.
+    fn sheets() -> Sheets {
+        let sheet = |s| (s, "x".to_owned(), "");
+        let repo = Sheet::Repo("api".into());
+        let section = Sheet::Section;
+        [section(AGENTS), section(REPOS), repo, section(2)]
+            .map(sheet)
+            .to_vec()
+    }
+
     fn press(panel: &mut SettingsPanel, sym: Keysym, rows: &[Row]) -> Option<Outcome> {
-        panel.key(&ModifiersState::default(), sym, sym, rows, 10)
+        panel.key(&ModifiersState::default(), sym, sym, rows, 10, &sheets())
     }
 
     #[test]
@@ -737,9 +912,10 @@ mod tests {
         // Moved off it, the next Del is a first one again.
         press(&mut panel, Keysym::Down, &rows);
         assert_eq!(press(&mut panel, Keysym::Delete, &rows), None);
-        let shown = panel.view("app", rows.to_vec());
+        let shown = panel.view("app", rows.to_vec(), &sheets());
         // Its value stays to be read.
-        assert_eq!(shown.rows[1].cells[1..], ["B", "Press Del again"]);
+        assert_eq!(shown.rows[1].cells[1], "B");
+        assert_eq!(shown.rows[1].cells[2], "Press Del again");
         let says = |v: &StatsView| v.hints.iter().any(|(_, w)| w == "again to remove");
         assert!(says(&shown));
         assert_eq!(
@@ -752,7 +928,7 @@ mod tests {
     fn a_setting_with_a_default_says_del_resets_it() {
         let rows = [row(Item::Repo("api".into()))];
         let panel = SettingsPanel::new("p".into());
-        let hints = panel.view("app", rows.to_vec()).hints;
+        let hints = panel.view("app", rows.to_vec(), &sheets()).hints;
         assert!(hints.iter().any(|(k, w)| k == "Del" && w == "reset"));
     }
 
@@ -762,13 +938,60 @@ mod tests {
         let mut panel = SettingsPanel::new("p".into());
         press(&mut panel, Keysym::slash, &rows);
         press(&mut panel, Keysym::a, &rows);
-        let shown = panel.view("app", Vec::new());
+        let shown = panel.view("app", Vec::new(), &sheets());
         assert_eq!(shown.columns[0].len(), rows::FOUND.len());
         // The repositories may still be what it looks for.
         assert!(shown.note.unwrap().0.starts_with("Looking for"));
-        panel.click(StatsHit::Tab(2), &rows, 10);
+        panel.click(StatsHit::Tab(2), &rows, 10, &sheets());
         assert!(!panel.finding() && !panel.searching);
-        assert_eq!(panel.view("app", rows.to_vec()).tab, 2);
+        assert_eq!(panel.view("app", rows.to_vec(), &sheets()).tab, 2);
+    }
+
+    #[test]
+    fn its_pages_are_walked_and_a_repository_listed_opens_its_own() {
+        let rows = [row(Item::Repo("api".into()))];
+        let mut panel = SettingsPanel::new("p".into());
+        press(&mut panel, Keysym::Left, &rows);
+        press(&mut panel, Keysym::Down, &rows);
+        assert_eq!(panel.sheet, Sheet::Section(REPOS));
+        // Back to the list, whose rows Up and Down walk again.
+        press(&mut panel, Keysym::Right, &rows);
+        press(&mut panel, Keysym::Down, &rows);
+        assert_eq!(panel.sheet, Sheet::Section(REPOS));
+        assert_eq!(press(&mut panel, Keysym::Return, &rows), None);
+        assert_eq!(panel.sheet, Sheet::Repo("api".into()));
+        // Past the last page, the first.
+        panel.go_to(Sheet::Section(2));
+        let ctrl = ModifiersState {
+            ctrl: true,
+            ..ModifiersState::default()
+        };
+        let next = Keysym::Page_Down;
+        panel.key(&ctrl, next, next, &rows, 10, &sheets());
+        assert_eq!(panel.sheet, Sheet::Section(AGENTS));
+    }
+
+    #[test]
+    fn a_repositorys_rows_have_their_buttons() {
+        let line = Item::Line(List::Checks, "api".into(), Some(0));
+        let features = Item::InFeatures("api".into());
+        let rows = [row(line.clone()), row(features.clone())];
+        let mut panel = SettingsPanel::new("p".into());
+        panel.sheet = Sheet::Repo("api".into());
+        let shown = panel.view("app", rows.to_vec(), &sheets());
+        assert_eq!(shown.rows[0].buttons, [RUN, MORE]);
+        let mut click = |hit| panel.click(hit, &rows, 10, &sheets());
+        assert_eq!(
+            click(StatsHit::Button(0, 0)),
+            Some(Outcome::Run(line.clone()))
+        );
+        assert_eq!(click(StatsHit::Button(0, 1)), Some(Outcome::Menu(line)));
+        // Set to be left out, pressed again it stays so.
+        assert_eq!(click(StatsHit::Control(1, 1)), None);
+        assert_eq!(
+            click(StatsHit::Control(1, 0)),
+            Some(Outcome::Enter(features))
+        );
     }
 
     #[test]
@@ -781,7 +1004,7 @@ mod tests {
         press(&mut panel, Keysym::p, &rows);
         panel.scroll_by(3, 20, 4);
         assert_eq!(panel.first, 0);
-        let shown = panel.view("app", rows.to_vec()).edit.unwrap();
+        let shown = panel.view("app", rows.to_vec(), &sheets()).edit.unwrap();
         assert_eq!((shown.row, shown.cell), (0, 1));
         assert_eq!(shown.line, "make u/p");
         assert_eq!(
@@ -796,8 +1019,8 @@ mod tests {
     #[test]
     fn the_repositories_not_found_say_why() {
         let mut panel = SettingsPanel::new("p".into());
-        panel.tab = REPOS;
-        let note = |p: &SettingsPanel| p.view("app", Vec::new()).note.unwrap();
+        panel.sheet = Sheet::Section(REPOS);
+        let note = |p: &SettingsPanel| p.view("app", Vec::new(), &sheets()).note.unwrap();
         assert!(note(&panel).0.starts_with("Looking for"));
         panel.repos = Some(Err("not a git repository".into()));
         let (text, error) = note(&panel);
