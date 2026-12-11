@@ -104,6 +104,16 @@ impl Gerdr {
         }
     }
 
+    /// Whether project `id`'s home setup is at work. One left so by a daemon
+    /// that ended isn't, once the flow was asked.
+    pub(crate) fn home_setup_works(&mut self, id: &str) -> bool {
+        let path = super::daemon::path(&crate::projects::data_dir(), id);
+        super::daemon::says_at_work(&path) && {
+            self.flow_home_setup(id, Ask::Standing);
+            super::daemon::says_at_work(&path)
+        }
+    }
+
     /// Have the flow look for files to copy into the fresh clones in
     /// `home` of project `project`, shown: the form shows if it finds any.
     pub(crate) fn offer_copies(&mut self, project: &str, home: &Path) {

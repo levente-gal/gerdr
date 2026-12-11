@@ -6,7 +6,7 @@
 //! - `projects/<id>.json`, and the `id` in it (by the store's own save);
 //! - `features/<id>/` and `features/<id>.lock`, `ai-work/<id>/` and
 //!   `ai-work/<id>.lock`, `instances/<id>/` and `instances/<id>@<socket>/`,
-//!   `inbox/<id>.json`, `reviews/<id>.json`;
+//!   `inbox/<id>.json`, `reviews/<id>.json`, `home-setup/<id>.json`;
 //! - inside the JSON and JSON lines files of every feature, of this project
 //!   and of those linking it, of its AI work and of its inbox (`Rewrite`):
 //!   a `project` naming it, repository keys `<id>:<name>`, inbox keys
@@ -22,8 +22,8 @@
 //! project's features again once they use the same id.
 //!
 //! It is refused while the project is shown, open in another gerdr, being
-//! stopped, has a sandbox (its containers carry the old id) or work running
-//! on another machine, while a program still uses its folders, or while its
+//! stopped, has a sandbox (its containers carry the old id), work running
+//! on another machine or a home setup at work, while a program still uses its folders, or while its
 //! file changed outside gerdr. A project still running asks to be stopped
 //! first.
 
@@ -44,7 +44,7 @@ use crate::feature::Feature;
 /// The folders under the data folder holding a folder per project.
 const FOLDERS: [&str; 3] = ["features", "ai-work", "instances"];
 /// The folders under the data folder holding a file per project.
-const FILES: [&str; 2] = ["inbox", "reviews"];
+const FILES: [&str; 3] = ["inbox", "reviews", "home-setup"];
 /// The inbox keys that name a project: `<kind><id>|…`.
 const INBOX_KEYS: [&str; 3] = ["service:", "ignored:", "gate:"];
 
@@ -643,6 +643,8 @@ mod tests {
             "{\"triage\":{\"gate:app|f1\":1}}",
         )
         .unwrap();
+        fs::create_dir_all(data.join("home-setup")).unwrap();
+        fs::write(data.join("home-setup/app.json"), "\"looking\"").unwrap();
         fs::create_dir_all(data.join("ai-work/app/f1")).unwrap();
         fs::write(
             data.join("ai-work/app/f1/record.json"),
@@ -693,6 +695,8 @@ mod tests {
         assert_eq!(other["links"][0]["project"], "web");
         assert_eq!(other["checks"]["web:api"], 1);
         assert_eq!(other["project"], "other");
+        assert!(data.join("home-setup/web.json").is_file());
+        assert!(!data.join("home-setup/app.json").exists());
         assert!(data.join("instances/web/zed").is_dir());
         assert!(data.join("instances/web@wayland-2").is_dir());
         assert!(data.join("instances/apple").is_dir());

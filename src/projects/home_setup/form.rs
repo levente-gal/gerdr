@@ -66,6 +66,14 @@ impl HomeSetup {
             self.parked.push(form);
         }
     }
+
+    /// Project `old` has the id `new` now.
+    pub fn renamed(&mut self, old: &str, new: &str) {
+        let forms = self.form.iter_mut().chain(&mut self.parked);
+        for form in forms.filter(|f| f.project == old) {
+            form.project = new.to_owned();
+        }
+    }
 }
 
 /// What the form is for.

@@ -24,7 +24,8 @@ commit: the user reviews and commits.";
 pub(crate) struct Homes {
     /// The daemon, for the threads its work is on.
     pub daemon: Weak<Mutex<Daemon>>,
-    /// By project, as `<data>/home-setup/<project>.json` has it.
+    /// By project, of those at work or whose file couldn't be saved: the
+    /// others are read again each time, as a project's id can change.
     standing: BTreeMap<String, Standing>,
     /// The projects with work on a thread.
     at_work: BTreeSet<String>,
@@ -56,7 +57,28 @@ pub(super) fn path(root: &Path, project: &str) -> PathBuf {
     root.join("home-setup").join(format!("{project}.json"))
 }
 
-/// A standing kept, as a daemon just started has it: none of its work runs.
+/// Whether the standing kept at `path` says it is at work.
+pub(super) fn says_at_work(path: &Path) -> bool {
+    let standing = std::fs::read(path).ok();
+    let standing = standing.and_then(|raw| serde_json::from_slice(&raw).ok());
+    matches!(standing, Some(Standing::Working(_) | Standing::Looking))
+}
+
+/// Keep `standing` at `path`.
+fn keep(path: &Path, standing: &Standing) -> std::io::Result<()> {
+    match standing {
+        Standing::Idle => match std::fs::remove_file(path) {
+            Err(err) if err.kind() != std::io::ErrorKind::NotFound => Err(err),
+            _ => Ok(()),
+        },
+        standing => serde_json::to_vec_pretty(standing)
+            .map_err(Into::into)
+            .and_then(|json| write_atomic(path, &json)),
+    }
+}
+
+/// The standing kept at `path`, with none of its work running: one that
+/// says it is at work was cut off, and is kept so.
 fn kept(path: &Path) -> Standing {
     let raw = match std::fs::read(path) {
         Ok(raw) => raw,
@@ -66,18 +88,22 @@ fn kept(path: &Path) -> Standing {
             return Standing::Idle;
         }
     };
-    match serde_json::from_slice(&raw) {
+    let ended = match serde_json::from_slice(&raw) {
         Ok(Standing::Working(work)) => Standing::Failed {
             work,
             why: "The flow daemon stopped in the middle".into(),
         },
         Ok(Standing::Looking) => Standing::Idle,
-        Ok(standing) => standing,
+        Ok(standing) => return standing,
         Err(err) => {
             tracing::warn!("home setup: {}: {err}", path.display());
-            Standing::Idle
+            return Standing::Idle;
         }
+    };
+    if let Err(err) = keep(path, &ended) {
+        tracing::warn!("home setup: keeping {}: {err}", path.display());
     }
+    ended
 }
 
 impl Daemon {
@@ -267,28 +293,23 @@ impl Daemon {
         if let Some(standing) = self.homes().standing.get(project) {
             return standing.clone();
         }
-        let standing = kept(&path(&self.data_root(), project));
-        (self.homes().standing).insert(project.to_owned(), standing.clone());
-        standing
+        kept(&path(&self.data_root(), project))
     }
 
     /// Project `project`'s home setup stands at `standing` now: kept, and
     /// sent to every client.
     fn home_stands(&mut self, project: &str, standing: Standing) {
         let path = path(&self.data_root(), project);
-        let saved = match &standing {
-            Standing::Idle => match std::fs::remove_file(&path) {
-                Err(err) if err.kind() != std::io::ErrorKind::NotFound => Err(err),
-                _ => Ok(()),
-            },
-            standing => serde_json::to_vec_pretty(standing)
-                .map_err(Into::into)
-                .and_then(|json| write_atomic(&path, &json)),
-        };
-        if let Err(err) = saved {
+        let saved = keep(&path, &standing);
+        if let Err(err) = &saved {
             tracing::warn!("home setup: keeping {}: {err}", path.display());
         }
-        (self.homes().standing).insert(project.to_owned(), standing.clone());
+        let homes = self.homes();
+        if saved.is_err() || homes.at_work.contains(project) {
+            homes.standing.insert(project.to_owned(), standing.clone());
+        } else {
+            homes.standing.remove(project);
+        }
         self.home_tell(project, standing);
     }
 
@@ -1110,5 +1131,36 @@ esac
         assert!(file.home);
         // A workspace with no tab would close as it opens.
         assert!(file.workspaces.iter().all(|ws| !ws.tabs.is_empty()));
+    }
+
+    #[test]
+    fn a_kept_setup_follows_the_projects_id_and_one_cut_off_is_not_at_work() {
+        let tmp = TempDir::new();
+        let (daemon, _said) = daemon(&tmp, &[]);
+        let mut daemon = daemon.lock().unwrap();
+        let root = daemon.data_root();
+        let stands = Standing::LookFailed { why: "no".into() };
+        daemon.home_stands("shop", stands.clone());
+        // The id changes, and back with another standing.
+        std::fs::rename(path(&root, "shop"), path(&root, "web")).unwrap();
+        assert_eq!(daemon.home_standing("shop"), Standing::Idle);
+        assert_eq!(daemon.home_standing("web"), stands);
+        std::fs::rename(path(&root, "web"), path(&root, "shop")).unwrap();
+        assert_eq!(daemon.home_standing("shop"), stands);
+        assert_eq!(daemon.home_standing("web"), Standing::Idle);
+
+        // A daemon that ended while at work left this.
+        let work = Work {
+            plan: plan_of(tmp.0.join("home")),
+            add: true,
+            steps: Vec::new(),
+        };
+        let at = path(&root, "shop");
+        for standing in [Standing::Working(work), Standing::Looking] {
+            keep(&at, &standing).unwrap();
+            assert!(says_at_work(&at));
+            daemon.home_standing("shop");
+            assert!(!says_at_work(&at), "{standing:?}");
+        }
     }
 }

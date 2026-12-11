@@ -32,8 +32,8 @@ impl Gerdr {
     }
 
     /// Why project `id` can't have its id changed to `new` now, if it can't.
-    fn can_change_id(&self, id: &str, new: &str) -> Result<(), String> {
-        let name = (self.projects.project(id).map(|p| p.name.as_str())).unwrap_or(id);
+    fn can_change_id(&mut self, id: &str, new: &str) -> Result<(), String> {
+        let name = (self.projects.project(id)).map_or_else(|| id.to_owned(), |p| p.name.clone());
         if !crate::projects::valid_id(new) {
             return Err(format!(
                 "{new:?} can't be an id: only lowercase letters, digits and dashes, not first a dash"
@@ -68,6 +68,11 @@ impl Gerdr {
             return Err(format!(
                 "{} is already there",
                 crate::sys::paths::tilde(&there, None)
+            ));
+        }
+        if self.home_setup_works(id) {
+            return Err(format!(
+                "{name}\u{2019}s home setup is at work: let it end first"
             ));
         }
         Ok(())
@@ -150,6 +155,7 @@ impl Gerdr {
                 set.insert(new.to_owned());
             }
         }
+        self.ui.overlays.home_setup.renamed(old, new);
         if self.life.previous_project.as_deref() == Some(old) {
             self.life.previous_project = Some(new.to_owned());
         }
