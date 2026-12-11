@@ -1033,6 +1033,13 @@ impl Engine {
         }
     }
 
+    /// The projects' files changed: read them again when next asked.
+    pub(crate) fn projects_changed(&mut self) {
+        if self.projects_read.is_some() {
+            self.projects_read = Some(None);
+        }
+    }
+
     /// Project `project`'s herdr session.
     pub(crate) fn session(&mut self, project: &str) -> Option<String> {
         if let Some(read) = self.projects_read

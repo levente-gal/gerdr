@@ -258,15 +258,99 @@ function featureCards(d, at = "") {
 
 // The list: wide, its features are the sidebar's, so the page has the rest.
 async function list() {
-  const d = await features();
+  const [d, { projects }] = await Promise.all([features(), get("/api/projects")]);
   let html = d.problems.map((p) => `<p class="error">${esc(p)}</p>`).join("");
-  html += wide()
-    ? (d.features.length ? `<p class="quiet">Open a feature on the left.</p>` : `<p class="quiet">No open features.</p>`)
-    : featureCards(d);
+  if (!wide()) html += featureCards(d);
+  html += projectCards(projects, d.features);
   html += d.agents.map(workspaceAgents).join("");
   html += await pushCard();
   return { title: "gerdr", html };
 }
+
+// The projects, the one last used first: each opens its page.
+function projectCards(projects, features) {
+  const line = (x) => {
+    const mine = features.filter((f) => f.project === x.id);
+    const waits = mine.filter((f) => f.waits).length;
+    return [x.running ? "Running" : "Stopped", mine.length && plural(mine.length, "feature"),
+      waits && `${waits} waiting for you`].filter(Boolean).join(" · ");
+  };
+  return `<h2>Projects <span class="count">${projects.length}</span></h2>` + projects.map((x) =>
+    `<a class="card" href="${href("p", x.id)}"><div class="top"><span class="name">${esc(x.name)}</span></div>
+      ${x.folder ? `<div class="meta">${esc(x.folder)}</div>` : ""}<div class="status"><span class="line">${esc(line(x))}</span></div></a>`).join("") +
+    (projects.length ? "" : `<p class="quiet">No projects.</p>`) + `<a class="new-link" href="#/add">Add a project</a>`;
+}
+
+// A project's page: its features, its repositories and its settings.
+async function project(p) {
+  const [d, all] = await Promise.all([get("/api/project?" + q({ p })), features()]);
+  const mine = all.features.filter((f) => f.project === p);
+  const state = [d.running ? "Running" : "Stopped", d.window && "open in a gerdr window"].filter(Boolean).join(" · ");
+  const html = `${d.folder ? `<p class="quiet small">${esc(d.folder)}</p>` : ""}<p class="pstatus">${esc(state)}</p>
+    <h2>Features <span class="count">${mine.length}</span></h2>
+    ${mine.map((f) => card(f, all.now)).join("") || `<p class="quiet">No open features.</p>`}
+    <a class="new-link" href="${href("new", p)}">New feature</a>
+    <h2>Repositories <span class="count">${d.repos.length}</span></h2>
+    ${d.error ? `<p class="error small">${esc(d.error)}</p>` : ""}
+    ${d.repos.length ? `<div class="group">${d.repos.map((r) => `<div class="row"><span><b>${esc(r.name)}</b></span><span class="quiet small">${esc(r.folder)}</span></div>`).join("")}</div>` : ""}
+    <a class="new-link" href="${href("settings", p)}">Project settings</a>`;
+  const headMenu = `<details class="menu"><summary aria-label="More">⋯</summary><div class="menu-list">
+    <button data-project="rename">Rename…</button><button class="danger" data-project="forget">Forget…</button></div></details>`;
+  return { title: d.name, back: "#/", html, headMenu };
+}
+document.addEventListener("click", async (e) => {
+  const b = e.target.closest("button[data-project]");
+  if (!b) return;
+  b.closest("details.menu")?.removeAttribute("open");
+  const p = here()[1];
+  if (b.dataset.project === "rename") {
+    const was = titleEl.textContent;
+    const name = await sheetAsk({ title: "Rename the project", field: true, value: was, go: "Rename", draft: `rename ${p}` });
+    if (name && name !== was) await ask("/api/project-rename", { p, name });
+  } else if (await ask("/api/project-forget", { p })) location.hash = "#/";
+});
+
+// Add a project: the folder at `at` (the home folder, if none), picked from
+// the folders in it, or typed.
+async function addForm(at) {
+  const d = await get("/api/folders?" + q({ d: at || "" }));
+  const row = (path, name, hint) => `<a class="row" href="${href("add", path)}"><span>${esc(name)}</span><span class="quiet small">${esc(hint)} <span class="chev">›</span></span></a>`;
+  const html = `<form id="addf" class="form card">
+      <label>Folder<input name="folder" autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(d.shown)}"></label>
+      <label>Name <span class="quiet">(optional)</span><input name="name" autocomplete="off" placeholder="${esc(d.name)}"></label>
+      <div class="buttons"><button class="primary">Add project</button><button type="button" data-look>Show folders</button></div>
+    </form>
+    <h2>Folders in ${esc(d.shown)}</h2>
+    <div class="group">${d.up ? row(d.up, "‹ Up", "") : ""}${d.folders.map((f) => row(f.path, f.name, f.repo ? "repository" : "")).join("")}</div>
+    ${d.folders.length ? "" : `<p class="quiet">No folders in it.</p>`}`;
+  return { title: "Add a project", back: "#/", html };
+}
+async function look(form) {
+  const folder = form.elements.folder.value.trim();
+  try {
+    const d = await get("/api/folders?" + q({ d: folder }));
+    location.hash = href("add", d.path);
+  } catch (err) { say([{ text: err.message }], true); }
+}
+async function addProject(form) {
+  const button = form.querySelector("button.primary");
+  button.disabled = true;
+  const a = await post("/api/project-add", { folder: form.elements.folder.value, name: form.elements.name.value });
+  button.disabled = false;
+  if (a.error) return say([{ text: a.error }], true);
+  say(a.said || []);
+  location.hash = href("p", a.id);
+}
+document.addEventListener("click", (e) => {
+  const b = e.target.closest?.("#addf [data-look]");
+  if (b) look(b.form);
+});
+// Enter in the folder field shows its folders: only Add project adds it.
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Enter" || !e.target.matches?.("#addf input[name=folder]")) return;
+  e.preventDefault();
+  look(e.target.form);
+});
 
 // The features, read once for the list and the sidebar alike.
 let featuresRead = null;
@@ -289,7 +373,7 @@ async function sideRender() {
   if (!d) return;
   const [kind, p, s] = here();
   const at = ["f", "pane"].includes(kind) && s ? `${p}/${s}` : "";
-  const html = `<div class="brand"><img src="/icon.svg" alt="">gerdr</div>` + featureCards(d, at);
+  const html = `<a class="brand" href="#/"><img src="/icon.svg" alt="">gerdr</a>` + featureCards(d, at);
   if (side.dataset.html === html) return;
   const focused = document.activeElement?.closest?.("#side [data-key]")?.dataset.key;
   side.innerHTML = html;
@@ -806,14 +890,14 @@ try { lastProject = localStorage.getItem("newProject") || ""; } catch {}
 let newIssue = null;
 // The projects the form offers, as the server read them.
 let newOffer = [];
-async function newForm() {
+async function newForm(p) {
   const d = await get("/api/new");
   const ok = d.projects.filter((x) => !x.error);
-  const pick = (ok.find((x) => x.id === lastProject) || ok[0])?.id;
+  const pick = (ok.find((x) => x.id === p) || ok.find((x) => x.id === lastProject) || ok[0])?.id;
   let html = d.error ? `<p class="error small">Starting a feature needs gerdr's flow: ${esc(d.error)}</p>` : "";
   if (!ok.length) {
     html += `<p class="quiet">No project can take a feature: each needs a workspace with a folder.</p>`;
-    return { title: "New feature", back: "#/", html };
+    return { title: "New feature", back: p ? href("p", p) : "#/", html };
   }
   newIssue = null;
   newOffer = ok;
@@ -850,7 +934,7 @@ async function newForm() {
       <textarea name="idea" rows="1" placeholder="Discover's agent starts from this"></textarea></label>
     <div class="buttons"><button class="primary" data-start ${d.error ? "disabled" : ""}>Start feature</button></div>
   </form>`;
-  return { title: "New feature", back: "#/", html };
+  return { title: "New feature", back: p ? href("p", p) : "#/", html };
 }
 
 // A project's settings, as the desktop's panel lists them: a card per
@@ -875,7 +959,7 @@ async function settings(p) {
     `<details class="fold"${at ? "" : " open"}><summary><h2>${esc(x.title)}</h2></summary>
       ${x.error ? `<p class="error small">${esc(x.error)}</p>` : ""}${x.note ? `<p class="quiet small">${esc(x.note)}</p>` : ""}
       <div class="settings">${x.rows.map((r, i) => line(x, at, r, i)).join("") || `<p class="quiet small">Nothing to set.</p>`}</div></details>`).join("");
-  return { title: `${d.name}: settings`, back: "#/", html };
+  return { title: `${d.name}: settings`, back: href("p", p), html };
 }
 
 // The menu of a setting's row: what was picked, by its place, or null.
@@ -1695,7 +1779,9 @@ function route() {
     case "pane": return { load: () => pane(parts[1], parts[2], parts[3]), every: 2000 };
     case "agent": return { load: () => pane(parts[1], "", parts[2]), every: 2000 };
     case "go": return { load: () => go(parts[1]), every: 0 };
-    case "new": return { load: newForm, every: 10000 };
+    case "p": return { load: () => project(parts[1]), every: 5000 };
+    case "add": return { load: () => addForm(parts[1]), every: 0 };
+    case "new": return { load: () => newForm(parts[1]), every: 10000 };
     case "settings": return { load: () => settings(parts[1]), every: 10000 };
     default: return { load: list, every: 5000 };
   }
@@ -2074,6 +2160,10 @@ document.addEventListener("submit", async (e) => {
   if (e.target.id === "newf") {
     e.preventDefault();
     return startFeature(e.target);
+  }
+  if (e.target.id === "addf") {
+    e.preventDefault();
+    return addProject(e.target);
   }
   if (e.target.id !== "say") return;
   e.preventDefault();

@@ -17,7 +17,7 @@ use std::{
 
 use serde_json::{Value, json};
 
-use super::{Handed, Reply, Went, flow_link, hand_out, project_of, projects, said_reply};
+use super::{Handed, Reply, Went, flow_link, hand_out, project_of, projects, refused, said_reply};
 use crate::{
     agents::cli::CliAgent,
     feature::skills,
@@ -263,13 +263,6 @@ pub(super) fn change(id: &str, args: Value) -> Reply {
         Some(MenuAction::TakeShared(Some(key))) => take(seen, key),
         _ => refused(CHANGED.into()),
     }
-}
-
-fn refused(why: String) -> Reply {
-    said_reply(Went {
-        error: Some(why),
-        ..Went::default()
-    })
 }
 
 /// Make `change`, a toast's Undo, whatever the settings are by now.

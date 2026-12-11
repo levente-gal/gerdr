@@ -17,6 +17,7 @@ mod chat;
 pub(crate) mod control;
 pub(crate) mod devices;
 mod flow_link;
+mod manage;
 pub(crate) mod sandbox_lan;
 mod settings;
 pub(crate) mod web_push;
@@ -454,6 +455,9 @@ fn answer(target: &str, icons: &Icons, from: &str) -> Reply {
         "/icon-512.png" => Reply::ok("image/png", icons.big.clone()),
         "/manifest.webmanifest" => Reply::ok("application/manifest+json", MANIFEST),
         "/api/features" => all_features(),
+        "/api/projects" => manage::list(),
+        "/api/project" => manage::page(arg("p")),
+        "/api/folders" => manage::folders(arg("d")),
         "/api/new" => new_offer(),
         "/api/settings" => settings::page(arg("p")),
         "/api/issues" => issues(arg("p")),
@@ -592,6 +596,12 @@ fn act(target: &str, body: &[u8], host: &str, from: &str) -> Reply {
     match target {
         "/api/settings" => settings::change(&project, Value::Object(args)),
         "/api/new" => create(&project, Value::Object(args)),
+        "/api/project-add" => manage::add(&text("folder"), &text("name")),
+        "/api/project-rename" => manage::rename(&project, &text("name")),
+        "/api/project-forget" => {
+            let confirm = args.get("confirm").and_then(Value::as_bool) == Some(true);
+            manage::forget(&project, confirm)
+        }
         "/api/review" => review(&project, Value::Object(args)),
         "/api/press" => press(&project, &slug, &Value::Object(args)),
         "/api/button" => match args.get("button").and_then(Value::as_u64) {
@@ -680,6 +690,13 @@ fn said_reply(said: Went) -> Reply {
         Some(why) => Reply::json(&json!({ "error": why })),
         None => Reply::json(&json!({ "said": said.said, "asks": said.asks })),
     }
+}
+
+fn refused(why: String) -> Reply {
+    said_reply(Went {
+        error: Some(why),
+        ..Went::default()
+    })
 }
 
 /// A toast's level as the page's styles name it.

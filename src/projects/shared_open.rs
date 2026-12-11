@@ -66,11 +66,7 @@ impl Gerdr {
         let Some(project) = self.projects.project_mut(id) else {
             return tracing::warn!("no project {id} to start from its shared file");
         };
-        project.before_start = shared.before_start.clone();
-        project.after_stop = shared.after_stop.clone();
-        project.tickets = shared.tickets.clone();
-        shared.workflow.apply(&mut project.workflow);
-        project.shared_base = Some(Box::new(shared.clone()));
+        project.take_shared(shared);
         self.projects.save();
         self.life.open_shared = Some((id.to_owned(), home));
     }

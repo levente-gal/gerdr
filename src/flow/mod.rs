@@ -2377,6 +2377,7 @@ fn connection(id: u64, stream: Stream, state: &Mutex<Daemon>, path: &Path) {
         if let Some(project) = saved
             && let Ok(mut daemon) = state.lock()
         {
+            daemon.engine.projects_changed();
             daemon.tell_everyone(Reply::Project { project });
         }
         if sent.is_err() {

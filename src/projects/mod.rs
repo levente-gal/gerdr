@@ -597,6 +597,10 @@ pub struct WorkspaceRecord {
     /// `restart::plan`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub restart_choices: Vec<RestartChoice>,
+    /// Added from a browser: no window opened it yet. The first to show its
+    /// project does.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unopened: bool,
 }
 
 /// Whether restarting a workspace runs `command` again.
@@ -1367,6 +1371,35 @@ impl Store {
         Ok(())
     }
 
+    /// The id a new project called `name` gets. A herdr session or project
+    /// file left behind by a forgotten project isn't reused.
+    pub fn new_id(&self, name: &str) -> String {
+        let mut taken: Vec<String> = self.projects.iter().map(|p| p.id.clone()).collect();
+        loop {
+            let refs: Vec<&str> = taken.iter().map(String::as_str).collect();
+            let id = slugify(name, &refs);
+            let left_behind =
+                herdr::session_dir(&session_name(&id)).exists() || project_file(&id).exists();
+            if !left_behind || taken.len() > 1000 {
+                break id;
+            }
+            taken.push(id);
+        }
+    }
+
+    /// The project (id and name) whose home is `folder`, when `folder`
+    /// holds a shared file.
+    pub fn sharing(&self, folder: &Path) -> Option<(String, String)> {
+        if !folder.join(shared::FILE).is_file() {
+            return None;
+        }
+        let canon = |dir: PathBuf| dir.canonicalize().unwrap_or(dir);
+        let folder = canon(folder.to_path_buf());
+        let project = (self.projects.iter())
+            .find(|p| home::of(p).is_some_and(|home| canon(home) == folder))?;
+        Some((project.id.clone(), project.name.clone()))
+    }
+
     pub fn project(&self, id: &str) -> Option<&Project> {
         self.projects.iter().find(|p| p.id == id)
     }
@@ -1504,6 +1537,34 @@ impl Store {
 }
 
 impl Project {
+    /// A new, empty project called `name`.
+    pub fn new(id: String, name: String) -> Self {
+        let now = crate::sys::clock::now_secs();
+        Self {
+            session: session_name(&id),
+            id,
+            name,
+            created: now,
+            last_used: now,
+            state: RunState::Kept,
+            workspaces: Vec::new(),
+            before_start: String::new(),
+            after_stop: String::new(),
+            tickets: Vec::new(),
+            workflow: Workflow::default(),
+            shared_base: None,
+        }
+    }
+
+    /// Take `shared`'s settings, its shared file's, as its base.
+    pub fn take_shared(&mut self, shared: &shared::Shared) {
+        self.before_start = shared.before_start.clone();
+        self.after_stop = shared.after_stop.clone();
+        self.tickets = shared.tickets.clone();
+        shared.workflow.apply(&mut self.workflow);
+        self.shared_base = Some(Box::new(shared.clone()));
+    }
+
     /// Give the workspace records saved before they had ids of their own
     /// one: their herdr workspace's id, else a new one.
     /// Saved commands, freed of what a launcher added to them: they would
@@ -1815,6 +1876,11 @@ pub fn slugify(name: &str, taken: &[&str]) -> String {
         .map(|n| format!("{slug}-{n}"))
         .find(|candidate| !taken.contains(&candidate.as_str()))
         .unwrap_or(slug)
+}
+
+/// Project `id` as its file has it, and the file's digest.
+pub(crate) fn read_saved(id: &str) -> Result<(Project, u64), String> {
+    read_project(id, &project_file(id))
 }
 
 /// The herdr session of a new project: `gerdr-<id>`, apart from the user's
@@ -2255,6 +2321,7 @@ fn record(herdr_id: String, label: String, kind: Kind, dir: PathBuf) -> Workspac
         folded: None,
         side: None,
         restart_choices: Vec::new(),
+        unopened: false,
     }
 }
 
@@ -2506,6 +2573,7 @@ mod tests {
                     folded: None,
                     side: None,
                     restart_choices: Vec::new(),
+                    unopened: false,
                 }],
                 before_start: "docker compose up -d".into(),
                 after_stop: "docker compose down".into(),
