@@ -510,10 +510,10 @@ restart_sandbox dark 1 0x2780085b80fb1eed
 restart_sandbox dark 2 0xcd6726de6718e444
 restart_sandbox light 1 0x2e237599fe801ef0
 restart_sandbox light 2 0x8ce28f0344259287
-settings_agents dark 1 0xd44cdcff4a11a345
-settings_agents dark 2 0x71c582654a1beec9
-settings_agents light 1 0x433f353bbb08c848
-settings_agents light 2 0xeec7f8611da4c178
+settings_agents dark 1 0xaeb5cf25385fe518
+settings_agents dark 2 0x6df0675e69d49608
+settings_agents light 1 0x7c70e6ba5cb3ff48
+settings_agents light 2 0x5bfbee297fb6657b
 settings_edit dark 1 0xd4da4cef1dd537ed
 settings_edit dark 2 0xba72a41c0b8febf1
 settings_edit light 1 0x7f100a17d84e2b8b
