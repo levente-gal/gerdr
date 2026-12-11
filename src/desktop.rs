@@ -6323,9 +6323,6 @@ impl Gerdr {
         self.record_tabs();
         self.web.close_web_control();
         let stopped = stops.session && self.stop_session();
-        if stops.flow {
-            self.stop_flow();
-        }
         // Its apps kept running go if asked: their windows close with the
         // others (see `close_windows`).
         if stops.apps
@@ -6364,6 +6361,16 @@ impl Gerdr {
         self.projects.dock_share = Some(self.doc_share);
         self.keep_nav(true);
         self.projects.save();
+        // What it couldn't take: once more, of one started now.
+        if self.projects.daemon_down() {
+            self.flow_again();
+            self.projects.daemon_back();
+            self.projects.save();
+        }
+        // Last: it is what saves.
+        if stops.flow {
+            self.stop_flow();
+        }
         self.close_cursor_socket();
         self.loop_signal.stop();
     }
@@ -6912,6 +6919,7 @@ pub(crate) fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
         // another isn't a visit.
         state.engine_said();
         state.flow_put_settings();
+        state.flow_saves_down();
         state.note_visit();
         let _ = state.display_handle.flush_clients();
     })?;
@@ -7494,6 +7502,7 @@ fn start(
         state.doc_share = share.clamp(chrome::DOCK_SHARE_MIN, chrome::DOCK_SHARE_MAX);
     }
     state.projects = store;
+    state.projects.through_daemon();
     state.nav.restore_nav(&state.projects.nav);
     // Before the features, so each is seen as it is at start.
     if let Some(done) = state.feature_sender() {

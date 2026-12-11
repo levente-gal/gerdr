@@ -26,7 +26,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, PoisonError},
     time::Duration,
 };
 
@@ -39,7 +39,7 @@ use crate::sys::ipc::{Listener, Stream};
 
 /// What a desktop and the daemon must both speak; a daemon of another is
 /// told to quit.
-pub const PROTOCOL: u32 = 12;
+pub const PROTOCOL: u32 = 13;
 
 /// The command line option that runs the daemon.
 pub const COMMAND: &str = "--flow";
@@ -153,6 +153,17 @@ pub enum Request {
     HomeSetup {
         project: String,
         ask: crate::projects::home_setup::Ask,
+    },
+    /// Save a project's file, which the daemon alone writes (ADR 0024).
+    /// Answered `Kept`; every client is sent `Project` once it is saved.
+    SaveProject {
+        save: crate::projects::keeper::Save,
+    },
+    /// Remove project `project`'s files, last seen as of digest `seen`:
+    /// forgotten. Answered as `SaveProject` is.
+    ForgetProject {
+        project: String,
+        seen: Option<u64>,
     },
     Quit,
 }
@@ -728,6 +739,16 @@ pub enum Reply {
         project: String,
         standing: Box<crate::projects::home_setup::Standing>,
     },
+    /// What became of a project's file (`Request::SaveProject`).
+    Kept {
+        kept: crate::projects::keeper::Kept,
+    },
+    /// Project `project`'s file was saved or removed: sent to every client,
+    /// which reads it. Not what it holds, which may be older than what the
+    /// client saved since.
+    Project {
+        project: String,
+    },
     /// What a probe of a feature read, to the desktops showing its project.
     Probed {
         project: String,
@@ -1133,6 +1154,9 @@ fn serve(path: &Path) -> std::io::Result<()> {
         .map_or(0, |d| d.as_nanos() as u64)
         ^ u64::from(std::process::id());
     tracing::info!("flow: daemon {boot} on {}", path.display());
+    if let Err(err) = crate::projects::keeper::backup(&crate::projects::data_dir()) {
+        tracing::warn!("flow: copying the projects' files aside: {err}");
+    }
     let mut engine = engine::Engine::reading_projects(Box::new(engine::Sessions::default()));
     let settings_at = settings_changed();
     // The flow's own links to other machines, and their work.
@@ -2195,6 +2219,11 @@ type MachineEvents = (
     calloop::channel::Channel<(String, WorkEvent)>,
 );
 
+/// The writer of the projects' files. Apart from `Daemon`, whose lock long
+/// work may hold.
+static KEEPER: Mutex<crate::projects::keeper::Keeper> =
+    Mutex::new(crate::projects::keeper::Keeper::new());
+
 /// Answer connection `id`'s requests until it ends.
 fn connection(id: u64, stream: Stream, state: &Mutex<Daemon>, path: &Path) {
     /// Counts the connection in `CONNECTIONS` while it is open.
@@ -2213,6 +2242,7 @@ fn connection(id: u64, stream: Stream, state: &Mutex<Daemon>, path: &Path) {
     let mut kind = ClientKind::Desktop;
     for line in BufReader::new(read).lines() {
         let Ok(line) = line else { break };
+        let mut saved = None;
         let reply = match serde_json::from_str::<Request>(&line) {
             Err(err) => Reply::Error {
                 why: format!("bad request: {err}"),
@@ -2222,6 +2252,24 @@ fn connection(id: u64, stream: Stream, state: &Mutex<Daemon>, path: &Path) {
                 let _ = std::fs::remove_file(path);
                 let _ = writeln!(out, "{}", json(&Reply::Subscribed));
                 std::process::exit(0);
+            }
+            // Off the lock: a window waits for each of these.
+            Ok(request @ (Request::SaveProject { .. } | Request::ForgetProject { .. })) => {
+                let done = (KEEPER.lock().unwrap_or_else(PoisonError::into_inner))
+                    .done(&crate::projects::data_dir(), &request);
+                match done {
+                    Ok(kept) => {
+                        if kept == crate::projects::keeper::Kept::Saved {
+                            saved = match request {
+                                Request::SaveProject { save } => Some(save.project.id),
+                                Request::ForgetProject { project, .. } => Some(project),
+                                _ => None,
+                            };
+                        }
+                        Reply::Kept { kept }
+                    }
+                    Err(why) => Reply::Error { why },
+                }
             }
             // Read off the lock: git may take a while.
             Ok(Request::DiffOf {
@@ -2317,11 +2365,21 @@ fn connection(id: u64, stream: Stream, state: &Mutex<Daemon>, path: &Path) {
                         }
                         continue;
                     }
-                    Request::Quit | Request::DiffOf { .. } => unreachable!(),
+                    Request::Quit
+                    | Request::DiffOf { .. }
+                    | Request::SaveProject { .. }
+                    | Request::ForgetProject { .. } => unreachable!(),
                 }
             }
         };
-        if writeln!(out, "{}", json(&reply)).is_err() {
+        let sent = writeln!(out, "{}", json(&reply));
+        // Even if the client went away meanwhile: the others are there.
+        if let Some(project) = saved
+            && let Ok(mut daemon) = state.lock()
+        {
+            daemon.tell_everyone(Reply::Project { project });
+        }
+        if sent.is_err() {
             break;
         }
     }

@@ -121,9 +121,54 @@ impl Gerdr {
             Push::HomeSetup { project, standing } => {
                 self.home_setup_came(&project, *standing);
             }
+            Push::Project(project) => self.project_file_came(&project),
             Push::Settings { project, settings } => {
                 self.project_settings_came(&project, *settings);
             }
+        }
+    }
+
+    /// Project `id`'s file was saved or removed by a client, this one too.
+    fn project_file_came(&mut self, id: &str) {
+        use crate::projects::FileRead;
+        match self.projects.file_read(id) {
+            FileRead::Same => return,
+            // Shown here, it stays until it isn't.
+            FileRead::Gone if self.project.as_deref() == Some(id) => return,
+            FileRead::Gone => {
+                self.projects.file_gone(id);
+                self.view.features.all.remove(id);
+                if self.life.previous_project.as_deref() == Some(id) {
+                    self.life.previous_project = None;
+                }
+                self.flow_subscribe();
+            }
+            FileRead::Changed => {}
+            FileRead::Added => {
+                match self.flow_load(id) {
+                    Ok(features) => {
+                        self.view.features.all.insert(id.to_owned(), features);
+                    }
+                    Err(why) => {
+                        self.show_error(format!("Couldn't read the features of {id}: {why}"));
+                    }
+                }
+                self.flow_subscribe();
+            }
+        }
+        self.refresh_project_menu();
+        self.refresh_switcher();
+        let rows = self.project_rows();
+        if let Some(welcome) = self.ui.overlays.welcome.as_mut() {
+            welcome.set_projects(rows);
+        }
+    }
+
+    /// Say so if the flow daemon didn't answer a save of the projects. Run
+    /// once all an event did is done, as any of it may have saved.
+    pub(crate) fn flow_saves_down(&mut self) {
+        if self.projects.daemon_down() && !self.flow.told && !self.flow.starting {
+            self.flow_down();
         }
     }
 
@@ -732,6 +777,12 @@ impl Gerdr {
         self.flow.drop_links();
     }
 
+    /// Connect to the daemon anew, starting it when none runs.
+    pub(crate) fn flow_again(&mut self) {
+        self.flow.drop_links();
+        self.flow_start();
+    }
+
     /// Whether the daemon was found not running, and not started since.
     pub(crate) fn flow_is_down(&self) -> bool {
         self.flow.told
@@ -744,7 +795,7 @@ impl Gerdr {
         if !std::mem::replace(&mut self.flow.told, true) {
             crate::problems::report(
                 PROBLEM,
-                "The flow daemon isn't running: features aren't saved until it runs again",
+                "The flow daemon isn't running: features and projects aren't saved until it runs again",
             );
         }
         if self.ui.toasts.iter().any(|t| t.text == NOT_RUNNING) {
@@ -860,6 +911,12 @@ impl Gerdr {
             }
         }
         self.flow_subscribe();
+        // Others may have changed them while this desktop didn't hear of it.
+        for project in self.projects.ids_anywhere() {
+            self.project_file_came(&project);
+        }
+        self.projects.daemon_back();
+        self.projects.save();
         self.home_setups_again();
         // What still can't be saved says so again.
         crate::problems::clear(SETTINGS_PROBLEM);

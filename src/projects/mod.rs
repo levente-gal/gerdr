@@ -15,6 +15,7 @@ pub(crate) mod home;
 pub(crate) mod home_setup;
 #[cfg(feature = "desktop")]
 pub(crate) mod hooks;
+pub(crate) mod keeper;
 pub(crate) mod list;
 pub(crate) mod lock;
 pub(crate) mod menu;
@@ -47,6 +48,9 @@ use std::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use keeper::Kept;
+
+use crate::flow::Request;
 use crate::{
     agents::cursor::History,
     git::repos::Grouping,
@@ -221,6 +225,11 @@ struct Books {
     /// The projects whose settings changed here since: the desktop sends
     /// them to the daemon, the one writer of their file (`settings`).
     settings_out: BTreeSet<String>,
+    /// The flow daemon saves the files (`Store::through_daemon`): a window's
+    /// store, not a test's nor the one that moves an old store over.
+    daemon: bool,
+    /// It didn't answer: see `Store::daemon_down`.
+    down: bool,
 }
 
 /// Bookkeeping, not part of what a store holds.
@@ -233,6 +242,23 @@ impl PartialEq for Books {
 impl Books {
     fn root(&self) -> PathBuf {
         self.root.clone().unwrap_or_else(data_dir)
+    }
+
+    /// Have a project's file saved or removed, as `request` asks.
+    fn keep(&mut self, request: Request) -> Result<Kept, String> {
+        if !self.daemon {
+            return keeper::Keeper::default().done(&self.root(), &request);
+        }
+        if self.down {
+            return Err("the flow daemon isn't running".into());
+        }
+        match crate::flow::client::keep(&request) {
+            Ok(answer) => answer,
+            Err(err) => {
+                self.down = true;
+                Err(err)
+            }
+        }
     }
 }
 
@@ -254,6 +280,22 @@ struct Disk {
     /// else unsaved: not worth a write, which another gerdr showing the
     /// project would find as an edit.
     settled: Option<u64>,
+    /// The project in the file, as last read: what changed here since is
+    /// told by it, and what others changed taken (`Store::file_read`).
+    base: Option<Box<Project>>,
+}
+
+/// What `Store::file_read` found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileRead {
+    /// Nothing new.
+    Same,
+    /// Another client changed the project.
+    Changed,
+    /// Another client added the project.
+    Added,
+    /// The file of a project here is gone.
+    Gone,
 }
 
 fn digest(bytes: &[u8]) -> u64 {
@@ -771,6 +813,7 @@ impl Store {
             Ok((mut project, written)) => {
                 let disk = Disk {
                     written: Some(written),
+                    base: Some(Box::new(project.clone())),
                     ..Disk::default()
                 };
                 self.books.files.insert(project.id.clone(), disk);
@@ -887,6 +930,7 @@ impl Store {
                 Ok((project, written)) => {
                     let disk = Disk {
                         written: Some(written),
+                        base: Some(Box::new(project.clone())),
                         ..Disk::default()
                     };
                     // Readable again: fixed.
@@ -1000,6 +1044,7 @@ impl Store {
             all = false;
         }
         let dir = projects_in(&root);
+        let mut saved = Vec::new();
         for project in &self.projects {
             let id = &project.id;
             if !valid_id(id) {
@@ -1030,24 +1075,26 @@ impl Store {
             if disk.written == Some(written) || disk.settled == Some(written) {
                 continue;
             }
-            if on_disk(&path, disk.written) != disk.written {
-                if !disk.conflict {
-                    tracing::warn!(
-                        "{} changed outside gerdr: not saving over it",
-                        path.display()
-                    );
-                }
-                disk.conflict = true;
-                all = false;
-                continue;
-            }
-            match write_atomic(&path, &json) {
-                Ok(()) => {
-                    *disk = Disk {
-                        written: Some(written),
-                        settings: Some(stamp),
-                        ..Disk::default()
-                    };
+            let save = keeper::Save {
+                changed: match &disk.base {
+                    Some(base) => keeper::differing(base, project).into_iter().collect(),
+                    None => Vec::new(),
+                },
+                seen: disk.written,
+                project: Box::new(project.clone()),
+            };
+            match self.books.keep(Request::SaveProject { save }) {
+                Ok(Kept::Saved) => saved.push(id.clone()),
+                Ok(Kept::Edited) => {
+                    all = false;
+                    let disk = self.books.files.entry(id.clone()).or_default();
+                    if !disk.conflict {
+                        tracing::warn!(
+                            "{} changed outside gerdr: not saving over it",
+                            path.display()
+                        );
+                    }
+                    disk.conflict = true;
                 }
                 Err(err) => {
                     tracing::warn!("saving {}: {err}", path.display());
@@ -1055,34 +1102,140 @@ impl Store {
                 }
             }
         }
+        for id in saved {
+            self.file_read(&id);
+        }
         // The files of the projects gone, unless edited outside gerdr.
-        let kept: BTreeSet<&str> = self.projects.iter().map(|p| p.id.as_str()).collect();
-        self.books.files.retain(|id, disk| {
-            if kept.contains(id.as_str()) {
-                return true;
-            }
-            let path = dir.join(format!("{id}.json"));
-            if on_disk(&path, disk.written) != disk.written {
-                tracing::warn!("{} changed outside gerdr: not removing it", path.display());
-                return false;
-            }
-            match std::fs::remove_file(&path) {
-                Err(err) if err.kind() != ErrorKind::NotFound => {
-                    tracing::warn!("removing {}: {err}", path.display());
-                    all = false;
+        let gone: Vec<(String, Option<u64>)> = (self.books.files.iter())
+            .filter(|(id, _)| self.project(id).is_none())
+            .map(|(id, disk)| (id.clone(), disk.written))
+            .collect();
+        for (id, seen) in gone {
+            let request = Request::ForgetProject {
+                project: id.clone(),
+                seen,
+            };
+            match self.books.keep(request) {
+                Ok(Kept::Saved) => {}
+                Ok(Kept::Edited) => {
+                    tracing::warn!("project {id}'s file changed outside gerdr: not removing it");
                 }
-                _ => {}
+                Err(err) => {
+                    tracing::warn!("removing project {id}'s file: {err}");
+                    all = false;
+                    if self.books.down {
+                        // Asked again once the daemon runs.
+                        continue;
+                    }
+                }
             }
-            // Its settings go with it, lest a project of its id take them.
-            let own = settings::path(&root, id);
-            if let Err(err) = std::fs::remove_file(&own)
-                && err.kind() != ErrorKind::NotFound
-            {
-                tracing::warn!("removing {}: {err}", own.display());
-            }
-            false
-        });
+            self.books.files.remove(&id);
+        }
         all
+    }
+
+    /// From now on the flow daemon saves and removes the projects' files for
+    /// this store, as it does for any window's (ADR 0024).
+    pub fn through_daemon(&mut self) {
+        self.books.daemon = true;
+    }
+
+    /// Whether the flow daemon didn't answer a save: none is asked of it
+    /// until `daemon_back`.
+    pub fn daemon_down(&self) -> bool {
+        self.books.down
+    }
+
+    /// The flow daemon runs again: the next save asks it.
+    pub fn daemon_back(&mut self) {
+        self.books.down = false;
+    }
+
+    /// The ids of the projects here and of those on file.
+    pub fn ids_anywhere(&self) -> BTreeSet<String> {
+        let files = project_files(&projects_in(&self.books.root())).unwrap_or_default();
+        (files.into_iter().map(|(id, _)| id))
+            .chain(self.projects.iter().map(|p| p.id.clone()))
+            .collect()
+    }
+
+    /// Project `id`'s file was saved, here or by another client: take what
+    /// others changed of it, but where it changed here too. Its settings
+    /// come on their own (`settings_came`).
+    pub fn file_read(&mut self, id: &str) -> FileRead {
+        let path = projects_in(&self.books.root()).join(format!("{id}.json"));
+        let (theirs, written) = match read_project(id, &path) {
+            Ok(read) => read,
+            // One not saved yet has no file, and isn't gone.
+            Err(_)
+                if !path.exists()
+                    && self.project(id).is_some()
+                    && self
+                        .books
+                        .files
+                        .get(id)
+                        .is_some_and(|d| d.written.is_some()) =>
+            {
+                return FileRead::Gone;
+            }
+            Err(err) => {
+                tracing::debug!("reading {}: {err}", path.display());
+                return FileRead::Same;
+            }
+        };
+        let Some(ours) = self.project(id) else {
+            self.load_project(id, &path);
+            return FileRead::Added;
+        };
+        let disk = self.books.files.get(id);
+        if disk.is_some_and(|d| d.conflict || d.written == Some(written)) {
+            return FileRead::Same;
+        }
+        let mut theirs_only = keeper::differing(ours, &theirs);
+        let base = disk.and_then(|d| d.base.as_deref());
+        let ours_changed = base.map_or_else(BTreeSet::new, |b| keeper::differing(b, ours));
+        let fresh = disk.is_some_and(|d| d.written.is_none());
+        theirs_only.retain(|key| {
+            !fresh && !ours_changed.contains(key) && !keeper::SETTINGS.contains(&key.as_str())
+        });
+        let keys = theirs_only.iter().map(String::as_str);
+        let merged = match keeper::with_fields(ours, &theirs, keys) {
+            Ok(merged) => merged,
+            Err(err) => {
+                tracing::warn!("taking {}: {err}", path.display());
+                return FileRead::Same;
+            }
+        };
+        // With nothing but settings apart, there is nothing to save.
+        let settled = (keeper::differing(&merged, &theirs).iter())
+            .all(|key| keeper::SETTINGS.contains(&key.as_str()))
+            .then(|| serde_json::to_vec_pretty(&merged).ok())
+            .flatten()
+            .map(|json| digest(&json));
+        let disk = Disk {
+            written: Some(written),
+            settings: Some(settings::ProjectSettings::of(&theirs).stamp()),
+            settled,
+            base: Some(Box::new(theirs)),
+            ..Disk::default()
+        };
+        self.books.files.insert(id.to_owned(), disk);
+        if theirs_only.is_empty() {
+            return FileRead::Same;
+        }
+        if let Some(project) = self.project_mut(id) {
+            *project = merged;
+        }
+        FileRead::Changed
+    }
+
+    /// Project `id`'s file is gone, removed by another client: it goes here too.
+    pub fn file_gone(&mut self, id: &str) {
+        self.projects.retain(|p| p.id != id);
+        self.books.files.remove(id);
+        if self.last_active.as_deref() == Some(id) {
+            self.last_active = None;
+        }
     }
 
     /// Project `project`, just read from its file: the settings in its
@@ -3052,6 +3205,53 @@ mod tests {
     fn inode(path: &Path) -> u64 {
         use std::os::unix::fs::MetadataExt;
         std::fs::metadata(path).unwrap().ino()
+    }
+
+    #[test]
+    fn what_another_client_saves_comes_in_beside_what_changed_here() {
+        let root = scratch("file-read");
+        let mut store = two();
+        store.books.root = Some(root.clone());
+        store.save();
+        assert_eq!(store.file_read("web"), FileRead::Same);
+        // Another client's rename, over what this store saw.
+        let path = root.join("projects/web.json");
+        let mut theirs = store.project("web").unwrap().clone();
+        theirs.name = "Site".into();
+        let seen = Some(digest(&std::fs::read(&path).unwrap()));
+        let save = keeper::Save {
+            project: Box::new(theirs),
+            changed: vec!["name".into()],
+            seen,
+        };
+        let mut daemon = keeper::Keeper::default();
+        assert_eq!(daemon.save(&root, &save), Ok(Kept::Saved));
+        store.project_mut("web").unwrap().last_used = 99;
+        assert_eq!(store.file_read("web"), FileRead::Changed);
+        let web = store.project("web").unwrap();
+        assert_eq!((web.name.as_str(), web.last_used), ("Site", 99));
+        // What changed here still saves.
+        assert!(store.save_projects(&["web".into()]));
+        assert!(std::fs::read_to_string(&path).unwrap().contains("99"));
+
+        // One added elsewhere, one removed, and one here not saved yet.
+        let mut added = store.project("web").unwrap().clone();
+        added.id = "new".into();
+        let save = keeper::Save {
+            project: Box::new(added),
+            changed: Vec::new(),
+            seen: None,
+        };
+        assert_eq!(daemon.save(&root, &save), Ok(Kept::Saved));
+        assert_eq!(store.file_read("new"), FileRead::Added);
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(store.file_read("web"), FileRead::Gone);
+        store.file_gone("web");
+        let mut unsaved = store.project("new").unwrap().clone();
+        unsaved.id = "unsaved".into();
+        store.projects.push(unsaved);
+        assert_eq!(store.file_read("unsaved"), FileRead::Same);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
