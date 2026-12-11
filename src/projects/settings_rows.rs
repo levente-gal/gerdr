@@ -971,9 +971,25 @@ pub(crate) fn sheets(project: &Project, known: &Known) -> Vec<(Sheet, String, &'
 pub(crate) fn sheet_rows(sheet: &Sheet, project: &Project, known: &Known) -> Vec<Row> {
     match sheet {
         Sheet::Section(REPOS) => {
-            let mut all = rows(REPOS, project, known);
-            all.retain(|r| matches!(r.item, Item::Repo(_)));
-            all
+            let all = rows(REPOS, project, known);
+            let mut repos: Vec<Row> = (all.iter())
+                .filter(|r| matches!(r.item, Item::Repo(_)))
+                .cloned()
+                .collect();
+            // Its row stands for all of it: the team's change first.
+            for row in &mut repos {
+                let repo = row.item.repo().map(str::to_owned);
+                let marks: Vec<&String> = (all.iter())
+                    .filter(|r| r.item.repo() == repo.as_deref())
+                    .map(|r| &r.cells[3])
+                    .filter(|m| !m.is_empty())
+                    .collect();
+                let shared = Mark::SharedChanged.word();
+                if let Some(m) = (marks.iter().find(|m| **m == shared)).or(marks.first()) {
+                    row.cells[3] = (*m).clone();
+                }
+            }
+            repos
         }
         Sheet::Section(FLOW) => {
             let mut all = rows(FLOW, project, known);
@@ -2261,7 +2277,7 @@ mod tests {
         let all = rows(4, &p, &known);
         assert_eq!(all[0].cells, ["Start commands", "make up", "Changed"]);
         assert_eq!(all[1].cells[2], "");
-        // A repository's checks, none of its own, mark its row adding one.
+        // A repository's checks, none of its own, mark it in the overview.
         let checks = [SharedMark {
             key: "workflow.verify".into(),
             label: "checks".into(),
@@ -2275,9 +2291,9 @@ mod tests {
             marks: &checks,
             ..self::known(&[], &skills)
         };
-        let overview = rows(REPOS, &q, &known_checks);
-        let adds = overview.iter().find(|r| r.item == Item::AddLine("api".into())).unwrap();
-        assert_eq!(adds.cells[3], "Changed");
+        let overview = sheet_rows(&Sheet::Section(REPOS), &q, &known_checks);
+        assert_eq!(overview[0].cells[..1], ["api (not found)"]);
+        assert_eq!(overview[0].cells[3], "Changed");
         let folder = all.iter().find(|r| r.item.shared().is_empty()).unwrap();
         assert_eq!(folder.cells[2], "Never shared");
         let actions: Vec<MenuAction> = (menu(&p, &Item::Before, &known).into_iter())

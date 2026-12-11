@@ -692,7 +692,7 @@ impl SettingsPanel {
         // The forms, of a setting a row, need no titles.
         let (titles, widths): (&[&str], &[i32]) = match self.sheet {
             _ if finding => (&rows::FOUND, &[100, 200, 0, 120]),
-            Sheet::Section(AGENTS) => (rows::columns(AGENTS), &[116, 170, 0, 136]),
+            Sheet::Section(AGENTS) => (rows::columns(AGENTS), &[116, 155, 0, 124]),
             Sheet::Section(REPOS) => (&rows::REPO_COLUMNS, &[170, 0, 130, 120]),
             _ => (&["", ""], &[160, 0]),
         };
