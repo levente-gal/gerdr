@@ -278,7 +278,8 @@ function projectCards(projects, features) {
   return `<h2>Projects <span class="count">${projects.length}</span></h2>` + projects.map((x) =>
     `<a class="card" href="${href("p", x.id)}"><div class="top"><span class="name">${esc(x.name)}</span></div>
       ${x.folder ? `<div class="meta">${esc(x.folder)}</div>` : ""}<div class="status"><span class="line">${esc(line(x))}</span></div></a>`).join("") +
-    (projects.length ? "" : `<p class="quiet">No projects.</p>`) + `<a class="new-link" href="#/add">Add a project</a>`;
+    (projects.length ? "" : `<p class="quiet">No projects.</p>`) + `<a class="new-link" href="#/add">Add a project</a>`
+    + `<a class="new-link" href="#/home-new">New project with a home repository</a>`;
 }
 
 // A project's page: its features, its repositories and its settings.
@@ -524,6 +525,111 @@ document.addEventListener("keydown", (e) => {
   if (e.key !== "Enter" || !e.target.matches?.("#addf input[name=folder]")) return;
   e.preventDefault();
   look(e.target.form);
+});
+
+// A new project with its home repository: the flow daemon looks at the
+// folder first, and nothing is written until Start on the next page.
+function homeNewForm() {
+  const html = `<form id="homenf" class="form card">
+      <label>Name<input name="name" autocomplete="off"></label>
+      <label>Folder <span class="quiet">(optional)</span><input name="folder" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="~/name-ai-setup"></label>
+      <label>Repositories <span class="quiet">(a line each: an address or owner/repo to clone, or a name for a new one)</span>
+        <textarea name="repos" rows="4" autocapitalize="off" spellcheck="false"></textarea></label>
+      <div class="buttons"><button class="primary">Look</button></div>
+    </form>
+    <p class="quiet small">The home is a git repository holding the project's repositories, its shared settings (.gerdr/project.toml) and an AGENTS.md. You review all of it next.</p>`;
+  return { title: "New project", back: "#/", html };
+}
+async function homeLook(form) {
+  const button = form.querySelector("button.primary");
+  button.disabled = true;
+  const e = form.elements;
+  const a = await post("/api/home-look", { name: e.name.value, folder: e.folder.value, repos: e.repos.value });
+  button.disabled = false;
+  if (a.error) return say([{ text: a.error }], true);
+  location.hash = href("home", a.id);
+}
+
+// Where a new project's home setup stands: its review to change and
+// start, its steps, a failure to go on from, the files to copy once done.
+async function homePage(id) {
+  const d = await get("/api/home?" + q({ p: id }));
+  const title = `${d.name}: home`;
+  const back = d.project ? href("p", id) : "#/";
+  const dismiss = `<button data-home="dismiss">Dismiss</button>`;
+  if (d.state === "idle") return { title, back, html: `<p class="quiet">Nothing is being set up.</p>` };
+  if (d.state === "looking") return { title, back, html: `<p class="pstatus">Looking at the folder…</p>` };
+  if (d.state === "look_failed") return { title, back, html: `<p class="error">${esc(d.why)}</p>
+    <div class="buttons"><a class="new-link" href="#/home-new">Back</a>${dismiss}</div>` };
+  if (d.state === "review") {
+    const r = d.review;
+    const entries = r.entries.map((x, i) => `<label><input type="checkbox" name="commit" data-i="${i}"${x.commit ? " checked" : ""}${x.repo ? " disabled" : ""}>
+      ${esc(x.name + (x.dir ? "/" : ""))}${x.repo ? ` <span class="quiet small">holds a repository, never committed</span>` : ""}</label>`).join("");
+    const owners = r.owners.map((o, i) => `<option value="${i}"${i === r.owner ? " selected" : ""}>${esc(o)}</option>`).join("");
+    const html = `<form id="homef" class="form card">
+      <p class="small">The home goes in ${esc(r.folder)}. Nothing is written until you start.</p>
+      ${r.notes.map((n) => `<p class="quiet small">${esc(n)}</p>`).join("")}
+      <div class="caption">Repositories</div>
+      ${r.repos.map((x) => `<p class="small">${esc(x)}</p>`).join("") || `<p class="quiet small">None yet</p>`}
+      <label>.gerdr/project.toml<textarea name="toml" rows="12" class="mono" spellcheck="false">${esc(r.toml)}</textarea></label>
+      <label>AGENTS.md<textarea name="agents" rows="12" spellcheck="false">${esc(r.agents)}</textarea></label>
+      ${entries ? `<div class="checks"><div class="caption">Also in the folder</div><p class="quiet small">Ticked ones are committed. Git ignores the others.</p>${entries}</div>` : ""}
+      ${r.left_out.length ? `<div class="caption">Left out, not committed</div>${r.left_out.map((x) => `<p class="quiet small">${esc(x)}</p>`).join("")}` : ""}
+      <div class="caption">Commit</div>
+      <label>Author<input name="author_name" autocomplete="off" value="${esc(r.author.name)}" placeholder="Your name"></label>
+      <label>Email<input name="author_email" autocomplete="off" autocapitalize="off" value="${esc(r.author.email)}" placeholder="you@example.com"></label>
+      <div class="checks"><label><input type="checkbox" name="github"${r.github ? " checked" : ""}>Private GitHub repository for the home</label></div>
+      ${owners ? `<label>GitHub owner<select name="owner">${owners}</select></label>` : `<p class="quiet small">gerdr couldn't reach GitHub: the home stays on this machine.</p>`}
+      <label>GitHub name<input name="github_name" autocomplete="off" autocapitalize="off" value="${esc(r.github_name)}"></label>
+      <div class="buttons"><button class="primary">Start</button>${dismiss}</div></form>`;
+    return { title, back, html };
+  }
+  const failedAt = d.state === "failed" ? d.steps.findIndex((x) => !x.done) : -1;
+  const steps = `<div class="group">${d.steps.map((x, i) => `<div class="row"><span>${esc(x.text)}</span>
+    <span class="small ${x.done ? "t-success" : i === failedAt ? "t-error" : "quiet"}">${x.done ? "✓ done" : i === failedAt ? "failed" : "…"}</span></div>`).join("")}</div>`;
+  let html = `<p class="quiet small">${esc(d.folder)}</p>` + steps;
+  if (d.state === "working") html += `<p class="pstatus">Setting up…</p>`;
+  if (d.state === "failed") {
+    html += `<p class="error small">${esc(d.why)}</p>
+      ${d.wants_url ? `<form id="homeurl" class="form"><label>Or make the repository yourself, and paste its address<input name="url" autocomplete="off" autocapitalize="off" spellcheck="false"></label></form>` : ""}
+      <div class="buttons"><button class="primary" data-home="continue">Go on</button>${dismiss}</div>`;
+  }
+  if (d.state === "done") {
+    html += `<p class="pstatus t-success">The home repository is set up.</p>`;
+    html += d.offer.length ? `<div class="form"><div class="checks"><div class="caption">Copy into the fresh clones?</div>
+        <p class="quiet small">Your other checkouts of these repositories have files git doesn't track.</p>
+        ${d.offer.map((f, i) => `<label><input type="checkbox" name="copy" data-i="${i}"${f.ticked ? " checked" : ""}><span>${esc(f.to)}<br><span class="quiet small">from ${esc(f.from)}</span></span></label>`).join("")}</div></div>
+        <div class="buttons"><button class="primary" data-home="copy">Copy</button><button data-home="skip">Skip</button></div>`
+      : `<div class="buttons"><button class="primary" data-home="finish">Open the project</button></div>`;
+  }
+  return { title, back, html };
+}
+async function homeStart(form) {
+  const button = form.querySelector("button.primary");
+  button.disabled = true;
+  const e = form.elements;
+  const commit = [...form.querySelectorAll("input[name=commit]")].map((c) => c.checked);
+  await ask("/api/home-start", { p: here()[1], toml: e.toml.value, agents: e.agents.value, commit,
+    author_name: e.author_name.value, author_email: e.author_email.value, github: e.github.checked,
+    owner: Number(e.owner?.value || 0), github_name: e.github_name.value });
+  button.disabled = false;
+}
+document.addEventListener("click", async (e) => {
+  const b = e.target.closest("button[data-home]");
+  if (!b) return;
+  e.preventDefault();
+  const p = here()[1], what = b.dataset.home;
+  if (what === "dismiss" && !(await sheetAsk({ title: "Dismiss this setup?", body: "What it already made stays on disk.", go: "Dismiss" }))) return;
+  b.disabled = true;
+  const body = { p, what: what === "skip" ? "copy" : what };
+  if (what === "continue") body.url = document.querySelector("#homeurl input")?.value || "";
+  if (what === "copy") body.ticked = [...main.querySelectorAll("input[name=copy]")].map((c) => c.checked);
+  const a = await post("/api/home", body);
+  b.disabled = false;
+  if (a.error) return say([{ text: a.error }], true);
+  if (what === "finish") { say([{ text: `${titleEl.textContent.replace(/: home$/, "")} is set up`, level: "success" }]); location.hash = href("p", p); return; }
+  if (what === "dismiss") { location.hash = "#/"; return; }
+  render(false, true);
 });
 
 // The features, read once for the list and the sidebar alike.
@@ -1957,6 +2063,8 @@ function route() {
     case "run": return { load: () => runConsole(parts[1], parts[2]), every: 2000 };
     case "repo": return { load: () => repoPage(parts[1], parts[2]), every: 10000 };
     case "add": return { load: () => addForm(parts[1]), every: 0 };
+    case "home-new": return { load: homeNewForm, every: 0 };
+    case "home": return { load: () => homePage(parts[1]), every: 2000 };
     case "new": return { load: () => newForm(parts[1]), every: 10000 };
     case "settings": return { load: () => settings(parts[1]), every: 10000 };
     default: return { load: list, every: 5000 };
@@ -2337,6 +2445,11 @@ document.addEventListener("submit", async (e) => {
     e.preventDefault();
     return startFeature(e.target);
   }
+  if (e.target.id === "homenf" || e.target.id === "homef") {
+    e.preventDefault();
+    return e.target.id === "homenf" ? homeLook(e.target) : homeStart(e.target);
+  }
+  if (e.target.id === "homeurl") return e.preventDefault();
   if (e.target.id === "addf" || e.target.id === "clonef") {
     e.preventDefault();
     return addProject(e.target);

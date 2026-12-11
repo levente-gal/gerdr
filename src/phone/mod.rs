@@ -19,6 +19,7 @@ pub(crate) mod devices;
 mod flow_link;
 mod manage;
 mod clone;
+mod home;
 mod repos;
 pub(crate) mod sandbox_lan;
 mod settings;
@@ -461,6 +462,7 @@ fn answer(target: &str, icons: &Icons, from: &str) -> Reply {
         "/api/project" => manage::page(arg("p")),
         "/api/console" => manage::console(arg("p"), arg("c")),
         "/api/repo" => repos::page(arg("p"), arg("r"), arg("f")),
+        "/api/home" => home::page(arg("p")),
         "/api/folders" => manage::folders(arg("d")),
         "/api/new" => new_offer(),
         "/api/settings" => settings::page(arg("p")),
@@ -602,6 +604,31 @@ fn act(target: &str, body: &[u8], host: &str, from: &str) -> Reply {
         "/api/new" => create(&project, Value::Object(args)),
         "/api/project-add" => manage::add(&text("folder"), &text("name")),
         "/api/project-clone" => clone::project(&text("url"), &text("into"), &text("name")),
+        "/api/home-look" => {
+            let (name, folder) = (text("name"), text("folder"));
+            home::look(&name, &folder, &text("repos"))
+        }
+        "/api/home-start" => {
+            let (toml, agents, github_name) = (text("toml"), text("agents"), text("github_name"));
+            let author = crate::projects::home_setup::Author {
+                name: text("author_name"),
+                email: text("author_email"),
+            };
+            let edits = home::Edits {
+                toml,
+                agents,
+                commit: bools(args.get("commit")),
+                author,
+                github: args.get("github").and_then(Value::as_bool) == Some(true),
+                owner: args.get("owner").and_then(Value::as_u64).unwrap_or(0) as usize,
+                github_name,
+            };
+            home::start(&project, edits)
+        }
+        "/api/home" => {
+            let (what, url) = (text("what"), text("url"));
+            home::act(&project, &what, &url, &bools(args.get("ticked")))
+        }
         "/api/missing" => {
             let what = text("what");
             let confirm = args.get("confirm").and_then(Value::as_bool) == Some(true);
@@ -710,6 +737,13 @@ fn said_reply(said: Went) -> Reply {
         Some(why) => Reply::json(&json!({ "error": why })),
         None => Reply::json(&json!({ "said": said.said, "asks": said.asks })),
     }
+}
+
+/// A list of true and false a page sent; anything else is false.
+fn bools(value: Option<&Value>) -> Vec<bool> {
+    (value.and_then(Value::as_array).into_iter().flatten())
+        .map(|b| b.as_bool() == Some(true))
+        .collect()
 }
 
 fn refused(why: String) -> Reply {

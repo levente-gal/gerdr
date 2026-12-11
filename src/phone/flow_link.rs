@@ -10,7 +10,9 @@
 //!
 //! It forwards only `Load`, `Subscribe`, `Command`, `DiffOf`, `Chat`,
 //! `Settings`, `SetSettings`, `SaveProject`, `ForgetProject`, `RunCommands`
-//! and a home setup dismissed (after its `Hello`): `forwarded` is the one place that says so.
+//! and a new project's home setup: looked at, started, gone on with, its
+//! files copied and dismissed (after its `Hello`). `forwarded` is the one
+//! place that says so.
 
 use std::{
     io::BufRead,
@@ -55,7 +57,11 @@ pub(crate) fn forwarded(request: &Request) -> bool {
             | Request::ForgetProject { .. }
             | Request::RunCommands { .. }
             | Request::HomeSetup {
-                ask: Ask::Dismiss,
+                ask: Ask::Look { .. }
+                    | Ask::Start { .. }
+                    | Ask::Continue { .. }
+                    | Ask::Copy { .. }
+                    | Ask::Dismiss,
                 ..
             }
     )
@@ -455,15 +461,16 @@ pub(crate) fn run_commands(
     }
 }
 
-/// Drop project `project`'s home setup; refused while it is at work.
-pub(crate) fn drop_home_setup(project: &str) -> Result<(), String> {
+/// Ask `ask` of project `project`'s home setup: done, or why not.
+pub(crate) fn home_setup(project: &str, ask: Ask) -> Result<(), String> {
     let request = Request::HomeSetup {
         project: project.to_owned(),
-        ask: Ask::Dismiss,
+        ask,
     };
     match asked(request)? {
+        Reply::Done { .. } => Ok(()),
         Reply::Refused { why, .. } | Reply::Error { why } => Err(why),
-        _ => Ok(()),
+        other => Err(format!("The flow daemon answered {other:?}")),
     }
 }
 
@@ -534,6 +541,12 @@ mod tests {
             Request::HomeSetup {
                 project: "p".into(),
                 ask: Ask::Standing,
+            },
+            Request::HomeSetup {
+                project: "p".into(),
+                ask: Ask::Draft {
+                    agent: "claude".into(),
+                },
             },
             Request::RetryMachine { name: "m".into() },
             Request::View {

@@ -238,7 +238,7 @@ pub(super) fn unopened(id: String, dir: &Path) -> WorkspaceRecord {
 }
 
 /// The project called `name` made of folder `dir`, of id `id`.
-fn made(id: String, name: &str, dir: &Path, shared: Option<&shared::Shared>) -> Project {
+pub(super) fn made(id: String, name: &str, dir: &Path, shared: Option<&shared::Shared>) -> Project {
     let mut project = Project::new(id, name.to_owned());
     let mut dirs = vec![dir.to_owned()];
     if let Some(shared) = shared {
@@ -391,7 +391,7 @@ pub(super) fn forget(id: &str, confirm: bool) -> Reply {
         Ok((_, seen)) => Some(seen),
         Err(why) => return refused(format!("Couldn't read the project: {why}")),
     };
-    if let Err(why) = flow_link::drop_home_setup(id) {
+    if let Err(why) = flow_link::home_setup(id, projects::home_setup::Ask::Dismiss) {
         return refused(format!("Couldn't forget {name}: {why}"));
     }
     let project = id.to_owned();
