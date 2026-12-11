@@ -231,8 +231,9 @@ impl FeatureTab {
         })
     }
 
-    /// The row of repository `key` takes the keyboard on the panel of
-    /// feature `slug`, wherever it went: it moved group.
+    /// The row of repository `key` is the one picked on the panel of
+    /// feature `slug`, wherever it went: it moved group. The keyboard stays
+    /// where it is: work that ended may say so.
     pub(crate) fn select_repo(
         &mut self,
         features: &Features,
@@ -245,7 +246,7 @@ impl FeatureTab {
         };
         let open = (self.panel.as_mut()).filter(|p| p.project == project && p.slug == slug);
         if let Some(panel) = open {
-            panel.select_repo(feature, key);
+            panel.select_repo_keeping(feature, key, None);
         }
     }
 
@@ -532,6 +533,23 @@ mod access_tests {
         assert_eq!(tab.panel.as_ref().and_then(|p| p.stage), Some(Stage::Plan));
         tab.feature_cursor_to_current_of("acme", "f");
         assert_eq!(tab.panel.as_ref().and_then(|p| p.stage), None);
+    }
+
+    #[test]
+    fn a_repository_linked_meanwhile_leaves_the_keyboard_on_the_page() {
+        let repos = vec![repo("home", true), repo("api", true)];
+        let features = with(vec![feature("f", repos, 1)], Vec::new());
+        let mut tab = FeatureTab {
+            panel: Some(FeaturePanel {
+                project: "acme".into(),
+                slug: "f".into(),
+                ..FeaturePanel::default()
+            }),
+            ..FeatureTab::default()
+        };
+        tab.select_repo(&features, "acme", "f", "api");
+        let panel = tab.panel.unwrap();
+        assert_eq!((panel.focus, panel.repo), (TabArea::Stages, 1));
     }
 
     #[test]
