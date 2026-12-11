@@ -484,6 +484,10 @@ pub struct Mirror {
     /// The settings name a machine: placing an agent is offered.
     #[serde(default)]
     pub(crate) machines_saved: bool,
+    /// The open features whose project has no repository for Build yet
+    /// (`layout::none_to_link`), by project and slug.
+    #[serde(default)]
+    pub(crate) no_repository: Vec<(String, String)>,
 }
 
 /// What herdr says of the panes of a project's session (see `Mirror::panes`).
@@ -1481,6 +1485,8 @@ pub enum PanelOutcome {
     ShipAfter(ShipAfter),
     /// Start this agent stage's agent (fresh: even if one runs).
     StartAgent(Stage, bool),
+    /// Add a repository to the project, which has none for Build yet.
+    AddRepository,
     /// Tell the agent waiting on this stage to read its prompt.
     SendPrompt(Stage),
     /// Show this agent stage's agent.

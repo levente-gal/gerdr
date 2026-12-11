@@ -748,6 +748,26 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    #[test]
+    fn a_home_with_no_repositories_is_no_difference_and_a_port_keeps_it() {
+        let text = "name = \"app\"\nhome = true\n";
+        let shared = shared::parse(text).unwrap();
+        let mine = Shared {
+            name: "app".into(),
+            ..Default::default()
+        };
+        assert_eq!(items(&shared), items(&mine));
+        for (key, value) in [
+            ("before_start", Value::from("make db")),
+            ("workflow.ignore", serde_json::json!(["x"])),
+        ] {
+            let out = ported(text, key, Some(&value)).unwrap();
+            assert!(shared::parse(&out).unwrap().home, "{out}");
+            let back = ported(&out, key, None).unwrap();
+            assert!(shared::parse(&back).unwrap().home, "{back}");
+        }
+    }
+
     fn file() -> Shared {
         shared::parse(
             "name = \"app\"\nbefore_start = \"make db\"\n\n[workflow]\nignore = [\"dist\"]\n\

@@ -8,7 +8,7 @@
 //! other Wayland app can be launched into a split too (see `launch`); some,
 //! Cursor by default, keep running when gerdr quits as well (see `keep`).
 
-// Without the window much that only it uses is left unused (docs/adr/0022).
+// Without the window much that only it uses is left unused (docs/adr/0023).
 #![cfg_attr(not(feature = "desktop"), allow(dead_code, unused_imports))]
 
 /// The toasts' part of `Gerdr` (`ui::toast::Ui`), borrowing only the fields it
@@ -451,6 +451,8 @@ fn command_line() -> Option<Args> {
     // The web view, served on its own: no window, no compositor.
     let mut args = std::env::args().skip(1);
     if matches!(args.next().as_deref(), Some(phone::COMMAND | phone::ALIAS)) {
+        extend_path();
+        leave_service_manager();
         phone::run(args.next().as_deref());
         return None;
     }
@@ -462,6 +464,8 @@ fn command_line() -> Option<Args> {
     }
     // The flow daemon, on its own: the one writer of feature records.
     if std::env::args().nth(1).as_deref() == Some(flow::COMMAND) {
+        extend_path();
+        leave_service_manager();
         flow::run();
         return None;
     }
@@ -480,6 +484,42 @@ fn command_line() -> Option<Args> {
             eprint!("gerdr: {why}\n{}", usage());
             std::process::exit(2);
         }
+    }
+}
+
+/// Puts the user's bin folders (`~/.local/bin`, `~/.cargo/bin`, mise's
+/// shims) on `PATH` when they are missing: started from an app launcher,
+/// gerdr gets the session's bare `PATH`, where herdr, Zed and agent CLIs
+/// installed by mise are not found, and so would every app it starts.
+fn extend_path() {
+    let Some(home) = home_dir() else { return };
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let mut dirs: Vec<PathBuf> = std::env::split_paths(&path).collect();
+    let mise = (std::env::var_os("MISE_DATA_DIR").map(PathBuf::from))
+        .unwrap_or_else(|| sys::dirs::data().join("mise"));
+    let missing: Vec<PathBuf> = [home.join(".local/bin"), home.join(".cargo/bin")]
+        .into_iter()
+        .chain(Some(mise.join("shims")).filter(|d| d.is_dir()))
+        .filter(|d| !dirs.contains(d))
+        .collect();
+    if missing.is_empty() {
+        return;
+    }
+    dirs.splice(0..0, missing);
+    if let Ok(path) = std::env::join_paths(dirs) {
+        // SAFETY: called at the start of `main`, before any other thread.
+        unsafe { std::env::set_var("PATH", path) };
+    }
+}
+
+/// Drops what lets a process speak to systemd for the unit gerdr runs in.
+/// Under a session unit like `sway.service`, which takes word from any of its
+/// processes, `podman run` sends its conmon as the unit's main process: when
+/// that container ends, systemd stops the unit and the user is logged out.
+fn leave_service_manager() {
+    for var in ["NOTIFY_SOCKET", "WATCHDOG_PID", "WATCHDOG_USEC"] {
+        // SAFETY: called at the start of `main`, before any other thread.
+        unsafe { std::env::remove_var(var) };
     }
 }
 

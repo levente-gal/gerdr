@@ -89,6 +89,20 @@ fn cases() -> Vec<Case> {
         ));
     }
 
+    for (name, v) in crate::projects::home_setup::form::tests::pages() {
+        let layout = home_setup_layout(&v, size);
+        let (a, b) = (layout.clone(), layout.controls());
+        out.push(case(
+            name,
+            Drawn {
+                home_setup: Some(layout),
+                ..Drawn::default()
+            },
+            move |p| a.hit(p).is_some(),
+            move |p| on(&b, p),
+        ));
+    }
+
     let dialogs = [
         ("finding", finding_dialog(false)),
         ("finding error", finding_dialog(true)),

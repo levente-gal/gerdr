@@ -88,6 +88,9 @@ impl Gerdr {
         if let Some(switch) = self.ui.overlays.quit.as_mut().and_then(|d| d.switch.take()) {
             self.ui.overlays.quit = None;
             self.refresh_pointer_focus();
+            if !matches!(outcome, Outcome::Go { .. }) {
+                self.life.home_draft = None;
+            }
             return match outcome {
                 Outcome::Go { stops, .. } => {
                     self.projects.save();
@@ -153,7 +156,12 @@ impl Gerdr {
             Err(err) => return self.toast(format!("Couldn't start gerdr: {err}"), Level::Error),
         };
         let folders = match switch.then {
-            Then::Enter { folders, .. } => folders,
+            // One just set up: at least its home opens there.
+            Then::Enter { mut folders, .. } => {
+                let set_up = self.life.open_shared.take_if(|(of, _)| *of == switch.id);
+                folders.extend(set_up.map(|(_, home)| home));
+                folders
+            }
             Then::Open {
                 folder: Some(folder),
                 kind: WorkspaceKind::Project,

@@ -54,6 +54,12 @@ pub struct Shared {
     pub before_start: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub after_stop: String,
+    /// A home repository with no repositories yet (`layout::find_root`). The
+    /// file's alone: only `to_text` writes it, and neither what is set
+    /// against the file nor a project's own file has it, as older gerdrs
+    /// refuse a key they don't know.
+    #[serde(default, skip_serializing)]
+    pub home: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tickets: Vec<TicketRepo>,
     #[serde(default, skip_serializing_if = "SharedWorkflow::is_empty")]
@@ -219,6 +225,9 @@ const HEADER: &str = "\
 pub fn to_text(shared: &Shared) -> Result<String, String> {
     let body = toml::to_string_pretty(shared).map_err(|err| err.to_string())?;
     let mut doc: toml_edit::DocumentMut = body.parse().map_err(|err| format!("{err}"))?;
+    if shared.home && shared.repos.is_empty() {
+        doc.insert("home", toml_edit::value(true));
+    }
     // A tab's rows read as a grid: a row a line.
     let tabs = (doc
         .get_mut("workspace")
@@ -1053,6 +1062,31 @@ mod tests {
             Ok(s),
             "it reads back as written:\n{text}"
         );
+    }
+
+    #[test]
+    fn only_a_home_with_no_repositories_says_so() {
+        let mut shared = Shared {
+            name: "App".into(),
+            home: true,
+            workflow: SharedWorkflow {
+                ignore: vec!["x".into()],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let text = to_text(&shared).unwrap();
+        assert_eq!(parse(&text).as_ref(), Ok(&shared), "{text}");
+        // What gerdr keeps in its own files never has it.
+        assert!(serde_json::to_value(&shared).unwrap().get("home").is_none());
+        shared.repos.push(Repo {
+            folder: "api".into(),
+            url: "u".into(),
+        });
+        let text = to_text(&shared).unwrap();
+        assert!(!text.contains("home = "), "{text}");
+        let l = look(&|_| false, &|_| None);
+        assert!(!export(&project(), Path::new(HOME), &l).shared.home);
     }
 
     #[test]

@@ -2799,6 +2799,9 @@ impl crate::flow::engine::Engine {
             let title = &feature.title;
             return self.show_warning(format!("\u{201c}{title}\u{201d} isn't open"));
         }
+        if self.lacks_repository(project, slug, stage) {
+            return;
+        }
         if let Some(why) = self.prompt_refusal(project, slug, stage) {
             return self.show_warning(why);
         }
@@ -2943,6 +2946,9 @@ impl crate::flow::engine::Engine {
         // opens its prompt's tab again, its tab there or not: on picks made
         // since, a new tab.
         if last.is_some_and(StageRun::unsent) {
+            if self.lacks_repository(project, slug, stage) {
+                return;
+            }
             return self.reopen_held_agent(project, slug, stage);
         }
         if let Err(why) = startable(feature, stage) {
@@ -2969,6 +2975,9 @@ impl crate::flow::engine::Engine {
                 stage.label()
             ));
         }
+        if self.lacks_repository(project, slug, stage) {
+            return;
+        }
         if stage == Stage::Build && self.setup_before_build(project, slug, fresh || first) {
             return;
         }
@@ -2994,6 +3003,9 @@ impl crate::flow::engine::Engine {
         if feature.status != Status::Open {
             let title = &feature.title;
             return self.show_warning(format!("\u{201c}{title}\u{201d} isn't open"));
+        }
+        if self.lacks_repository(project, slug, stage) {
+            return;
         }
         let Some(run) = feature.runs.get(&stage).filter(|r| r.resumes()) else {
             return self.show_warning(format!("{} has no chat to resume", stage.label()));
@@ -3092,6 +3104,9 @@ impl crate::flow::engine::Engine {
             return false;
         };
         if !self.starts_while_paused() {
+            return false;
+        }
+        if self.lacks_repository(project, slug, stage) {
             return false;
         }
         if let Some(why) = crate::features::stages::lock::authors_agent(&feature, stage, extra) {
@@ -3451,11 +3466,15 @@ impl crate::flow::engine::Engine {
             return;
         }
         let at = feature::now();
-        let current = self.feature(project, slug).is_some_and(|feature| {
+        let current = self.feature(project, slug).filter(|feature| {
             feature.current() == Some(Stage::Build)
                 && feature.runs.get(&Stage::Build).is_some_and(|r| r.n == n)
         });
-        if current {
+        if let Some(feature) = current {
+            // It would be refused at every look: it waits for the user.
+            if crate::feature::layout::needs_repository(feature) {
+                return self.milestone_stop(project, slug, n, done, total);
+            }
             let stop = Stop { done, total, at };
             self.go_on_from(project, slug, Stage::Build, stop, false);
         }

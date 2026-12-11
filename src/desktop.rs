@@ -2966,12 +2966,13 @@ impl Gerdr {
         // The new panes by tab, in herdr's tab order, with herdr's layout for new tabs.
         let order = herdr.tabs(workspace_id).unwrap_or_default();
         let focused_tab = order.iter().find(|t| t.focused).map(|t| t.tab_id.clone());
-        let mut tabs: Vec<(
+        type NewTab = (
             String,
             Option<String>,
             Vec<panes::herdr::PaneInfo>,
             Vec<panes::herdr::LayoutPane>,
-        )> = Vec::new();
+        );
+        let mut tabs: Vec<NewTab> = Vec::new();
         for (tab_id, label) in order.into_iter().map(|t| (t.tab_id, t.label)) {
             let in_tab: Vec<_> = panes
                 .iter()
@@ -5667,6 +5668,7 @@ impl Gerdr {
             return;
         }
         self.open_pending_shared(id);
+        self.home_draft_now(id);
         for folder in folders {
             self.open_project(folder);
         }
@@ -6017,22 +6019,7 @@ impl Gerdr {
     /// or project file left behind by a forgotten project isn't reused.
     pub(crate) fn add_project(&mut self, name: &str) -> String {
         let name = name.trim();
-        let mut taken: Vec<String> = self
-            .projects
-            .projects
-            .iter()
-            .map(|p| p.id.clone())
-            .collect();
-        let id = loop {
-            let refs: Vec<&str> = taken.iter().map(String::as_str).collect();
-            let id = projects::slugify(name, &refs);
-            let left_behind = panes::herdr::session_dir(&projects::session_name(&id)).exists()
-                || projects::project_file(&id).exists();
-            if !left_behind || taken.len() > 1000 {
-                break id;
-            }
-            taken.push(id);
-        };
+        let id = self.new_project_id(name);
         let now = crate::sys::clock::now_secs();
         self.projects.projects.push(projects::Project {
             id: id.clone(),
@@ -6050,6 +6037,26 @@ impl Gerdr {
         });
         self.projects.save();
         id
+    }
+
+    /// The id a new project called `name` gets.
+    pub(crate) fn new_project_id(&self, name: &str) -> String {
+        let mut taken: Vec<String> = self
+            .projects
+            .projects
+            .iter()
+            .map(|p| p.id.clone())
+            .collect();
+        loop {
+            let refs: Vec<&str> = taken.iter().map(String::as_str).collect();
+            let id = projects::slugify(name, &refs);
+            let left_behind = panes::herdr::session_dir(&projects::session_name(&id)).exists()
+                || projects::project_file(&id).exists();
+            if !left_behind || taken.len() > 1000 {
+                break id;
+            }
+            taken.push(id);
+        }
     }
 
     /// Start a new project called `name` and show it, opening `folder` in
@@ -6263,6 +6270,7 @@ impl Gerdr {
         if self.project.as_deref() == Some(id) {
             return tracing::warn!("not forgetting project {id}: it is the one shown");
         }
+        self.drop_home_setup(id);
         self.projects.projects.retain(|p| p.id != id);
         if self.projects.last_active.as_deref() == Some(id) {
             self.projects.last_active = None;
@@ -6295,6 +6303,8 @@ impl Gerdr {
                     ago: crate::sys::clock::ago(now, p.last_used),
                     running: None,
                     current: self.project.as_deref() == Some(p.id.as_str()),
+                    home: self.project.as_deref() == Some(p.id.as_str())
+                        && projects::home_setup::home_of(p).is_some(),
                 };
                 (p.id.clone(), row)
             })
@@ -6642,6 +6652,7 @@ impl Gerdr {
             finding_dialog: self.finding_dialog_view(),
             identity: self.identity_view(),
             machine: self.machine_view(),
+            home_setup: self.home_setup_view(),
             features: self.feature_tab_view(),
             project_menu: self.project_menu_view(),
             worktrees: self.worktrees_view(),
@@ -6839,42 +6850,6 @@ fn theme_file() -> PathBuf {
         .join(".local/share/gerdr/theme")
 }
 
-/// Puts the user's bin folders (`~/.local/bin`, `~/.cargo/bin`, mise's
-/// shims) on `PATH` when they are missing: started from an app launcher,
-/// gerdr gets the session's bare `PATH`, where herdr, Zed and agent CLIs
-/// installed by mise are not found, and so would every app it starts.
-fn extend_path() {
-    let Some(home) = home_dir() else { return };
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    let mut dirs: Vec<PathBuf> = std::env::split_paths(&path).collect();
-    let mise = (std::env::var_os("MISE_DATA_DIR").map(PathBuf::from))
-        .unwrap_or_else(|| sys::dirs::data().join("mise"));
-    let missing: Vec<PathBuf> = [home.join(".local/bin"), home.join(".cargo/bin")]
-        .into_iter()
-        .chain(Some(mise.join("shims")).filter(|d| d.is_dir()))
-        .filter(|d| !dirs.contains(d))
-        .collect();
-    if missing.is_empty() {
-        return;
-    }
-    dirs.splice(0..0, missing);
-    if let Ok(path) = std::env::join_paths(dirs) {
-        // SAFETY: called at the start of `main`, before any other thread.
-        unsafe { std::env::set_var("PATH", path) };
-    }
-}
-
-/// Drops what lets a process speak to systemd for the unit gerdr runs in.
-/// Under a session unit like `sway.service`, which takes word from any of its
-/// processes, `podman run` sends its conmon as the unit's main process: when
-/// that container ends, systemd stops the unit and the user is logged out.
-fn leave_service_manager() {
-    for var in ["NOTIFY_SOCKET", "WATCHDOG_PID", "WATCHDOG_USEC"] {
-        // SAFETY: called at the start of `main`, before any other thread.
-        unsafe { std::env::remove_var(var) };
-    }
-}
-
 pub fn set_preferred_scale(surface: &WlSurface, scale: f64) {
     with_surface_tree_downward(
         surface,
@@ -6900,8 +6875,8 @@ pub(crate) fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
     // Before the window opens, which takes the size it was left at.
     let (store, loaded) = projects::Store::load();
 
-    extend_path();
-    leave_service_manager();
+    crate::extend_path();
+    crate::leave_service_manager();
     // The portal can be slow to answer: asked now, alongside the setup.
     let system_theme = sys::system_theme::read();
 
@@ -7289,6 +7264,7 @@ fn new_gerdr(
             hook_status: None,
             starting: HashSet::new(),
             pending_enter: None,
+            home_draft: None,
             open_shared: None,
             shared: Default::default(),
             shared_clones: None,

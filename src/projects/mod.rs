@@ -12,6 +12,7 @@
 #[cfg(test)]
 pub(crate) mod fixtures;
 pub(crate) mod home;
+pub(crate) mod home_setup;
 #[cfg(feature = "desktop")]
 pub(crate) mod hooks;
 pub(crate) mod list;

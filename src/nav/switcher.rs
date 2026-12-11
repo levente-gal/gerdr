@@ -86,6 +86,13 @@ pub enum Target {
     /// An agent CLI's command, to run in a new tab of workspace `.0` (see
     /// `Gerdr::new_agent`).
     NewAgent(usize, String),
+    /// An agent CLI's command, to draft a home's files (see
+    /// `Gerdr::start_home_draft`).
+    HomeDraft {
+        project: String,
+        home: std::path::PathBuf,
+        command: String,
+    },
     /// The config file, to edit.
     Settings,
     /// A project's file, by id, to edit in a new tab.
@@ -198,6 +205,7 @@ impl Target {
             | Target::ConnectMachine
             | Target::PauseAgents
             | Target::NewAgent(..)
+            | Target::HomeDraft { .. }
             | Target::TerminalReload
             | Target::Zoom(_)
             | Target::TextSize(_)
@@ -238,6 +246,7 @@ impl Target {
             | Target::ConnectMachine
             | Target::PauseAgents
             | Target::NewAgent(..)
+            | Target::HomeDraft { .. }
             | Target::TerminalReload
             | Target::Zoom(_)
             | Target::TextSize(_)
@@ -1081,7 +1090,9 @@ fn frecency_key(
         Target::Workspace(w) => format!("workspace:{}", workspace_dir(*w)?.display()),
         Target::Tab(w, t) => format!("tab:{}:{t}", workspace_dir(*w)?.display()),
         Target::Agent(key) => format!("agent:{key}"),
-        Target::NewAgent(_, command) => format!("agent-cli:{command}"),
+        Target::NewAgent(_, command) | Target::HomeDraft { command, .. } => {
+            format!("agent-cli:{command}")
+        }
         Target::StageModel(
             pick @ ModelPick {
                 of: ModelFor::StageEffort { .. },
@@ -1119,6 +1130,13 @@ fn frecency_key(
         | Target::Features
         | Target::UndoAfter(..)
         | Target::ImportProfile(_) => return None,
+    })
+}
+
+/// The icon of `agent`'s row.
+fn agent_icon(agent: &crate::agents::cli::CliAgent) -> ItemIcon {
+    (agent.icon.picture()).map_or(ItemIcon::Command, |picture| {
+        ItemIcon::Picture(picture.clone())
     })
 }
 

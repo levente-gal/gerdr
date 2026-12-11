@@ -5,8 +5,8 @@ use super::super::layers::{Part, RowCache};
 use super::super::{
     BUTTON_RADIUS, CAP_RADIUS, Canvas, POPUP_RADIUS, PROJECT_MENU_WIDTH, Painter, Palette,
     RADIO_SIZE, ROW_HIGHLIGHT_RADIUS, ROW_INSET, SHADOW, arrow, band, cross, detail_font_size,
-    file, focus_ring, footer_hint_spots, hash_mark, hint_at, hint_strs, icon_sdf, label_font_size,
-    mix, pencil, phys, plus, rect_px, sliders, small_font_size, stop,
+    file, focus_ring, folder_plus, footer_hint_spots, git_branch, hash_mark, hint_at, hint_strs,
+    icon_sdf, label_font_size, mix, pencil, phys, plus, rect_px, sliders, small_font_size, stop,
 };
 use super::*;
 use crate::geometry::Point;
@@ -111,6 +111,7 @@ pub fn project_menu_hit(
             (form.folder, FormField::Folder),
             (form.browse, FormField::Browse),
             (form.into, FormField::Into),
+            (form.home, FormField::Home),
             (form.cancel, FormField::Cancel),
             (form.create, FormField::Create),
         ];
@@ -521,6 +522,8 @@ impl Painter {
                 RowButton::Settings => sliders(x, y, s),
                 RowButton::ProjectFile => file(x, y, s),
                 RowButton::Share => arrow(true, x, y, s),
+                RowButton::SetUpHome => git_branch(x, y, s),
+                RowButton::AddRepository => folder_plus(x, y, s),
                 RowButton::Rename => pencil(x, y, s),
                 RowButton::ChangeId => hash_mark(x, y, s),
                 RowButton::Stop => stop(x, y, s),
@@ -716,13 +719,14 @@ impl Painter {
             );
         }
 
-        let [(cancel_label, _), (create_label, _)] = FORM_BUTTONS;
+        let [(home_label, _), (cancel_label, _), (create_label, _)] = FORM_BUTTONS;
         let create_label = if form.into.is_some() {
             "Clone & switch"
         } else {
             create_label
         };
         for (label, rect, field, primary) in [
+            (home_label, layout.home, FormField::Home, false),
             (cancel_label, layout.cancel, FormField::Cancel, false),
             (create_label, layout.create, FormField::Create, true),
         ] {
@@ -921,7 +925,7 @@ pub(in crate::chrome) fn form_layout(form: &FormView, x: i32, w: i32, y: &mut i3
     }
     let error = error.unwrap_or_else(|| rect(field_x, *y, field_w, 0));
     *y += FORM_GAP;
-    let [(_, cancel_w), (_, create_w)] = FORM_BUTTONS;
+    let [(_, home_w), (_, cancel_w), (_, create_w)] = FORM_BUTTONS;
     let create = rect(right - create_w, *y, create_w, quit_button());
     let cancel = rect(
         create.loc.x - QUIT_BUTTON_GAP - cancel_w,
@@ -929,6 +933,7 @@ pub(in crate::chrome) fn form_layout(form: &FormView, x: i32, w: i32, y: &mut i3
         cancel_w,
         quit_button(),
     );
+    let home = rect(x + FORM_PADDING, *y, home_w, quit_button());
     *y += quit_button() + FORM_GAP;
     FormLayout {
         name,
@@ -938,6 +943,7 @@ pub(in crate::chrome) fn form_layout(form: &FormView, x: i32, w: i32, y: &mut i3
         into,
         suggestions,
         error,
+        home,
         cancel,
         create,
     }
@@ -967,6 +973,7 @@ mod tests {
             ago: "2h ago".into(),
             running,
             current,
+            home: false,
         }
     }
 
@@ -1314,10 +1321,10 @@ mod tests {
 
         // Row buttons: on the hovered project row (and the selected one),
         // and which depend on whether it is current and runs.
-        use RowButton::{ChangeId, Forget, ProjectFile, Rename, Settings, Share, Stop};
+        use RowButton::{ChangeId, Forget, ProjectFile, Rename, SetUpHome, Settings, Share, Stop};
         let expected: [&[RowButton]; 8] = [
             &[],
-            &[Settings, ProjectFile, Share, Rename],
+            &[Settings, ProjectFile, Share, SetUpHome, Rename],
             &[],
             &[Settings, ProjectFile, Rename, ChangeId, Stop, Forget],
             &[Settings, ProjectFile, Rename, ChangeId, Forget],

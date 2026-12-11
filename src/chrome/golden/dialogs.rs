@@ -17,6 +17,19 @@ pub(super) fn identity_cases() -> Vec<Case> {
         .into()
 }
 
+/// The home setup form, page by page.
+pub(super) fn home_setup_cases() -> Vec<Case> {
+    (crate::projects::home_setup::form::tests::pages().into_iter())
+        .map(|(name, view)| {
+            case(name, move |painter, theme, scale| {
+                let layout = crate::chrome::home_setup_layout(&view, IDENTITY_OUTPUT.into());
+                let buffer = painter.home_setup_in(&view, &layout, scale, theme.palette());
+                (buffer, shadowed(layout.panel.size.w, scale))
+            })
+        })
+        .collect()
+}
+
 /// The dialog connecting a machine.
 pub(super) fn machine_cases() -> Vec<Case> {
     let names = ["machine", "machine_connecting", "machine_failed"];

@@ -170,13 +170,14 @@ fn shadowed(w: i32, scale: f64) -> usize {
 }
 
 /// Every group of cases, for the tests that need them all.
-const GROUPS: [fn() -> Vec<Case>; 21] = [
+const GROUPS: [fn() -> Vec<Case>; 22] = [
     surface_cases,
     overlay_cases,
     pinned_cases,
     status_cases,
     feature_cases,
     identity_cases,
+    home_setup_cases,
     machine_cases,
     machines_panel_cases,
     restart_cases,
@@ -331,6 +332,11 @@ fn the_feature_surfaces_paint_the_same_pixels() {
 #[test]
 fn the_identity_dialog_paints_the_same_pixels() {
     run(&identity_cases());
+}
+
+#[test]
+fn the_home_setup_form_paints_the_same_pixels() {
+    run(&home_setup_cases());
 }
 
 #[test]

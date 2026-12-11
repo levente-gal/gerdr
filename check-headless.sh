@@ -1,5 +1,5 @@
 #!/bin/sh
-# Check the gerdr with no window (docs/adr/0022): none of the window's
+# Check the gerdr with no window (docs/adr/0023): none of the window's
 # libraries in it, it builds, and the tests that need no window pass.
 set -eu
 cd "$(dirname "$0")"

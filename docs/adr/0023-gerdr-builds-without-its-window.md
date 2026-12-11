@@ -1,4 +1,4 @@
-# 0022: gerdr builds without its window
+# 0023: gerdr builds without its window
 
 Status: accepted
 
@@ -26,4 +26,6 @@ The window is a Cargo feature, `desktop`, on by default. `cargo build --no-defau
 - A test that needs the window has `#[cfg(feature = "desktop")]`.
 - Code only the window uses may stay in a shared file. The build without it allows unused code and imports, so it doesn't say which those are; the usual build still warns of code nothing uses.
 - Keys are read without xkb there: no keyboard layout, and `keys/headless.rs` names the keys.
+- It counts as another build of gerdr: on one machine, the usual gerdr's window replaces its flow daemon, and its web view then says to restart. It is for machines with no window.
+- It makes no projects and sets up no live hooks in the agent CLIs: the window does both.
 - macOS is not covered: the `sys` seams (ADR 0017) have Linux code only.

@@ -378,6 +378,7 @@ mod tests {
             ago: "2h ago".into(),
             running,
             current,
+            home: false,
         }
     }
 

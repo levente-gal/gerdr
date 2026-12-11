@@ -181,6 +181,11 @@ pub enum Push {
         project: String,
         settings: Box<crate::projects::settings::ProjectSettings>,
     },
+    /// Where project `project`'s home setup stands.
+    HomeSetup {
+        project: String,
+        standing: Box<crate::projects::home_setup::Standing>,
+    },
     /// The daemon went away from subscription `.0`.
     Lost(u64),
 }
@@ -411,6 +416,11 @@ fn subscribe(
                             project, settings, ..
                         }) => {
                             if tx.send(Push::Settings { project, settings }).is_err() {
+                                return;
+                            }
+                        }
+                        Ok(Reply::HomeSetup { project, standing }) => {
+                            if tx.send(Push::HomeSetup { project, standing }).is_err() {
                                 return;
                             }
                         }

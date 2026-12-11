@@ -84,6 +84,8 @@ pub struct ProjectRow {
     pub running: Option<bool>,
     /// It is the project shown behind the welcome screen.
     pub current: bool,
+    /// It is the project shown, and its home is a home repository.
+    pub home: bool,
 }
 
 /// What the pointer is over on the welcome screen.

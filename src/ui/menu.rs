@@ -29,6 +29,8 @@ pub enum MenuAction {
     EditSetting(crate::projects::settings_panel::Item),
     /// Run project `.0`'s start commands now.
     RunStartCommands(String),
+    /// Show project `.0`'s home setup: its toast's button.
+    HomeSetup(String),
     /// Start the flow daemon again: the toast saying it isn't running.
     RestartFlow,
     /// Put back the files gerdr changed to hear agents live: its toast's

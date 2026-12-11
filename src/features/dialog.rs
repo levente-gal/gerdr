@@ -774,7 +774,7 @@ impl NewFeatureDialog {
             .map(|(r, _)| r.name.clone())
             .collect();
         let links = self.links();
-        if touched.is_empty() && links.iter().all(|l| l.touched.is_empty()) {
+        if touched.is_empty() && links.iter().all(|l| l.touched.is_empty()) && !root.none_yet() {
             return Err("Tick at least one repository the feature changes.".into());
         }
         Ok(DialogOutcome::Create {

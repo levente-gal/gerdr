@@ -13,47 +13,124 @@ impl crate::flow::engine::Engine {
     /// under way has a copy of the feature that wouldn't see them: refused
     /// meanwhile.
     pub(crate) fn link_repos(&mut self, project: String, slug: String, adds: Vec<AddSpec>) {
+        let names: Vec<String> = adds.iter().flat_map(|a| a.names.iter().cloned()).collect();
+        self.link_found(project, slug, &names.join(", "), move |_| Ok(adds));
+    }
+
+    /// Bring the repositories project `project`'s home holds into each open
+    /// feature that has none yet (`layout::needs_repository`).
+    pub(crate) fn link_new_repos(&mut self, project: &str) {
+        let slugs: Vec<String> = (self.view.features.all.get(project).into_iter().flatten())
+            .filter(|f| f.status == feature::Status::Open && layout::needs_repository(f))
+            .map(|f| f.slug.clone())
+            .collect();
+        for slug in slugs {
+            self.link_home_repos(project, &slug);
+        }
+    }
+
+    /// Whether `stage` of feature `slug` is Build, with no repository to
+    /// build in: then the user is told, and those its home holds by now
+    /// are brought in.
+    pub(crate) fn lacks_repository(&mut self, project: &str, slug: &str, stage: Stage) -> bool {
+        let Some(feature) = (self.feature(project, slug))
+            .filter(|f| stage == Stage::Build && layout::needs_repository(f))
+        else {
+            return false;
+        };
+        let title = feature.title.clone();
+        if layout::none_to_link(feature) {
+            self.show_warning(layout::NO_REPOSITORY.into());
+        } else if self.link_home_repos(project, slug) {
+            self.show_warning(format!(
+                "\u{201c}{title}\u{201d} had no repository: adding the project's to it; start Build once it is done"
+            ));
+        }
+        true
+    }
+
+    /// Bring the repositories in the home of `project` into feature `slug`.
+    /// Whether it began.
+    fn link_home_repos(&mut self, project: &str, slug: &str) -> bool {
+        // Reads the projects again if it is time to.
+        self.session(project);
+        let Some(of) = self.projects.project(project) else {
+            return false;
+        };
+        let name = of.name.clone();
+        let (dirs, ignore, bases) = root_search(of);
+        let others = self.projects.other_projects_dirs(project);
+        let find = move |feature: &Feature| {
+            let root = layout::find_project_root(&feature.root, &dirs, &others, &ignore, &bases)?;
+            let names: Vec<String> = (root.repos.iter())
+                .filter(|r| r.main.starts_with(&root.path))
+                .map(|r| r.name.clone())
+                .collect();
+            if names.is_empty() {
+                return Err("the project leaves out every one in its home".into());
+            }
+            Ok(vec![AddSpec {
+                project: None,
+                name,
+                root,
+                names,
+            }])
+        };
+        self.link_found(
+            project.to_owned(),
+            slug.to_owned(),
+            "the project's repositories",
+            find,
+        )
+    }
+
+    /// `link_repos` of `what`, as `find` finds them off the thread. Whether
+    /// it began: if not, the user is told why.
+    fn link_found(
+        &mut self,
+        project: String,
+        slug: String,
+        what: &str,
+        find: impl FnOnce(&Feature) -> Result<Vec<AddSpec>, String> + Send + 'static,
+    ) -> bool {
         let Some(feature) = self.feature(&project, &slug).cloned() else {
-            return self.show_warning("That feature is gone".into());
+            self.show_warning("That feature is gone".into());
+            return false;
         };
         if self.feature_busy(&project, &slug) {
-            return self.show_warning(format!(
+            self.show_warning(format!(
                 "\u{201c}{}\u{201d} is busy; try again once it is done",
                 feature.title
             ));
+            return false;
         }
-        let names: Vec<String> = adds.iter().flat_map(|a| a.names.iter().cloned()).collect();
         // A base the project's settings set isn't asked about, as in the new
         // feature dialog (see `find_bases`).
-        let set: Vec<std::collections::BTreeMap<String, String>> = (adds.iter())
-            .map(|a| {
-                let of = a.project.as_deref().unwrap_or(&project);
-                self.projects
-                    .project(of)
-                    .map(|p| p.workflow.base.clone())
-                    .unwrap_or_default()
-            })
+        let set: std::collections::BTreeMap<String, _> = (self.projects.projects.iter())
+            .map(|p| (p.id.clone(), p.workflow.base.clone()))
             .collect();
         let busy = Busy {
             project: project.clone(),
             slug: slug.clone(),
             job: Job::Link,
             repo: None,
-            what: format!(
-                "Linking {} to \u{201c}{}\u{201d}",
-                names.join(", "),
-                feature.title
-            ),
+            what: format!("Linking {what} to \u{201c}{}\u{201d}", feature.title),
         };
+        let what = what.to_owned();
         self.feature_work(Some(busy), move |_| {
-            let mut adds = adds;
-            for (add, set) in adds.iter_mut().zip(&set) {
-                let names = &add.names;
-                (add.root.repos.iter_mut())
-                    .filter(|r| names.contains(&r.name) && !set.contains_key(&r.name))
-                    .for_each(layout::follow_origin);
-            }
-            let result = layout::link_more(&feature, &[], &adds);
+            let mut names = vec![what];
+            let result = find(&feature).and_then(|mut adds| {
+                names = adds.iter().flat_map(|a| a.names.iter().cloned()).collect();
+                for add in &mut adds {
+                    let set = set.get(add.project.as_deref().unwrap_or(&project));
+                    let names = &add.names;
+                    (add.root.repos.iter_mut())
+                        .filter(|r| names.contains(&r.name))
+                        .filter(|r| !set.is_some_and(|s| s.contains_key(&r.name)))
+                        .for_each(layout::follow_origin);
+                }
+                layout::link_more(&feature, &[], &adds)
+            });
             Done::Linked {
                 project,
                 slug,
@@ -61,6 +138,7 @@ impl crate::flow::engine::Engine {
                 result,
             }
         });
+        true
     }
 
     /// `names` were linked to feature `slug`, or not: kept, and what joined

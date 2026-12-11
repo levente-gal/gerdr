@@ -355,6 +355,7 @@ pub(super) fn welcome() -> WelcomeView {
         ago: "2h ago".into(),
         running,
         current,
+        home: false,
     };
     WelcomeView {
         greeting: "Good evening, lgal".into(),
@@ -405,6 +406,7 @@ pub(super) fn project_menu() -> ProjectMenuView {
         ago: "2h ago".into(),
         running,
         current,
+        home: false,
     };
     let project = |row, digit| MenuEntry::Project {
         row,

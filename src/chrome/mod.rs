@@ -44,6 +44,8 @@ mod golden;
 mod help;
 #[cfg(feature = "desktop")]
 mod hints;
+#[cfg(feature = "desktop")]
+mod home_setup;
 mod identity;
 mod inbox;
 #[cfg(feature = "desktop")]
@@ -108,6 +110,8 @@ pub use footer::*;
 pub use help::*;
 #[cfg(feature = "desktop")]
 pub use hints::*;
+#[cfg(feature = "desktop")]
+pub use home_setup::*;
 pub use identity::*;
 pub use inbox::*;
 #[cfg(feature = "desktop")]

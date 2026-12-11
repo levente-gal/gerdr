@@ -73,6 +73,9 @@ _Avoid_: team config, workflow settings (those are each user's, but for the port
 **Home repository**: a repository holding a project's other repositories, which it ignores (ao-app). It is a root's `home`, not one of its repositories: every feature holds it, on the feature's branch, and its worktree is the feature folder, the others' worktrees inside it. It ships last. See ADR 0011.
 _Avoid_: root repository, parent repository.
 
+**Home setup**: making a project's home repository: the flow daemon makes the folder a repository, clones or makes the repositories in it, writes and commits its files, and can make it a private GitHub repository. Its **standing** is how far it is, as the daemon sends it. See ADR 0022.
+_Avoid_: bootstrap, init, scaffold.
+
 **Flow daemon**: `gerdr --flow`, one per user: the one writer of features' `feature.json`. A gerdr loads features from it, changes them only by commands, and hears every change. It also runs the flow: its engine watches the stage agents and starts them, on a gerdr's commands and on its own. It links to other machines' flow daemons, and ends after 10 minutes with nothing to do. See ADRs 0013, 0014, 0015 and 0016.
 
 **Flow view**: what a client holds of the flow: the records, the mirror and the flow settings, as the flow daemon sends them (`flow::View`). A client reads it and changes it only by commands; the daemon's engine holds one too and keeps it current. See ADR 0016.

@@ -88,6 +88,21 @@ impl Gerdr {
                 self.ui.overlays.project_menu = None;
                 self.share_project(&id);
             }
+            Outcome::SetUpHome(id) => {
+                self.ui.overlays.project_menu = None;
+                self.set_up_home_of(&id);
+            }
+            Outcome::AddRepository(id) => {
+                self.ui.overlays.project_menu = None;
+                self.add_repository_to(&id);
+            }
+            Outcome::NewHome { name, folder } => {
+                self.ui.overlays.project_menu = None;
+                self.open_home_setup(None, &name);
+                if let Some(form) = &mut self.ui.overlays.home_setup.form {
+                    form.starts_on(&folder);
+                }
+            }
             Outcome::ReviewShared(id) => {
                 self.ui.overlays.project_menu = None;
                 if self.project.as_deref() == Some(id.as_str()) {

@@ -101,6 +101,8 @@ pub enum FormField {
     Kind,
     /// Where a repository is cloned, in `Kind`'s place.
     Into,
+    /// A home repository for it, set up in its own form.
+    Home,
     Cancel,
     Create,
 }
@@ -115,6 +117,10 @@ pub enum RowButton {
     /// Its shared file in its home folder: written once, then opened.
     Share,
     Rename,
+    /// Its home repository, set up (see `projects::home_setup`).
+    SetUpHome,
+    /// A repository added to its home repository.
+    AddRepository,
     /// Its id, changed (see `project_rename`).
     ChangeId,
     Stop,
@@ -131,6 +137,8 @@ impl RowButton {
                 "Share: write its shared file, or open it once there is one",
                 "Ctrl+Alt+U",
             ),
+            RowButton::SetUpHome => ("Set up home repository", "Ctrl+Alt+H"),
+            RowButton::AddRepository => ("Add repository", "Ctrl+Alt+R"),
             RowButton::Rename => ("Rename", "F2"),
             RowButton::ChangeId => ("Change the id", "Shift+F2"),
             RowButton::Stop => ("Stop its session", "Ctrl+Q"),
@@ -198,6 +206,7 @@ pub struct FormLayout {
     /// The line saying why the project can't be created, under the field at
     /// fault; of no height without an error.
     pub error: Rect,
+    pub home: Rect,
     pub cancel: Rect,
     pub create: Rect,
 }
@@ -343,13 +352,17 @@ impl EntryLook {
 
 /// The buttons a project row shows, selected or under the pointer, left
 /// to right:
-/// settings, its file and rename always; its shared file on the current
-/// one (more buttons would reach over its name); unless it is the current project,
+/// settings, its file and rename always; its shared file and its home
+/// repository on the current one (more buttons would reach over its name); unless it is the current project,
 /// change its id, stop while its session may run, and forget.
 pub(super) fn row_buttons(row: &ProjectRow) -> Vec<RowButton> {
     let mut buttons = vec![RowButton::Settings, RowButton::ProjectFile];
     if row.current {
         buttons.push(RowButton::Share);
+        buttons.push(match row.home {
+            true => RowButton::AddRepository,
+            false => RowButton::SetUpHome,
+        });
     }
     buttons.push(RowButton::Rename);
     if !row.current {
@@ -418,7 +431,9 @@ impl ProjectMenuLayout {
     pub fn controls(&self) -> Vec<Rect> {
         let mut out: Vec<Rect> = self.hints.iter().map(|(_, rect)| *rect).collect();
         if let Some(f) = &self.form {
-            out.extend([f.name, f.folder, f.browse, f.cancel, f.create, f.into]);
+            out.extend([
+                f.name, f.folder, f.browse, f.home, f.cancel, f.create, f.into,
+            ]);
             out.extend(f.kinds.iter().map(|(_, rect)| *rect));
             out.extend(f.suggestions.iter().copied());
         } else {
