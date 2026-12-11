@@ -3,7 +3,7 @@
 //! project file by hand. It opens with the prefix, then `.`, or "Project
 //! settings" in the switcher, on the shown project, and is painted through
 //! the stats panel's table (`chrome::stats`): a tab per section, the rows
-//! under it, and the search beside the tabs.
+//! under it, and the search beside the tabs, which looks in every section.
 //!
 //! The Agents section has a row per stage that starts an agent, or runs on
 //! a machine: its agent, the skills its agent is told to use and its
@@ -186,7 +186,7 @@ const KEYS: &[Binding<KeyCtx, Key>] = &[
         chord: "Del",
         does: |c| (c.on_list && !c.searching && c.removable).then_some(Key::Remove),
         footer: true,
-        f1: "Remove what the selected row is set to, pressed twice",
+        f1: "Reset the selected row, or remove it from its list, pressed twice",
     },
     Binding {
         chord: "/",
@@ -274,15 +274,29 @@ impl SettingsPanel {
         }
     }
 
-    /// `rows` as the search leaves them.
-    fn found(&self, rows: Vec<Row>) -> Vec<Row> {
-        let query = self.query.to_lowercase();
-        if query.is_empty() {
-            return rows;
+    /// Whether what shows is what a search found, in every section.
+    fn finding(&self) -> bool {
+        !self.query.is_empty()
+    }
+
+    /// The rows that show of `project`: the section's, or what the search
+    /// finds.
+    fn rows(&self, project: &super::Project, known: &Known) -> Vec<Row> {
+        if !self.finding() {
+            return rows::rows(self.tab, project, known);
         }
-        (rows.into_iter())
+        let query = self.query.to_lowercase();
+        (rows::all_rows(project, known).into_iter())
             .filter(|r| r.cells.iter().any(|c| c.to_lowercase().contains(&query)))
             .collect()
+    }
+
+    /// Go to section `tab`, leaving the search.
+    fn go_to(&mut self, tab: usize) {
+        self.tab = tab;
+        self.query.clear();
+        self.searching = false;
+        (self.first, self.selected) = (0, 0);
     }
 
     /// Put the selection on row `at` of `count`, in view of `page` rows.
@@ -382,8 +396,7 @@ impl SettingsPanel {
             }
             Key::Pick(by) => {
                 let n = SECTIONS.len() as isize;
-                self.tab = (self.tab as isize + by).rem_euclid(n) as usize;
-                self.settle(0, count, page);
+                self.go_to((self.tab as isize + by).rem_euclid(n) as usize);
             }
             Key::Step(by) => self.step(by, count, page),
             Key::Page(by) => self.step(by * page.max(1) as isize, count, page),
@@ -440,8 +453,7 @@ impl SettingsPanel {
         match hit {
             StatsHit::Tab(i) if i < SECTIONS.len() => {
                 self.focus = StatsFocus::Tabs;
-                self.tab = i;
-                self.settle(0, rows.len(), page);
+                self.go_to(i);
                 None
             }
             StatsHit::Query => {
@@ -462,13 +474,21 @@ impl SettingsPanel {
     /// What the panel shows of project `name`, its rows `rows`.
     fn view(&self, name: &str, rows: Vec<Row>) -> StatsView {
         let ctx = self.key_ctx(&rows);
+        let finding = self.finding();
+        let resets = (rows.get(self.selected)).is_some_and(|r| r.item.resets());
+        // Where a row's value is: found ones name their section first.
+        let value = if finding { 2 } else { 1 };
         let label = |key: &Key| {
             match key {
                 Key::Focus { .. } => "focus",
                 Key::Enter => "change",
                 Key::Menu => "more",
-                Key::Remove if self.armed.is_some() => "again to remove",
-                Key::Remove => "remove",
+                Key::Remove => match (self.armed.is_some(), resets) {
+                    (true, true) => "again to reset",
+                    (true, false) => "again to remove",
+                    (false, true) => "reset",
+                    (false, false) => "remove",
+                },
                 Key::Search => "find",
                 Key::Keys => "keys",
                 Key::Esc => self.esc_word(),
@@ -476,12 +496,19 @@ impl SettingsPanel {
             }
             .to_owned()
         };
-        let note = match (&self.repos, rows.is_empty(), self.query.is_empty()) {
-            (None, ..) if self.tab == REPOS => {
+        let in_repos = self.tab == REPOS && !finding;
+        let note = match (&self.repos, rows.is_empty(), !finding) {
+            // Theirs may be what it looks for.
+            (Some(Err(why)), true, false) => Some((
+                format!("No setting matches, but the repositories couldn't be found: {why}"),
+                true,
+            )),
+            (None, true, false) => Some(("Looking for the repositories\u{2026}".to_owned(), false)),
+            (None, ..) if in_repos => {
                 Some(("Looking for the repositories\u{2026}".to_owned(), false))
             }
             // What is set still shows, to be changed.
-            (Some(Err(why)), true, _) if self.tab == REPOS => {
+            (Some(Err(why)), true, _) if in_repos => {
                 Some((format!("Couldn't find the repositories: {why}"), true))
             }
             (_, true, false) => Some(("No setting matches".to_owned(), false)),
@@ -491,17 +518,22 @@ impl SettingsPanel {
         let edit = self.edit.as_ref().and_then(|(item, field)| {
             Some(StatsEdit {
                 row: rows.iter().position(|r| item.edits_at(&r.item))?,
-                cell: 1,
+                cell: value,
                 line: field.line(),
                 placeholder: item.placeholder().to_owned(),
             })
         });
         let widths: &[i32] = match self.tab {
+            _ if finding => &[80, 220, 0, 120],
             AGENTS => &[90, 0, 220, 150],
             REPOS => &[230, 0, 130, 120],
             _ => &[220, 0, 120],
         };
-        let columns = (rows::columns(self.tab).iter().zip(widths))
+        let titles = match finding {
+            true => &rows::FOUND,
+            false => rows::columns(self.tab),
+        };
+        let columns = (titles.iter().zip(widths))
             .map(|(title, width)| StatsColumn {
                 title: (*title).to_owned(),
                 width: *width,
@@ -523,17 +555,20 @@ impl SettingsPanel {
             && let Some(label) = item.editing()
             && let Some(at) = &edit
         {
-            rows[at.row].cells[0] = label;
+            rows[at.row].cells[value - 1] = label;
         }
         let selected = (self.focus == StatsFocus::List && !rows.is_empty())
             .then(|| self.selected.min(rows.len() - 1));
         StatsView {
             title: match self.tab {
-                AGENTS => format!("Project settings \u{b7} {name} \u{b7} only yours, never shared"),
+                AGENTS if !finding => {
+                    format!("Project settings \u{b7} {name} \u{b7} only yours, never shared")
+                }
                 _ => format!("Project settings \u{b7} {name}"),
             },
             tabs: SECTIONS.map(String::from).to_vec(),
-            tab: self.tab,
+            // Found ones are of no one section: none is lit.
+            tab: if finding { SECTIONS.len() } else { self.tab },
             scope: None,
             back: false,
             focus: self.focus,
@@ -545,13 +580,14 @@ impl SettingsPanel {
             rows: (rows.into_iter())
                 .map(|r| StatsRow {
                     cells: match self.armed.as_ref() == Some(&r.item) {
-                        // What it is stays said, what Del does in its value.
-                        true => (r.cells.into_iter().enumerate())
-                            .map(|(i, cell)| match i {
-                                1 => "Press Del again to remove it".to_owned(),
-                                _ => cell,
-                            })
-                            .collect(),
+                        // What it is set to stays said.
+                        true => {
+                            let mut cells = r.cells;
+                            if let Some(last) = cells.last_mut() {
+                                *last = "Press Del again".to_owned();
+                            }
+                            cells
+                        }
                         false => r.cells,
                     },
                     ..StatsRow::default()
@@ -584,8 +620,8 @@ pub(crate) mod fixtures {
     use crate::projects::shared_sync::{Mark, SharedMark};
 
     /// Its Repos section, its Flow one armed for Del, and its Project one
-    /// with a line being edited.
-    pub(crate) fn views() -> [StatsView; 4] {
+    /// with a line being edited; its Sandbox one, and a search.
+    pub(crate) fn views() -> [StatsView; 5] {
         let project: crate::projects::Project = serde_json::from_value(serde_json::json!({
             "id": "app", "name": "app", "session": "app", "created": 0, "last_used": 0,
             "before_start": "docker compose up -d",
@@ -620,6 +656,7 @@ pub(crate) mod fixtures {
             key: key.into(),
             label: key.into(),
             mark,
+            parts: [("api".to_owned(), mark)].into(),
             record: None,
         });
         let known = Known {
@@ -633,14 +670,16 @@ pub(crate) mod fixtures {
             shown: true,
             home: Some("/home/me".into()),
         };
-        [REPOS, 2, 4, 3].map(|tab| {
+        [(REPOS, ""), (2, ""), (4, ""), (3, ""), (AGENTS, "command")].map(|(tab, query)| {
             let mut panel = SettingsPanel::new("app".into());
             panel.tab = tab;
+            panel.query = query.into();
+            panel.searching = !query.is_empty();
             panel.repos = Some(Ok(Look {
                 repos: repos.clone(),
                 pages: Vec::new(),
             }));
-            let rows = rows::rows(tab, &project, &known);
+            let rows = panel.rows(&project, &known);
             match tab {
                 2 => {
                     panel.selected = 3;
@@ -699,11 +738,37 @@ mod tests {
         press(&mut panel, Keysym::Down, &rows);
         assert_eq!(press(&mut panel, Keysym::Delete, &rows), None);
         let shown = panel.view("app", rows.to_vec());
-        assert_eq!(shown.rows[1].cells[1], "Press Del again to remove it");
+        // Its value stays to be read.
+        assert_eq!(shown.rows[1].cells[1..], ["B", "Press Del again"]);
+        let says = |v: &StatsView| v.hints.iter().any(|(_, w)| w == "again to remove");
+        assert!(says(&shown));
         assert_eq!(
             press(&mut panel, Keysym::Delete, &rows),
             Some(Outcome::Remove(Item::After))
         );
+    }
+
+    #[test]
+    fn a_setting_with_a_default_says_del_resets_it() {
+        let rows = [row(Item::Repo("api".into()))];
+        let panel = SettingsPanel::new("p".into());
+        let hints = panel.view("app", rows.to_vec()).hints;
+        assert!(hints.iter().any(|(k, w)| k == "Del" && w == "reset"));
+    }
+
+    #[test]
+    fn a_search_is_left_by_picking_a_section() {
+        let rows = [row(Item::Before)];
+        let mut panel = SettingsPanel::new("p".into());
+        press(&mut panel, Keysym::slash, &rows);
+        press(&mut panel, Keysym::a, &rows);
+        let shown = panel.view("app", Vec::new());
+        assert_eq!(shown.columns[0].len(), rows::FOUND.len());
+        // The repositories may still be what it looks for.
+        assert!(shown.note.unwrap().0.starts_with("Looking for"));
+        panel.click(StatsHit::Tab(2), &rows, 10);
+        assert!(!panel.finding() && !panel.searching);
+        assert_eq!(panel.view("app", rows.to_vec()).tab, 2);
     }
 
     #[test]

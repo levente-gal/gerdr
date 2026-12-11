@@ -519,6 +519,7 @@ pub(super) fn stats_cases() -> Vec<Case> {
         "settings_flow",
         "settings_edit",
         "settings_sandbox",
+        "settings_search",
     ];
     (names.into_iter().enumerate())
         .map(|(i, name)| {

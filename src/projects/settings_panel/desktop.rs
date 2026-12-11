@@ -37,8 +37,8 @@ impl Gerdr {
     fn settings_rows(&self) -> Option<(String, Vec<Row>)> {
         let panel = self.ui.overlays.project_settings.as_ref()?;
         let project = self.projects.project(&panel.project)?;
-        let rows = rows::rows(panel.tab, project, &self.settings_known());
-        Some((project.name.clone(), panel.found(rows)))
+        let rows = panel.rows(project, &self.settings_known());
+        Some((project.name.clone(), rows))
     }
 
     /// How many rows the panel's list shows.
@@ -120,6 +120,7 @@ impl Gerdr {
             && let Some((to, repos)) = &panel.at
             // Gone elsewhere meanwhile, the selection stays there.
             && panel.tab == rows::place_tab(*to)
+            && !panel.finding()
         {
             let at = rows::place_row(*to, &all, repos);
             panel.settle(at, all.len(), page);

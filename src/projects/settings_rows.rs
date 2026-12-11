@@ -35,6 +35,9 @@ pub(crate) const REPOS: usize = 1;
 const FLOW: usize = 2;
 pub(super) const SANDBOX: usize = 3;
 
+/// The titles of the columns of what a search found, in every section.
+pub(super) const FOUND: [&str; 4] = ["Section", "Setting", "Value", "Shared"];
+
 /// The titles of section `tab`'s columns.
 pub(crate) fn columns(tab: usize) -> &'static [&'static str] {
     match tab {
@@ -76,6 +79,9 @@ pub(crate) fn pages_changed(
         })
         .collect()
 }
+
+/// What a repository that features leave alone says.
+const LEFT_OUT: &str = "Left out";
 
 /// The most branches a repository's menu lists.
 const BRANCHES: usize = 10;
@@ -198,6 +204,8 @@ pub enum Setting {
     Skills(Stage, Option<Vec<String>>),
     /// The machine it runs on, by its name in `[machines]` or `least busy`.
     Machine(Stage, Option<String>),
+    /// All three of a stage, in that order.
+    Stage(Stage, Option<String>, Option<Vec<String>>, Option<String>),
     /// The branch features start from in a repository.
     Base(String, Option<String>),
     /// Whether features leave a repository out.
@@ -288,6 +296,29 @@ impl Item {
         }
     }
 
+    /// The repository whose part of those items it shows; none for one
+    /// showing them whole.
+    fn repo(&self) -> Option<&str> {
+        match self {
+            Item::Repo(repo) | Item::Line(_, repo, _) | Item::AddLine(repo) => Some(repo),
+            _ => None,
+        }
+    }
+
+    /// Whether Del puts it back to its default, rather than taking it out
+    /// of a list.
+    pub(super) fn resets(&self) -> bool {
+        matches!(
+            self,
+            Item::Stage(_)
+                | Item::Repo(_)
+                | Item::Ship
+                | Item::Retro
+                | Item::SameReviewer
+                | Item::Timeout
+        )
+    }
+
     /// Whether it is a row adding to a list, so nothing of it is set.
     fn adds(&self) -> bool {
         matches!(
@@ -351,6 +382,12 @@ pub(crate) fn current(project: &Project, setting: &Setting) -> Setting {
         Setting::Agent(s, _) => Setting::Agent(*s, w.agents.get(s).cloned()),
         Setting::Skills(s, _) => Setting::Skills(*s, w.skills.get(s).cloned()),
         Setting::Machine(s, _) => Setting::Machine(*s, w.machines.get(s).cloned()),
+        Setting::Stage(s, ..) => Setting::Stage(
+            *s,
+            w.agents.get(s).cloned(),
+            w.skills.get(s).cloned(),
+            w.machines.get(s).cloned(),
+        ),
         Setting::Base(r, _) => Setting::Base(r.clone(), w.base.get(r).cloned()),
         Setting::Ignored(r, _) => Setting::Ignored(r.clone(), w.ignore.contains(r)),
         Setting::Ship(_) => Setting::Ship(w.ship),
@@ -381,6 +418,11 @@ pub(crate) fn put(project: &mut Project, to: Setting) {
         Setting::Agent(s, v) => set(&mut w.agents, s, v),
         Setting::Skills(s, v) => set(&mut w.skills, s, v),
         Setting::Machine(s, v) => set(&mut w.machines, s, v),
+        Setting::Stage(s, agent, skills, machine) => {
+            set(&mut w.agents, s, agent);
+            set(&mut w.skills, s, skills);
+            set(&mut w.machines, s, machine);
+        }
         Setting::Base(r, v) => set(&mut w.base, r, v),
         Setting::Ignored(r, true) => w.ignore.push(r),
         Setting::Ignored(r, false) => w.ignore.retain(|name| *name != r),
@@ -414,6 +456,8 @@ pub(crate) fn told(to: &Setting) -> String {
             format!("{} runs on the least busy machine", s.label())
         }
         Setting::Machine(s, Some(name)) => format!("{} runs on {name}", s.label()),
+        Setting::Stage(s, None, None, None) => format!("{} uses its defaults", s.label()),
+        Setting::Stage(s, ..) => format!("{} is set as it was", s.label()),
         Setting::Base(r, Some(branch)) => format!("Features of {r} start from {branch}"),
         Setting::Base(r, None) => format!("Features of {r} start from its default branch"),
         Setting::Ignored(r, true) => format!("Features leave {r} out"),
@@ -588,7 +632,7 @@ pub(crate) fn rows(tab: usize, project: &Project, known: &Known) -> Vec<Row> {
     let row = |item: Item, mut cells: Vec<String>| {
         cells.push(match item.shared() {
             [] => "Never shared".to_owned(),
-            keys => (mark_of(known.marks, keys)).map_or_else(String::new, |m| m.word().into()),
+            _ => mark_of(w, known.marks, &item).map_or_else(String::new, |m| m.word().into()),
         });
         Row {
             removable: removed(project, &item).is_some(),
@@ -607,7 +651,7 @@ pub(crate) fn rows(tab: usize, project: &Project, known: &Known) -> Vec<Row> {
                     (None, None) => "Its default branch".into(),
                 };
                 let changes = match (w.ignore.contains(&name), found) {
-                    (true, _) => "Left out",
+                    (true, _) => LEFT_OUT,
                     (false, Some(found)) if !found.optional => "Always",
                     _ => "Yes",
                 };
@@ -741,6 +785,40 @@ pub(crate) fn rows(tab: usize, project: &Project, known: &Known) -> Vec<Row> {
     }
 }
 
+/// Every section's rows, for a search, in the columns of `FOUND`.
+pub(super) fn all_rows(project: &Project, known: &Known) -> Vec<Row> {
+    let of = |tab: usize| {
+        (rows(tab, project, known).into_iter()).map(move |mut row| {
+            let mut cells = std::mem::take(&mut row.cells).into_iter();
+            let mut next = || cells.next().unwrap_or_default();
+            let (name, mut value) = (next(), next());
+            let shared = match tab {
+                AGENTS => {
+                    let (skills, machine) = (format!("skills: {}", next()), next());
+                    // A dash stands for what the stage doesn't have.
+                    let parts = match value.as_str() {
+                        "\u{2014}" => vec![machine],
+                        _ => vec![value, skills, machine],
+                    };
+                    let parts: Vec<_> = (parts.into_iter()).filter(|p| p != "\u{2014}").collect();
+                    value = parts.join("; ");
+                    "Never shared".to_owned()
+                }
+                REPOS => {
+                    if next() == LEFT_OUT {
+                        value.push_str(", left out");
+                    }
+                    next()
+                }
+                _ => next(),
+            };
+            row.cells = vec![SECTIONS[tab].to_owned(), name, value, shared];
+            row
+        })
+    };
+    (0..SECTIONS.len()).flat_map(of).collect()
+}
+
 /// The repositories the Repos section lists: those found, and those a
 /// setting names.
 fn repo_names(w: &Workflow, found: &[RepoLook]) -> Vec<String> {
@@ -849,13 +927,31 @@ fn ticket_text(t: &TicketRepo) -> String {
     }
 }
 
-/// How an item of `keys` differs from the shared file, the team's change
-/// first.
-fn mark_of(marks: &[SharedMark], keys: &[&str]) -> Option<Mark> {
-    let of = || (marks.iter()).filter(|m| keys.contains(&m.key.as_str()));
-    of().find(|m| m.mark == Mark::SharedChanged)
-        .or_else(|| of().next())
-        .map(|m| m.mark)
+/// The marks that `item` shows, each with how its own part stands: a
+/// repository's row shows only what differs of that repository.
+fn marks_of<'a>(w: &Workflow, marks: &'a [SharedMark], item: &Item) -> Vec<(&'a SharedMark, Mark)> {
+    // A list with lines shows its mark on them, not on the row adding one.
+    let on_lines = |key: &str, repo: &str| {
+        matches!(item, Item::AddLine(_))
+            && (List::ALL.into_iter())
+                .any(|l| l.shared().contains(&key) && !lines(w, l, repo).is_empty())
+    };
+    (marks.iter())
+        .filter(|m| item.shared().contains(&m.key.as_str()))
+        .filter_map(|m| match item.repo() {
+            None => Some((m, m.mark)),
+            Some(repo) if on_lines(&m.key, repo) => None,
+            Some(repo) => Some((m, *m.parts.get(repo)?)),
+        })
+        .collect()
+}
+
+/// How `item` differs from the shared file, the team's change first.
+fn mark_of(w: &Workflow, marks: &[SharedMark], item: &Item) -> Option<Mark> {
+    let of = marks_of(w, marks, item);
+    (of.iter().find(|(_, mark)| *mark == Mark::SharedChanged))
+        .or_else(|| of.first())
+        .map(|(_, mark)| *mark)
 }
 
 /// What takes `item` of `project` away: its list without it, or nothing
@@ -863,6 +959,7 @@ fn mark_of(marks: &[SharedMark], keys: &[&str]) -> Option<Mark> {
 pub(super) fn removed(project: &Project, item: &Item) -> Option<Setting> {
     let w = &project.workflow;
     let to = match item {
+        Item::Stage(stage) => Setting::Stage(*stage, None, None, None),
         Item::Repo(name) => Setting::Base(name.clone(), None),
         Item::Ship => Setting::Ship(None),
         Item::Retro => Setting::Retro(Retro::Offer),
@@ -1110,7 +1207,14 @@ pub(crate) fn menu(project: &Project, item: &Item, known: &Known) -> Vec<MenuIte
     let w = &project.workflow;
     let edit = |label: &str| MenuItem::new(label, MenuAction::EditSetting(item.clone()));
     let mut items = match item {
-        Item::Stage(stage) => stage_menu(project, *stage, known),
+        Item::Stage(stage) => {
+            let mut items = stage_menu(project, *stage, known);
+            if let Some(to) = removed(project, item) {
+                items.push(MenuItem::note("All of them"));
+                items.push(tick(project, "Reset to the defaults", false, to, false));
+            }
+            items
+        }
         Item::Repo(name) => {
             let base = |to: Option<String>| Setting::Base(name.clone(), to);
             let found = known.repos.iter().find(|r| r.name == *name);
@@ -1223,14 +1327,17 @@ pub(crate) fn menu(project: &Project, item: &Item, known: &Known) -> Vec<MenuIte
                 }
             }
             if let Some(to) = removed(project, item) {
-                items.push(tick(project, "Remove", false, to, false));
+                let label = match item.resets() {
+                    true => "Reset to the default",
+                    false => "Remove",
+                };
+                items.push(tick(project, label, false, to, false));
             }
             items
         }
     };
-    let marks = (known.marks.iter()).filter(|m| item.shared().contains(&m.key.as_str()));
-    let shared: Vec<MenuItem> = marks
-        .map(|m| match m.mark {
+    let shared: Vec<MenuItem> = (marks_of(w, known.marks, item).into_iter())
+        .map(|(m, _)| match m.mark {
             Mark::SharedChanged => MenuItem::new(
                 &format!("Take shared {}", m.label),
                 MenuAction::TakeShared(Some(m.key.clone())),
@@ -1328,7 +1435,9 @@ fn agent_rows(workflow: &Workflow, known: &Known) -> Vec<Row> {
             };
             Row {
                 item: Item::Stage(stage),
-                removable: false,
+                removable: workflow.agents.contains_key(&stage)
+                    || workflow.skills.contains_key(&stage)
+                    || workflow.machines.contains_key(&stage),
                 cells: vec![stage.label().to_owned(), agent, skills, machine],
             }
         })
@@ -1707,6 +1816,7 @@ mod tests {
             key: "before_start".into(),
             label: "start commands".into(),
             mark: Mark::Changed,
+            parts: BTreeMap::new(),
             record: None,
         }];
         let known = Known {
@@ -1725,6 +1835,88 @@ mod tests {
             .collect();
         assert!(actions.contains(&MenuAction::RunStartCommands("p".into())));
         assert!(actions.contains(&MenuAction::PortShared("before_start".into())));
+    }
+
+    #[test]
+    fn a_repository_is_marked_only_for_what_differs_of_it() {
+        let skills = nothing();
+        let mark = |key: &str, repo: &str| SharedMark {
+            key: key.into(),
+            label: key.into(),
+            mark: Mark::SharedChanged,
+            parts: [(repo.to_owned(), Mark::OnlyYours)].into(),
+            record: None,
+        };
+        let marks = [
+            mark("workflow.base", "api"),
+            mark("workflow.verify", "api"),
+            mark("workflow.setup", "web"),
+        ];
+        let known = Known {
+            marks: &marks,
+            ..known(&[], &skills)
+        };
+        let mut p = project();
+        for repo in ["api", "web"] {
+            put(&mut p, Setting::Base(repo.into(), Some("dev".into())));
+            let check = vec!["true".into()];
+            put(&mut p, Setting::Lines(List::Checks, repo.into(), check));
+        }
+        let said: Vec<Vec<String>> = (rows(REPOS, &p, &known).into_iter())
+            .filter(|r| r.cells[3] == "Only yours")
+            .map(|r| r.cells[..1].to_vec())
+            .collect();
+        // web's setup is only in the shared file: the row adding one says so.
+        assert_eq!(
+            said,
+            [["api (not found)"], ["api: check"], ["web: add\u{2026}"]]
+        );
+        let offers = |repo: &str| {
+            (menu(&p, &Item::Repo(repo.into()), &known).iter())
+                .any(|i| matches!(i.action, MenuAction::TakeShared(_)))
+        };
+        assert!(offers("api") && !offers("web"));
+    }
+
+    #[test]
+    fn a_stage_resets_to_its_defaults_and_back() {
+        let skills = nothing();
+        let known = known(&[], &skills);
+        let mut p = project();
+        let item = Item::Stage(Stage::Build);
+        let removable = |p: &Project| {
+            let rows = rows(AGENTS, p, &known);
+            rows.iter().find(|r| r.item == item).unwrap().removable
+        };
+        assert!(!removable(&p));
+        put(&mut p, Setting::Agent(Stage::Build, Some("Codex".into())));
+        put(&mut p, Setting::Machine(Stage::Build, Some("box".into())));
+        assert!(removable(&p));
+        let to = removed(&p, &item).unwrap();
+        let (set, was) = (p.clone(), current(&p, &to));
+        put(&mut p, to);
+        assert_eq!(p, project());
+        put(&mut p, was);
+        assert_eq!(p, set);
+    }
+
+    #[test]
+    fn a_search_has_every_sections_rows() {
+        let skills = nothing();
+        let known = known(&[], &skills);
+        let mut p = project();
+        p.workflow.ignore = vec!["docs".into()];
+        let all = all_rows(&p, &known);
+        assert!(all.iter().all(|r| r.cells.len() == FOUND.len()));
+        for section in SECTIONS {
+            assert!(all.iter().any(|r| r.cells[0] == section), "{section}");
+        }
+        let verify = Item::Stage(Stage::Verify);
+        let verify = all.iter().find(|r| r.item == verify).unwrap();
+        assert_eq!(verify.cells[2], "This machine (default)");
+        let docs = Item::Repo("docs".into());
+        let docs = all.iter().find(|r| r.item == docs).unwrap();
+        assert!(docs.cells[2].ends_with(", left out"));
     }
 
     #[test]
