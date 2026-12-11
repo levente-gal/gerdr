@@ -11,6 +11,7 @@
 
 #[cfg(test)]
 pub(crate) mod fixtures;
+pub(crate) mod clones;
 pub(crate) mod home;
 pub(crate) mod home_setup;
 pub(crate) mod hooks;

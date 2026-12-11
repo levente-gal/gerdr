@@ -295,6 +295,7 @@ async function project(p) {
     ${d.error ? `<p class="error small">${esc(d.error)}</p>` : ""}
     ${d.repos.length ? `<div class="group">${d.repos.map((r) => `<a class="row" href="${href("repo", p, r.name)}"><span class="two"><span><b>${esc(r.name)}</b></span>
       <span class="quiet small">${esc(repoState(r))}</span></span><span class="chev">›</span></a>`).join("")}</div>` : ""}
+    ${missingSection(d.missing)}
     <a class="new-link" href="${href("settings", p)}">Project settings</a>`;
   const headMenu = `<details class="menu"><summary aria-label="More">⋯</summary><div class="menu-list">
     <button data-project="rename">Rename…</button><button class="danger" data-project="forget">Forget…</button></div></details>`;
@@ -310,6 +311,31 @@ document.addEventListener("click", async (e) => {
     const name = await sheetAsk({ title: "Rename the project", field: true, value: was, go: "Rename", draft: `rename ${p}` });
     if (name && name !== was) await ask("/api/project-rename", { p, name });
   } else if (await ask("/api/project-forget", { p })) location.hash = "#/";
+});
+
+// A team project's repositories not cloned yet, and how the scripts that
+// cloned and set up the last ones went.
+function missingSection(m) {
+  const states = { running: "Cloning…", done: "Cloned and set up" };
+  const ran = m.cloning.map((c) => `<details class="repo-file" data-id="${esc(`clone ${c.folder}`)}"${repoOpen.has(`clone ${c.folder}`) ? " open" : ""}><summary class="row"><span class="path">${esc(c.folder)}</span>
+      <span class="small${c.state === "failed" ? " t-error" : ""}">${esc(states[c.state] || `Failed with exit code ${c.code}`)}</span></summary>
+      <div class="term-box short"><pre class="term">${esc(c.log)}</pre></div></details>`).join("");
+  const running = m.cloning.some((c) => c.state === "running");
+  const repos = m.repos.map((r) => `<div class="row"><span class="two"><span><b>${esc(r.folder)}</b></span>
+      <span class="quiet small">${esc(r.url)}${r.setup.length ? ` · then ${esc(r.setup.join("; "))}` : ""}</span></span></div>`).join("");
+  return (ran ? `<h2>Cloning <span class="count">${m.cloning.length}</span></h2>${ran}
+      ${running ? "" : `<div class="buttons"><button data-missing="dismiss">Dismiss</button></div>`}` : "")
+    + (m.repos.length ? `<h2>Missing repositories <span class="count">${m.repos.length}</span></h2>
+      <p class="quiet small">The project's shared file lists these, but they aren't in its folder yet.</p>
+      <div class="group">${repos}</div>
+      ${running ? "" : `<div class="buttons"><button class="primary" data-missing="clone">Clone and set up…</button></div>`}` : "");
+}
+document.addEventListener("click", async (e) => {
+  const b = e.target.closest("button[data-missing]");
+  if (!b) return;
+  b.disabled = true;
+  await ask("/api/missing", { p: here()[1], what: b.dataset.missing });
+  b.disabled = false;
 });
 
 // What runs of a project: its run commands, each with its console.
@@ -457,6 +483,12 @@ async function addForm(at) {
       <label>Name <span class="quiet">(optional)</span><input name="name" autocomplete="off" placeholder="${esc(d.name)}"></label>
       <div class="buttons"><button class="primary">Add project</button><button type="button" data-look>Show folders</button></div>
     </form>
+    <form id="clonef" class="form card">
+      <label>Clone a repository into ${esc(d.shown)}<input name="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="git@github.com:owner/repo.git, or owner/repo"></label>
+      <label>Name <span class="quiet">(optional)</span><input name="name" autocomplete="off"></label>
+      <input type="hidden" name="into" value="${esc(d.path)}">
+      <div class="buttons"><button class="primary">Clone</button></div>
+    </form>
     <h2>Folders in ${esc(d.shown)}</h2>
     <div class="group">${d.up ? row(d.up, "‹ Up", "") : ""}${d.folders.map((f) => row(f.path, f.name, f.repo ? "repository" : "")).join("")}</div>
     ${d.folders.length ? "" : `<p class="quiet">No folders in it.</p>`}`;
@@ -471,9 +503,14 @@ async function look(form) {
 }
 async function addProject(form) {
   const button = form.querySelector("button.primary");
+  const clone = form.id === "clonef", was = button.textContent;
   button.disabled = true;
-  const a = await post("/api/project-add", { folder: form.elements.folder.value, name: form.elements.name.value });
+  if (clone) button.textContent = "Cloning…";
+  const a = clone
+    ? await post("/api/project-clone", { url: form.elements.url.value, into: form.elements.into.value, name: form.elements.name.value })
+    : await post("/api/project-add", { folder: form.elements.folder.value, name: form.elements.name.value });
   button.disabled = false;
+  button.textContent = was;
   if (a.error) return say([{ text: a.error }], true);
   say(a.said || []);
   location.hash = href("p", a.id);
@@ -2300,7 +2337,7 @@ document.addEventListener("submit", async (e) => {
     e.preventDefault();
     return startFeature(e.target);
   }
-  if (e.target.id === "addf") {
+  if (e.target.id === "addf" || e.target.id === "clonef") {
     e.preventDefault();
     return addProject(e.target);
   }

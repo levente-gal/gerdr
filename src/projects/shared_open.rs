@@ -106,7 +106,7 @@ impl Gerdr {
             return;
         }
         tracing::warn!("{} not there yet", missing.join(", "));
-        let repos = super::shared_clone::missing(&home, &shared.repos).len();
+        let repos = super::clones::missing(&home, &shared.repos).len();
         if repos > 0 {
             let text = format!(
                 "{} not there yet: clone the repos they're in",

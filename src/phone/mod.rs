@@ -18,6 +18,7 @@ pub(crate) mod control;
 pub(crate) mod devices;
 mod flow_link;
 mod manage;
+mod clone;
 mod repos;
 pub(crate) mod sandbox_lan;
 mod settings;
@@ -600,6 +601,12 @@ fn act(target: &str, body: &[u8], host: &str, from: &str) -> Reply {
         "/api/settings" => settings::change(&project, Value::Object(args)),
         "/api/new" => create(&project, Value::Object(args)),
         "/api/project-add" => manage::add(&text("folder"), &text("name")),
+        "/api/project-clone" => clone::project(&text("url"), &text("into"), &text("name")),
+        "/api/missing" => {
+            let what = text("what");
+            let confirm = args.get("confirm").and_then(Value::as_bool) == Some(true);
+            clone::act(&project, &what, confirm)
+        }
         "/api/project-rename" => manage::rename(&project, &text("name")),
         "/api/project-forget" => {
             let confirm = args.get("confirm").and_then(Value::as_bool) == Some(true);

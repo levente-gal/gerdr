@@ -76,6 +76,7 @@ pub(super) fn page(id: &str) -> Reply {
         "repos": repos,
         "run": run,
         "error": error,
+        "missing": super::clone::missing(&project),
     }))
 }
 
@@ -179,7 +180,7 @@ pub(super) fn console(id: &str, command: &str) -> Reply {
 }
 
 /// The folder `typed` names, `~` being the home folder.
-fn folder(typed: &str) -> Result<PathBuf, String> {
+pub(super) fn folder(typed: &str) -> Result<PathBuf, String> {
     let dir = menu::expand(typed, home_dir().as_deref()).ok_or("Write a folder")?;
     let there = dir.canonicalize().ok().filter(|dir| dir.is_dir());
     there.ok_or_else(|| format!("There is no folder {}", shown(&dir)))
@@ -219,7 +220,7 @@ pub(super) fn folders(typed: &str) -> Reply {
 }
 
 /// The record of the workspace on `dir`, for a window to open.
-fn unopened(id: String, dir: &Path) -> WorkspaceRecord {
+pub(super) fn unopened(id: String, dir: &Path) -> WorkspaceRecord {
     WorkspaceRecord {
         id,
         herdr_id: None,
