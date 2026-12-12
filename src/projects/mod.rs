@@ -232,6 +232,9 @@ struct Books {
     daemon: bool,
     /// It didn't answer: see `Store::daemon_down`.
     down: bool,
+    /// Per project id, why its settings file couldn't be read, as last
+    /// logged: each reread reads it again, the log says it once.
+    unreadable: BTreeMap<String, String>,
 }
 
 /// Bookkeeping, not part of what a store holds.
@@ -1251,10 +1254,19 @@ impl Store {
     /// still works.
     fn own_settings(&mut self, project: &mut Project, was: Option<String>) {
         let id = project.id.clone();
-        let own = settings::read(&self.books.root(), &id).unwrap_or_else(|err| {
-            tracing::warn!("reading project {id}'s settings: {err}");
-            None
-        });
+        let own = match settings::read(&self.books.root(), &id) {
+            Ok(own) => {
+                self.books.unreadable.remove(&id);
+                own
+            }
+            Err(err) => {
+                if self.books.unreadable.get(&id) != Some(&err) {
+                    tracing::warn!("reading project {id}'s settings: {err}");
+                    self.books.unreadable.insert(id.clone(), err);
+                }
+                None
+            }
+        };
         let file = settings::ProjectSettings::of(project);
         let stamp = file.stamp();
         let edited = was.is_some_and(|was| was != stamp);
@@ -1292,6 +1304,11 @@ impl Store {
     /// The flow daemon holds project `id`'s settings, of stamp `stamp`.
     pub fn settings_sent(&mut self, id: &str, stamp: String) {
         self.books.settings.insert(id.to_owned(), stamp);
+    }
+
+    /// Where project `id`'s settings file is.
+    pub fn settings_file(&self, id: &str) -> PathBuf {
+        settings::path(&self.books.root(), id)
     }
 
     /// The flow daemon's settings of project `id` are `now`: here too, from
@@ -3184,6 +3201,22 @@ mod tests {
             },
             ..store
         }
+    }
+
+    #[test]
+    fn a_broken_settings_file_is_logged_once_until_it_reads() {
+        let root = scratch("broken-settings");
+        at(&root, two()).save();
+        std::fs::write(settings::path(&root, "web"), b"{\"before_start\": \"ma").unwrap();
+        let (store, _) = Store::load_from(&root, || None);
+        let why = store.books.unreadable.get("web").cloned();
+        assert!(why.is_some());
+        // Read again on each reread: still the one error, not said again.
+        let store = store.reread().store;
+        assert_eq!(store.books.unreadable.get("web"), why.as_ref());
+        let own = settings::ProjectSettings::of(&two().projects[1]);
+        settings::write(&root, "web", &own).unwrap();
+        assert!(store.reread().store.books.unreadable.is_empty());
     }
 
     #[test]

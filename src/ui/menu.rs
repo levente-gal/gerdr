@@ -180,6 +180,8 @@ pub enum MenuAction {
     CopyPath(PathBuf),
     /// A project's shared file, opened (see `Gerdr::share_project`).
     OpenSharedFile(PathBuf),
+    /// A project's settings file, opened to fix it by hand.
+    OpenSettingsFile(PathBuf),
     Theme(ThemeMode),
     /// Start again what pane `id` of the active tab waits for, after it
     /// failed to show a window (or its window went away).

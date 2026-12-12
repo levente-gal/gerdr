@@ -174,6 +174,11 @@ impl Gerdr {
             MenuAction::OpenSharedFile(path) => {
                 self.open_in_zed(&path, crate::panes::launch::Place::Tab, "the shared file")
             }
+            MenuAction::OpenSettingsFile(path) => self.open_in_zed(
+                &path,
+                crate::panes::launch::Place::Tab,
+                "the project's settings file",
+            ),
             MenuAction::AttachProject(id) => self.attach_project(&id),
             MenuAction::OpenSettings => self.open_settings(crate::panes::launch::Place::Tab),
             MenuAction::OpenLog => self.open_log(crate::panes::launch::Place::Tab),
