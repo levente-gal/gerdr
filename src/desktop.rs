@@ -2299,25 +2299,6 @@ impl Gerdr {
     /// `GIT_INTERVAL` those that could have changed (see `GitWatch::due`),
     /// off the event loop.
     fn watch_git(&mut self) {
-        let (tx, rx): (_, Channel<state::GitRound>) = channel::channel();
-        let read = self.loop_handle.insert_source(rx, |event, _, state| {
-            if let channel::Event::Msg((asked, git)) = event {
-                // Folders no longer shown go; those not asked keep what they had.
-                let dirs = state.git_dirs();
-                let status = &mut state.git.status;
-                status.retain(|dir, _| dirs.contains(dir) && !asked.contains(dir));
-                status.extend(git.into_iter().map(|(dir, git)| (dir, Arc::new(git))));
-                state.git.read_at.retain(|dir, _| dirs.contains(dir));
-                state.git.pending = false;
-                state.worktrees_read();
-                state.repos_read();
-                state.ci_roots_changed();
-                if std::mem::take(&mut state.git.again) {
-                    state.refresh_git();
-                }
-            }
-        });
-        self.git.read = Some(tx);
         let timer = self
             .loop_handle
             .insert_source(Timer::immediate(), move |_, _, state| {
@@ -2327,11 +2308,25 @@ impl Gerdr {
                 }
                 TimeoutAction::ToDuration(GIT_INTERVAL)
             });
-        if let Err(err) = read
-            .map_err(|e| e.to_string())
-            .and(timer.map_err(|e| e.to_string()))
-        {
+        if let Err(err) = timer {
             tracing::warn!("git status: {err}");
+        }
+    }
+
+    /// A round of Git status came in, of the folders `asked`.
+    pub(crate) fn git_read(&mut self, asked: Vec<PathBuf>, git: HashMap<PathBuf, git::GitStatus>) {
+        // Folders no longer shown go; those not asked keep what they had.
+        let dirs = self.git_dirs();
+        let status = &mut self.git.status;
+        status.retain(|dir, _| dirs.contains(dir) && !asked.contains(dir));
+        status.extend(git.into_iter().map(|(dir, git)| (dir, Arc::new(git))));
+        self.git.read_at.retain(|dir, _| dirs.contains(dir));
+        self.git.pending = false;
+        self.worktrees_read();
+        self.repos_read();
+        self.ci_roots_changed();
+        if std::mem::take(&mut self.git.again) {
+            self.refresh_git();
         }
     }
 
@@ -2348,9 +2343,6 @@ impl Gerdr {
     /// Read the Git status of the workspace folders off the event loop:
     /// `all` of them, or those that could have changed.
     fn read_git(&mut self, all: bool) {
-        let Some(tx) = self.git.read.clone() else {
-            return;
-        };
         let now = Instant::now();
         // What agents at work may be changing.
         let working = self
@@ -2375,11 +2367,7 @@ impl Gerdr {
         for dir in &dirs {
             self.git.read_at.insert(dir.clone(), now);
         }
-        self.git.pending = true;
-        let asked = dirs.clone();
-        git::read_all(dirs, move |git| {
-            let _ = tx.send((asked, git));
-        });
+        self.git.pending = self.git_work(git::work::Work::Status { dirs });
     }
 
     /// The folders whose Git status is read: the workspaces' and those the
@@ -7323,7 +7311,6 @@ fn new_gerdr(
             status: HashMap::new(),
             pending: false,
             again: false,
-            read: None,
             repo_pages: HashMap::new(),
             read_at: HashMap::new(),
             busy_at: HashMap::new(),

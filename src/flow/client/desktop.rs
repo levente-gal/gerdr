@@ -799,6 +799,11 @@ impl Gerdr {
         self.flow_start();
     }
 
+    /// A daemon was started, and isn't listening yet.
+    pub(crate) fn flow_starting(&self) -> bool {
+        self.flow.starting
+    }
+
     /// Whether the daemon was found not running, and not started since.
     pub(crate) fn flow_is_down(&self) -> bool {
         self.flow.told
@@ -806,12 +811,12 @@ impl Gerdr {
 
     /// Say the daemon isn't running: with a toast unless one is shown, and
     /// in the problems until it runs again.
-    fn flow_down(&mut self) {
+    pub(crate) fn flow_down(&mut self) {
         self.flow_rejoin();
         if !std::mem::replace(&mut self.flow.told, true) {
             crate::problems::report(
                 PROBLEM,
-                "The flow daemon isn't running: features and projects aren't saved until it runs again",
+                "The flow daemon isn't running: features and projects aren't saved, and git isn't read or run, until it runs again",
             );
         }
         if self.ui.toasts.iter().any(|t| t.text == NOT_RUNNING) {

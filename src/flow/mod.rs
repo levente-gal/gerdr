@@ -39,7 +39,7 @@ use crate::sys::ipc::{Listener, Stream};
 
 /// What a desktop and the daemon must both speak; a daemon of another is
 /// told to quit.
-pub const PROTOCOL: u32 = 15;
+pub const PROTOCOL: u32 = 16;
 
 /// The command line option that runs the daemon.
 pub const COMMAND: &str = "--flow";
@@ -175,6 +175,12 @@ pub enum Request {
     /// to add them. Answered `Done` with how they stand, or `Refused`.
     LiveHooks {
         ask: crate::agents::integrations::live_hooks::Ask,
+    },
+    /// Do `work` in git for this client (ADR 0026). Not answered: what it
+    /// comes to is sent as `Reply::Git`, on this connection, as it comes.
+    /// A connection asking this asks nothing else after its hello.
+    Git {
+        work: Box<crate::git::work::Work>,
     },
     Quit,
 }
@@ -702,6 +708,10 @@ pub enum Reply {
     },
     Error {
         why: String,
+    },
+    /// What git work asked on this connection came to (`Request::Git`).
+    Git {
+        event: Box<crate::git::repos::RepoEvent>,
     },
     /// What an agent pane says for a web client's chat (`Request::Chat`).
     Chat {
@@ -2420,6 +2430,9 @@ fn connection(id: u64, stream: Stream, state: &Mutex<Daemon>, path: &Path) {
     };
     let mut out = stream;
     let mut kind = ClientKind::Desktop;
+    // Made on the connection's first git work: it writes what that comes
+    // to on a stream of its own, one line at a time.
+    let mut worker: Option<crate::git::work::Worker> = None;
     for line in BufReader::new(read).lines() {
         let Ok(line) = line else { break };
         let mut saved = None;
@@ -2448,6 +2461,16 @@ fn connection(id: u64, stream: Stream, state: &Mutex<Daemon>, path: &Path) {
                     }
                     Err(why) => Reply::Error { why },
                 }
+            }
+            Ok(Request::Git { work }) => {
+                if worker.is_none() {
+                    let Ok(write) = out.try_clone() else { break };
+                    worker = Some(git_worker(write));
+                }
+                if let Some(worker) = &worker {
+                    worker.run(*work);
+                }
+                continue;
             }
             // Read off the lock: git may take a while.
             Ok(Request::DiffOf {
@@ -2558,6 +2581,7 @@ fn connection(id: u64, stream: Stream, state: &Mutex<Daemon>, path: &Path) {
                         continue;
                     }
                     Request::Quit
+                    | Request::Git { .. }
                     | Request::DiffOf { .. }
                     | Request::SaveProject { .. }
                     | Request::ForgetProject { .. } => unreachable!(),
@@ -2582,6 +2606,47 @@ fn connection(id: u64, stream: Stream, state: &Mutex<Daemon>, path: &Path) {
     if let Ok(mut daemon) = state.lock() {
         daemon.state.subscribers.retain(|s| s.id != id);
     }
+}
+
+/// A worker doing a connection's git work, writing what it comes to on
+/// `write` (`Request::Git`); what runs in each repository is written too,
+/// as it changes, while the worker or its work is there.
+fn git_worker(write: Stream) -> crate::git::work::Worker {
+    use crate::git::repos::RepoEvent;
+    let write = std::sync::Arc::new(Mutex::new(write));
+    let say = move |write: &Mutex<Stream>, event: RepoEvent| {
+        let line = json(&Reply::Git {
+            event: Box::new(event),
+        });
+        let mut write = write.lock().unwrap_or_else(PoisonError::into_inner);
+        writeln!(write, "{line}")
+    };
+    // Held by the worker alone: once its connection and work are gone,
+    // so is this.
+    let turns = std::sync::Arc::downgrade(&write);
+    let spawned = std::thread::Builder::new()
+        .name("git turns".into())
+        .spawn(move || {
+            let mut told = Vec::new();
+            while let Some(write) = turns.upgrade() {
+                let now = crate::git::runner::turns();
+                if now != told {
+                    told = now.clone();
+                    if say(&write, RepoEvent::Turns(now)).is_err() {
+                        return;
+                    }
+                }
+                drop(write);
+                std::thread::sleep(Duration::from_millis(500));
+            }
+        });
+    if let Err(err) = spawned {
+        tracing::warn!("flow: watching git turns: {err}");
+    }
+    crate::git::work::Worker::new(std::sync::Arc::new(move |event| {
+        // Gone: what is left of its work still runs, told to no one.
+        let _ = say(&write, event);
+    }))
 }
 
 fn json(reply: &Reply) -> String {
@@ -2624,6 +2689,36 @@ impl Daemon {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn git_work_asked_on_a_connection_is_told_on_it() {
+        let t = std::env::temp_dir().join(format!("gerdr-git-link-{}", std::process::id()));
+        let (daemon, _client) = Daemon::in_test(t.clone());
+        let state = Mutex::new(daemon);
+        let (mut desk, there) = Stream::pair().unwrap();
+        let path = t.join("flow.sock");
+        std::thread::scope(|scope| {
+            scope.spawn(|| connection(9, there, &state, &path));
+            let mut link = desk.try_clone().unwrap();
+            let work = crate::git::work::Work::Status {
+                dirs: vec![t.clone()],
+            };
+            crate::flow::client::git_ask(&mut link, &work).unwrap();
+            // Other tests' turns may be told first.
+            let mut lines = BufReader::new(desk.try_clone().unwrap()).lines();
+            let told = lines.find_map(|line| match serde_json::from_str(&line.ok()?).ok()? {
+                Reply::Git { event } if crate::git::work::ends_work(&event) => Some(*event),
+                _ => None,
+            });
+            desk.shutdown(std::net::Shutdown::Both).unwrap();
+            assert!(matches!(
+                told,
+                Some(crate::git::repos::RepoEvent::Status { ref asked, .. })
+                    if asked == std::slice::from_ref(&t)
+            ));
+        });
+        let _ = std::fs::remove_dir_all(&t);
+    }
 
     fn feature(project: &str, slug: &str) -> Feature {
         Feature {

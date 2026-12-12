@@ -1,7 +1,7 @@
 //! What a gerdr with a window adds to `diff`.
 
 use super::*;
-use crate::git::diff_read::{self, Arrived, Ticket};
+use crate::git::diff_read::{Arrived, Ticket};
 
 impl crate::Gerdr {
     /// Which diff is on show (see `Shown`).
@@ -206,23 +206,13 @@ impl crate::Gerdr {
             return;
         }
         let last = wd.diff.seen(&wd.root).cloned();
-        let Some(tx) = self.repos_sender() else {
-            return;
-        };
         let Some(ticket) = self.repos.wd_reads.want(&target) else {
             return;
         };
-        diff_read::spawn(tx, move || {
-            let got = match &target {
-                Target::Commit(root, oid) => Got::Fresh(None, commit_read(root, oid)),
-                Target::Worktree(root, against) => worktree_read(root, against, last),
-                Target::Feature(..) => unreachable!("read by feature_diff_read"),
-            };
-            crate::git::repos::RepoEvent::WorktreeDiff {
-                target,
-                ticket,
-                got,
-            }
+        self.git_work(crate::git::work::Work::WorktreeDiff {
+            target,
+            ticket,
+            last,
         });
     }
 

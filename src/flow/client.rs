@@ -374,6 +374,52 @@ fn told(project: &str, problems: Vec<(String, String)>, moved: usize) {
     crate::feature::store::add_moved(moved);
 }
 
+/// A connection of its own doing git work for this client (ADR 0026):
+/// `Request::Git` is written on what this answers; what the work comes to
+/// is handed to `tell`, and once the daemon is gone, `lost`.
+pub(crate) fn git_link(
+    tell: crate::git::work::Tell,
+    lost: impl FnOnce() + Send + 'static,
+) -> Result<Stream, String> {
+    let (conn, ours) = Conn::open(None).map_err(|e| e.to_string())?;
+    ours?;
+    let Conn { mut read, write } = conn;
+    read.get_ref()
+        .set_read_timeout(None)
+        .map_err(|e| e.to_string())?;
+    std::thread::Builder::new()
+        .name("git work".into())
+        .spawn(move || {
+            let mut line = String::new();
+            loop {
+                line.clear();
+                match read.read_line(&mut line) {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) => match serde_json::from_str::<Reply>(&line) {
+                        Ok(Reply::Git { event }) => tell(*event),
+                        Ok(other) => tracing::warn!("git link: unexpected {other:?}"),
+                        Err(err) => tracing::warn!("git link: unread: {err}"),
+                    },
+                }
+            }
+            lost();
+        })
+        .map_err(|e| e.to_string())?;
+    Ok(write)
+}
+
+/// Ask `work` of the daemon on a link `git_link` made.
+pub(crate) fn git_ask(link: &mut Stream, work: &crate::git::work::Work) -> std::io::Result<()> {
+    /// `Request::Git`, borrowing its work.
+    #[derive(serde::Serialize)]
+    #[serde(rename_all = "snake_case")]
+    enum Ask<'a> {
+        Git { work: &'a crate::git::work::Work },
+    }
+    let line = serde_json::to_string(&Ask::Git { work }).map_err(std::io::Error::other)?;
+    writeln!(link, "{line}")
+}
+
 /// Hear the changes of `projects` on a connection of its own, passed to the
 /// loop by `tx`.
 fn subscribe(

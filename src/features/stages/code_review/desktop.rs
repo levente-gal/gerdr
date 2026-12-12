@@ -4,7 +4,7 @@ use super::*;
 use crate::{
     Gerdr,
     features::stages::doc_review::DocFile,
-    git::diff_read::{self, Arrived, Got, Target},
+    git::diff_read::{Arrived, Got, Target},
 };
 
 impl Gerdr {
@@ -380,9 +380,6 @@ impl Gerdr {
         };
         let kept: BTreeMap<String, BTreeMap<String, String>> =
             (repos.iter()).map(|r| (r.key(), kept(&r.key()))).collect();
-        let Some(tx) = self.repos_sender() else {
-            return;
-        };
         // One read at a time: the next once it is in.
         let target = Target::Feature(project.clone(), slug.clone());
         let Some(ticket) = self.repos.wd_reads.want(&target) else {
@@ -404,27 +401,17 @@ impl Gerdr {
                 wd.place_findings(env);
             }
         }
-        diff_read::spawn(tx, move || {
-            let read = |r: &Repo| match span.as_ref().and_then(|ends| ends.get(&r.key())) {
-                Some((from, to)) => Some(viewed::read_span(&r.worktree, from, to.as_deref())),
-                None => viewed::read(
-                    r,
-                    kept.get(&r.key()).unwrap_or(&BTreeMap::new()),
-                    seen.get(&r.key()),
-                ),
-            };
-            // A repository standing as last read is left as it shows.
-            let repos = (repos.iter())
-                .filter_map(|r| Some((r.key(), r.worktree.clone(), read(r)?)))
-                .collect();
-            let read = Read {
+        self.git_work(crate::git::work::Work::FeatureDiff(Box::new(
+            crate::git::work::FeatureDiff {
                 project,
                 slug,
                 ticket,
                 repos,
-            };
-            crate::git::repos::RepoEvent::FeatureDiff(Box::new(read))
-        });
+                span,
+                kept,
+                seen,
+            },
+        )));
     }
 
     /// A read of a feature's repositories came back: shown if its code

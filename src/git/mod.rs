@@ -10,6 +10,7 @@ pub(crate) mod diff_view;
 pub(crate) mod identity;
 pub(crate) mod repos;
 pub(crate) mod runner;
+pub(crate) mod work;
 pub(crate) mod worktrees;
 
 use std::{
@@ -23,7 +24,7 @@ use std::{
 use crate::git::runner::Reach;
 
 /// Where a folder's repository stands.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct GitStatus {
     /// The checked-out branch; `None` on a detached HEAD.
     pub branch: Option<String>,
@@ -76,7 +77,7 @@ pub struct GitStatus {
 }
 
 /// A file `git status` lists.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Change {
     /// From the worktree's top folder, as git prints it with `-z` (not
     /// quoted). An untracked folder ends in `/`.
@@ -96,7 +97,7 @@ impl Change {
 }
 
 /// An operation stopped half-way, waiting to be continued or aborted.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum InProgress {
     Merge,
     /// At commit `step` of `total`.
@@ -109,7 +110,7 @@ pub enum InProgress {
 }
 
 /// A worktree of the repository a folder is in.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Worktree {
     pub path: PathBuf,
     /// The commit checked out.
@@ -767,7 +768,7 @@ pub fn give_back(
 
 /// An untracked file or folder of a worktree, for a checkout to bring
 /// along or leave behind.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Untracked {
     /// From the worktree's top folder; a folder, all of it untracked, ends
     /// in `/`.

@@ -23,7 +23,7 @@ const WORD_ALIKE: f32 = 0.3;
 type Words = Vec<Range<usize>>;
 
 /// One file's changes.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct FileDiff {
     /// From the repository's top folder.
     pub path: String,
@@ -44,7 +44,7 @@ pub struct FileDiff {
 }
 
 /// A run of changed lines with the lines around them.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Hunk {
     /// What git says the lines are in, after the second `@@`: often the
     /// function's first line.
@@ -75,7 +75,7 @@ fn span(start: usize, len: usize) -> Option<std::ops::RangeInclusive<usize>> {
     (start > 0 && len > 0).then(|| start..=start + len - 1)
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Line {
     pub kind: LineKind,
     /// Without its `+`, `-` or space, tabs as four spaces.

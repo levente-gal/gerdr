@@ -265,7 +265,7 @@ pub struct Counts {
 pub type Lines = HashMap<(String, String), Counts>;
 
 /// What a read off the UI thread brings back (`RepoEvent::FeatureDiff`).
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub struct Read {
     pub project: String,
     pub slug: String,
@@ -273,6 +273,38 @@ pub struct Read {
     pub ticket: Ticket,
     /// Per touched repository: its name, worktree and what was read.
     pub repos: Vec<(String, PathBuf, Result<viewed::Read, String>)>,
+}
+
+/// Read the touched repositories `asked` names, for a feature's code
+/// review; slow, run it off the UI thread. A repository standing as its
+/// last read is left out: it shows as it does.
+pub(crate) fn read_feature(asked: crate::git::work::FeatureDiff) -> Read {
+    let crate::git::work::FeatureDiff {
+        project,
+        slug,
+        ticket,
+        repos,
+        span,
+        kept,
+        seen,
+    } = asked;
+    let read = |r: &Repo| match span.as_ref().and_then(|ends| ends.get(&r.key())) {
+        Some((from, to)) => Some(viewed::read_span(&r.worktree, from, to.as_deref())),
+        None => viewed::read(
+            r,
+            kept.get(&r.key()).unwrap_or(&BTreeMap::new()),
+            seen.get(&r.key()),
+        ),
+    };
+    let repos = (repos.iter())
+        .filter_map(|r| Some((r.key(), r.worktree.clone(), read(r)?)))
+        .collect();
+    Read {
+        project,
+        slug,
+        ticket,
+        repos,
+    }
 }
 
 /// What a feature's diff keeps of where the feature stands.

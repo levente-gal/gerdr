@@ -4,7 +4,7 @@ use super::*;
 use crate::{
     Gerdr,
     geometry::{Logical, Point},
-    git::{Untracked, runner::Turn},
+    git::{Untracked, work::Work},
     overlay::Overlay,
     ui::{menu::MenuAction, toast::ToastHit, tooltip::Tooltip},
 };
@@ -295,36 +295,27 @@ impl Gerdr {
             }
             Outcome::Checkout(path) => {
                 let Some(item) = find(&path) else { return };
-                let (_, all) =
-                    (self.git).worktree_items(&self.workspaces, self.active_workspace, None);
-                let main = all.into_iter().find(|i| i.wt.path == item.main);
-                let Some(main) = main else { return };
-                if let Err(why) = git::checkout_check(&main.wt, &item.wt) {
-                    return self.toast(why, Level::Warning);
-                }
-                let files = git::untracked(&item.wt.path);
-                if files.is_empty() {
-                    self.checkout_worktree(item, main.wt.name(), Vec::new());
-                } else {
-                    self.ask_checkout(item.wt, &item.main, main.wt.name(), files);
-                }
+                let Some(main) = self.main_item(&item) else {
+                    return;
+                };
+                let (main, wt) = (main.wt, item.wt);
+                self.git_work(Work::WorktreeLook {
+                    main,
+                    wt,
+                    squash: false,
+                });
             }
             Outcome::Merge(path) => {
                 let Some(item) = find(&path) else { return };
-                if let Err(why) = git::squash_check(&item.main, &item.wt) {
-                    return self.toast(why, Level::Warning);
-                }
-                let Some(branch) = item.wt.branch.clone() else {
+                let Some(main) = self.main_item(&item) else {
                     return;
                 };
-                self.close_worktrees();
-                let heading = format!("Squash {branch} into {}?", item.target);
-                let about = format!("Its commits go into {} as one commit", item.target);
-                let id = item.wt.path.to_string_lossy().into_owned();
-                let squash = crate::features::stages::finding_dialog::Squash::Worktree {
-                    path: item.wt.path,
-                };
-                self.ask_squash_message("", "", &id, heading, about, branch, squash);
+                let (main, wt) = (main.wt, item.wt);
+                self.git_work(Work::WorktreeLook {
+                    main,
+                    wt,
+                    squash: true,
+                });
             }
             Outcome::Delete { path, force } => {
                 if let Some(item) = find(&path) {
@@ -346,6 +337,81 @@ impl Gerdr {
                 self.toast("Copied the path".into(), Level::Info);
             }
             Outcome::Refresh => self.refresh_git(),
+        }
+    }
+
+    /// The main worktree of `item`'s repository, as the list has it.
+    fn main_item(&self, item: &Item) -> Option<Item> {
+        let (_, all) = (self.git).worktree_items(&self.workspaces, self.active_workspace, None);
+        all.into_iter().find(|i| i.wt.path == item.main)
+    }
+
+    /// Worktree `path`, as the list has it now.
+    fn worktree_item(&self, path: &Path) -> Option<Item> {
+        let (_, items) = (self.git).worktree_items(&self.workspaces, self.active_workspace, None);
+        items.into_iter().find(|i| i.wt.path == path)
+    }
+
+    /// The look before checking worktree `path` out came back: refused,
+    /// done, or its untracked files asked about first.
+    fn checkout_looked(&mut self, path: &Path, result: Result<Vec<Untracked>, String>) {
+        let files = match result {
+            Ok(files) => files,
+            Err(why) => return self.toast(why, Level::Warning),
+        };
+        let Some(item) = self.worktree_item(path) else {
+            return;
+        };
+        let Some(main) = self.main_item(&item) else {
+            return;
+        };
+        if files.is_empty() {
+            self.checkout_worktree(item, main.wt.name(), Vec::new());
+        } else {
+            self.ask_checkout(item.wt, &item.main, main.wt.name(), files);
+        }
+    }
+
+    /// The look before squashing worktree `path` came back: refused, or
+    /// its commit message asked for.
+    fn squash_looked(&mut self, path: &Path, result: Result<(), String>) {
+        if let Err(why) = result {
+            return self.toast(why, Level::Warning);
+        }
+        let Some(item) = self.worktree_item(path) else {
+            return;
+        };
+        let Some(branch) = item.wt.branch.clone() else {
+            return;
+        };
+        self.close_worktrees();
+        let heading = format!("Squash {branch} into {}?", item.target);
+        let about = format!("Its commits go into {} as one commit", item.target);
+        let id = item.wt.path.to_string_lossy().into_owned();
+        let squash =
+            crate::features::stages::finding_dialog::Squash::Worktree { path: item.wt.path };
+        self.ask_squash_message("", "", &id, heading, about, branch, squash);
+    }
+
+    /// What git work on worktrees came to.
+    pub(crate) fn worktree_work_done(&mut self, done: Done) {
+        match done {
+            Done::CheckoutLooked { path, result } => self.checkout_looked(&path, result),
+            Done::SquashLooked { path, result } => self.squash_looked(&path, result),
+            Done::Deleted(deleted) => self.worktrees_deleted(deleted),
+            Done::CheckedOut {
+                path,
+                said,
+                result,
+                brought,
+            } => self.worktree_checked_out(&path, said, result, brought),
+            Done::Squashed {
+                path,
+                name,
+                target,
+                msg,
+                result,
+            } => self.worktree_squashed(path, (&name, &target), msg, result),
         }
     }
 
@@ -418,9 +484,6 @@ impl Gerdr {
         if self.worktree_jobs.busy.contains_key(&item.wt.path) {
             return;
         }
-        let Some(tx) = self.done_sender() else {
-            return;
-        };
         let Some(branch) = item.wt.branch.clone() else {
             return;
         };
@@ -432,26 +495,17 @@ impl Gerdr {
             ),
             None => format!("Checked out {branch} in {main_name}"),
         };
-        self.worktree_jobs
-            .busy
-            .insert(item.wt.path.clone(), "checking out…");
-        std::thread::spawn(move || {
-            let (result, brought) = {
-                let _turn = Turn::take(&item.common, "a worktree checkout");
-                let result = git::checkout_in_main(&item.main, &item.wt);
-                let brought = match result {
-                    Ok(()) => git::bring_untracked(&item.wt.path, &item.main, &files),
-                    Err(_) => Ok(0),
-                };
-                (result, brought)
-            };
-            let _ = tx.send(Done::CheckedOut {
-                path: item.wt.path,
-                said,
-                result,
-                brought,
-            });
-        });
+        let path = item.wt.path.clone();
+        let asked = Work::WorktreeCheckout {
+            main: item.main,
+            wt: item.wt,
+            common: item.common,
+            files,
+            said,
+        };
+        if self.git_work(asked) {
+            self.worktree_jobs.busy.insert(path, "checking out…");
+        }
     }
 
     /// The pane or workspace still in worktree `wt`, by its name, if any:
@@ -510,62 +564,15 @@ impl Gerdr {
         if doomed.is_empty() {
             return;
         }
-        let Some(tx) = self.done_sender() else {
-            return;
-        };
-        for item in &doomed {
-            self.worktree_jobs
-                .busy
-                .insert(item.wt.path.clone(), "deleting…");
-        }
-        std::thread::spawn(move || {
-            let deleted = doomed
-                .into_iter()
-                .map(|item| {
-                    let result = {
-                        let _turn = Turn::take(&item.common, "a worktree delete");
-                        git::remove_worktree(&item.main, &item.wt, force)
-                    };
-                    (item.wt.name(), item.wt.path, result)
-                })
-                .collect();
-            let _ = tx.send(Done::Deleted(deleted));
-        });
-    }
-
-    /// Where the deletes' and checkouts' threads send what they came to;
-    /// set up the first time.
-    fn done_sender(&mut self) -> Option<channel::Sender<Done>> {
-        if self.worktree_jobs.done.is_none() {
-            let (tx, rx) = channel::channel::<Done>();
-            let inserted = self
-                .loop_handle
-                .insert_source(rx, |event, _, state| match event {
-                    channel::Event::Msg(Done::Deleted(deleted)) => state.worktrees_deleted(deleted),
-                    channel::Event::Msg(Done::CheckedOut {
-                        path,
-                        said,
-                        result,
-                        brought,
-                    }) => state.worktree_checked_out(&path, said, result, brought),
-                    channel::Event::Msg(Done::Squashed {
-                        path,
-                        name,
-                        target,
-                        msg,
-                        result,
-                    }) => state.worktree_squashed(path, (&name, &target), msg, result),
-                    channel::Event::Closed => {}
-                });
-            match inserted {
-                Ok(_) => self.worktree_jobs.done = Some(tx),
-                Err(err) => {
-                    tracing::warn!("working on worktrees: {err}");
-                    return None;
-                }
+        let paths: Vec<PathBuf> = doomed.iter().map(|i| i.wt.path.clone()).collect();
+        let doomed = (doomed.into_iter())
+            .map(|item| (item.main, item.wt, item.common))
+            .collect();
+        if self.git_work(Work::WorktreeDelete { doomed, force }) {
+            for path in paths {
+                self.worktree_jobs.busy.insert(path, "deleting…");
             }
         }
-        self.worktree_jobs.done.clone()
     }
 
     /// A worktree's branch was checked out in the main worktree, or failed
@@ -597,32 +604,17 @@ impl Gerdr {
         if self.worktree_jobs.busy.contains_key(path) {
             return;
         }
-        let Some(tx) = self.done_sender() else {
-            return;
+        let asked = Work::WorktreeSquash {
+            main: item.main,
+            path: item.wt.path,
+            branch,
+            target: item.target,
+            msg: msg.to_owned(),
+            common: item.common,
         };
-        self.worktree_jobs
-            .busy
-            .insert(path.to_owned(), "squashing…");
-        let msg = msg.to_owned();
-        std::thread::spawn(move || {
-            let result = {
-                let _turn = Turn::take(&item.common, "a worktree squash");
-                crate::git::runner::squash_commit(&item.main, &branch, &msg, &[], &[])
-            };
-            let result = result.map(|_| ()).map_err(|failed| match failed.failure {
-                crate::git::runner::Failure::Conflict(files) if !files.is_empty() => {
-                    format!("it conflicts in {}", files.join(", "))
-                }
-                _ => failed.why,
-            });
-            let _ = tx.send(Done::Squashed {
-                path: item.wt.path,
-                name: branch,
-                target: item.target,
-                msg,
-                result,
-            });
-        });
+        if self.git_work(asked) {
+            (self.worktree_jobs.busy).insert(path.to_owned(), "squashing…");
+        }
     }
 
     /// A worktree's squash ran: once merged, `worktrees_read` says so.

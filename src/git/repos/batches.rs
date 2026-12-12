@@ -19,7 +19,10 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use crate::git::repos::RepoJobs;
+use serde::{Deserialize, Serialize};
+
+use crate::git::repos::{Found, MarkAt, RepoEvent};
+use crate::git::work::Tell;
 use crate::ui::menu::{MenuAction, MenuItem, MenuSpec};
 use crate::{
     chrome::{self, Hint, ReposButton, ReposView, SearchPart, Tone, TreeTool},
@@ -52,7 +55,8 @@ const SAY_DONE_AFTER: Duration = Duration::from_secs(5);
 const FETCH_AGE: Duration = Duration::from_secs(5 * 60);
 
 /// What a batch's thread needs for its part in one repository.
-struct Task {
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) struct Task {
     batch: u64,
     kind: BatchKind,
     job: Job,
@@ -67,6 +71,28 @@ struct Task {
     /// The git folder the repository's worktrees share: those of one
     /// repository take turns.
     common: Option<PathBuf>,
+}
+
+impl Task {
+    /// Batch `batch`'s part in `job`'s repository, standing as `status`.
+    pub(crate) fn new(
+        batch: u64,
+        kind: BatchKind,
+        job: Job,
+        status: &GitStatus,
+        undo: Option<(Head, Head, bool)>,
+    ) -> Self {
+        Task {
+            batch,
+            kind,
+            job,
+            remote: status.remote.clone(),
+            base: base_of(status),
+            op: status.op,
+            undo,
+            common: status.common_dir.clone(),
+        }
+    }
 }
 
 /// A batch's tasks waiting, and the repositories being worked in, by
@@ -463,6 +489,200 @@ fn fetch_in_turn(root: &Path, key: &Path) -> OpResult {
     runner::fetch_all(root)
 }
 
+/// Fetch `roots`, each in its repository's turn, all at once.
+fn fetch_each(roots: &[(PathBuf, PathBuf)]) {
+    std::thread::scope(|scope| {
+        for (root, key) in roots {
+            scope.spawn(move || fetch_in_turn(root, key));
+        }
+    });
+}
+
+/// Fetch `roots` (`one_per_repository`), then say so.
+pub(crate) fn run_fetch(roots: Vec<(PathBuf, PathBuf)>, tell: &Tell) {
+    fetch_each(&roots);
+    tell(RepoEvent::Fetched);
+}
+
+/// The check before batch `kind` over `jobs`: fetch `fetches` first, then
+/// judge each of `probes`; `found` are verdicts known already.
+pub(crate) fn run_check(
+    id: u64,
+    kind: BatchKind,
+    jobs: Vec<Job>,
+    found: Vec<(PathBuf, Verdict)>,
+    probes: Vec<(PathBuf, GitStatus)>,
+    fetches: Vec<(PathBuf, PathBuf)>,
+    tell: &Tell,
+) {
+    let mut verdicts = found;
+    if !fetches.is_empty() {
+        fetch_each(&fetches);
+        tell(RepoEvent::Fetched);
+    }
+    std::thread::scope(|scope| {
+        let kind = &kind;
+        let handles: Vec<_> = probes
+            .iter()
+            .map(|(root, status)| scope.spawn(move || verdict(kind, root, status)))
+            .collect();
+        for ((root, _), handle) in probes.iter().zip(handles) {
+            let verdict = handle
+                .join()
+                .unwrap_or_else(|_| Verdict::Blocked("the check failed".into()));
+            verdicts.push((root.clone(), verdict));
+        }
+    });
+    tell(RepoEvent::Checked {
+        id,
+        kind,
+        jobs,
+        verdicts,
+    });
+}
+
+/// Before creating branch `name` in `jobs`: fetch `fetches`, then look
+/// for the branch in each of `probes` (root, remote, branch checked out).
+pub(crate) fn run_look_for(
+    id: u64,
+    name: String,
+    jobs: Vec<Job>,
+    probes: Vec<(PathBuf, Option<String>, Option<String>)>,
+    fetches: Vec<(PathBuf, PathBuf)>,
+    tell: &Tell,
+) {
+    if !fetches.is_empty() {
+        fetch_each(&fetches);
+        tell(RepoEvent::Fetched);
+    }
+    let have = probes
+        .iter()
+        .filter_map(|(root, remote, on)| {
+            let found = if on.as_deref() == Some(name.as_str()) {
+                Found::On
+            } else if runner::has_ref(root, &format!("refs/heads/{name}")) {
+                Found::Local
+            } else {
+                let remote = remote.as_ref()?;
+                let at = format!("refs/remotes/{remote}/{name}");
+                runner::has_ref(root, &at).then(|| Found::Remote(remote.clone()))?
+            };
+            Some((root.clone(), found))
+        })
+        .collect();
+    tell(RepoEvent::Found {
+        id,
+        name,
+        jobs,
+        have,
+    });
+}
+
+/// Run `tasks`, a few repositories at a time, each on threads of its own;
+/// each one's progress and result are told. `stop` set, what runs is
+/// killed and the rest not run. `done` is called once all are.
+pub(crate) fn run_batch(
+    tasks: VecDeque<Task>,
+    stop: Arc<AtomicBool>,
+    tell: Tell,
+    done: impl Fn() + Send + Sync + 'static,
+) {
+    let threads = tasks.len().min(BATCH_THREADS);
+    let queue = Arc::new(Mutex::new(Queue {
+        tasks,
+        busy: Vec::new(),
+    }));
+    // The last thread out calls `done`.
+    let done = Arc::new(done);
+    let left = Arc::new(std::sync::atomic::AtomicUsize::new(threads));
+    for _ in 0..threads {
+        let (queue, tell, stop) = (queue.clone(), tell.clone(), stop.clone());
+        let (done, left) = (done.clone(), left.clone());
+        std::thread::spawn(move || {
+            while let Some(task) = Queue::next(&queue) {
+                let root = task.job.root.clone();
+                let step = |what: &str| {
+                    tell(RepoEvent::Step {
+                        batch: task.batch,
+                        root: root.clone(),
+                        what: what.to_owned(),
+                    });
+                };
+                // What its commands wait for is said too; stopped, they
+                // are killed.
+                let say = {
+                    let (tell, batch, root) = (tell.clone(), task.batch, root.clone());
+                    move |what: &str| {
+                        // "": a wait is over; the next step says what runs.
+                        if what.is_empty() {
+                            return;
+                        }
+                        tell(RepoEvent::Step {
+                            batch,
+                            root: root.clone(),
+                            what: what.to_owned(),
+                        });
+                    }
+                };
+                runner::watch(Some(runner::Watch {
+                    stop: stop.clone(),
+                    say: Box::new(say),
+                }));
+                // A fetch of the panel's own, or a check's, may run there
+                // still: the wait says so through `say`.
+                let key = task.common.clone().unwrap_or_else(|| root.clone());
+                let what = format!("the {}", task.kind.label().to_lowercase());
+                let turn = Turn::take_unless_stopped(&key, &what);
+                let stopped = turn.is_none() || stop.load(AtomicOrdering::Relaxed);
+                let before = (!stopped).then(|| runner::head(&root)).flatten();
+                let result = match stopped {
+                    true => Err(blocked(runner::STOPPED)),
+                    false => perform(&task, &step),
+                };
+                let after = (!stopped).then(|| runner::head(&root)).flatten();
+                let committed = matches!(
+                    task.kind,
+                    BatchKind::Commit { .. } | BatchKind::Amend { .. }
+                );
+                let staged_apart = match result.is_ok() && committed {
+                    true => runner::staged_apart(&root, &task.job.files),
+                    false => Vec::new(),
+                };
+                runner::watch(None);
+                drop(turn);
+                Queue::done(&queue, &task);
+                tell(RepoEvent::Finished {
+                    batch: task.batch,
+                    root,
+                    result,
+                    before,
+                    after,
+                    staged_apart,
+                });
+            }
+            if left.fetch_sub(1, AtomicOrdering::AcqRel) == 1 {
+                done();
+            }
+        });
+    }
+}
+
+/// The first commits to push (`ahead`) or pull of the checkout at `root`.
+pub(crate) fn run_mark_commits(root: PathBuf, ahead: bool, at: MarkAt, tell: &Tell) {
+    let range = if ahead {
+        "@{upstream}..HEAD"
+    } else {
+        "HEAD..@{upstream}"
+    };
+    let commits = runner::commits_between(&root, range, MARK_COMMITS);
+    tell(RepoEvent::MarkCommits {
+        root,
+        ahead,
+        at,
+        commits,
+    });
+}
+
 /// A few file names, then how many more.
 fn files(paths: &[String]) -> String {
     const SHOWN: usize = 3;
@@ -633,16 +853,17 @@ impl crate::git::repos::Repos {
     }
 
     /// Stop every batch running: their commands killed, the rest not run.
-    fn stop_batches(&mut self, jobs: &RepoJobs) {
+    /// The ids of those to stop.
+    fn stop_batches(&mut self) -> Vec<u64> {
         let running = (self.batch.iter_mut())
             .chain(&mut self.background)
             .filter(|b| !b.finished());
-        for batch in running {
-            batch.stopping = true;
-            if let Some(stop) = jobs.stops.get(&batch.id) {
-                stop.store(true, AtomicOrdering::Relaxed);
-            }
-        }
+        running
+            .map(|batch| {
+                batch.stopping = true;
+                batch.id
+            })
+            .collect()
     }
 
     /// The panel's batch again where it failed but in conflict: what
@@ -822,7 +1043,6 @@ mod tests {
 
     #[test]
     fn stopping_reaches_only_the_batches_still_running() {
-        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let mut repos = Repos {
             batch: Some(batch(1, BatchKind::Fetch, vec![run("/a", RunState::Done)])),
             ..Repos::default()
@@ -832,12 +1052,9 @@ mod tests {
             BatchKind::Fetch,
             vec![run("/b", RunState::Queued)],
         ));
-        let mut jobs = RepoJobs::default();
-        jobs.stops.insert(2, stop.clone());
-        repos.stop_batches(&jobs);
+        assert_eq!(repos.stop_batches(), [2]);
         assert!(!repos.batch.as_ref().is_some_and(|b| b.stopping));
         assert!(repos.background[0].stopping);
-        assert!(stop.load(AtomicOrdering::Relaxed));
     }
 
     #[test]
