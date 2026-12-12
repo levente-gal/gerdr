@@ -39,7 +39,7 @@ use crate::sys::ipc::{Listener, Stream};
 
 /// What a desktop and the daemon must both speak; a daemon of another is
 /// told to quit.
-pub const PROTOCOL: u32 = 17;
+pub const PROTOCOL: u32 = 18;
 
 /// The command line option that runs the daemon.
 pub const COMMAND: &str = "--flow";
@@ -175,6 +175,12 @@ pub enum Request {
     /// to add them. Answered `Done` with how they stand, or `Refused`.
     LiveHooks {
         ask: crate::agents::integrations::live_hooks::Ask,
+    },
+    /// The review comments of the repositories panel or of a worktree's
+    /// diff, kept by the daemon (ADR 0026). Answered `Done` with the
+    /// review asked for, else `Error`.
+    Review {
+        ask: crate::git::repos::review::Ask,
     },
     /// Do `work` in git for this client (ADR 0026). Not answered: what it
     /// comes to is sent as `Reply::Git`, on this connection, as it comes.
@@ -2572,6 +2578,17 @@ fn connection(id: u64, stream: Stream, state: &Mutex<Daemon>, path: &Path) {
                                 why,
                                 level: Level::Error,
                             },
+                        }
+                    }
+                    Request::Review { ask } => {
+                        let now = crate::sys::clock::now_secs();
+                        match crate::git::repos::review::answer(None, ask, now) {
+                            Ok(review) => Reply::Done {
+                                value: serde_json::to_value(review).unwrap_or_default(),
+                                said: Vec::new(),
+                                changed: Vec::new(),
+                            },
+                            Err(why) => Reply::Error { why },
                         }
                     }
                     Request::Facts { facts } => {

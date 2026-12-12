@@ -726,6 +726,25 @@ impl Gerdr {
         None
     }
 
+    /// Ask the flow daemon `ask` of the review files it keeps (ADR 0026):
+    /// the review asked for, else why not; a daemon down is raised as such.
+    pub(crate) fn flow_review(
+        &mut self,
+        ask: crate::git::repos::review::Ask,
+    ) -> Result<crate::git::repos::review::Review, String> {
+        match self.flow.call(&Request::Review { ask }, COMMAND_TIME) {
+            Ok(Reply::Done { value, .. }) => {
+                serde_json::from_value(value).map_err(|e| e.to_string())
+            }
+            Ok(Reply::Error { why }) => Err(why),
+            Ok(other) => Err(unexpected(&other)),
+            Err(err) => {
+                self.flow_down();
+                Err(err)
+            }
+        }
+    }
+
     /// Take record `held` from the daemon in place of the one here, unless
     /// it is already the one here. `told`: what the user is told it changed.
     fn flow_take(&mut self, held: Held, told: Option<String>) {

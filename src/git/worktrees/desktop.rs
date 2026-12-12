@@ -647,7 +647,13 @@ impl Gerdr {
         let mut ui = ui!(self);
         let paths = self.worktree_jobs.deleted(&mut ui, deleted);
         // Their review comments go with them.
-        self.repos.forget_worktree_reviews(&mut ui, &paths);
+        if !paths.is_empty()
+            && let Err(err) =
+                self.flow_review(crate::git::repos::review::Ask::ForgetWorktrees { paths })
+        {
+            tracing::warn!("dropping the worktrees' reviews: {err}");
+            self.toast(format!("Couldn't save the review: {err}"), Level::Error);
+        }
         self.refresh_git();
     }
 

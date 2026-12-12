@@ -153,9 +153,6 @@ pub struct Repos {
     pub(crate) register: crate::git::repos::diff_edit::Register,
     /// A worktree's diff, shown in the panel in its place, while open.
     pub(crate) worktree: Option<WorktreeDiff>,
-    /// The review comments written on worktrees' diffs, by worktree, as
-    /// saved: read once they are wanted.
-    pub(crate) worktree_reviews: Option<crate::git::repos::review::Worktrees>,
     /// The first commits to push (`true`) or pull of each repository, for
     /// the tooltips on its marks, by root: read when first hovered, read
     /// again once its counts or HEAD moved.

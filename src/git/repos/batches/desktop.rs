@@ -72,8 +72,14 @@ impl Gerdr {
             Some((project, panel)) if project == self.project => panel,
             _ => {
                 let mut panel = Panel::new(&self.repos.items);
-                if let Some(id) = &self.project {
-                    panel.diff.review = review::load(None, id);
+                if let Some(project) = self.project.clone() {
+                    match self.flow_review(review::Ask::Project { project }) {
+                        Ok(review) => panel.diff.review = review,
+                        Err(why) => {
+                            tracing::warn!("reading the review: {why}");
+                            panel.diff.review_unread = true;
+                        }
+                    }
                 }
                 panel
             }
@@ -216,12 +222,56 @@ impl Gerdr {
     }
 
     fn repos_save_review(&mut self) {
-        let (Some(panel), Some(id)) = (self.repos.panel.as_ref(), self.project.as_deref()) else {
+        let (Some(panel), Some(project)) = (self.repos.panel.as_ref(), self.project.clone()) else {
             return;
         };
-        if let Err(err) = review::save(None, id, &panel.diff.review) {
+        let (unread, review) = (panel.diff.review_unread, panel.diff.review.clone());
+        let read = review::Ask::Project {
+            project: project.clone(),
+        };
+        let Some(review) = self.review_caught_up(unread, read, review) else {
+            return;
+        };
+        if unread && let Some(panel) = self.repos.panel.as_mut() {
+            panel.diff.review = review.clone();
+            panel.diff.review_unread = false;
+        }
+        if let Err(err) = self.flow_review(review::Ask::KeepProject { project, review }) {
             tracing::warn!("saving the review: {err}");
             self.toast(format!("Couldn't save the review: {err}"), Level::Error);
+        }
+    }
+
+    /// `review` as it is to be kept. When what was kept of it couldn't be
+    /// read before (`unread`), it is read now (`read`) and the comments
+    /// written since are added; `None`, the user told, while it still
+    /// can't be: saving then would lose what was kept.
+    pub(crate) fn review_caught_up(
+        &mut self,
+        unread: bool,
+        read: review::Ask,
+        review: review::Review,
+    ) -> Option<review::Review> {
+        if !unread {
+            return Some(review);
+        }
+        match self.flow_review(read) {
+            Ok(mut kept) => {
+                for comment in review.comments {
+                    if !kept.comments.contains(&comment) {
+                        kept.comments.push(comment);
+                    }
+                }
+                Some(kept)
+            }
+            Err(why) => {
+                tracing::warn!("reading the review: {why}");
+                self.toast(
+                    format!("Couldn't save the review: what was kept couldn't be read: {why}"),
+                    Level::Error,
+                );
+                None
+            }
         }
     }
 
