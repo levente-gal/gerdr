@@ -1893,7 +1893,16 @@ fn issues(project: &str) -> Reply {
 
 /// The projects gerdr keeps, as saved.
 fn projects() -> Vec<Project> {
-    projects::Store::load().0.projects
+    listed().0
+}
+
+/// Every project, and why none are listed when the store can't be read
+/// (the log has the reason).
+fn listed() -> (Vec<Project>, Option<&'static str>) {
+    let (store, loaded) = projects::Store::load();
+    let error = (loaded == projects::Loaded::Failed)
+        .then_some("Couldn't read gerdr's projects, so none are listed. gerdr's log says why.");
+    (store.projects, error)
 }
 
 /// How the flow view says the agent in `pane` of `project` does, while it

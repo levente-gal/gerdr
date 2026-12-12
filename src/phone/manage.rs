@@ -36,7 +36,7 @@ fn in_window(id: &str) -> bool {
 
 /// Every project, the one last used first.
 pub(super) fn list() -> Reply {
-    let mut all = super::projects();
+    let (mut all, error) = super::listed();
     all.sort_by_key(|p| std::cmp::Reverse(p.last_used));
     let rows: Vec<Value> = (all.iter())
         .map(|p| {
@@ -48,7 +48,7 @@ pub(super) fn list() -> Reply {
             })
         })
         .collect();
-    Reply::json(&json!({ "projects": rows }))
+    Reply::json(&json!({ "projects": rows, "error": error }))
 }
 
 /// Project `id`'s page.

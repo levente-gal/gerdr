@@ -258,12 +258,12 @@ function featureCards(d, at = "") {
 
 // The list: wide, its features are the sidebar's, so the page has the rest.
 async function list() {
-  const [d, { projects }, hooks] = await Promise.all([features(), get("/api/projects"),
+  const [d, listed, hooks] = await Promise.all([features(), get("/api/projects"),
     writable ? get("/api/hooks").catch(() => null) : null]);
   let html = d.problems.map((p) => `<p class="error">${esc(p)}</p>`).join("");
   html += hooksCard(hooks);
   if (!wide()) html += featureCards(d);
-  html += projectCards(projects, d.features);
+  html += projectCards(listed, d.features);
   html += d.agents.map(workspaceAgents).join("");
   html += await pushCard();
   return { title: "gerdr", html };
@@ -292,7 +292,7 @@ document.addEventListener("click", async (e) => {
 });
 
 // The projects, the one last used first: each opens its page.
-function projectCards(projects, features) {
+function projectCards({ projects, error }, features) {
   const line = (x) => {
     const mine = features.filter((f) => f.project === x.id);
     const waits = mine.filter((f) => f.waits).length;
@@ -302,7 +302,7 @@ function projectCards(projects, features) {
   return `<h2>Projects <span class="count">${projects.length}</span></h2>` + projects.map((x) =>
     `<a class="card" href="${href("p", x.id)}"><div class="top"><span class="name">${esc(x.name)}</span></div>
       ${x.folder ? `<div class="meta">${esc(x.folder)}</div>` : ""}<div class="status"><span class="line">${esc(line(x))}</span></div></a>`).join("") +
-    (projects.length ? "" : `<p class="quiet">No projects.</p>`) + `<a class="new-link" href="#/add">Add a project</a>`
+    (error ? `<p class="error">${esc(error)}</p>` : projects.length ? "" : `<p class="quiet">No projects.</p>`) + `<a class="new-link" href="#/add">Add a project</a>`
     + `<a class="new-link" href="#/home-new">New project with a home repository</a>`;
 }
 
@@ -1248,10 +1248,11 @@ async function newForm(p) {
 let settingsRead = null;
 async function settings(p, path) {
   if (!p) {
-    const all = (await get("/api/settings")).projects;
+    const { projects: all, error } = await get("/api/settings");
     if (all.length !== 1) {
       const links = all.map((x) => `<a class="card" href="${href("settings", x.id)}"><span class="name">${esc(x.name)}</span></a>`);
-      return { title: "Project settings", back: "#/", html: links.join("") || `<p class="quiet">No projects.</p>` };
+      return { title: "Project settings", back: "#/", html: error ? `<p class="error">${esc(error)}</p>`
+        : links.join("") || `<p class="quiet">No projects.</p>` };
     }
     p = all[0].id;
   }

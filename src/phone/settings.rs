@@ -150,10 +150,11 @@ fn look(project: &Project) -> Result<Look, String> {
 /// The settings page of project `id`; with none, the projects to pick from.
 pub(super) fn page(id: &str) -> Reply {
     if id.is_empty() {
-        let all: Vec<Value> = (projects().iter())
+        let (all, error) = super::listed();
+        let all: Vec<Value> = (all.iter())
             .map(|p| json!({ "id": p.id, "name": p.name }))
             .collect();
-        return Reply::json(&json!({ "projects": all }));
+        return Reply::json(&json!({ "projects": all, "error": error }));
     }
     match Seen::read(id) {
         Ok(seen) => Reply::json(&page_json(&seen)),
