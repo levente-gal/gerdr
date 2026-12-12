@@ -1794,7 +1794,7 @@ mod tests {
 
     #[test]
     fn a_removal_refused_leaves_the_features_panes_open() {
-        let root = root("refused");
+        let root = root("removal-refused");
         let (mut engine, fake) = engine(&root);
         let feature = Feature {
             project: "p".into(),
