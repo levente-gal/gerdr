@@ -860,6 +860,7 @@ function listen() {
     }, 150);
   };
   // What the flow said with no window there to say it.
+  // shortcut: a page polling, or opened after, misses it; keep it in the feature's history if that bites.
   events.addEventListener("said", (e) => say([JSON.parse(e.data)]));
   // It tries again by itself; till then, pages poll.
   events.onerror = () => { live = false; };
