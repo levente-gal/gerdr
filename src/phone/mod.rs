@@ -14,12 +14,12 @@
 //! so a web page can't reach it by rebinding a name of its own to localhost.
 
 mod chat;
+mod clone;
 pub(crate) mod control;
 pub(crate) mod devices;
 mod flow_link;
-mod manage;
-mod clone;
 mod home;
+mod manage;
 mod repos;
 pub(crate) mod sandbox_lan;
 mod settings;

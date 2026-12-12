@@ -402,7 +402,8 @@ impl Gerdr {
             Then::TrustStart { id, enter, seen } => {
                 // Changed since it asked: not trusted, so going on asks again.
                 let project = self.projects.project(&id);
-                if let Some(project) = project.filter(|p| crate::projects::trust::digest(p) == seen) {
+                if let Some(project) = project.filter(|p| crate::projects::trust::digest(p) == seen)
+                {
                     crate::projects::trust::trust(project);
                 }
                 match enter {
