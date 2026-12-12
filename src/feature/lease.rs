@@ -1099,7 +1099,16 @@ mod tests {
         let lock = crate::projects::lock::ProjectLock::take(&lock_dir(&t.0), "p").unwrap();
         assert_eq!(sh(&open_script(&data, "p")).trim(), "HELD");
         drop(lock);
-        assert_eq!(sh(&open_script(&data, "p")).trim(), "FREE");
+        // A program another test thread starts meanwhile holds the lock's
+        // file until it runs: free a moment later.
+        let free = (0..50).any(|_| {
+            let free = sh(&open_script(&data, "p")).trim() == "FREE";
+            if !free {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            free
+        });
+        assert!(free);
     }
 
     fn git(dir: &Path, args: &[&str]) -> String {
