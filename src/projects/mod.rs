@@ -27,6 +27,7 @@ pub(crate) mod reload;
 pub(crate) mod rename;
 pub(crate) mod restart;
 pub(crate) mod run_commands;
+pub(crate) mod trust;
 pub(crate) mod services;
 pub(crate) mod settings;
 pub(crate) mod settings_panel;

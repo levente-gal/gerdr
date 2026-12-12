@@ -64,6 +64,13 @@ pub enum Then {
     CloseOldAgentTabs(Vec<u64>),
     /// Stop what `Stops` says of this project (see `Gerdr::stop_project`).
     StopProject(String, Stops),
+    /// Trust what this project runs (see `projects::trust`), then show it
+    /// as `Gerdr::enter_project` does with `enter` (pick, folders), or,
+    /// without, run its start commands.
+    TrustStart {
+        id: String,
+        enter: Option<(bool, Vec<std::path::PathBuf>)>,
+    },
     /// Stop this project's session and apps, then forget it (see
     /// `Gerdr::forget_project`).
     ForgetProject(String),
@@ -279,6 +286,7 @@ impl Then {
         !matches!(
             self,
             Then::TakeOver(..)
+                | Then::TrustStart { .. }
                 | Then::PortShared { .. }
                 | Then::ChangeProjectId(..)
                 | Then::ImportProfile(..)
