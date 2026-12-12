@@ -39,6 +39,10 @@ impl Notifier {
     /// Connect to the session bus and listen for clicks. Blocks until the bus
     /// has answered, which it does at once.
     pub fn connect(settings: Notifications) -> Result<Self, String> {
+        // A test's notes would pop up on the user's real desktop.
+        if cfg!(test) {
+            return Err("no notifications under test".into());
+        }
         Self::open(settings).map_err(|err| err.to_string())
     }
 

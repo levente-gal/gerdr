@@ -202,6 +202,10 @@ impl Pusher {
         std::thread::spawn(move || {
             // The user is away: what fails waits on the "!" badge.
             for note in rx {
+                // A test's notes would reach the user's real phones.
+                if cfg!(test) {
+                    continue;
+                }
                 match send_all(&note) {
                     Ok(_) => crate::problems::clear(PROBLEM),
                     Err(err) => crate::problems::report(
