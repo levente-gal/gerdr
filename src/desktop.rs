@@ -6362,7 +6362,10 @@ impl Gerdr {
                 .and_then(|id| self.projects.project(id))
         {
             let line = Hook::AfterStop.line(project);
-            if !line.is_empty() && !projects::trust::trusted(project) {
+            let unreadable = self.projects.settings_unreadable(&project.id);
+            if let Some(why) = unreadable.filter(|_| !line.is_empty()) {
+                tracing::warn!("not running {}'s stop commands: {why}", project.id);
+            } else if !line.is_empty() && !projects::trust::trusted(project) {
                 tracing::warn!("not running {}'s stop commands: they aren't trusted", project.id);
             } else if !line.is_empty() {
                 let dir = projects::home::dir(project);
@@ -6518,6 +6521,12 @@ impl Gerdr {
         };
         let line = hook.line(project).to_owned();
         if line.is_empty() || (hook == Hook::BeforeStart && self.life.starting.contains(id)) {
+            return false;
+        }
+        // What it holds may be older than the file the user sees.
+        if let Some(why) = self.projects.settings_unreadable(id) {
+            let why = projects::run_commands::unreadable(&project.name, &why);
+            self.show_warning(why);
             return false;
         }
         // Asked before it starts (see `enter_project`); one running since

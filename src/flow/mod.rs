@@ -1635,10 +1635,17 @@ impl Daemon {
             let at = std::fs::metadata(settings::path(&root, &id))
                 .and_then(|m| m.modified())
                 .ok();
-            // The first look only notes when: there is nothing to compare.
+            // The first look only notes when, and whether it reads: there
+            // is nothing to compare.
             match self.settings_files.insert(id.clone(), at) {
                 Some(before) if before != at => {}
-                _ => continue,
+                Some(_) => continue,
+                None => {
+                    if settings::read(&root, &id).is_err() {
+                        self.settings_broken.insert(id);
+                    }
+                    continue;
+                }
             }
             let now = match settings::read(&root, &id) {
                 Ok(Some(now)) => now,
@@ -3100,6 +3107,41 @@ mod tests {
         settings::write(&root, "p", &edited).unwrap();
         touch(20);
         assert!(daemon.settings_tick().is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_settings_file_broken_at_the_first_look_is_told_once_mended() {
+        use crate::projects::settings::{self, ProjectSettings};
+        let root = root();
+        std::fs::create_dir_all(root.join("projects")).unwrap();
+        let mut daemon = Daemon {
+            state: State::new(Some(root.clone()), 1),
+            engine: engine::Engine::new(Box::new(engine::Fake::default())),
+            synced: None,
+            settings_at: settings_changed(),
+            listed: None,
+            notifier: None,
+            pusher: None,
+            kept_read: BTreeSet::new(),
+            settings_files: Default::default(),
+            settings_broken: BTreeSet::new(),
+            idle_since: None,
+            lines: None,
+            live: Default::default(),
+        };
+        let project = crate::projects::Project::new("p".into(), "p".into());
+        daemon.engine.projects.projects.push(project.clone());
+        std::fs::write(settings::path(&root, "p"), "{ \"after_stop\": ").unwrap();
+        assert!(daemon.settings_tick().is_empty());
+        // Mended to just what it held.
+        settings::write(&root, "p", &ProjectSettings::of(&project)).unwrap();
+        let later = std::time::SystemTime::now() + Duration::from_secs(5);
+        let file = std::fs::File::options()
+            .append(true)
+            .open(settings::path(&root, "p"));
+        file.unwrap().set_modified(later).unwrap();
+        assert_eq!(daemon.settings_tick(), ["p"]);
         let _ = std::fs::remove_dir_all(&root);
     }
 

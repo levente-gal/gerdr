@@ -1319,6 +1319,11 @@ impl Store {
         settings::path(&self.books.root(), id)
     }
 
+    /// Why project `id`'s settings file doesn't read now, if it doesn't.
+    pub fn settings_unreadable(&self, id: &str) -> Option<String> {
+        settings::read(&self.books.root(), id).err()
+    }
+
     /// The flow daemon's settings of project `id` are `now`: here too, from
     /// now on. Whether they changed anything.
     pub fn settings_came(&mut self, id: &str, now: settings::ProjectSettings) -> bool {
