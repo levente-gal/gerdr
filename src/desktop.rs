@@ -5666,6 +5666,17 @@ impl Gerdr {
                     && !panes::herdr::is_running(&project.session)
             };
             let still_starting = self.life.starting.contains(id);
+            // Its start and stop commands may come from a shared file.
+            let hooks = [Hook::BeforeStart, Hook::AfterStop]
+                .into_iter()
+                .any(|hook| !hook.line(project).is_empty());
+            if !still_starting
+                && hooks
+                && !panes::herdr::is_running(&project.session)
+                && !projects::trust::trusted(project)
+            {
+                return self.ask_trust(id, Some((pick, folders)));
+            }
             if still_starting || cold() {
                 self.life.pending_enter = Some(PendingEnter {
                     id: id.to_owned(),
@@ -6284,6 +6295,7 @@ impl Gerdr {
             return tracing::warn!("not forgetting project {id}: it is the one shown");
         }
         self.drop_home_setup(id);
+        projects::trust::untrust(id);
         self.projects.projects.retain(|p| p.id != id);
         if self.projects.last_active.as_deref() == Some(id) {
             self.projects.last_active = None;
@@ -6350,7 +6362,9 @@ impl Gerdr {
                 .and_then(|id| self.projects.project(id))
         {
             let line = Hook::AfterStop.line(project);
-            if !line.is_empty() {
+            if !line.is_empty() && !projects::trust::trusted(project) {
+                tracing::warn!("not running {}'s stop commands: they aren't trusted", project.id);
+            } else if !line.is_empty() {
                 let dir = projects::home::dir(project);
                 projects::hooks::spawn_detached(&project.id, Hook::AfterStop, line, &dir);
             }
@@ -6506,6 +6520,16 @@ impl Gerdr {
         if line.is_empty() || (hook == Hook::BeforeStart && self.life.starting.contains(id)) {
             return false;
         }
+        // Asked before it starts (see `enter_project`); one running since
+        // before trust was asked for, or changed since, is said.
+        if !projects::trust::trusted(project) {
+            let name = project.name.clone();
+            self.show_warning(format!(
+                "Didn't run {name}'s {}: they aren't trusted. Open {name} while it's stopped to see them",
+                hook.label()
+            ));
+            return false;
+        }
         // One just made from a shared file has no workspace yet: its home.
         let dir = (self.life.open_shared.as_ref())
             .filter(|(of, _)| of == id)
@@ -6546,6 +6570,8 @@ impl Gerdr {
             self.show_notice(format!("{name} has no start commands"));
         } else if self.life.starting.contains(id) {
             self.show_notice(format!("{name}'s start commands are running"));
+        } else if !projects::trust::trusted(project) {
+            self.ask_trust(id, None);
         } else if self.run_hook(id, Hook::BeforeStart) {
             self.show_notice(format!("Running {name}'s start commands…"));
         }

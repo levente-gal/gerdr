@@ -154,6 +154,20 @@ impl Gerdr {
         );
     }
 
+    /// Ask whether to trust the commands project `id` runs before running
+    /// any (see `Then::TrustStart`).
+    pub(crate) fn ask_trust(&mut self, id: &str, enter: Option<(bool, Vec<std::path::PathBuf>)>) {
+        let Some(project) = self.projects.project(id) else {
+            return;
+        };
+        let body = crate::projects::trust::body(project);
+        let then = Then::TrustStart {
+            id: id.to_owned(),
+            enter,
+        };
+        self.ask("Run its commands?".into(), body, "Trust and run", then);
+    }
+
     /// Forget project `id` (see `forget_project_now`); one that still runs
     /// asks first, and stops before it is forgotten: a session left behind
     /// could never be reached again. Not the shown one.
@@ -384,6 +398,15 @@ impl Gerdr {
                 );
             }
             Then::RaiseInotifyLimit => self.raise_inotify_limit(),
+            Then::TrustStart { id, enter } => {
+                if let Some(project) = self.projects.project(&id) {
+                    crate::projects::trust::trust(project);
+                }
+                match enter {
+                    Some((pick, folders)) => self.enter_project(&id, pick, folders),
+                    None => self.run_start_commands(&id),
+                }
+            }
             Then::PortShared { project, key } => self.port_shared(&project, &key),
             Then::StopKept(id) => {
                 let apps = keep::app_names(&id).join(", ");
