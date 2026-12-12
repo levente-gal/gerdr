@@ -61,6 +61,21 @@ pub fn without_unseen(shared: &Shared) -> Shared {
     seen
 }
 
+/// The base a project meeting its shared file (`now`) for the first time
+/// takes: the file without its `UNSEEN` commands, and without what the user
+/// hasn't set, so that is taken from the file as a new project takes it,
+/// while what they set differently stays theirs.
+fn first_base(now: &Now) -> Shared {
+    let mut base = without_unseen(&now.shared);
+    let mine = items(&now.mine);
+    for key in items(&base).into_keys().filter(|k| !mine.contains_key(k)) {
+        if let Err(err) = put(&mut base, &key, None) {
+            tracing::warn!("{err}");
+        }
+    }
+    base
+}
+
 /// How long a project shows before its shared file is set against it:
 /// till then its workspaces are still coming back.
 const SHOWN_SETTLE: std::time::Duration = std::time::Duration::from_secs(3);
@@ -692,15 +707,17 @@ impl SharedSync {
 
     /// Take what only the team changed in `project`'s shared file
     /// (`now`), quietly. A project meeting its file for the first time
-    /// takes it as its base: what differs from it is the user's, but for
-    /// its `UNSEEN` commands, which wait to be taken.
+    /// takes what the user hasn't set from it (see `first_base`): what they
+    /// set differently stays theirs, and its `UNSEEN` commands wait to be
+    /// taken.
     pub fn sync(&mut self, project: &mut Project, now: &Now) -> Vec<Effect> {
-        let Some(mut base) = now.base.clone() else {
+        let first = now.base.is_none();
+        let mut base = now.base.clone().unwrap_or_else(|| first_base(now));
+        if first {
             tracing::info!("project {} takes its shared file as its base", now.id);
-            project.shared_base = Some(Box::new(without_unseen(&now.shared)));
-            return Vec::new();
-        };
-        let (shared, old, mine) = now.items();
+        }
+        let (shared, mine) = (items(&now.shared), items(&now.mine));
+        let old = items(&base);
         let (mut effects, mut taken) = (Vec::new(), Vec::new());
         for (key, step) in plan(&shared, &old, &mine) {
             if step == Step::Take {
@@ -719,7 +736,7 @@ impl SharedSync {
                 tracing::warn!("{err}");
             }
         }
-        if Some(&base) != now.base.as_ref() {
+        if first || Some(&base) != now.base.as_ref() {
             project.shared_base = Some(Box::new(base));
         }
         if !taken.is_empty() {
@@ -1073,6 +1090,41 @@ mod tests {
         sync.take(&mut p, &n, None);
         assert_eq!(p.workflow.verify["api"], ["make test"]);
         assert_eq!(p.workflow.setup["api"], ["npm ci"]);
+    }
+
+    #[test]
+    fn a_project_meeting_its_file_takes_what_the_user_hasnt_set() {
+        let tmp = home(
+            "name = \"app\"\n\n[workflow]\nignore = [\"dist\"]\n\n\
+             [workflow.copy]\napi = [\".env\"]\n\n[workflow.verify]\napi = [\"make test\"]\n",
+        );
+        let mut p = project(&[]);
+        p.workflow.ignore = vec!["target".into()];
+        let mut sync = SharedSync::default();
+        let n = now(&mut p, &tmp.0);
+        let effects = sync.sync(&mut p, &n);
+        assert_eq!(
+            effects,
+            [Effect::Notice(
+                "Took files to copy from A's shared file".into()
+            )]
+        );
+        assert_eq!(p.workflow.copy["api"], [".env"]);
+        assert_eq!(p.workflow.ignore, ["target"]);
+        assert!(p.workflow.verify.is_empty());
+        let n = now(&mut p, &tmp.0);
+        sync.mark(&p, &n);
+        let marks: Vec<(&str, Mark)> = (sync.marks().iter())
+            .map(|m| (m.key.as_str(), m.mark))
+            .collect();
+        assert_eq!(
+            marks,
+            [
+                ("before_start", Mark::OnlyYours),
+                ("workflow.ignore", Mark::Changed),
+                ("workflow.verify", Mark::SharedChanged)
+            ]
+        );
     }
 
     #[test]

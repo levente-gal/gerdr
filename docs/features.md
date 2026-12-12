@@ -504,8 +504,9 @@ the repository (or folder with a shared file or team settings) that holds
 the most of the project's workspaces; its start and stop commands run
 there. Before they first run, opening the stopped project lists every
 command it runs and asks "Run its commands?"; it asks again once they
-change, after a pull, say. Stop commands not trusted yet don't run, and
-a warning says so. Share (Ctrl+Alt+U in the project menu, or the current project's arrow
+change, after a pull, say. They run as the settings file says when they
+run, so an edit made since doesn't slip past that question. Stop commands
+not trusted yet don't run, and a warning says so. Share (Ctrl+Alt+U in the project menu, or the current project's arrow
 button) writes the file once from the project: its name, its workspaces in
 the home folder, their tabs, start and stop commands, tickets, repositories
 (`[[repo]]`, by folder and `origin` url) and the portable workflow keys,
@@ -574,7 +575,8 @@ the checks: features run them on their own, so a team change to them
 waits for you to take it, and until then features run yours. A project
 made from a shared file (opened, cloned or added) starts without them, so
 they wait the same way; cloning a missing repository runs the setup
-commands its question shows. What you changed stays yours, marked Changed (Only yours when the
+commands its question shows. A project you had before its file came
+takes from the file what you hadn't set, as a new one does. What you changed stays yours, marked Changed (Only yours when the
 file never had it). A shared workspace you closed stays closed, unmarked.
 Where both changed, yours stays, marked Shared changed. A toast offers
 **Review** for each item newly marked Shared changed.

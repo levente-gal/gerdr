@@ -173,7 +173,7 @@ impl Gerdr {
     }
 
     /// The flow daemon's settings of `project` are `settings`.
-    fn project_settings_came(
+    pub(crate) fn project_settings_came(
         &mut self,
         project: &str,
         settings: crate::projects::settings::ProjectSettings,
