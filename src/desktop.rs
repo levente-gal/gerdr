@@ -6058,15 +6058,16 @@ impl Gerdr {
 
     /// A new project called `name`, as `add_project`. On `folder` with a
     /// shared file it starts as the file says (`take_shared`), and the
-    /// folder opens with the file's workspaces. Its id, and the folder
-    /// still to open in it, if any.
+    /// file's workspaces open in place of the folder, if it names any.
+    /// Its id, and the folder still to open in it, if any.
     fn add_project_on(&mut self, name: &str, folder: Option<PathBuf>) -> (String, Option<PathBuf>) {
         let id = self.add_project(name);
         let folder = match folder.as_deref().map(projects::shared::read) {
             Some(Ok(Some(shared))) => {
-                let home = folder.unwrap_or_default();
+                let home = folder.clone().unwrap_or_default();
                 self.take_shared(&id, home, &shared);
-                None
+                // A file naming no workspaces: the folder is the one.
+                folder.filter(|_| shared.workspaces.is_empty())
             }
             Some(Err(err)) => {
                 tracing::warn!("{err}");
