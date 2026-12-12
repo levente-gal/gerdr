@@ -42,7 +42,7 @@ const WORKSPACE: &str = "workspace ";
 /// The keys of commands features run on their own (set up, Verify, clean
 /// up, sandbox preparation): a team change to them isn't taken unseen.
 /// The start commands are asked about before they run (`trust`).
-const UNSEEN: [&str; 4] = [
+pub(crate) const UNSEEN: [&str; 4] = [
     "workflow.setup",
     "workflow.verify",
     "workflow.cleanup",
@@ -476,7 +476,7 @@ const PREVIEW_LINES: usize = 14;
 
 /// What Port to shared changes in the file, as lines for its dialog: the
 /// changed ones and a line around each.
-fn preview(key: &str, shared: Option<&Value>, mine: Option<&Value>) -> String {
+pub(crate) fn preview(key: &str, shared: Option<&Value>, mine: Option<&Value>) -> String {
     let diff = line_diff(&piece_text(key, shared), &piece_text(key, mine));
     let near = |i: usize| {
         (i.saturating_sub(1)..=(i + 1).min(diff.len().saturating_sub(1)))

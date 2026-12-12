@@ -116,6 +116,7 @@ fn here(action: &MenuAction) -> bool {
             | MenuAction::EditSetting(_)
             | MenuAction::PortShared(_)
             | MenuAction::TakeShared(Some(_))
+            | MenuAction::ShareProject(_)
     )
 }
 
@@ -249,8 +250,10 @@ fn row_json(seen: &Seen, row: Row, title: &str, under: &mut String) -> Value {
         });
     }
     let item = &row.item;
-    if *item == Item::Heading {
-        return json!({ "kind": "heading", "label": label });
+    match item {
+        Item::Heading => return json!({ "kind": "heading", "label": label }),
+        Item::Note => return json!({ "kind": "note", "label": label }),
+        _ => {}
     }
     let choices: Vec<&str> = item.choices().into_iter().map(|(label, _)| label).collect();
     let adds = item.adds() || matches!(item, Item::AddLine(_));
@@ -351,6 +354,7 @@ pub(super) fn change(id: &str, args: Value) -> Reply {
         }
         Some(MenuAction::PortShared(key)) => port(seen, &key, ask.confirm),
         Some(MenuAction::TakeShared(Some(key))) => take(seen, key),
+        Some(MenuAction::ShareProject(_)) => share(seen),
         _ => refused(CHANGED.into()),
     }
 }
@@ -468,11 +472,27 @@ fn take(seen: Seen, key: String) -> Reply {
         match effect {
             Effect::Notice(took) => text = took,
             Effect::Error(why) => return refused(why),
-            // No row of the page is a workspace.
-            Effect::Workspace { .. } => return refused(CHANGED.into()),
+            // Its panes are on the desktop.
+            Effect::Workspace { .. } => {
+                return refused("A workspace is taken on the desktop".into());
+            }
         }
     }
     keep_shared(project, seen.stamp, text)
+}
+
+/// Write the project's shared file, which it has none of.
+fn share(seen: Seen) -> Reply {
+    let config = crate::config::load();
+    match crate::projects::shared::share(&seen.project, &config.agents) {
+        Ok(path) => {
+            let file = crate::sys::paths::tilde(&path, crate::home_dir().as_deref());
+            tracing::info!("web: wrote {file}");
+            let text = format!("Wrote {file}: commit it for the team");
+            Reply::json(&json!({ "said": [{ "text": text, "level": "success" }] }))
+        }
+        Err(why) => refused(why),
+    }
 }
 
 /// Keep what `project` and its shared file came to, saying `text`.
@@ -529,7 +549,7 @@ mod tests {
                     }
                     "stage" => row["parts"].as_array().unwrap().iter().collect(),
                     // Nothing changes it.
-                    "heading" => continue,
+                    "heading" | "note" => continue,
                     _ => {
                         let item: Item = serde_json::from_value(row["item"].clone()).unwrap();
                         assert_eq!(item, was.item);

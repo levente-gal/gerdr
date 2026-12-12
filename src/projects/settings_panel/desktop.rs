@@ -352,6 +352,8 @@ impl Gerdr {
                     });
                 }
             }
+            // Only yours goes as the shared file has none of it.
+            Outcome::Remove(Item::Shared(key)) => self.take_shared_item(Some(key)),
             Outcome::Remove(item) => {
                 if let Some(project) = self.settings_project()
                     && let Some(to) = rows::removed(project, &item)
@@ -388,7 +390,10 @@ impl Gerdr {
             | Item::Base(_)
             | Item::AddLine(_)
             | Item::Ship
-            | Item::Retro => self.open_setting_menu(item),
+            | Item::Retro
+            | Item::Shared(_)
+            | Item::Share => self.open_setting_menu(item),
+            Item::Heading | Item::Note => {}
             // A page found can be picked.
             Item::Page(None) if !self.settings_known().pages.is_empty() => {
                 self.open_setting_menu(item)

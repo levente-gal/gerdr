@@ -1455,6 +1455,7 @@ function settingRows(rows, at, to) {
       case "stage": return `<div class="stop"><h3>${esc(r.label)}</h3><div class="parts">${r.parts.map((x, k) =>
         `<div><div class="caption">${esc(x.name)}</div>${picks(x, `${i}.${k}`)}</div>`).join("")}</div></div>`;
       case "heading": return `<h3 class="sub">${esc(r.label)}</h3>`;
+      case "note": return `<p class="quiet small">${esc(r.label)}</p>`;
       case "repo": return `<a class="row" href="${to(r.path)}"><span class="two"><span>${esc(r.label)}</span>
         <span class="quiet small">${esc(r.value)}</span></span>${mark(r)}<span class="chev">›</span></a>`;
       case "head": return `<div class="head"><div><h3>${esc(r.label)}${mark(r)}</h3>

@@ -32,11 +32,19 @@ use crate::{
 use super::{Project, Retro, Workflow};
 
 /// The panel's sections, a tab each, with the titles of their columns.
-pub(crate) const SECTIONS: [&str; 4] = ["Features", "Repositories", "Sandbox", "Project"];
+pub(crate) const SECTIONS: [&str; 5] = [
+    "Features",
+    "Repositories",
+    "Sandbox",
+    "Project",
+    "Shared file",
+];
 /// The stages, then how features end.
 pub(crate) const FEATURES: usize = 0;
 pub(crate) const REPOS: usize = 1;
 pub(super) const SANDBOX: usize = 2;
+/// What differs from the shared file, to take or to share.
+pub(crate) const SHARED: usize = 4;
 
 /// What heads the rows of how features end, under the stages.
 pub(crate) const HOW_FEATURES_END: &str = "How features end";
@@ -329,6 +337,13 @@ pub enum Item {
     Folder(String, Option<String>),
     /// A title over the rows after it, which nothing changes.
     Heading,
+    /// A line said of the rows around it, which nothing changes.
+    Note,
+    /// An item of the shared file that differs, by its key (see
+    /// `shared_sync`), on the Shared file page.
+    Shared(String),
+    /// Write a shared file from the project, which has none.
+    Share,
 }
 
 impl Item {
@@ -363,7 +378,10 @@ impl Item {
             | Item::SameReviewer
             | Item::Env(_)
             | Item::Folder(..)
-            | Item::Heading => &[],
+            | Item::Heading
+            | Item::Note
+            | Item::Shared(_)
+            | Item::Share => &[],
         }
     }
 
@@ -394,6 +412,12 @@ impl Item {
                 | Item::SameReviewer
                 | Item::Timeout
         )
+    }
+
+    /// Whether it is only said, a heading or a note: nothing changes it,
+    /// and the selection steps over it.
+    pub(crate) fn said(&self) -> bool {
+        matches!(self, Item::Heading | Item::Note)
     }
 
     /// Whether it is a row adding to a list, so nothing of it is set.
@@ -877,6 +901,7 @@ pub(crate) fn rows(tab: usize, project: &Project, known: &Known) -> Vec<Row> {
             ]);
             rows
         }
+        SHARED => shared_rows(known),
         SANDBOX => {
             let mut rows: Vec<Row> = (pages(w).iter().enumerate())
                 .map(|(i, page)| {
@@ -971,13 +996,152 @@ pub(crate) fn rows(tab: usize, project: &Project, known: &Known) -> Vec<Row> {
     }
 }
 
+/// What the shared file's keys of what is never shared say, as one line.
+const NEVER_SHARED: &str =
+    "Never shared: agents, skills, machines, sandbox variables, folders. They hold only for you.";
+
+/// The Shared file page: what the team changed, what you changed, what only
+/// you have, a line for what is never shared, and who commits the file.
+fn shared_rows(known: &Known) -> Vec<Row> {
+    let row = |item: Item, cells: [String; 3], removable: bool| Row {
+        item,
+        cells: cells.to_vec(),
+        removable,
+        runs: false,
+        on: 0,
+        icon: None,
+    };
+    let heading = |text: &str| {
+        row(
+            Item::Heading,
+            [text.into(), String::new(), String::new()],
+            false,
+        )
+    };
+    let note = |text: &str| {
+        row(
+            Item::Note,
+            [text.into(), String::new(), String::new()],
+            false,
+        )
+    };
+    if !known.shared_file {
+        let share = [
+            "Share".into(),
+            "writes .gerdr/project.toml from this project".into(),
+            String::new(),
+        ];
+        return vec![
+            note("No shared file. Share writes one from this project."),
+            row(Item::Share, share, false),
+            note(NEVER_SHARED),
+        ];
+    }
+    let mut out = Vec::new();
+    let groups = [
+        (Mark::SharedChanged, "Team changed this: take it?"),
+        (Mark::Changed, "You changed this: share it?"),
+        (Mark::OnlyYours, "Only you have this"),
+    ];
+    for (mark, title) in groups {
+        let of: Vec<&SharedMark> = known.marks.iter().filter(|m| m.mark == mark).collect();
+        if of.is_empty() {
+            continue;
+        }
+        out.push(heading(title));
+        for m in of {
+            let item = Item::Shared(m.key.clone());
+            let text = |v: &Option<Value>| cut(&shared_text(v.as_ref(), &item));
+            let value = match mark {
+                Mark::SharedChanged => {
+                    format!("shared now: {}; yours: {}", text(&m.shared), text(&m.mine))
+                }
+                Mark::Changed => format!("yours: {}; shared: {}", text(&m.mine), text(&m.shared)),
+                Mark::OnlyYours => format!("yours: {}", text(&m.mine)),
+            };
+            let advice = advice(m, &known.machines).to_owned();
+            let label = (m.label.chars().next())
+                .map(|c| c.to_uppercase().chain(m.label.chars().skip(1)).collect())
+                .unwrap_or_default();
+            let removable = mark == Mark::OnlyYours && m.record.is_none();
+            out.push(row(item, [label, value, advice], removable));
+        }
+    }
+    if out.is_empty() {
+        out.push(note("Your project is as its shared file says."));
+    }
+    out.push(note(NEVER_SHARED));
+    out.push(note("Port writes .gerdr/project.toml; you commit it."));
+    out
+}
+
+/// The menu of item `key` on the Shared file page: what porting it changes
+/// in the file, then taking the team's or sharing yours.
+fn shared_menu(key: &str, known: &Known) -> Vec<MenuItem> {
+    let Some(m) = known.marks.iter().find(|m| m.key == key) else {
+        return Vec::new();
+    };
+    let diff = crate::projects::shared_sync::preview(key, m.shared.as_ref(), m.mine.as_ref());
+    let mut items: Vec<MenuItem> = diff.lines().map(MenuItem::note).collect();
+    let take = MenuItem::new(
+        &format!("Take shared {}", m.label),
+        MenuAction::TakeShared(Some(key.to_owned())),
+    );
+    let port = MenuItem::new(
+        &format!("Port {} to shared", m.label),
+        MenuAction::PortShared(key.to_owned()),
+    );
+    match m.mark {
+        Mark::SharedChanged => items.extend([take, port]),
+        Mark::Changed => items.extend([port, take]),
+        Mark::OnlyYours => {
+            items.push(port);
+            // Taking none of a workspace would close it: that is the sidebar's.
+            if m.record.is_none() {
+                let remove = MenuAction::TakeShared(Some(key.to_owned()));
+                items.push(MenuItem::new("Remove yours", remove));
+            }
+        }
+    }
+    items
+}
+
+/// A word on item `m` of the Shared file page, from its text alone: what
+/// to look at before sharing yours, or before taking the team's commands.
+/// It only advises.
+pub(crate) fn advice(m: &SharedMark, machines: &[String]) -> &'static str {
+    if m.mark == Mark::SharedChanged {
+        return match crate::projects::shared_sync::UNSEEN.contains(&m.key.as_str()) {
+            true => "runs on its own: read it first",
+            false => "",
+        };
+    }
+    let text = m.mine.as_ref().map_or_else(String::new, Value::to_string);
+    let lower = text.to_lowercase();
+    let words = || lower.split(|c: char| !c.is_alphanumeric() && c != '.' && c != '_');
+    let secret = ["key", "token", "secret", "password"];
+    if words().any(|w| w.starts_with(".env")) || secret.iter().any(|s| lower.contains(s)) {
+        "check before sharing: it may hold a secret"
+    } else if lower.contains("/home/") || lower.contains("\"/") || lower.contains("\"~/") {
+        "only works on this machine"
+    } else if (machines.iter()).any(|n| words().any(|w| w == n.to_lowercase())) {
+        "names a machine: a teammate's differ"
+    } else {
+        "safe to share"
+    }
+}
+
 /// The panel's pages in order, each with its name and, for a repository,
 /// what there is to know of it: the repositories under their section.
 pub(crate) fn sheets(project: &Project, known: &Known) -> Vec<(Sheet, String, &'static str)> {
     let w = &project.workflow;
     let mut out = Vec::new();
     for (tab, title) in SECTIONS.into_iter().enumerate() {
-        out.push((Sheet::Section(tab), title.to_owned(), ""));
+        let title = match known.marks.len() {
+            n if tab == SHARED && known.shared_file && n > 0 => format!("{title} ({n})"),
+            _ => title.to_owned(),
+        };
+        out.push((Sheet::Section(tab), title, ""));
         if tab != REPOS {
             continue;
         }
@@ -1148,37 +1312,39 @@ fn repo_rows(name: &str, project: &Project, known: &Known) -> Vec<Row> {
 pub(super) fn all_rows(project: &Project, known: &Known) -> Vec<Row> {
     let of = |tab: usize| {
         let rows = rows(tab, project, known).into_iter();
-        rows.filter(|r| r.item != Item::Heading)
-            .map(move |mut row| {
-                let mut cells = std::mem::take(&mut row.cells).into_iter();
-                let mut next = || cells.next().unwrap_or_default();
-                let (name, mut value) = (next(), next());
-                let shared = match tab {
-                    FEATURES if matches!(row.item, Item::Stage(_)) => {
-                        let (skills, machine) = (format!("skills: {}", next()), next());
-                        // A dash stands for what the stage doesn't have.
-                        let parts = match value.as_str() {
-                            "\u{2014}" => vec![machine],
-                            _ => vec![value, skills, machine],
-                        };
-                        let parts: Vec<_> =
-                            (parts.into_iter()).filter(|p| p != "\u{2014}").collect();
-                        value = parts.join("; ");
-                        "never shared".to_owned()
+        rows.filter(|r| !r.item.said()).map(move |mut row| {
+            let mut cells = std::mem::take(&mut row.cells).into_iter();
+            let mut next = || cells.next().unwrap_or_default();
+            let (name, mut value) = (next(), next());
+            let shared = match tab {
+                FEATURES if matches!(row.item, Item::Stage(_)) => {
+                    let (skills, machine) = (format!("skills: {}", next()), next());
+                    // A dash stands for what the stage doesn't have.
+                    let parts = match value.as_str() {
+                        "\u{2014}" => vec![machine],
+                        _ => vec![value, skills, machine],
+                    };
+                    let parts: Vec<_> = (parts.into_iter()).filter(|p| p != "\u{2014}").collect();
+                    value = parts.join("; ");
+                    "never shared".to_owned()
+                }
+                REPOS => {
+                    if next() == LEFT_OUT {
+                        value.push_str(", left out");
                     }
-                    REPOS => {
-                        if next() == LEFT_OUT {
-                            value.push_str(", left out");
-                        }
-                        next()
-                    }
-                    _ => next(),
-                };
-                row.cells = vec![SECTIONS[tab].to_owned(), name, value, shared];
-                row
-            })
+                    next()
+                }
+                _ => next(),
+            };
+            row.cells = vec![SECTIONS[tab].to_owned(), name, value, shared];
+            row
+        })
     };
-    (0..SECTIONS.len()).flat_map(of).collect()
+    // The Shared file page has the others' again.
+    (0..SECTIONS.len())
+        .filter(|t| *t != SHARED)
+        .flat_map(of)
+        .collect()
 }
 
 /// The repositories the Repos section lists: those found, and those a
@@ -1418,6 +1584,14 @@ pub(crate) fn shared_text(value: Option<&Value>, item: &Item) -> String {
         }
     }
     let value = match (value, item) {
+        // A whole item kept by repository names them.
+        (Some(Value::Object(map)), Item::Shared(_)) => {
+            let all: Vec<String> = map
+                .iter()
+                .map(|(k, v)| format!("{k}: {}", text(v)))
+                .collect();
+            Some(all.join("; "))
+        }
         (Some(Value::Array(names)), Item::InFeatures(repo)) => {
             let out = names.iter().any(|n| n.as_str() == Some(repo));
             return if out { LEFT_OUT } else { "Yes" }.into();
@@ -1561,7 +1735,9 @@ pub(crate) fn typed(
             }
             Setting::Lines(*list, repo.clone(), lines)
         }
-        Item::AddLine(_) | Item::Heading => return Ok(None),
+        Item::AddLine(_) | Item::Heading | Item::Note | Item::Shared(_) | Item::Share => {
+            return Ok(None);
+        }
         Item::Page(at) => {
             let mut lines = sandbox_pages::to_lines(&pages(w));
             match at.and_then(|i| lines.get_mut(i)) {
@@ -1693,6 +1869,14 @@ fn tick(project: &Project, label: &str, on: bool, to: Setting, reopen: bool) -> 
 /// what puts it and the shared file together.
 pub(crate) fn menu(project: &Project, item: &Item, known: &Known) -> Vec<MenuItem> {
     let w = &project.workflow;
+    match item {
+        Item::Shared(key) => return shared_menu(key, known),
+        Item::Share => {
+            let share = MenuAction::ShareProject(project.id.clone());
+            return vec![MenuItem::new("Share: write .gerdr/project.toml", share)];
+        }
+        _ => {}
+    }
     let edit = |label: &str| MenuItem::new(label, MenuAction::EditSetting(item.clone()));
     let mut items = match item {
         Item::Stage(stage) => {
@@ -2599,8 +2783,9 @@ mod tests {
         p.workflow.ignore = vec!["docs".into()];
         let all = all_rows(&p, &known);
         assert!(all.iter().all(|r| r.cells.len() == FOUND.len()));
-        for section in SECTIONS {
-            assert!(all.iter().any(|r| r.cells[0] == section), "{section}");
+        // The Shared file page has the others' again.
+        for section in &SECTIONS[..SHARED] {
+            assert!(all.iter().any(|r| r.cells[0] == *section), "{section}");
         }
         let verify = Item::Stage(Stage::Verify);
         let verify = all.iter().find(|r| r.item == verify).unwrap();
@@ -2608,6 +2793,110 @@ mod tests {
         let docs = Item::Repo("docs".into());
         let docs = all.iter().find(|r| r.item == docs).unwrap();
         assert!(docs.cells[2].ends_with(", left out"));
+    }
+
+    #[test]
+    fn the_shared_file_page_groups_what_differs_and_advises() {
+        let skills = nothing();
+        let mark = |key: &str, mark, mine: Value| SharedMark {
+            key: key.into(),
+            label: crate::projects::shared_sync::label(key, &[]),
+            mark,
+            parts: BTreeMap::new(),
+            record: None,
+            shared: Some(Value::from("make db")),
+            base: Some(Value::from("make db")),
+            mine: Some(mine),
+        };
+        let marks = [
+            mark("workflow.verify", Mark::SharedChanged, Value::from("x")),
+            mark("before_start", Mark::Changed, Value::from("make up")),
+            mark(
+                "workflow.copy",
+                Mark::OnlyYours,
+                serde_json::json!({ "api": [".env"] }),
+            ),
+        ];
+        let known = Known {
+            marks: &marks,
+            machines: vec!["box".into()],
+            ..known(&[], &skills)
+        };
+        let p = project();
+        let all = rows(SHARED, &p, &known);
+        let said: Vec<(&str, &str)> = (all.iter())
+            .map(|r| (r.cells[0].as_str(), r.cells[2].as_str()))
+            .collect();
+        assert_eq!(
+            said,
+            [
+                ("Team changed this: take it?", ""),
+                ("Checks", "runs on its own: read it first"),
+                ("You changed this: share it?", ""),
+                ("Start commands", "safe to share"),
+                ("Only you have this", ""),
+                (
+                    "Files to copy",
+                    "check before sharing: it may hold a secret"
+                ),
+                (NEVER_SHARED, ""),
+                ("Port writes .gerdr/project.toml; you commit it.", ""),
+            ]
+        );
+        assert_eq!(all[3].cells[1], "yours: make up; shared: make db");
+        assert_eq!(all[5].cells[1], "yours: api: .env");
+        // Only what is only yours goes with Del, and its menu says so.
+        assert_eq!((all[3].removable, all[5].removable), (false, true));
+        let copy = Item::Shared("workflow.copy".into());
+        let labels: Vec<String> = menu(&p, &copy, &known)
+            .into_iter()
+            .map(|i| i.label)
+            .collect();
+        assert!(labels.contains(&"Remove yours".to_owned()), "{labels:?}");
+        let start = Item::Shared("before_start".into());
+        let offers = menu(&p, &start, &known);
+        assert!(offers[0].note, "the diff comes first");
+        let acts: Vec<&MenuAction> = offers
+            .iter()
+            .filter(|i| !i.note)
+            .map(|i| &i.action)
+            .collect();
+        assert_eq!(
+            acts,
+            [
+                &MenuAction::PortShared("before_start".into()),
+                &MenuAction::TakeShared(Some("before_start".into())),
+            ]
+        );
+        // Its title counts them.
+        let titles = sheets(&p, &known);
+        assert!(titles.iter().any(|(_, t, _)| t == "Shared file (3)"));
+        // A path of this machine, a machine's name.
+        let home = mark(
+            "before_start",
+            Mark::Changed,
+            Value::from("cd /home/me/app"),
+        );
+        assert_eq!(advice(&home, &[]), "only works on this machine");
+        let boxed = mark("before_start", Mark::Changed, Value::from("ssh box make"));
+        assert_eq!(
+            advice(&boxed, &known.machines),
+            "names a machine: a teammate's differ"
+        );
+        // Without a file: Share.
+        let none = Known {
+            shared_file: false,
+            ..self::known(&[], &skills)
+        };
+        let items: Vec<Item> = rows(SHARED, &p, &none)
+            .into_iter()
+            .map(|r| r.item)
+            .collect();
+        assert_eq!(items, [Item::Note, Item::Share, Item::Note]);
+        assert!(matches!(
+            menu(&p, &Item::Share, &none)[0].action,
+            MenuAction::ShareProject(_)
+        ));
     }
 
     #[test]

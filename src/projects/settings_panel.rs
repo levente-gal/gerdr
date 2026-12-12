@@ -478,6 +478,7 @@ impl SettingsPanel {
         let count = rows.len();
         // Rows may have gone since, elsewhere.
         self.settle(self.selected, count, page);
+        self.off_heading(rows, false, page);
         let Some(key) = key_table::press(KEYS, &self.key_ctx(rows), mods, sym) else {
             if sym == PASTE {
                 self.searching = true;
@@ -614,7 +615,7 @@ impl SettingsPanel {
                 None
             }
             StatsHit::Row(i) | StatsHit::Button(i, _) | StatsHit::Control(i, _) => {
-                let row = rows.get(i).filter(|r| r.item != Item::Heading)?;
+                let row = rows.get(i).filter(|r| !r.item.said())?;
                 let item = row.item.clone();
                 self.searching = false;
                 self.focus = StatsFocus::List;
@@ -679,15 +680,8 @@ impl SettingsPanel {
     /// Off a heading: the selection goes on to the row after it, or before
     /// it going `up`, as nothing changes a heading.
     fn off_heading(&mut self, rows: &[Row], up: bool, page: usize) {
-        if rows
-            .get(self.selected)
-            .is_some_and(|r| r.item == Item::Heading)
-        {
-            let next = match up && self.selected > 0 {
-                true => self.selected - 1,
-                false => self.selected + 1,
-            };
-            self.settle(next, rows.len(), page);
+        if let Some(at) = acted_on(rows, self.selected, up) {
+            self.settle(at, rows.len(), page);
         }
     }
 
@@ -702,6 +696,8 @@ impl SettingsPanel {
         // Under the stages, how features end is a form.
         let tabular = self.in_table(&row.item);
         let form = self.tabular() && !tabular;
+        // A heading or a note takes the whole row.
+        let said = row.item.said();
         let heading = row.item == Item::Heading;
         let icon = row.icon.filter(|_| stage).map(|icon| (1, icon));
         let armed = self.armed.as_ref() == Some(&row.item);
@@ -710,6 +706,8 @@ impl SettingsPanel {
         // of its own. What it is set to stays said while armed.
         let again = || "Press Del again".to_owned();
         let mark = match tabular {
+            // On the Shared file page, a word on what to do.
+            false if matches!(row.item, Item::Shared(_)) => cells.pop().unwrap_or_default(),
             false => rows::shared_said(&cells.pop().unwrap_or_default()),
             true => {
                 // The stages have no such column: there the title says it.
@@ -719,9 +717,15 @@ impl SettingsPanel {
                 String::new()
             }
         };
-        let quiet: Vec<usize> = (value..cells.len())
-            .filter(|k| !row.removable || rows::is_default(&cells[*k]))
-            .collect();
+        let quiet: Vec<usize> = match row.item {
+            Item::Note => vec![0],
+            _ => (value..cells.len())
+                .filter(|k| !row.removable || rows::is_default(&cells[*k]))
+                .collect(),
+        };
+        if said {
+            cells.truncate(1);
+        }
         // Said quietly is said to be a default, where room is short.
         for cell in cells.iter_mut().filter(|_| stage) {
             *cell = rows::short(cell);
@@ -733,7 +737,10 @@ impl SettingsPanel {
         // Without a title of its own, one of a list takes the whole row.
         let untitled = cells.first().is_some_and(String::is_empty);
         StatsRow {
-            set: usize::from(form || (!tabular && untitled && row.item.listed())),
+            set: match said {
+                true => 2,
+                false => usize::from(form || (!tabular && untitled && row.item.listed())),
+            },
             heading,
             group: !tabular && row.item.adds(),
             cells,
@@ -819,7 +826,11 @@ impl SettingsPanel {
         };
         // Those of what a list has, under its title.
         let under = if in_features { 200 } else { 8 };
-        let columns = vec![columns(titles, widths), columns(&["", ""], &[under, 0])];
+        let columns = vec![
+            columns(titles, widths),
+            columns(&["", ""], &[under, 0]),
+            columns(&[""], &[0]),
+        ];
         let hints = match self.edit {
             Some(_) => key_table::hints(EDIT_KEYS, &(), |key| {
                 match key {
@@ -842,8 +853,10 @@ impl SettingsPanel {
         let stages = (rows.iter())
             .filter(|r| matches!(r.item, Item::Stage(_)))
             .count();
+        // Never on a heading: on the row the keys act on.
         let selected = (self.focus == StatsFocus::List && !rows.is_empty())
-            .then(|| self.selected.min(rows.len() - 1));
+            .then(|| self.selected.min(rows.len() - 1))
+            .map(|at| acted_on(&rows, at, false).unwrap_or(at));
         let view = StatsView {
             title: match in_features {
                 true => format!("Project settings \u{b7} {name} \u{b7} stages are only yours"),
@@ -963,6 +976,21 @@ impl SettingsPanel {
     }
 }
 
+/// The row of `rows` nearest `at` that something changes, `at` itself
+/// unless it is only said: the next one, or going `up` the one before,
+/// else the other way. None where all are said.
+fn acted_on(rows: &[Row], at: usize, up: bool) -> Option<usize> {
+    if !rows.get(at).is_some_and(|r| r.item.said()) {
+        return Some(at);
+    }
+    let acted = |i: &usize| !rows[*i].item.said();
+    let (back, on) = ((0..at).rev().find(acted), (at..rows.len()).find(acted));
+    match up {
+        true => back.or(on),
+        false => on.or(back),
+    }
+}
+
 /// What the cells of `row` are set with, on its page.
 fn row_controls(row: &Row) -> Vec<(usize, StatsControl)> {
     let choices = row.item.choices();
@@ -990,12 +1018,12 @@ pub(crate) mod fixtures {
     use super::*;
     use crate::agents::{cli::CliAgent, icons::AgentIcon};
     use crate::projects::settings_rows::RepoLook;
-    use crate::projects::shared_sync::{Mark, SharedMark};
+    use crate::projects::shared_sync::{self, Mark, SharedMark};
 
     /// Its Repositories section, its Features one armed for Del, and its Project
     /// one with a line being edited; its Sandbox one, and a search; then its
     /// Stages, and the page of a repository, and of one being added to.
-    pub(crate) fn views() -> [StatsView; 9] {
+    pub(crate) fn views() -> [StatsView; 10] {
         let project: crate::projects::Project = serde_json::from_value(serde_json::json!({
             "id": "app", "name": "app", "session": "app", "created": 0, "last_used": 0,
             "before_start": "docker compose up -d",
@@ -1031,13 +1059,16 @@ pub(crate) mod fixtures {
         ]
         .map(|(key, mark)| SharedMark {
             key: key.into(),
-            label: key.into(),
+            label: shared_sync::label(key, &[]),
             mark,
             parts: [("api".to_owned(), mark)].into(),
             record: None,
             shared: Some(serde_json::json!("make db")),
             base: None,
-            mine: None,
+            mine: Some(match key {
+                "before_start" => serde_json::json!("docker compose up -d --wait"),
+                _ => serde_json::json!({ "api": "develop" }),
+            }),
         });
         let agents = [
             ("Claude Code", "claude", AgentIcon::Claude),
@@ -1072,6 +1103,7 @@ pub(crate) mod fixtures {
             (repo("api"), ""),
             (repo("docs"), ""),
             (section(FEATURES), ""),
+            (section(rows::SHARED), ""),
         ]
         .into_iter()
         .enumerate()
@@ -1231,6 +1263,20 @@ mod tests {
         assert_eq!(panel.selected, 0);
         assert_eq!(panel.click(StatsHit::Row(1), &rows, 10, &sheets()), None);
         assert_eq!(panel.selected, 0);
+        // Past the last row that changes, notes alone: it stays.
+        let rows = [
+            row(Item::Heading),
+            row(Item::Ship),
+            row(Item::Note),
+            row(Item::Note),
+        ];
+        let mut panel = SettingsPanel::new("p".into());
+        assert_eq!(
+            panel.view("app", rows.to_vec(), &sheets()).selected,
+            Some(1)
+        );
+        press(&mut panel, Keysym::End, &rows);
+        assert_eq!(panel.selected, 1);
     }
 
     #[test]
