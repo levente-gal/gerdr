@@ -57,7 +57,7 @@ pub enum CiState {
 /// The line of the card a row shows on: a long-lived branch's CI, the
 /// user's own pull requests and the ones they watch, or the pull requests
 /// asking for their review or assigned to them.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Group {
     Branch,
     Mine,
@@ -65,7 +65,9 @@ pub enum Group {
 }
 
 /// What a row of the card is about.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 pub enum Subject {
     Branch(String),
     Pr(u64),
@@ -73,7 +75,7 @@ pub enum Subject {
 
 /// One check of a row: a workflow run of a branch, a check run or status
 /// of a pull request.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Check {
     pub name: String,
     pub state: CiState,
@@ -82,7 +84,7 @@ pub struct Check {
 }
 
 /// A row of the card: a branch or a pull request, and its checks.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct CiRow {
     pub subject: Subject,
     /// A pull request's title.
@@ -104,7 +106,7 @@ pub struct CiRow {
 }
 
 /// A repository's CI as last read.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct RepoCi {
     /// `owner/repo`, as `--repo` takes it with `host/` before it off
     /// github.com.
@@ -290,7 +292,7 @@ pub const CI_PROBLEMS: &str = "ci:github";
 
 /// What `read` of the CI came to, as problems: a repository GitHub hosts
 /// whose CI couldn't be read, by its folder.
-fn ci_problems(read: &[(PathBuf, Result<RepoCi, String>)]) -> Vec<String> {
+pub(crate) fn ci_problems(read: &[(PathBuf, Result<RepoCi, String>)]) -> Vec<String> {
     read.iter()
         .filter_map(|(root, ci)| match ci {
             Err(err) if err != NOT_GITHUB => {
@@ -309,8 +311,8 @@ fn ci_problems(read: &[(PathBuf, Result<RepoCi, String>)]) -> Vec<String> {
 const NOT_GITHUB: &str = "not a GitHub repository";
 
 /// `fetch` each of `roots` off the event loop, side by side, and `send`
-/// what came of each. What couldn't be read goes to `problems::set`
-/// (see `CI_PROBLEMS`); a round read whole lets go of it.
+/// what came of each. The client puts what couldn't be read in its
+/// problems (`ci_problems`): the flow daemon reads it (ADR 0026).
 pub fn read_all(
     roots: Vec<PathBuf>,
     watched: Watched,
@@ -333,7 +335,6 @@ pub fn read_all(
                 .collect();
             reads.into_iter().map(joined).collect::<Vec<_>>()
         });
-        crate::problems::set(CI_PROBLEMS, ci_problems(&read));
         send(read)
     });
 }

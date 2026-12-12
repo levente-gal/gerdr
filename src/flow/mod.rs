@@ -39,7 +39,7 @@ use crate::sys::ipc::{Listener, Stream};
 
 /// What a desktop and the daemon must both speak; a daemon of another is
 /// told to quit.
-pub const PROTOCOL: u32 = 16;
+pub const PROTOCOL: u32 = 17;
 
 /// The command line option that runs the daemon.
 pub const COMMAND: &str = "--flow";
@@ -2695,7 +2695,7 @@ mod tests {
         let t = std::env::temp_dir().join(format!("gerdr-git-link-{}", std::process::id()));
         let (daemon, _client) = Daemon::in_test(t.clone());
         let state = Mutex::new(daemon);
-        let (mut desk, there) = Stream::pair().unwrap();
+        let (desk, there) = Stream::pair().unwrap();
         let path = t.join("flow.sock");
         std::thread::scope(|scope| {
             scope.spawn(|| connection(9, there, &state, &path));

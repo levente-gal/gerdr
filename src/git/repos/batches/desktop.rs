@@ -350,6 +350,7 @@ impl Gerdr {
         self.repo_jobs.fetches = 0;
         self.repo_jobs.checking = None;
         self.git.pending = false;
+        self.ci.pending = false;
         self.repos.reading = None;
         self.repos.diff_reads = Default::default();
         self.repos.wd_reads = Default::default();
@@ -1426,6 +1427,7 @@ impl Gerdr {
             RepoEvent::Status { asked, git } => self.git_read(asked, git),
             RepoEvent::Lost => self.git_lost(),
             RepoEvent::Turns(turns) => self.repo_jobs.turns = turns,
+            RepoEvent::Ci(read) => self.ci_done(read),
             RepoEvent::Worktree(done) => self.worktree_work_done(*done),
             RepoEvent::IdentityGuess { serial, guess } => self.repos.identity_guess(serial, guess),
             RepoEvent::IdentitySaved { serial, result } => self.identity_saved(serial, result),

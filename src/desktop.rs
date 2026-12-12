@@ -7305,7 +7305,6 @@ fn new_gerdr(
             states: HashMap::new(),
             pending: false,
             again: false,
-            sender: None,
         },
         git: state::GitWatch {
             status: HashMap::new(),

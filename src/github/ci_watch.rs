@@ -16,8 +16,6 @@ use std::{
     time::Duration,
 };
 
-use calloop::channel;
-
 use crate::{
     git,
     github::ci::{self, CiState, RepoCi, Subject},

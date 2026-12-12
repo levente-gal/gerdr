@@ -239,8 +239,6 @@ pub struct CiWatch {
     /// once it is done.
     pub pending: bool,
     pub again: bool,
-    /// Hands a round's CI to the event loop (see `watch_ci`).
-    pub sender: Option<channel::Sender<github::ci_watch::CiRead>>,
 }
 
 /// Git status of the repos: what was read, and the read under way.

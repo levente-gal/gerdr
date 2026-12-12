@@ -20,7 +20,8 @@ The flow daemon does all git work for every client, desktop and web.
 - Each client keeps its own panel state: tree cursor, checked files, the commit message being typed, the open detail tab or sheet. The `Panel` model stays the client's.
 - A client with no daemon gets no git: the desktop raises "Flow not running" with Restart (not while one is starting). A link lost mid-work fails what it was doing ("the flow daemon stopped") and frees the reads waiting on it. There is no direct-git fallback.
 - Diff edits (`diff_edit.rs`) are file writes, not git, and stay the desktop's.
-- Later slices: the CI/PR card (G2) and the panel's review comments (G3) move to the daemon too.
+- The CI/PR card is read with `gh` in the daemon too (`Work::Ci`, told `RepoEvent::Ci`). The desktop still says when: its timer, every 20 s while something runs, else every 90 s, and when its repositories change. It keeps what was read, tells what finished and puts the failed reads in its own problems.
+- Later slice: the panel's review comments (G3) move to the daemon too.
 
 ## Why
 
