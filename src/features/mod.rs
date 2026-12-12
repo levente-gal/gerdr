@@ -894,6 +894,8 @@ pub(crate) enum Done {
         tabs: Vec<serde_json::Value>,
         /// What `workflow.cleanup` failed at, a line each.
         cleanup: Vec<String>,
+        /// Its sandbox ran before it stopped for the removal.
+        sandbox_ran: bool,
     },
     /// Restoring feature `slug`'s worktrees, removed after it shipped, ended.
     WorktreesRestored {

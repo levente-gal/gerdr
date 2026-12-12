@@ -527,15 +527,16 @@ impl crate::flow::engine::Engine {
                 feature.title
             ),
         };
-        // Its sandbox goes with it: nothing else would ever stop it.
-        let sandbox: Option<crate::feature::sandbox_run::SandboxRun> = match feature.sandbox {
-            Some(_) => {
-                serde_json::from_value(self.change_sandbox(project, slug, SandboxChange::Take))
-                    .unwrap_or_default()
-            }
-            None => None,
-        };
-        let removal = (sandbox.as_ref()).map(|run| self.sandbox_removal(&feature, run));
+        // Its sandbox goes with it: nothing else would ever stop it. It
+        // stops first, its data kept, and goes once its worktrees did.
+        let removal = (feature.sandbox.as_ref()).map(|run| self.sandbox_removal(&feature, run));
+        let sandbox_ran = (feature.sandbox.as_ref()).is_some_and(|run| run.alive());
+        if sandbox_ran {
+            let stopped = SandboxChange::Stopped {
+                what: crate::features::stages::gerdr_sandbox::StopFor::Stop,
+            };
+            self.change_sandbox(project, slug, stopped);
+        }
         // What its worktrees left outside them goes with them (`workflow.cleanup`).
         let cleanup = self.projects.workflows(&feature, |w| w.cleanup.clone());
         let venv = self.feature_venv(project, slug);
@@ -548,7 +549,7 @@ impl crate::flow::engine::Engine {
         self.feature_work(Some(busy), move |_| {
             crate::features::stop_graphs(graphs);
             if let Some(removal) = &removal {
-                removal.go();
+                removal.stop();
             }
             // Only where the worktrees go: a removal refused for what it
             // would lose leaves them as they are.
@@ -576,6 +577,9 @@ impl crate::flow::engine::Engine {
                     (layout::heads(&feature), layout::remove(&feature, force))
                 }
             };
+            if let (Some(removal), Ok(())) = (&removal, &result) {
+                removal.go();
+            }
             Done::Removed {
                 result,
                 project,
@@ -584,6 +588,7 @@ impl crate::flow::engine::Engine {
                 heads,
                 tabs,
                 cleanup: cleaned,
+                sandbox_ran,
             }
         });
     }
@@ -595,7 +600,7 @@ impl crate::flow::engine::Engine {
         slug: &str,
         abandon: bool,
         result: Result<(), String>,
-        (heads, tabs): (Vec<feature::KeptHead>, Vec<Value>),
+        (heads, tabs, sandbox_ran): (Vec<feature::KeptHead>, Vec<Value>, bool),
         cleanup: Vec<String>,
     ) {
         if !cleanup.is_empty() {
@@ -606,10 +611,17 @@ impl crate::flow::engine::Engine {
         };
         if let Err(why) = result {
             tracing::warn!("removing the worktrees of feature {project}/{slug}: {why}");
-            return self.show_error(format!(
+            self.show_error(format!(
                 "Couldn't remove the worktrees of \u{201c}{title}\u{201d}: {why}"
             ));
+            // Its sandbox, stopped for the removal, runs again.
+            if sandbox_ran {
+                self.start_sandbox(project, slug);
+            }
+            return;
         }
+        // Its sandbox went with them.
+        self.change_sandbox(project, slug, SandboxChange::Take);
         // What ran in them goes with them, here and on other machines.
         if let Some(feature) = self.feature(project, slug).cloned() {
             self.close_panes_of(&feature);
