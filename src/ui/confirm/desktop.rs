@@ -164,6 +164,7 @@ impl Gerdr {
         let then = Then::TrustStart {
             id: id.to_owned(),
             enter,
+            seen: crate::projects::trust::digest(project),
         };
         self.ask("Run its commands?".into(), body, "Trust and run", then);
     }
@@ -398,8 +399,10 @@ impl Gerdr {
                 );
             }
             Then::RaiseInotifyLimit => self.raise_inotify_limit(),
-            Then::TrustStart { id, enter } => {
-                if let Some(project) = self.projects.project(&id) {
+            Then::TrustStart { id, enter, seen } => {
+                // Changed since it asked: not trusted, so going on asks again.
+                let project = self.projects.project(&id);
+                if let Some(project) = project.filter(|p| crate::projects::trust::digest(p) == seen) {
                     crate::projects::trust::trust(project);
                 }
                 match enter {

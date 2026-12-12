@@ -66,10 +66,13 @@ pub enum Then {
     StopProject(String, Stops),
     /// Trust what this project runs (see `projects::trust`), then show it
     /// as `Gerdr::enter_project` does with `enter` (pick, folders), or,
-    /// without, run its start commands.
+    /// without, run its start commands. `seen` is the `trust::digest` the
+    /// question showed: commands changed since are not trusted, and ask
+    /// again.
     TrustStart {
         id: String,
         enter: Option<(bool, Vec<std::path::PathBuf>)>,
+        seen: String,
     },
     /// Stop this project's session and apps, then forget it (see
     /// `Gerdr::forget_project`).

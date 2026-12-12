@@ -664,9 +664,9 @@ fn act(target: &str, body: &[u8], host: &str, from: &str) -> Reply {
             manage::forget(&project, confirm)
         }
         "/api/run" => {
-            let (what, command) = (text("what"), text("c"));
+            let (what, command, seen) = (text("what"), text("c"), text("seen"));
             let confirm = args.get("confirm").and_then(Value::as_bool) == Some(true);
-            manage::run(&project, &what, &command, confirm)
+            manage::run(&project, &what, &command, confirm, &seen)
         }
         "/api/repo" => {
             let (repo, what, branch) = (text("r"), text("what"), text("branch"));
