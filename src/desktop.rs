@@ -6355,6 +6355,13 @@ impl Gerdr {
         {
             self.stop_kept(&id);
         }
+        // Its stop commands as its file says now (see `run_hook`).
+        if stopped
+            && let Some(id) = self.project.clone()
+            && let Ok(Some(now)) = self.projects.settings_now(&id)
+        {
+            self.project_settings_came(&id, now);
+        }
         if stopped
             && let Some(project) = self
                 .project
@@ -6519,6 +6526,12 @@ impl Gerdr {
     /// any (start commands not twice at once); `hook_done` takes it from
     /// there. Whether they started.
     fn run_hook(&mut self, id: &str, hook: Hook) -> bool {
+        // What it holds may be older than the file the user sees: what runs
+        // is what the file says now.
+        let now = self.projects.settings_now(id);
+        if let Ok(Some(now)) = now.clone() {
+            self.project_settings_came(id, now);
+        }
         let Some(project) = self.projects.project(id) else {
             return false;
         };
@@ -6526,8 +6539,7 @@ impl Gerdr {
         if line.is_empty() || (hook == Hook::BeforeStart && self.life.starting.contains(id)) {
             return false;
         }
-        // What it holds may be older than the file the user sees.
-        if let Some(why) = self.projects.settings_unreadable(id) {
+        if let Err(why) = now {
             let why = projects::run_commands::unreadable(&project.name, &why);
             self.show_warning(why);
             return false;

@@ -1321,7 +1321,12 @@ impl Store {
 
     /// Why project `id`'s settings file doesn't read now, if it doesn't.
     pub fn settings_unreadable(&self, id: &str) -> Option<String> {
-        settings::read(&self.books.root(), id).err()
+        self.settings_now(id).err()
+    }
+
+    /// Project `id`'s settings file as it reads now; `None` without one.
+    pub fn settings_now(&self, id: &str) -> Result<Option<settings::ProjectSettings>, String> {
+        settings::read(&self.books.root(), id)
     }
 
     /// The flow daemon's settings of project `id` are `now`: here too, from
