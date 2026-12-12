@@ -1831,11 +1831,17 @@ mod tests {
             "a",
             true,
             refused,
-            (Vec::new(), Vec::new()),
+            (Vec::new(), Vec::new(), true),
             Vec::new(),
         );
         assert!(open(), "a refused removal closed its panes");
-        assert!(matches!(&engine.out[..], [Effect::Say { text, .. }] if text.contains("locked")));
+        // Its sandbox, stopped for it, is started again: here it has no
+        // commands, so the user is told why not.
+        assert!(
+            matches!(&engine.out[..], [Effect::Say { text, .. }, Effect::Say { .. }] if text.contains("locked")),
+            "{:?}",
+            engine.out
+        );
         // Gone, what ran in them goes too.
         engine.close_panes_of(&feature);
         assert!(!open());

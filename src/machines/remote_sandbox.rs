@@ -464,6 +464,15 @@ pub(crate) struct SandboxRemoval {
 }
 
 impl SandboxRemoval {
+    /// Stop it, its data kept: what a removal does first, as it may be refused.
+    pub(crate) fn stop(&self) {
+        let host = (self.host.as_ref()).map_err(|name| format!("{name} can't be reached"));
+        let dir = (self.dir.as_ref()).ok_or_else(|| "its folder there isn't known".to_owned());
+        if let Err(why) = host.and_then(|host| sandbox_run::stop(&self.run, dir?, false, host)) {
+            tracing::warn!("stopping a feature's sandbox before its worktrees go: {why}");
+        }
+    }
+
     fn remove(&self) -> Result<(), String> {
         let host = (self.host.as_ref()).map_err(|name| format!("{name} can't be reached"))?;
         let dir = (self.dir.as_ref()).ok_or_else(|| "its folder there isn't known".to_owned())?;

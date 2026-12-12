@@ -424,9 +424,11 @@ impl crate::flow::engine::Engine {
                 heads,
                 tabs,
                 cleanup,
+                sandbox_ran,
             } => {
                 self.unbusy(&project, &slug, Job::Remove);
-                self.feature_removed(&project, &slug, abandon, result, (heads, tabs), cleanup);
+                let kept = (heads, tabs, sandbox_ran);
+                self.feature_removed(&project, &slug, abandon, result, kept, cleanup);
                 Ok(project)
             }
             Done::GivenBack { key, result } => {
