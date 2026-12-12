@@ -254,18 +254,20 @@ function featureCards(d, at = "") {
       fs.map((f) => card(f, d.now, `${f.project}/${f.slug}` === at)).join("") : "";
   const none = d.features.length ? "" : `<p class="quiet">No open features.</p>`;
   return none + group("Waiting for you", waiting) + group("In progress", rest) +
-    `<a class="new-link" href="#/new">New feature</a><a class="new-link" href="#/settings">Project settings</a>`;
+    `<a class="new-link" href="#/new">New feature</a>`;
 }
 
-// The list: wide, its features are the sidebar's, so the page has the rest.
+// Home: the open features (wide, the sidebar's) and the open agents, of
+// every project. A project's own page is picked in the header.
 async function list() {
   const [d, listed, hooks] = await Promise.all([features(), get("/api/projects"),
     writable ? get("/api/hooks").catch(() => null) : null]);
   let html = d.problems.map((p) => `<p class="error">${esc(p)}</p>`).join("");
   html += hooksCard(hooks);
   if (!wide()) html += featureCards(d);
-  html += projectCards(listed, d.features);
   html += d.agents.map(workspaceAgents).join("");
+  if (listed.error) html += `<p class="error">${esc(listed.error)}</p>`;
+  else if (!listed.projects.length) html += `<p class="quiet">No projects yet.</p><a class="new-link" href="#/add">Add a project</a>`;
   html += await pushCard();
   return { title: "gerdr", html };
 }
@@ -292,36 +294,111 @@ document.addEventListener("click", async (e) => {
   await ask("/api/hooks", { what });
 });
 
-// The projects, the one last used first: each opens its page.
-function projectCards({ projects, error }, features) {
-  const line = (x) => {
-    const mine = features.filter((f) => f.project === x.id);
-    const waits = mine.filter((f) => f.waits).length;
-    return [x.running ? "Running" : "Stopped", mine.length && plural(mine.length, "feature"),
-      waits && `${waits} waiting for you`].filter(Boolean).join(" · ");
-  };
-  return `<h2>Projects <span class="count">${projects.length}</span></h2>` + projects.map((x) =>
-    `<a class="card" href="${href("p", x.id)}"><div class="top"><span class="name">${esc(x.name)}</span></div>
-      ${x.folder ? `<div class="meta">${esc(x.folder)}</div>` : ""}<div class="status"><span class="line">${esc(line(x))}</span></div></a>`).join("") +
-    (error ? `<p class="error">${esc(error)}</p>` : projects.length ? "" : `<p class="quiet">No projects.</p>`) + `<a class="new-link" href="#/add">Add a project</a>`
-    + `<a class="new-link" href="#/home-new">New project with a home repository</a>`;
+// The project picked: the one the address names, else the last one picked
+// in this browser. The header's chip names it and opens the picker; its Git
+// button opens the drawer of its repositories.
+const PROJECT_ROUTES = ["p", "f", "pane", "run", "repo", "new", "settings", "home", "review", "doc"];
+let projectsRead = null;
+const projectsList = () => {
+  if (projectsRead && Date.now() - projectsRead.at < 5000) return projectsRead.p;
+  const p = get("/api/projects");
+  projectsRead = { at: Date.now(), p };
+  p.catch(() => { projectsRead = null; });
+  return p;
+};
+function pickedProject() {
+  const [kind, p] = here();
+  if (PROJECT_ROUTES.includes(kind) && p) {
+    try { localStorage.setItem("project", p); } catch {}
+    return p;
+  }
+  try { return localStorage.getItem("project") || ""; } catch { return ""; }
 }
+const projBtn = document.getElementById("projBtn");
+const gitBtn = document.getElementById("gitBtn");
+async function projectChip() {
+  const p = pickedProject();
+  const d = await projectsList().catch(() => null);
+  const x = d?.projects.find((x) => x.id === p);
+  projBtn.querySelector(".cut").textContent = x?.name || "Projects";
+  projBtn.title = x ? `Project: ${x.name}` : "Pick a project";
+  gitBtn.hidden = !x;
+}
+// The picker: every project, the one last used first, and the ways to add one.
+async function projectPicker() {
+  const d = await projectsList().catch((e) => ({ projects: [], error: e.message }));
+  const now = pickedProject();
+  const fs = (await features().catch(() => null))?.features || [];
+  const line = (x) => {
+    const mine = fs.filter((f) => f.project === x.id);
+    return [x.running ? "running" : "stopped", mine.length && plural(mine.length, "feature")].filter(Boolean).join(", ");
+  };
+  sheet.innerHTML = `<form method="dialog"><h3 class="ask">Projects</h3>
+    ${d.error ? `<p class="error small">${esc(d.error)}</p>` : d.projects.length ? "" : `<p class="small">No projects yet.</p>`}
+    <div class="group picker">${d.projects.map((x) => `<a class="row${x.id === now ? " here" : ""}" href="${href("p", x.id)}"${x.id === now ? ` aria-current="true"` : ""}>
+      <span class="two"><span><b>${esc(x.name)}</b></span><span class="quiet small">${esc(line(x))}</span></span><span class="chev">›</span></a>`).join("")}</div>
+    <div class="buttons"><a class="new-link" href="#/add">Add a project</a><a class="new-link" href="#/home-new">New project with a home repository</a></div>
+    <div class="buttons"><button value="">Close</button></div></form>`;
+  sheet.showModal();
+  (sheet.querySelector(".row.here") || sheet.querySelector(".row"))?.focus();
+}
+projBtn.addEventListener("click", projectPicker);
+// A link in a sheet (the picker's) goes there and closes it.
+document.addEventListener("click", (e) => { if (e.target.closest("#sheet a[href]")) sheet.close(); });
 
-// A project's page: its features, its repositories and its settings.
+// The Git drawer: the picked project's repositories, each with its branch,
+// what to push and pull, and its changes; their pages show diffs and branches.
+const drawer = document.getElementById("drawer");
+async function gitDrawer() {
+  const p = pickedProject();
+  if (!p) return projectPicker();
+  if (!drawer.open) {
+    drawer.innerHTML = `<div class="drawer-head"><h3 id="drawerTitle" class="ask">Git</h3><button type="button" data-drawer-close>Close</button></div><p class="quiet">Loading…</p>`;
+    drawer.showModal();
+  }
+  await gitDraw(p);
+}
+async function gitDraw(p) {
+  let d;
+  try { d = await get("/api/project?" + q({ p })); } catch (e) { d = { name: "", repos: [], error: e.message }; }
+  if (!drawer.open) return;
+  const button = (r, what, label) => `<button data-repo="${what}" data-p="${esc(p)}" data-r="${esc(r.name)}">${label}</button>`;
+  const repo = (r) => `<section class="git-repo">
+    <a class="row" href="${href("repo", p, r.name)}"><span class="two"><span><b>${esc(r.name)}</b></span>
+      <span class="quiet small${r.error ? " t-error" : ""}">${esc(repoState(r))}</span></span><span class="chev">›</span></a>
+    ${r.error ? "" : `<div class="buttons">${[r.upstream && button(r, "pull", "Pull"), r.branch && r.remote && button(r, "push", "Push…"),
+      button(r, "create", "New branch…")].filter(Boolean).join("")}</div>`}</section>`;
+  const html = `<div class="drawer-head"><h3 id="drawerTitle" class="ask">Git${d.name ? `: ${esc(d.name)}` : ""}</h3><button type="button" data-drawer-close>Close</button></div>
+    ${d.error ? `<p class="error small">${esc(d.error)}</p>` : ""}
+    ${d.repos.map(repo).join("") || (d.error ? "" : `<p class="quiet">No repositories.</p>`)}
+    <p class="quiet small">Open a repository for its changes and branches. Commit, stash or discard in a gerdr window.</p>`;
+  if (drawer.dataset.html !== html) {
+    const focused = document.activeElement?.closest?.("#drawer button[data-repo]");
+    const key = focused && `${focused.dataset.r} ${focused.dataset.repo}`;
+    drawer.innerHTML = html;
+    drawer.dataset.html = html;
+    if (key) drawer.querySelector(`button[data-r="${CSS.escape(focused.dataset.r)}"][data-repo="${CSS.escape(focused.dataset.repo)}"]`)?.focus();
+  }
+}
+gitBtn.addEventListener("click", gitDrawer);
+drawer.addEventListener("click", (e) => {
+  if (e.target.closest("[data-drawer-close], a[href]") || e.target === drawer) drawer.close();
+});
+drawer.addEventListener("close", () => { drawer.dataset.html = ""; });
+
+// A project's page: its run commands by repository, its features, its
+// settings. Its git is in the header's drawer.
 async function project(p) {
   const [d, all] = await Promise.all([get("/api/project?" + q({ p })), features()]);
   const mine = all.features.filter((f) => f.project === p);
   const state = [d.running ? "Running" : "Stopped", d.window && "open in a gerdr window"].filter(Boolean).join(" · ");
   const html = `${d.folder ? `<p class="quiet small">${esc(d.folder)}</p>` : ""}<p class="pstatus">${esc(state)}</p>
+    ${d.error ? `<p class="error small">${esc(d.error)}</p>` : ""}
     ${runSection(d)}
+    ${missingSection(d.missing)}
     <h2>Features <span class="count">${mine.length}</span></h2>
     ${mine.map((f) => card(f, all.now)).join("") || `<p class="quiet">No open features.</p>`}
     <a class="new-link" href="${href("new", p)}">New feature</a>
-    <h2>Repositories <span class="count">${d.repos.length}</span></h2>
-    ${d.error ? `<p class="error small">${esc(d.error)}</p>` : ""}
-    ${d.repos.length ? `<div class="group">${d.repos.map((r) => `<a class="row" href="${href("repo", p, r.name)}"><span class="two"><span><b>${esc(r.name)}</b></span>
-      <span class="quiet small">${esc(repoState(r))}</span></span><span class="chev">›</span></a>`).join("")}</div>` : ""}
-    ${missingSection(d.missing)}
     <a class="new-link" href="${href("settings", p)}">Project settings</a>`;
   const headMenu = `<details class="menu"><summary aria-label="More">⋯</summary><div class="menu-list">
     <button data-project="rename">Rename…</button><button class="danger" data-project="forget">Forget…</button></div></details>`;
@@ -372,31 +449,93 @@ const runUp = (c) => c.state === "running" || c.state === "starting";
 const runState = (c) => ({ idle: "Not started", starting: "Starting…", running: "Running", stopped: "Stopped",
   ended: `Ended with exit code ${c.code}` })[c.state];
 const runButton = (what, label, id = "", cls = "") => `<button class="${cls}" data-run="${what}" data-c="${esc(id)}">${label}</button>`;
-function runButtons(c, doing) {
+function runButtons(c, doing, start = "primary") {
   if (doing) return "";
   return runUp(c) ? runButton("stop", "Stop", c.id) + runButton("restart", "Restart", c.id)
-    : runButton("start", "Start", c.id, "primary");
+    : runButton("start", "Start", c.id, start);
+}
+// Start, Restart… and Stop for a lot of commands: the project's or one
+// repository's. Restart… asks which, those running ticked.
+function runLot(cs, repo = "") {
+  const primary = repo ? "" : "primary";
+  const up = cs.some(runUp);
+  const startable = cs.some((c) => c.on && !runUp(c));
+  const r = esc(repo);
+  return (up ? `<button data-run-lot="restart" data-r="${r}">Restart…</button>`
+    : startable ? `<button class="${primary}" data-run-lot="start" data-r="${r}">Start</button>` : "")
+    + (up ? `<button data-run-lot="stop" data-r="${r}">Stop</button>` : "");
 }
 function runSection(d) {
   const { commands, doing, failed } = d.run;
-  const up = commands.some(runUp);
-  const several = new Set(commands.map((c) => c.repo)).size > 1;
   const row = (c) => {
     const tone = runUp(c) ? "working" : c.state === "ended" && c.code ? "failed" : "idle";
-    return `<a class="row run" href="${href("run", d.id, c.id)}"><span class="two"><span><b>${esc(c.command)}</b></span>
-      <span class="quiet small">${several ? `${esc(c.repo)} · ` : ""}${esc(runState(c))}</span></span>
-      <span class="run-dot ${tone}"><span class="sdot${c.state === "starting" ? " blink" : ""}"></span><span class="chev">›</span></span></a>`;
+    return `<div class="row run"><a class="two" href="${href("run", d.id, c.id)}"><span><b>${esc(c.command)}</b></span>
+      <span class="quiet small">${esc(runState(c))}</span></a>
+      <span class="run-acts">${runButtons(c, doing, "")}<span class="run-dot ${tone}"><span class="sdot${c.state === "starting" ? " blink" : ""}"></span></span></span></div>`;
   };
-  const start = commands.some((c) => c.on && !runUp(c)) ? runButton("start", up ? "Start the rest" : "Start", "", "primary") : "";
-  const buttons = doing ? "" : start + (up ? runButton("stop", "Stop running") : "")
-    + (d.running ? runButton("stop-project", "Stop project…", "", "danger") : "");
+  // Every repository, so each shows its branch; its commands under it.
+  const names = [...new Set([...d.repos.map((r) => r.name), ...commands.map((c) => c.repo)])];
+  const repo = (name) => {
+    const r = d.repos.find((r) => r.name === name);
+    const cs = commands.filter((c) => c.repo === name);
+    const lot = doing ? "" : runLot(cs, name);
+    return `<div class="group run-repo"><div class="repo-head"><a href="${href("repo", d.id, name)}"><b>${esc(name)}</b></a>
+        ${r?.branch ? `<span class="branch" title="Checked out">${esc(r.branch)}</span>` : r?.error ? `<span class="quiet small">${esc(r.error)}</span>` : ""}
+        ${lot ? `<span class="run-acts">${lot}</span>` : ""}</div>
+      ${cs.map(row).join("") || `<div class="row"><span class="quiet small">No run commands</span></div>`}</div>`;
+  };
+  const lot = doing ? "" : runLot(commands);
+  const buttons = lot + (!doing && d.running ? runButton("stop-project", "Stop project…", "", "danger") : "");
   return `<h2>Run <span class="count">${commands.length}</span></h2>
     ${failed ? `<p class="error small">${esc(failed)}</p>` : ""}
-    ${commands.length ? `<div class="group">${commands.map(row).join("")}</div>`
-      : failed ? "" : `<p class="quiet">No run commands. Add them in Project settings, under Sandbox.</p>`}
+    ${buttons ? `<div class="buttons">${buttons}</div>` : ""}
     ${doing ? `<p class="quiet small">${esc(doing)}</p>` : ""}
-    ${buttons ? `<div class="buttons">${buttons}</div>` : ""}`;
+    ${names.map(repo).join("")}
+    ${commands.length || failed ? "" : `<p class="quiet small">No run commands. Add them in Project settings, under Sandbox.</p>`}`;
 }
+// Restart…: which of the lot, those running ticked, those stopped not.
+function pickSheet({ title, items, go }) {
+  sheet.innerHTML = `<form method="dialog"><h3 class="ask">${esc(title)}</h3>
+    <div class="picks-list">${items.map((x, i) => `<label class="pick-row"><input type="checkbox" name="pick" value="${i}"${x.checked ? " checked" : ""}>
+      <span class="two"><span>${esc(x.label)}</span><span class="quiet small">${esc(x.line)}</span></span></label>`).join("")}</div>
+    <div class="buttons"><button value="">Cancel</button><button class="primary" value="ok">${esc(go)}</button></div></form>`;
+  sheet.returnValue = "";
+  sheet.showModal();
+  sheet.querySelector("input")?.focus();
+  return new Promise((done) => sheet.addEventListener("close", () => {
+    const picked = [...sheet.querySelectorAll("input[name=pick]:checked")].map((e) => items[Number(e.value)]);
+    done(sheet.returnValue === "ok" ? picked : null);
+  }, { once: true }));
+}
+document.addEventListener("click", async (e) => {
+  const b = e.target.closest("button[data-run-lot]");
+  if (!b || b.disabled) return;
+  const p = here()[1];
+  const what = b.dataset.runLot;
+  const repo = b.dataset.r;
+  // The whole project's Start and Stop run its before-start and stop as one.
+  if (!repo && what !== "restart") return ask("/api/run", { p, what, c: "" });
+  b.disabled = true;
+  try {
+    const d = await get("/api/project?" + q({ p }));
+    const cs = d.run.commands.filter((c) => !repo || c.repo === repo);
+    let todo;
+    if (what === "restart") {
+      const picked = await pickSheet({ title: repo ? `Restart ${repo}'s commands` : "Restart the project's commands",
+        go: "Restart", items: cs.map((c) => ({ c, label: c.command, line: `${repo ? "" : `${c.repo}: `}${runState(c)}`, checked: runUp(c) })) });
+      if (!picked?.length) return;
+      todo = picked.map(({ c }) => [runUp(c) ? "restart" : "start", c]);
+    } else {
+      todo = cs.filter((c) => what === "stop" ? runUp(c) : c.on && !runUp(c)).map((c) => [what, c]);
+    }
+    // shortcut: one request a command, a toast each; one request for a lot if that gets noisy.
+    for (const [w, c] of todo) if (!(await ask("/api/run", { p, what: w, c: c.id }))) break;
+  } catch (err) {
+    say([{ text: err.message }], true);
+  } finally {
+    b.disabled = false;
+  }
+});
 // Plain addresses in a console's output, as links.
 const linked = (html) => html.replace(/https?:\/\/(?:(?!&quot;|&#x?27;|&#39;|&lt;|&gt;)[^\s<"'])+/g, (url) => {
   const end = /[.,;:)\]]+$/.exec(url)?.[0] || "";
@@ -476,7 +615,8 @@ main.addEventListener("toggle", (e) => {
 document.addEventListener("click", async (e) => {
   const b = e.target.closest("button[data-repo]");
   if (!b) return;
-  const [, p, r] = here();
+  const p = b.dataset.p || here()[1];
+  const r = b.dataset.r || here()[2];
   const what = b.dataset.repo;
   let branch = b.dataset.branch || "";
   if (what === "create") {
@@ -492,9 +632,10 @@ document.addEventListener("click", async (e) => {
   }
   b.disabled = false;
   if (!answer) return;
-  if (answer.error) { say([{ text: answer.error }], true); return render(false, true); }
+  if (answer.error) { say([{ text: answer.error }], true); if (drawer.open) gitDraw(p); return render(false, true); }
   say(answer.said || []);
   render(false, true);
+  if (drawer.open) gitDraw(p);
   // Its commands still run what was checked out before.
   const up = answer.restart || [];
   if (up.length && await sheetAsk({ title: `Restart ${r}'s run commands?`,
@@ -711,7 +852,9 @@ function listen() {
     clearTimeout(eventTimer);
     eventTimer = setTimeout(() => {
       featuresRead = null;
+      projectsRead = null;
       sideLoop();
+      if (drawer.open) gitDraw(pickedProject());
       // An agent's pane is read every 2 s anyway: from herdr, not the flow.
       if (here()[0] !== "pane") render(false);
     }, 150);
@@ -2190,6 +2333,9 @@ async function render(fresh, force, keepBottom) {
   const atEnd = window.innerHeight + window.scrollY >= document.body.scrollHeight - 40;
   const fromBottom = document.body.scrollHeight - window.scrollY;
   try {
+    projectChip();
+    // With no event stream, the drawer follows the page's reads.
+    if (drawer.open && !live) gitDraw(pickedProject());
     const v = await r.load();
     if (hash !== location.hash || read !== reads) return;
     titleEl.textContent = v.title;
@@ -2885,7 +3031,9 @@ const KEYS_HELP = [
   ["k  ↑", "Go to the previous feature"],
   ["Enter", "Open the feature"],
   ["←  →", "Go to the stage before or after"],
-  ["Esc", "Close the sheet or menu"],
+  ["p", "Pick a project"],
+  ["g", "Show the project's git"],
+  ["Esc", "Close the sheet, drawer or menu"],
   ["?", "Show these keys"],
 ];
 // What a key does, from plain facts: a move, or nothing. ↑ and ↓ move only
@@ -2902,6 +3050,8 @@ function keyMove({ key, mods, typing, onCard, inWide }) {
     case "ArrowRight": return inWide ? null : "stage-after";
     case "Escape": return "close";
     case "?": return "help";
+    case "p": return "projects";
+    case "g": return "git";
     default: return null;
   }
 }
@@ -2924,7 +3074,7 @@ function inSideScroll(el) {
   return false;
 }
 document.addEventListener("keydown", (e) => {
-  if (sheet.open || e.defaultPrevented) return;
+  if (sheet.open || drawer.open || e.defaultPrevented) return;
   const move = keyMove({
     key: e.key,
     mods: e.ctrlKey || e.metaKey || e.altKey,
@@ -2934,6 +3084,8 @@ document.addEventListener("keydown", (e) => {
   });
   if (!move) return;
   if (move === "help") { e.preventDefault(); return keysSheet(); }
+  if (move === "projects") { e.preventDefault(); return projectPicker(); }
+  if (move === "git") { e.preventDefault(); return gitDrawer(); }
   if (move === "close") {
     const open = document.querySelectorAll("details.menu[open]");
     open.forEach((m) => m.removeAttribute("open"));

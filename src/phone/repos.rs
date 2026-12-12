@@ -43,6 +43,7 @@ pub(super) fn line(r: &Found, shown: &str) -> Value {
         "behind": status.behind,
         "changes": status.changes.len(),
         "op": status.op.map(op_name),
+        "remote": status.remote,
     })
 }
 
@@ -104,7 +105,6 @@ pub(super) fn page(id: &str, name: &str, file: &str) -> Reply {
         })
         .collect();
     let mut out = line(&repo, &super::manage::shown(&repo.main));
-    out["remote"] = json!(status.remote);
     out["branches"] = json!(branches(&status));
     out["files"] = json!(files);
     Reply::json(&out)

@@ -813,3 +813,67 @@ button.tick.box { padding: 0; background: transparent; min-height: 0; border: no
 #sheet .offers button { text-align: left; overflow-wrap: anywhere; flex: none; }
 #sheet .offers .caption { margin: 8px 0 0; font-weight: 600; }
 .menu-list a { padding: 9px 16px; font-size: 15px; }
+
+/* The header's project chip and Git button: in reach on every page. */
+header .quiet-chip {
+  display: inline-flex; align-items: center; gap: 4px; min-width: 0; min-height: 36px;
+  font-size: 14px; padding: 4px 10px; border-radius: 999px; flex: none;
+}
+header .quiet-chip[hidden] { display: none; }
+#projBtn { max-width: 40vw; }
+#projBtn .cut { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#projBtn .caret { color: var(--quiet); font-size: 11px; }
+header .quiet-chip:focus-visible, .row:focus-visible, .run-repo a:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* A branch's name, as git writes it. */
+.branch {
+  font-family: ui-monospace, monospace; font-size: 12px; color: var(--text); background: var(--raised);
+  border: 1px solid var(--line-soft); border-radius: 6px; padding: 1px 6px; white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis; max-width: 18em; display: inline-block; vertical-align: middle;
+}
+
+/* The picker's projects: the one picked lit. */
+#sheet .picker { margin: 10px 0 4px; max-height: 55vh; overflow-y: auto; }
+#sheet .picker .row.here { background: var(--selected); }
+#sheet .buttons .new-link { margin: 0; flex: 1 1 14em; font-size: 14px; }
+
+/* Restart…'s list: a box to tick for each command. */
+.picks-list { display: flex; flex-direction: column; margin: 10px 0 4px; max-height: 55vh; overflow-y: auto; }
+#sheet .pick-row { display: flex; align-items: center; gap: 12px; padding: 8px 2px; border-bottom: 1px solid var(--line-soft); font-weight: 500 !important; margin: 0 !important; }
+.pick-row input { width: 20px; height: 20px; flex: none; accent-color: var(--accent); }
+.pick-row .two { display: flex; flex-direction: column; min-width: 0; }
+
+/* A repository's run commands: its name and branch on top, its Start,
+   Restart… and Stop beside them; each command a link to its console. */
+.run-repo { margin-bottom: 12px; }
+.repo-head {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 10px 14px;
+  background: var(--card); border-bottom: 1px solid var(--line-soft);
+}
+.repo-head > a { color: var(--text); }
+.run-acts { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; flex: none; }
+.run-acts button { font-size: 13px; min-height: 34px; padding: 4px 12px; }
+.row.run > a.two { display: flex; flex-direction: column; gap: 1px; min-width: 0; color: inherit; flex: 1; }
+.row.run > a.two > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row.run .run-dot { margin-left: 4px; }
+
+/* The Git drawer: down the right where it is wide, the whole screen narrow. */
+#drawer {
+  margin: 0; padding: 0 16px 24px; width: 100vw; max-width: none; height: 100dvh; max-height: none;
+  color: var(--text); background: var(--bg); border: 0; overflow-y: auto;
+}
+#drawer::backdrop { background: var(--scrim); }
+#drawer .drawer-head {
+  position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 10px;
+  padding: calc(10px + env(safe-area-inset-top)) 0 10px; background: var(--bg); border-bottom: 1px solid var(--line-soft); margin-bottom: 12px;
+}
+#drawer .drawer-head h3 { flex: 1; margin: 0; font-size: 17px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#drawer .drawer-head button { font-size: 14px; min-height: 36px; padding: 4px 12px; }
+.git-repo { background: var(--card); border: 1px solid var(--line-soft); border-radius: 14px; overflow: hidden; margin-bottom: 10px; box-shadow: var(--shadow); }
+.git-repo > .row { border-bottom: 0; }
+.git-repo > .buttons { margin: 0; padding: 0 14px 12px; }
+.git-repo > .buttons button { font-size: 13px; min-height: 36px; padding: 4px 12px; }
+@media (min-width: 900px) {
+  #drawer { margin: 0 0 0 auto; width: min(460px, 100vw); border-left: 1px solid var(--line); box-shadow: -8px 0 32px rgba(0,0,0,.25); }
+  #projBtn { max-width: 260px; }
+}
