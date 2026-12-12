@@ -1084,6 +1084,7 @@ impl State {
                 | Effect::ShipFailed { .. }
                 | Effect::ReviewPosted { .. }
                 | Effect::WorktreesBack { .. }
+                | Effect::FeatureRemoved { .. }
         );
         if !says {
             return;
@@ -3751,15 +3752,32 @@ mod tests {
             slug: "a".into(),
             keys: vec!["r".into()],
         };
+        let removed = engine::Effect::FeatureRemoved {
+            project: "p".into(),
+            slug: "a".into(),
+            title: "A".into(),
+            text: "Abandoned \u{201c}A\u{201d}".into(),
+            abandoned: true,
+        };
         // As off a thread's answer: no desktop runs the project.
-        daemon.engine.out = vec![posted, failed, drop_repos, engine::Effect::RefreshGit];
+        daemon.engine.out = vec![
+            posted,
+            failed,
+            drop_repos,
+            removed,
+            engine::Effect::RefreshGit,
+        ];
         daemon.said("p");
         // What a desktop would ask the user about waits for one.
         let waiting = &daemon.state.waiting["p"];
         assert!(
             matches!(
                 waiting[..],
-                [engine::Effect::Say { .. }, engine::Effect::DropRepos { .. }]
+                [
+                    engine::Effect::Say { .. },
+                    engine::Effect::DropRepos { .. },
+                    engine::Effect::FeatureRemoved { .. }
+                ]
             ),
             "{waiting:?}"
         );
@@ -3768,9 +3786,11 @@ mod tests {
             .map(Result::unwrap)
             .filter(|l| l.contains("\"said\""))
             .collect();
-        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert_eq!(lines.len(), 3, "{lines:?}");
         assert!(
-            lines[0].contains("Review posted") && lines[1].contains("#3"),
+            lines[0].contains("Review posted")
+                && lines[1].contains("#3")
+                && lines[2].contains("Abandoned"),
             "{lines:?}"
         );
     }
