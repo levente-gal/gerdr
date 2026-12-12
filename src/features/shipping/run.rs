@@ -456,6 +456,43 @@ impl crate::flow::engine::Engine {
         });
     }
 
+    /// `Effect::RemoveAfterShip` with nothing to lose and no desktop
+    /// running feature `slug`'s flow: its panes close and its worktrees go
+    /// now, as a desktop would do.
+    pub(crate) fn remove_after_ship_here(&mut self, project: &str, slug: &str) {
+        let Some(feature) = self.feature(project, slug).cloned() else {
+            return;
+        };
+        if let Ok((session, workspace, _)) = self.panes_of(&feature) {
+            let at = crate::flow::engine::Place {
+                session: &session,
+                workspace: workspace.as_deref(),
+                dir: &feature.dir,
+                title: &feature.title,
+                tab: "",
+            };
+            let panes = (self.herdr.tabs(&at)).unwrap_or_else(|why| {
+                tracing::warn!("herdr: {why}");
+                Vec::new()
+            });
+            for pane in panes.into_iter().flat_map(|(_, panes)| panes) {
+                if let Err(why) = self.herdr.close(&session, &pane) {
+                    tracing::warn!("closing {pane}: {why}");
+                }
+            }
+        }
+        let how = FeatureRemoval {
+            abandon: false,
+            force: false,
+        };
+        // shortcut: no tabs kept, so Restore brings back the worktrees but not their tabs; keep them once the daemon reads tab layouts.
+        let run = ShipRun::Remove {
+            how,
+            tabs: Vec::new(),
+        };
+        self.ship_run(project, slug, run);
+    }
+
     /// Remove feature `slug`'s worktrees off the thread as `how` says, its
     /// workspace closed already (`tabs`, to bring it back): with what they
     /// lose or not, then marking it abandoned or not.
