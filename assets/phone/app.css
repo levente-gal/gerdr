@@ -775,6 +775,7 @@ button.tick.box { padding: 0; background: transparent; min-height: 0; border: no
 .set .stop::before { content: ""; position: absolute; left: 5px; top: 8px; bottom: -8px; width: 2px; background: var(--line); }
 .set .stop:not(:has(+ .stop))::before { bottom: auto; height: 0; }
 .set .stop::after { content: ""; position: absolute; left: 0; top: 5px; width: 12px; height: 12px; border-radius: 50%; background: var(--bg); border: 2px solid var(--quiet); }
+.set nav .compare { margin-top: 12px; font-size: 14px; }
 /* How features end, under the stages. */
 .set h3.sub { color: var(--quiet); font-weight: 600; margin-top: 8px; }
 .set .parts { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin-top: 6px; }

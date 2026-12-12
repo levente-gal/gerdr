@@ -47,6 +47,8 @@ struct Seen {
     look: Result<Look, String>,
     /// The project beside its shared file, or what is wrong with the file.
     shared: Option<Result<(Now, SharedSync), String>>,
+    /// The shared file compared (see `shared_sync::compare`).
+    compare: Result<(Vec<String>, bool), String>,
 }
 
 impl Seen {
@@ -64,6 +66,7 @@ impl Seen {
         Ok(Self {
             look: look(&project),
             shared: shared_sync::beside(&project, &config.agents),
+            compare: shared_sync::compare(&project, &config.agents),
             machines: config.machines.into_keys().collect(),
             project,
             stamp,
@@ -88,6 +91,7 @@ impl Seen {
             machines: self.machines.clone(),
             repos: look.map_or(&[], |l| &l.repos),
             marks: self.marks(),
+            shared_file: matches!(self.shared, Some(Ok(_))),
             pages: look.map_or(&[], |l| &l.pages),
             listening: self.listening.clone(),
             // No tab here to run a command in.
@@ -193,9 +197,21 @@ fn page_json(seen: &Seen) -> Value {
         Some(Err(why)) => Some(why),
         _ => None,
     };
+    let name = &seen.project.name;
+    let compare = match &seen.compare {
+        Ok((lines, true)) => json!({
+            "title": format!("{name}'s shared file, with all that differs ported"),
+            "lines": lines,
+        }),
+        Ok((lines, false)) => json!({
+            "title": format!("No shared file: what Share would write for {name}"),
+            "lines": lines,
+        }),
+        Err(why) => json!({ "title": "Compare with the shared file", "error": why }),
+    };
     json!({
         "id": seen.project.id, "name": seen.project.name, "stamp": seen.stamp,
-        "pages": pages, "error": shared_error,
+        "pages": pages, "error": shared_error, "compare": compare,
     })
 }
 
@@ -223,7 +239,7 @@ fn row_json(seen: &Seen, row: Row, title: &str, under: &mut String) -> Value {
             .collect();
         return json!({ "kind": "stage", "label": label, "parts": parts });
     }
-    let mark = row.cells.last().map_or("", String::as_str);
+    let mark = rows::shared_said(row.cells.last().map_or("", String::as_str));
     let value = &row.cells[1];
     if let Item::Repo(name) = &row.item {
         let about = format!("From {value}; features change it: {}", row.cells[2]);
@@ -489,6 +505,7 @@ mod tests {
             machines: vec!["box".into()],
             look: Err("no git".into()),
             shared: None,
+            compare: Ok((vec!["+ name = \"app\"".into()], false)),
         }
     }
 
@@ -526,6 +543,14 @@ mod tests {
                 }
             }
         }
+        // Without a shared file, Compare shows what Share would write.
+        assert!(
+            page["compare"]["title"]
+                .as_str()
+                .unwrap()
+                .starts_with("No shared file")
+        );
+        assert_eq!(page["compare"]["lines"][0], "+ name = \"app\"");
         // What was found wrong is said; nothing runs from here.
         let repos = pages.iter().find(|p| p["path"] == json!(["repositories"]));
         let error = repos.unwrap()["error"].as_str().unwrap();
@@ -553,7 +578,7 @@ mod tests {
         let same = find("features", "Build's agent reviews its own code");
         assert_eq!(
             (&same["kind"], &same["mark"]),
-            (&json!("choice"), &json!("Never shared"))
+            (&json!("choice"), &json!("never shared"))
         );
         let retro = find("features", "Retro");
         assert_eq!(

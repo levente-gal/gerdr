@@ -64,6 +64,9 @@ pub(crate) enum Outcome {
     Set(Setting),
     /// Save the field being edited.
     Save,
+    /// Show the shared file beside what porting all that differs makes of
+    /// it (see `shared_sync::compare`).
+    Compare,
 }
 
 /// A row's buttons.
@@ -89,6 +92,7 @@ enum Key {
     Remove,
     Search,
     Keys,
+    Compare,
     Esc,
 }
 
@@ -219,6 +223,12 @@ const KEYS: &[Binding<KeyCtx, Key>] = &[
         f1: "Find a setting",
     },
     Binding {
+        chord: "Ctrl+Alt+S",
+        does: |_| Some(Key::Compare),
+        footer: true,
+        f1: "Compare with the shared file, or go back",
+    },
+    Binding {
         chord: "F1",
         does: |_| Some(Key::Keys),
         footer: true,
@@ -250,6 +260,10 @@ const EDIT_KEYS: &[Binding<(), Key>] = &[
     alias("Shift+Tab", |_| Some(Key::Enter)),
 ];
 
+/// The shared file's lines compared, and whether there is one (without,
+/// what Share would write), or why they couldn't be.
+pub(crate) type Compared = Result<(Vec<String>, bool), String>;
+
 /// The panel's state, while it is open.
 #[derive(Debug, Default)]
 pub struct SettingsPanel {
@@ -268,6 +282,10 @@ pub struct SettingsPanel {
     searching: bool,
     /// Every key listed (F1), in place of the rows.
     keys: bool,
+    /// The shared file compared (see `Outcome::Compare`), its lines in
+    /// place of the rows, or why it couldn't be; with the first row shown
+    /// and the one selected before, to go back to.
+    compare: Option<(Compared, usize, usize)>,
     /// The row edited in place, and what is typed there.
     edit: Option<(Item, TextField)>,
     /// What the menu opened last is of.
@@ -313,8 +331,47 @@ impl SettingsPanel {
             .collect()
     }
 
+    /// Show the shared file compared, `lines` or why it couldn't be, in
+    /// place of the rows.
+    pub(crate) fn show_compare(&mut self, lines: Compared) {
+        self.compare = Some((lines, self.first, self.selected));
+        self.first = 0;
+    }
+
+    /// Back from the shared file compared, to the row it was opened on.
+    fn leave_compare(&mut self) {
+        if let Some((_, first, selected)) = self.compare.take() {
+            (self.first, self.selected) = (first, selected);
+        }
+    }
+
+    /// How many rows the list has: the lines compared, while they show.
+    pub(crate) fn count(&self, rows: usize) -> usize {
+        match &self.compare {
+            Some((Ok((lines, _)), ..)) => lines.len(),
+            Some((Err(_), ..)) => 0,
+            None => rows,
+        }
+    }
+
+    /// A key while the shared file compared shows: they scroll it, and Esc
+    /// or the key that opened it go back.
+    fn compare_key(&mut self, key: Key, page: usize) {
+        let count = self.count(0);
+        match key {
+            Key::Esc | Key::Compare => self.leave_compare(),
+            Key::Step(by) => self.scroll_by(by, count, page),
+            Key::Page(by) => self.scroll_by(by * page.max(1) as isize, count, page),
+            Key::First => self.scroll_by(-(count as isize), count, page),
+            Key::Last => self.scroll_by(count as isize, count, page),
+            Key::Keys => self.keys = true,
+            _ => {}
+        }
+    }
+
     /// Go to page `sheet`, leaving the search.
     fn go_to(&mut self, sheet: Sheet) {
+        self.compare = None;
         self.sheet = sheet;
         self.rail_first = None;
         self.query.clear();
@@ -405,6 +462,17 @@ impl SettingsPanel {
         if sym.is_modifier_key() {
             return None;
         }
+        if self.compare.is_some() {
+            let ctx = KeyCtx {
+                searching: false,
+                on_list: true,
+                removable: false,
+            };
+            if let Some(key) = key_table::press(KEYS, &ctx, mods, sym) {
+                self.compare_key(key, page);
+            }
+            return None;
+        }
         // Any key but Del again takes back a first Del.
         let armed = self.armed.take();
         let count = rows.len();
@@ -471,6 +539,7 @@ impl SettingsPanel {
                 self.off_heading(rows, true, page);
             }
             Key::Search => self.searching = true,
+            Key::Compare => return Some(Outcome::Compare),
             Key::Enter if self.focus != StatsFocus::List => self.focus = StatsFocus::List,
             Key::Enter => {
                 let item = rows.get(self.selected)?.item.clone();
@@ -536,6 +605,12 @@ impl SettingsPanel {
             }
             StatsHit::Query => {
                 self.searching = true;
+                None
+            }
+            // The lines compared are only read.
+            StatsHit::Row(_) | StatsHit::Button(..) | StatsHit::Control(..)
+                if self.compare.is_some() =>
+            {
                 None
             }
             StatsHit::Row(i) | StatsHit::Button(i, _) | StatsHit::Control(i, _) => {
@@ -635,7 +710,7 @@ impl SettingsPanel {
         // of its own. What it is set to stays said while armed.
         let again = || "Press Del again".to_owned();
         let mark = match tabular {
-            false => cells.pop().unwrap_or_default(),
+            false => rows::shared_said(&cells.pop().unwrap_or_default()),
             true => {
                 // The stages have no such column: there the title says it.
                 if let Some(last) = cells.last_mut().filter(|_| armed && !stage) {
@@ -691,6 +766,7 @@ impl SettingsPanel {
                     (false, false) => "remove",
                 },
                 Key::Search => "find",
+                Key::Compare => "compare",
                 Key::Keys => "keys",
                 Key::Esc => self.esc_word(),
                 _ => "",
@@ -768,7 +844,7 @@ impl SettingsPanel {
             .count();
         let selected = (self.focus == StatsFocus::List && !rows.is_empty())
             .then(|| self.selected.min(rows.len() - 1));
-        StatsView {
+        let view = StatsView {
             title: match in_features {
                 true => format!("Project settings \u{b7} {name} \u{b7} stages are only yours"),
                 false => format!("Project settings \u{b7} {name}"),
@@ -821,6 +897,68 @@ impl SettingsPanel {
             keys_title: "Keys in the project settings".into(),
             edit,
             hover: self.hover,
+        };
+        match &self.compare {
+            Some((compared, ..)) => self.compared(view, name, compared),
+            None => view,
+        }
+    }
+
+    /// `view` with the shared file compared in place of its rows: lines
+    /// gone and come said plainly, those kept quietly, only read.
+    fn compared(&self, view: StatsView, name: &str, compared: &Compared) -> StatsView {
+        let (lines, file) = match compared {
+            Ok((lines, file)) => (lines.as_slice(), *file),
+            Err(_) => (&[][..], true),
+        };
+        let changed = lines.iter().any(|l| !l.starts_with("  "));
+        let note = match compared {
+            Err(why) => Some((why.clone(), true)),
+            Ok(_) if !changed => Some(("Your project is as its shared file says".into(), false)),
+            Ok(_) => None,
+        };
+        let rows = (lines.iter().filter(|_| changed))
+            .map(|line| StatsRow {
+                cells: vec![line.clone()],
+                quiet: match line.starts_with("  ") {
+                    true => vec![0],
+                    false => Vec::new(),
+                },
+                ..StatsRow::default()
+            })
+            .collect();
+        let back = |key: &Key| match key {
+            Key::Esc => "back".to_owned(),
+            Key::Keys => "keys".to_owned(),
+            _ => String::new(),
+        };
+        let ctx = KeyCtx {
+            searching: false,
+            on_list: true,
+            removable: false,
+        };
+        let hints = key_table::hints(KEYS, &ctx, back);
+        StatsView {
+            title: match file {
+                true => format!("{name}'s shared file, with all that differs ported"),
+                false => format!("No shared file: what Share would write for {name}"),
+            },
+            columns: vec![vec![StatsColumn {
+                title: String::new(),
+                width: 0,
+                right: false,
+            }]],
+            header: false,
+            rows,
+            first: self.first,
+            selected: None,
+            note,
+            hints: (hints.into_iter())
+                .filter(|(_, w)| !w.is_empty())
+                .map(|(k, w)| (k.to_owned(), w))
+                .collect(),
+            edit: None,
+            ..view
         }
     }
 }
@@ -857,7 +995,7 @@ pub(crate) mod fixtures {
     /// Its Repositories section, its Features one armed for Del, and its Project
     /// one with a line being edited; its Sandbox one, and a search; then its
     /// Stages, and the page of a repository, and of one being added to.
-    pub(crate) fn views() -> [StatsView; 8] {
+    pub(crate) fn views() -> [StatsView; 9] {
         let project: crate::projects::Project = serde_json::from_value(serde_json::json!({
             "id": "app", "name": "app", "session": "app", "created": 0, "last_used": 0,
             "before_start": "docker compose up -d",
@@ -897,6 +1035,9 @@ pub(crate) mod fixtures {
             mark,
             parts: [("api".to_owned(), mark)].into(),
             record: None,
+            shared: Some(serde_json::json!("make db")),
+            base: None,
+            mine: None,
         });
         let agents = [
             ("Claude Code", "claude", AgentIcon::Claude),
@@ -916,6 +1057,7 @@ pub(crate) mod fixtures {
             pages: &[],
             listening: Some(vec![3000, 8000]),
             shown: true,
+            shared_file: true,
             home: Some("/home/me".into()),
         };
         let repo = |name: &str| Sheet::Repo(name.to_owned());
@@ -929,6 +1071,7 @@ pub(crate) mod fixtures {
             (section(FEATURES), ""),
             (repo("api"), ""),
             (repo("docs"), ""),
+            (section(FEATURES), ""),
         ]
         .into_iter()
         .enumerate()
@@ -952,6 +1095,19 @@ pub(crate) mod fixtures {
                 Sheet::Repo(name) if name == "docs" => panel.focus = StatsFocus::Tabs,
                 Sheet::Section(3) => {
                     panel.edit = Some((Item::Before, "docker compose up -d --wait".into()))
+                }
+                // The shared file compared.
+                Sheet::Section(FEATURES) if i == 8 => {
+                    let lines = [
+                        "  name = \"app\"",
+                        "- before_start = \"make db\"",
+                        "+ before_start = \"docker compose up -d --wait\"",
+                        "",
+                        "  [workflow]",
+                        "+ ship = \"pr\"",
+                    ];
+                    let lines = lines.map(|l| l.to_owned()).to_vec();
+                    panel.show_compare(Ok((lines, true)));
                 }
                 _ => {}
             }
@@ -1031,6 +1187,37 @@ mod tests {
             press(&mut panel, Keysym::Delete, &rows),
             Some(Outcome::Remove(Item::After))
         );
+    }
+
+    #[test]
+    fn compare_shows_in_place_of_the_rows_and_esc_goes_back_to_the_row() {
+        let rows: Vec<Row> = (0..5).map(|_| row(Item::Ship)).collect();
+        let mut panel = SettingsPanel::new("p".into());
+        panel.settle(3, rows.len(), 10);
+        let ctrl_alt = ModifiersState {
+            ctrl: true,
+            alt: true,
+            ..ModifiersState::default()
+        };
+        let s = Keysym::s;
+        let asked = panel.key(&ctrl_alt, s, s, &rows, 10, &sheets());
+        assert_eq!(asked, Some(Outcome::Compare));
+        let lines = ["  a", "- b", "+ c"].map(|l| l.to_owned()).to_vec();
+        panel.show_compare(Ok((lines, true)));
+        let shown = panel.view("app", rows.clone(), &sheets());
+        assert_eq!(shown.rows.len(), 3);
+        assert_eq!(
+            (shown.rows[0].quiet.clone(), shown.selected),
+            (vec![0], None)
+        );
+        // Its rows are only read.
+        assert_eq!(panel.click(StatsHit::Row(1), &rows, 10, &sheets()), None);
+        press(&mut panel, Keysym::Escape, &rows);
+        assert_eq!((panel.compare.is_none(), panel.selected), (true, 3));
+        // Nothing differs: it says so.
+        panel.show_compare(Ok((vec!["  a".into()], true)));
+        let shown = panel.view("app", rows.clone(), &sheets());
+        assert!(shown.rows.is_empty() && shown.note.is_some());
     }
 
     #[test]

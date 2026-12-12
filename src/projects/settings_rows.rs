@@ -6,6 +6,8 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use serde_json::Value;
+
 use crate::{
     agents::icons::AgentIcon,
     feature::{
@@ -40,7 +42,7 @@ pub(super) const SANDBOX: usize = 2;
 pub(crate) const HOW_FEATURES_END: &str = "How features end";
 
 /// The titles of the columns of what a search found, in every section.
-pub(super) const FOUND: [&str; 4] = ["Section", "Setting", "Value", "Shared"];
+pub(super) const FOUND: [&str; 4] = ["Section", "Setting", "Value", "Shared file"];
 
 /// A page of the panel: a section, or a repository, by its folder's name
 /// (`FEATURE_KEY` for the feature as a whole).
@@ -61,7 +63,7 @@ pub(super) const REPO_COLUMNS: [&str; 4] = [
     "Repository",
     "Features start from",
     "Features change it",
-    "Shared",
+    "Shared file",
 ];
 
 /// The titles of section `tab`'s columns.
@@ -72,9 +74,9 @@ pub(crate) fn columns(tab: usize) -> &'static [&'static str] {
             "Repository",
             "Base branch, or command",
             "Features change it",
-            "Shared",
+            "Shared file",
         ],
-        _ => &["Setting", "Value", "Shared"],
+        _ => &["Setting", "Value", "Shared file"],
     }
 }
 
@@ -759,6 +761,8 @@ pub struct Known<'a> {
     pub listening: Option<Vec<u16>>,
     /// Whether it is the shown project: a command can run in a tab of it.
     pub shown: bool,
+    /// Whether `marks` are of a shared file: without one, nothing is in it.
+    pub shared_file: bool,
     /// The user's home, for a folder written from `~`.
     pub home: Option<PathBuf>,
 }
@@ -801,10 +805,7 @@ fn chosen(project: &Project, item: &Item) -> usize {
 pub(crate) fn rows(tab: usize, project: &Project, known: &Known) -> Vec<Row> {
     let w = &project.workflow;
     let row = |item: Item, mut cells: Vec<String>| {
-        cells.push(match item.shared() {
-            [] => "Never shared".to_owned(),
-            _ => mark_of(w, known.marks, &item).map_or_else(String::new, |m| m.word().into()),
-        });
+        cells.push(shared_cell(w, known, &item));
         Row {
             removable: removed(project, &item).is_some(),
             runs: false,
@@ -1010,18 +1011,20 @@ pub(crate) fn sheet_rows(sheet: &Sheet, project: &Project, known: &Known) -> Vec
                 .filter(|r| matches!(r.item, Item::Repo(_)))
                 .cloned()
                 .collect();
-            // Its row stands for all of it: the team's change first.
-            for row in &mut repos {
-                let repo = row.item.repo().map(str::to_owned);
-                let marks: Vec<&String> = (all.iter())
-                    .filter(|r| r.item.repo() == repo.as_deref())
-                    .map(|r| &r.cells[3])
-                    .filter(|m| !m.is_empty())
+            // Its row stands for all of it: its values are on its page.
+            for row in repos.iter_mut().filter(|_| known.shared_file) {
+                let Some(repo) = row.item.repo() else {
+                    continue;
+                };
+                let parts: Vec<Mark> = (known.marks.iter())
+                    .filter_map(|m| m.parts.get(repo).copied())
                     .collect();
-                let shared = Mark::SharedChanged.word();
-                if let Some(m) = (marks.iter().find(|m| **m == shared)).or(marks.first()) {
-                    row.cells[3] = (*m).clone();
+                row.cells[3] = match parts.iter().all(|m| *m == Mark::OnlyYours) {
+                    _ if parts.is_empty() => "same",
+                    true => "not in file",
+                    false => "differs",
                 }
+                .into();
             }
             repos
         }
@@ -1096,10 +1099,10 @@ fn repo_rows(name: &str, project: &Project, known: &Known) -> Vec<Row> {
     let w = &project.workflow;
     let found = known.repos.iter().find(|r| r.name == name);
     let row = |item: Item, label: &str, value: String| {
-        // A list's mark is on its first row.
-        let mark = match item {
-            Item::Line(_, _, Some(_)) => None,
-            _ => mark_of(w, known.marks, &item),
+        // A list's is on its first row.
+        let shared = match item {
+            Item::Line(_, _, Some(_)) => String::new(),
+            _ => shared_cell(w, known, &item),
         };
         Row {
             removable: removed(project, &item).is_some(),
@@ -1109,11 +1112,7 @@ fn repo_rows(name: &str, project: &Project, known: &Known) -> Vec<Row> {
             on: chosen(project, &item),
             icon: None,
             item,
-            cells: vec![
-                label.to_owned(),
-                value,
-                mark.map_or_else(String::new, |m| m.word().into()),
-            ],
+            cells: vec![label.to_owned(), value, shared],
         }
     };
     let mut out = Vec::new();
@@ -1165,7 +1164,7 @@ pub(super) fn all_rows(project: &Project, known: &Known) -> Vec<Row> {
                         let parts: Vec<_> =
                             (parts.into_iter()).filter(|p| p != "\u{2014}").collect();
                         value = parts.join("; ");
-                        "Never shared".to_owned()
+                        "never shared".to_owned()
                     }
                     REPOS => {
                         if next() == LEFT_OUT {
@@ -1360,12 +1359,79 @@ fn marks_of<'a>(w: &Workflow, marks: &'a [SharedMark], item: &Item) -> Vec<(&'a 
         .collect()
 }
 
-/// How `item` differs from the shared file, the team's change first.
-fn mark_of(w: &Workflow, marks: &[SharedMark], item: &Item) -> Option<Mark> {
-    let of = marks_of(w, marks, item);
-    (of.iter().find(|(_, mark)| *mark == Mark::SharedChanged))
-        .or_else(|| of.first())
-        .map(|(_, mark)| *mark)
+/// What the shared file has of `item`, where it differs, the team's change
+/// first: its value, cut short, or `same`, `not in file`, `never shared`.
+/// Nothing without a file.
+fn shared_cell(w: &Workflow, known: &Known, item: &Item) -> String {
+    if item.shared().is_empty() {
+        return "never shared".into();
+    }
+    if !known.shared_file {
+        return String::new();
+    }
+    let of = marks_of(w, known.marks, item);
+    let first = (of.iter().find(|(_, mark)| *mark == Mark::SharedChanged)).or_else(|| of.first());
+    let Some((m, mark)) = first else {
+        return "same".into();
+    };
+    const MOST: usize = 28;
+    let value = shared_text(m.shared.as_ref(), item);
+    let value = match value.char_indices().nth(MOST) {
+        Some((at, _)) => format!("{}\u{2026}", &value[..at]),
+        None => value,
+    };
+    match mark {
+        Mark::OnlyYours => "not in file".into(),
+        Mark::SharedChanged => format!("shared now: {value}"),
+        Mark::Changed => value,
+    }
+}
+
+/// A Shared file column's `cell` where no column title says what it is of.
+pub(crate) fn shared_said(cell: &str) -> String {
+    match cell {
+        "" | "never shared" => cell.to_owned(),
+        "same" => "same as shared".into(),
+        "not in file" => "not in shared file".into(),
+        "differs" => "differs from shared".into(),
+        _ if cell.starts_with("shared now: ") => cell.to_owned(),
+        _ => format!("shared: {cell}"),
+    }
+}
+
+/// What a shared file's `value` says of `item`, whole: a repository's part
+/// for a row of one. `none` where it has nothing.
+pub(crate) fn shared_text(value: Option<&Value>, item: &Item) -> String {
+    fn text(value: &Value) -> String {
+        match value {
+            Value::Null => String::new(),
+            Value::String(s) => s.replace('\n', " "),
+            Value::Array(all) => {
+                let all: Vec<String> = all.iter().map(text).filter(|t| !t.is_empty()).collect();
+                all.join(", ")
+            }
+            Value::Object(map) => {
+                let all: Vec<String> = map.values().map(text).collect();
+                all.join(" ")
+            }
+            other => other.to_string(),
+        }
+    }
+    let value = match (value, item) {
+        (Some(Value::Array(names)), Item::InFeatures(repo)) => {
+            let out = names.iter().any(|n| n.as_str() == Some(repo));
+            return if out { LEFT_OUT } else { "Yes" }.into();
+        }
+        (Some(Value::Number(n)), Item::Timeout) => n.as_u64().map(time_word),
+        (Some(v), _) => match item.repo() {
+            Some(repo) => v.get(repo).map(text),
+            None => Some(text(v)),
+        },
+        (None, _) => None,
+    };
+    value
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| "none".into())
 }
 
 /// What takes `item` of `project` away: its list without it, or nothing
@@ -1777,8 +1843,18 @@ pub(crate) fn menu(project: &Project, item: &Item, known: &Known) -> Vec<MenuIte
             ),
         })
         .collect();
-    if !shared.is_empty() {
-        items.push(MenuItem::note("Shared file"));
+    if let Some((m, mark)) = marks_of(w, known.marks, item).first() {
+        let text = |v: &Option<Value>| shared_text(v.as_ref(), item);
+        items.push(MenuItem::note(&match mark {
+            Mark::OnlyYours => "Not in the shared file".to_owned(),
+            Mark::Changed => format!("Shared file: {}", text(&m.shared)),
+            Mark::SharedChanged => format!(
+                "Shared file was: {}; shared now: {}; yours: {}",
+                text(&m.base),
+                text(&m.shared),
+                text(&m.mine)
+            ),
+        }));
         items.extend(shared);
     }
     items
@@ -2032,6 +2108,7 @@ mod tests {
             pages: &[],
             listening: None,
             shown: true,
+            shared_file: true,
             home: Some("/home/me".into()),
         }
     }
@@ -2248,7 +2325,7 @@ mod tests {
         let mut p = project();
         p.workflow.ignore = vec!["gone".into()];
         let cells = |p: &Project| rows(REPOS, p, &known)[0].cells.clone();
-        assert_eq!(cells(&p), ["api", "main (default)", "Yes", ""]);
+        assert_eq!(cells(&p), ["api", "main (default)", "Yes", "same"]);
         // One only a setting names is listed too, to be taken back.
         assert_eq!(rows(REPOS, &p, &known)[2].cells[0], "gone (not found)");
         // What its files suggest is offered, until it has some.
@@ -2266,7 +2343,7 @@ mod tests {
         let to = typed(&p, &api, "develop", &known).unwrap().unwrap();
         put(&mut p, to);
         put(&mut p, Setting::Ignored("api".into(), true));
-        assert_eq!(cells(&p), ["api", "develop", "Left out", ""]);
+        assert_eq!(cells(&p), ["api", "develop", "Left out", "same"]);
         let labels: Vec<String> = menu(&p, &api, &known)
             .into_iter()
             .map(|i| i.label)
@@ -2287,6 +2364,9 @@ mod tests {
             mark: Mark::Changed,
             parts: BTreeMap::new(),
             record: None,
+            shared: Some("make start".into()),
+            base: Some("make start".into()),
+            mine: None,
         }];
         let known = Known {
             marks: &marks,
@@ -2295,8 +2375,16 @@ mod tests {
         let mut p = project();
         p.before_start = "make up".into();
         let all = rows(3, &p, &known);
-        assert_eq!(all[0].cells, ["Start commands", "make up", "Changed"]);
-        assert_eq!(all[1].cells[2], "");
+        // The column has the file's value where it differs.
+        assert_eq!(all[0].cells, ["Start commands", "make up", "make start"]);
+        assert_eq!(all[1].cells[2], "same");
+        assert_eq!(shared_said(&all[0].cells[2]), "shared: make start");
+        // Without a file, nothing is in it.
+        let none = Known {
+            shared_file: false,
+            ..self::known(&[], &skills)
+        };
+        assert_eq!(rows(3, &p, &none)[1].cells[2], "");
         // A repository's checks, none of its own, mark it in the overview.
         let checks = [SharedMark {
             key: "workflow.verify".into(),
@@ -2304,6 +2392,9 @@ mod tests {
             mark: Mark::Changed,
             parts: [("api".to_owned(), Mark::Changed)].into(),
             record: None,
+            shared: None,
+            base: None,
+            mine: None,
         }];
         let mut q = project();
         q.workflow.base.insert("api".into(), "main".into());
@@ -2313,9 +2404,9 @@ mod tests {
         };
         let overview = sheet_rows(&Sheet::Section(REPOS), &q, &known_checks);
         assert_eq!(overview[0].cells[..1], ["api (not found)"]);
-        assert_eq!(overview[0].cells[3], "Changed");
+        assert_eq!(overview[0].cells[3], "differs");
         let folder = all.iter().find(|r| r.item.shared().is_empty()).unwrap();
-        assert_eq!(folder.cells[2], "Never shared");
+        assert_eq!(folder.cells[2], "never shared");
         let actions: Vec<MenuAction> = (menu(&p, &Item::Before, &known).into_iter())
             .map(|i| i.action)
             .collect();
@@ -2332,6 +2423,9 @@ mod tests {
             mark: Mark::SharedChanged,
             parts: [(repo.to_owned(), Mark::OnlyYours)].into(),
             record: None,
+            shared: Some(serde_json::json!({ "web": ["make"] })),
+            base: None,
+            mine: None,
         };
         let marks = [
             mark("workflow.base", "api"),
@@ -2349,13 +2443,26 @@ mod tests {
             put(&mut p, Setting::Lines(List::Checks, repo.into(), check));
         }
         let said: Vec<Vec<String>> = (rows(REPOS, &p, &known).into_iter())
-            .filter(|r| r.cells[3] == "Only yours")
-            .map(|r| r.cells[..1].to_vec())
+            .filter(|r| r.cells[3] != "same")
+            .map(|r| vec![r.cells[0].clone(), r.cells[3].clone()])
             .collect();
         // web's setup is only in the shared file: the row adding one says so.
+        let not = "not in file".to_owned();
         assert_eq!(
             said,
-            [["api (not found)"], ["api: check"], ["web: add\u{2026}"]]
+            [
+                ["api (not found)".to_owned(), not.clone()],
+                ["api: check".to_owned(), not.clone()],
+                ["web: add\u{2026}".to_owned(), not],
+            ]
+        );
+        // Of what the team changed, the file's value.
+        assert_eq!(
+            shared_text(
+                marks[2].shared.as_ref(),
+                &Item::Line(List::Setup, "web".into(), None)
+            ),
+            "make"
         );
         let offers = |repo: &str| {
             (menu(&p, &Item::Repo(repo.into()), &known).iter())

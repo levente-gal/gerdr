@@ -28,6 +28,7 @@ impl Gerdr {
                 true => self.life.shared.marks(),
                 false => &[],
             },
+            shared_file: shown && self.life.shared.has_file(),
             home: crate::home_dir(),
         }
     }
@@ -314,6 +315,26 @@ impl Gerdr {
     fn apply_project_settings(&mut self, outcome: Outcome) {
         match outcome {
             Outcome::Close => self.close_project_settings(),
+            Outcome::Compare => {
+                // The shown project's tabs as they are now go in its file.
+                let shown = self
+                    .ui
+                    .overlays
+                    .project_settings
+                    .as_ref()
+                    .is_some_and(|p| self.project.as_deref() == Some(p.project.as_str()));
+                if shown && self.record_tabs() {
+                    self.projects.save();
+                }
+                let Some(project) = self.settings_project() else {
+                    return;
+                };
+                let agents = &self.settings.agent_config;
+                let compared = crate::projects::shared_sync::compare(project, agents);
+                if let Some(panel) = self.ui.overlays.project_settings.as_mut() {
+                    panel.show_compare(compared);
+                }
+            }
             Outcome::Enter(item) => self.enter_project_setting(item),
             Outcome::Menu(item) => self.open_setting_menu(item),
             Outcome::Run(Item::Before) => {
@@ -630,7 +651,7 @@ impl Gerdr {
             return;
         };
         if let Some(panel) = self.ui.overlays.project_settings.as_mut() {
-            panel.scroll_by(rows, all.len(), page);
+            panel.scroll_by(rows, panel.count(all.len()), page);
         }
     }
 
@@ -643,7 +664,8 @@ impl Gerdr {
         };
         if let Some(panel) = self.ui.overlays.project_settings.as_mut() {
             let row = (pos / chrome::stats_row() as f64).round() as isize;
-            panel.scroll_by(row - panel.first as isize, all.len(), page);
+            let count = panel.count(all.len());
+            panel.scroll_by(row - panel.first as isize, count, page);
         }
     }
 }

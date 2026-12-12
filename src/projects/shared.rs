@@ -746,7 +746,7 @@ pub fn mine(project: &Project, home: &Path, agents: &BTreeMap<String, String>) -
 
 /// `project`'s shared file as written in `home`, what it left out listed
 /// at its end, and how many that is.
-fn export_text(
+pub(super) fn export_text(
     project: &Project,
     home: &Path,
     agents: &BTreeMap<String, String>,

@@ -1423,7 +1423,8 @@ async function settings(p, path) {
   const at = Math.max(0, is(path) < 0 ? is(path.slice(0, 1)) : is(path));
   const page = d.pages[at];
   const nav = d.pages.map((x, i) => `<a class="${x.path.length > 1 ? "under" : x.path[0] === page.path[0] ? "over" : ""}" href="${to(x.path)}"${i === at ? ` aria-current="page"` : ""}>${
-    esc(x.title)}${x.tag ? ` <span class="quiet small">${esc(x.tag)}</span>` : ""}</a>`).join("");
+    esc(x.title)}${x.tag ? ` <span class="quiet small">${esc(x.tag)}</span>` : ""}</a>`).join("")
+    + `<button type="button" class="compare" data-compare>Compare with the shared file</button>`;
   const why = [d.error, page.error].filter(Boolean).map((x) => `<p class="error small">${esc(x)}</p>`).join("");
   return { title: `${d.name}: ${page.path.length > 1 ? page.title : "settings"}`,
     back: page.path.length > 1 ? to(page.path.slice(0, 1)) : href("p", d.id),
@@ -1445,7 +1446,7 @@ function settingRows(rows, at, to) {
   const choices = (r, key) => `<div class="seg" role="group" aria-label="${esc(r.ask)}">${r.choices.map((c, k) =>
     button(key, k, "", esc(c), ` aria-pressed="${k === r.on}"`)).join("")}</div>`;
   // How it stands beside the shared file.
-  const mark = (r) => r.mark ? ` <span class="mark${r.mark === "Never shared" ? "" : " differs"}">${esc(r.mark)}</span>` : "";
+  const mark = (r) => r.mark ? ` <span class="mark${["never shared", "same as shared"].includes(r.mark) ? "" : " differs"}">${esc(r.mark)}</span>` : "";
   const label = (r) => `<div class="label">${esc(r.label)}${mark(r)}</div>`;
   // What its menu has past picking it: to put it back, or the shared file's.
   const shares = (r) => r.mark && r.menu.some((m) => m.note);
@@ -1480,6 +1481,21 @@ function settingMenu(r) {
   return new Promise((done) => sheet.addEventListener("close", () =>
     done(sheet.returnValue === "" ? null : Number(sheet.returnValue)), { once: true }));
 }
+
+// Compare: the shared file against what porting all that differs makes of
+// it, only read.
+document.addEventListener("click", (e) => {
+  if (!e.target.closest("button[data-compare]") || !settingsRead) return;
+  const c = settingsRead.compare;
+  const sign = (l) => l[0] === "+" ? "a" : l[0] === "-" ? "r" : "";
+  const body = c.error ? `<p class="error">${esc(c.error)}</p>`
+    : !c.lines.some((l) => !l.startsWith("  ")) ? `<p class="quiet">Your project is as its shared file says.</p>`
+    : `<table class="diff">${c.lines.map((l) => `<tr class="${sign(l)}"><td class="code"><span class="sign">${
+      esc(l[0])}</span>${esc(l.slice(2))}</td></tr>`).join("")}</table>`;
+  sheet.innerHTML = `<form method="dialog"><h3 class="ask">${esc(c.title)}</h3>${body}
+    <div class="buttons"><button value="">Close</button></div></form>`;
+  sheet.showModal();
+});
 
 // A setting's button was pressed: one of its choices, its field, or its
 // menu, then what was picked there. With a field and nothing else, its menu
