@@ -3067,6 +3067,53 @@ mod tests {
     }
 
     #[test]
+    fn commands_run_as_the_settings_file_says_now_and_not_while_it_is_broken() {
+        use crate::projects::{
+            run_commands::Ask,
+            settings::{self, ProjectSettings},
+        };
+        let root = root();
+        std::fs::create_dir_all(root.join("projects")).unwrap();
+        let mut daemon = Daemon {
+            state: State::new(Some(root.clone()), 1),
+            engine: engine::Engine::new(Box::new(engine::Fake::default())),
+            synced: None,
+            settings_at: settings_changed(),
+            listed: None,
+            notifier: None,
+            pusher: None,
+            kept_read: BTreeSet::new(),
+            settings_files: Default::default(),
+            idle_since: None,
+            lines: None,
+            live: Default::default(),
+        };
+        let mut project = crate::projects::Project::new("p".into(), "P".into());
+        project
+            .workflow
+            .run
+            .insert("api".into(), vec!["make up".into()]);
+        daemon.engine.projects.projects.push(project.clone());
+        // Edited by hand, and no tick since: what runs is the file's.
+        let mut edited = ProjectSettings::of(&project);
+        edited
+            .workflow
+            .run
+            .insert("api".into(), vec!["make serve".into()]);
+        settings::write(&root, "p", &edited).unwrap();
+        let commands = |daemon: &mut Daemon| match daemon.run_commands("p", Ask::Standing) {
+            Reply::Done { value, .. } => Ok(value["commands"][0]["command"].clone()),
+            Reply::Refused { why, .. } => Err(why),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(commands(&mut daemon), Ok(serde_json::json!("make serve")));
+        std::fs::write(settings::path(&root, "p"), "{ \"after_stop\": ").unwrap();
+        let why = commands(&mut daemon).unwrap_err();
+        assert!(why.starts_with("P's settings file doesn't read"), "{why}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn a_save_by_the_flow_is_held_and_written() {
         let root = root();
         let mut daemon = Daemon {
