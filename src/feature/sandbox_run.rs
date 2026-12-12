@@ -2412,7 +2412,10 @@ mod tests {
     /// What the script in `dir` does with `args`, `GERDR_SANDBOX` set to `inside`:
     /// its exit code, what it printed and what it said.
     fn run_script(dir: &Path, inside: Option<&str>, args: &[&str]) -> (i32, String, String) {
-        let mut command = Command::new(dir.join(RUN_SCRIPT));
+        // Run through its `sh`: exec'ing a file just written fails with "text file
+        // busy" when another test thread forks meanwhile.
+        let mut command = Command::new("sh");
+        command.arg(dir.join(RUN_SCRIPT));
         command.args(args).env_remove(SANDBOX_VAR);
         if let Some(slug) = inside {
             command.env(SANDBOX_VAR, slug);
