@@ -683,6 +683,22 @@ button.failed { border-color: var(--bad); color: var(--bad); background: color-m
   }
   #side .new-link:first-of-type { margin-top: 14px; }
   #side .brand { padding: 6px 6px 8px; }
+  /* A link that opens a page is a button of its size, side by side with the next. */
+  main .new-link { display: inline-flex; align-items: center; margin: 14px 8px 4px 0; min-height: 36px; padding: 7px 14px; font-size: 14px; }
+  /* A project or repository page opens on its folder and where it stands. */
+  main > p.quiet.small:first-child { margin: 26px 0 0; font-size: 14px; }
+  main > p.quiet.small:first-child + .pstatus { font-size: 17px; font-weight: 550; margin: 2px 0 0; }
+  /* A form opens a page with the room a page's title has. */
+  main > .form.card:first-child { margin-top: 26px; }
+  .form.card { padding: 6px 20px 18px; }
+  .form .buttons { margin-top: 18px; }
+  /* A run command is code: read it as typed. */
+  .row.run b { font: 600 13.5px/1.45 ui-monospace, "SF Mono", Menlo, monospace; }
+  .row.run { padding: 10px 14px; }
+  /* A long list of branches: tight rows, their Switch a small button. */
+  .group > div.row:has(> button) { padding: 6px 8px 6px 14px; min-height: 44px; }
+  .group > div.row > button { min-height: 30px; padding: 3px 12px; font-size: 13px; }
+  .group > div.row > .quiet.small:last-child { padding-right: 6px; }
 }
 /* Under a pointer, what a press reaches shows it. */
 @media (hover: hover) and (pointer: fine) {
