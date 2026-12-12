@@ -9,7 +9,8 @@
 //! so a page reads how they stand even after the web server restarted.
 
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
+use std::process::{Child, Stdio};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -24,10 +25,14 @@ use crate::{
         keeper::{Kept, Save},
         menu, shared,
     },
+    sys::process::{self, Pid, Process, Signal},
 };
 
 /// The lines of a script's log a page shows.
 const LOG_LINES: usize = 40;
+
+/// How long a script may run before it is stopped.
+const LIMIT: Duration = Duration::from_secs(30 * 60);
 
 /// Clone the repository `typed` (an address, or GitHub's `owner/repo`) into
 /// the folder `into`, and add it as a project called `name` (as its shared
@@ -61,6 +66,10 @@ pub(super) fn project(typed: &str, into: &str, name: &str) -> Reply {
 struct Started {
     folder: PathBuf,
     url: String,
+    /// The script's process, the leader of its own group; none when it
+    /// couldn't start.
+    #[serde(default)]
+    process: Option<Process>,
 }
 
 /// Where project `id`'s scripts keep what they did.
@@ -82,12 +91,40 @@ fn started(id: &str) -> Vec<Started> {
     serde_json::from_slice(&raw).unwrap_or_default()
 }
 
-/// Script `n`'s exit code, once it ended.
-fn code(id: &str, n: usize) -> Option<i32> {
-    // shortcut: a script killed before its end reads as still running,
-    // until the user starts over in a gerdr window.
-    let text = std::fs::read_to_string(file(id, n, "status")).ok()?;
-    Some(text.trim().parse().unwrap_or(-1))
+/// How script `n` of project `id` stands: `running`, `done`, `failed`
+/// (with its exit code, none when it ended before saying it), `stopped`
+/// or `timed_out`.
+fn state(id: &str, n: usize, s: &Started) -> (&'static str, Option<i32>) {
+    let Ok(text) = std::fs::read_to_string(file(id, n, "status")) else {
+        return match s.process.is_some_and(|p| p.runs()) {
+            true => ("running", None),
+            false => ("failed", None),
+        };
+    };
+    match text.trim() {
+        "0" => ("done", Some(0)),
+        STOPPED => ("stopped", None),
+        TIMED_OUT => ("timed_out", None),
+        code => ("failed", code.parse().ok()),
+    }
+}
+
+/// What a status file says of a script gerdr stopped.
+const STOPPED: &str = "stopped";
+const TIMED_OUT: &str = "timed out";
+
+/// Stop the script of `process` and its group, saying `why` in its status
+/// file `status` unless it ended first.
+fn stop(process: Process, status: &Path, why: &str) {
+    if !process.runs() {
+        return;
+    }
+    if let Err(err) = process::signal_group(Pid(process.pid), Signal::End) {
+        tracing::warn!("web: stopping clone script {}: {err}", process.pid);
+    }
+    if !status.exists() {
+        let _ = std::fs::write(status, format!("{why}\n"));
+    }
 }
 
 /// The last lines of script `n`'s log.
@@ -103,12 +140,7 @@ fn log_tail(id: &str, n: usize) -> String {
 pub(super) fn missing(project: &Project) -> Value {
     let cloning: Vec<Value> = (started(&project.id).iter().enumerate())
         .map(|(n, s)| {
-            let code = code(&project.id, n);
-            let state = match code {
-                None => "running",
-                Some(0) => "done",
-                Some(_) => "failed",
-            };
+            let (state, code) = state(&project.id, n, s);
             json!({ "folder": s.folder, "url": s.url, "state": state, "code": code,
                     "log": log_tail(&project.id, n) })
         })
@@ -180,6 +212,22 @@ pub(super) fn act(id: &str, what: &str, confirm: bool) -> Reply {
         Err(reply) => return reply,
     };
     let before = started(id);
+    if what == "stop" {
+        if !busy(id) {
+            return refused("Nothing is being cloned".into());
+        }
+        if !confirm {
+            let asks = json!({ "title": "Stop cloning?",
+                "body": "A repository cloned already stays, maybe half set up.", "go": "Stop" });
+            return Reply::json(&json!({ "said": [], "asks": asks }));
+        }
+        for (n, s) in before.iter().enumerate() {
+            if let Some(process) = s.process {
+                stop(process, &file(id, n, "status"), STOPPED);
+            }
+        }
+        return Reply::json(&json!({ "said": [{ "text": "Stopped cloning" }] }));
+    }
     if busy(id) {
         return refused(BUSY.into());
     }
@@ -220,7 +268,7 @@ pub(super) const BUSY: &str = "Its repositories are still being cloned";
 
 /// Whether a script of project `id`'s runs.
 pub(super) fn busy(id: &str) -> bool {
-    (0..started(id).len()).any(|n| code(id, n).is_none())
+    (started(id).iter().enumerate()).any(|(n, s)| state(id, n, s).0 == "running")
 }
 
 /// Remove project `id`'s scripts and their logs: it is forgotten.
@@ -242,14 +290,7 @@ fn forget_scripts(id: &str, n: usize) {
 fn start(id: &str, home: &Path, repos: &[ToClone]) -> Result<(), String> {
     let at = dir();
     std::fs::create_dir_all(&at).map_err(|e| format!("Couldn't make {}: {e}", at.display()))?;
-    let list: Vec<Started> = (repos.iter())
-        .map(|(repo, _)| Started {
-            folder: repo.folder.clone(),
-            url: repo.url.clone(),
-        })
-        .collect();
-    let json = serde_json::to_vec(&list).map_err(|e| e.to_string())?;
-    projects::write_atomic(&list_path(id), &json).map_err(|e| format!("Couldn't save: {e}"))?;
+    let mut list = Vec::new();
     let mut children = Vec::new();
     for (n, (repo, setup)) in repos.iter().enumerate() {
         let (script, status) = (file(id, n, "sh"), file(id, n, "status"));
@@ -259,6 +300,8 @@ fn start(id: &str, home: &Path, repos: &[ToClone]) -> Result<(), String> {
             let log = log?;
             let mut cmd = crate::sys::shell::command();
             cmd.arg(&script).current_dir(home).stdin(Stdio::null());
+            // A group of its own, so Stop ends git and the setup commands too.
+            process::new_group(&mut cmd);
             cmd.stdout(log.try_clone()?).stderr(log);
             // No terminal to ask in: git and ssh fail at once, not wait.
             cmd.env("GIT_TERMINAL_PROMPT", "0");
@@ -267,26 +310,62 @@ fn start(id: &str, home: &Path, repos: &[ToClone]) -> Result<(), String> {
             }
             cmd.spawn()
         });
-        match child {
-            Ok(child) => children.push(child),
+        let process = match child {
+            Ok(child) => {
+                let process = Process::new(child.id());
+                children.push((child, process, status));
+                Some(process)
+            }
             Err(err) => {
                 let _ = std::fs::write(&status, "-1\n");
                 tracing::warn!("web: clone script {}: {err}", script.display());
+                None
             }
-        }
+        };
+        list.push(Started {
+            folder: repo.folder.clone(),
+            url: repo.url.clone(),
+            process,
+        });
     }
+    let json = serde_json::to_vec(&list).map_err(|e| e.to_string())?;
+    projects::write_atomic(&list_path(id), &json).map_err(|e| format!("Couldn't save: {e}"))?;
     tracing::info!("web: cloning {} repositories of project {id}", repos.len());
     let (id, home) = (id.to_owned(), home.to_owned());
     let folders: Vec<PathBuf> = list.into_iter().map(|s| s.folder).collect();
     std::thread::spawn(move || {
-        for mut child in children {
-            let _ = child.wait();
-        }
+        wait_for(children, LIMIT);
         if let Err(why) = add_workspaces(&id, &home, &folders) {
             tracing::warn!("web: project {id}: {why}");
         }
     });
     Ok(())
+}
+
+/// Wait for `children` to end, stopping those still running after `limit`.
+/// Of one stopped, what it left in its group is killed once it ended.
+// shortcut: the limit is kept by this thread only, so a web server that
+// restarts meanwhile lets the scripts run on; Stop still ends them.
+fn wait_for(mut children: Vec<(Child, Process, PathBuf)>, limit: Duration) {
+    let start = Instant::now();
+    while !children.is_empty() {
+        children.retain_mut(|(child, process, status)| {
+            if start.elapsed() >= limit {
+                stop(*process, status, TIMED_OUT);
+            }
+            match child.try_wait() {
+                Ok(None) => true,
+                _ => {
+                    let said = std::fs::read_to_string(&*status).unwrap_or_default();
+                    if [STOPPED, TIMED_OUT].contains(&said.trim()) {
+                        let _ = process::signal_group(Pid(process.pid), Signal::Kill);
+                    }
+                    false
+                }
+            }
+        });
+        std::thread::sleep(Duration::from_millis(500));
+    }
 }
 
 /// Add to project `id` the workspaces its shared file lists in `folders`
@@ -330,6 +409,26 @@ fn add_workspaces(id: &str, home: &Path, folders: &[PathBuf]) -> Result<(), Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_script_past_its_limit_is_stopped_with_its_group() {
+        let dir = std::env::temp_dir().join(format!("gerdr-clone-limit-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let status = dir.join("0.status");
+        let mut cmd = std::process::Command::new("sh");
+        // The sleep stands for git: a child of the script, in its group.
+        cmd.args(["-c", "sleep 30; echo 0 > never"]).current_dir(&dir);
+        process::new_group(&mut cmd);
+        let child = cmd.spawn().unwrap();
+        let script = Process::new(child.id());
+        let start = Instant::now();
+        wait_for(vec![(child, script, status.clone())], Duration::from_millis(300));
+        assert!(start.elapsed() < Duration::from_secs(10));
+        assert_eq!(std::fs::read_to_string(&status).unwrap(), "timed out\n");
+        assert!(!process::group_exists(Pid(script.pid)));
+        assert!(!dir.join("never").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn the_question_names_each_repository_and_its_commands() {
