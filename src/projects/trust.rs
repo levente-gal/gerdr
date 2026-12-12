@@ -37,7 +37,9 @@ fn path() -> PathBuf {
     projects::data_dir().join("trusted-runs.json")
 }
 
-fn digest(project: &Project) -> String {
+/// A fingerprint of what `project` runs: a question carries the one it
+/// showed, so what changed after it asks again rather than running unseen.
+pub(crate) fn digest(project: &Project) -> String {
     use sha2::{Digest, Sha256};
     let all = commands(project).join("\n");
     format!("{:x}", Sha256::digest(all.as_bytes()))

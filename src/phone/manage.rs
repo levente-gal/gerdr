@@ -81,7 +81,7 @@ pub(super) fn page(id: &str) -> Reply {
 }
 
 /// Do `what` to project `id`'s run commands: to `command`, or to all.
-pub(super) fn run(id: &str, what: &str, command: &str, confirm: bool) -> Reply {
+pub(super) fn run(id: &str, what: &str, command: &str, confirm: bool, seen: &str) -> Reply {
     let project = match project_of(id) {
         Ok(project) => project,
         Err(reply) => return reply,
@@ -90,9 +90,13 @@ pub(super) fn run(id: &str, what: &str, command: &str, confirm: bool) -> Reply {
     // What it runs may have come with a clone or a pull: asked once each
     // time it changes, as Stop project asks anyway.
     let trusted = trust::trusted(&project);
+    // A yes counts only for the commands its question showed.
+    let digest = trust::digest(&project);
+    let confirm = confirm && (trusted || seen == digest);
     if !trusted && !confirm && matches!(what, "start" | "restart") {
         let asks = json!({ "title": "Run its commands?",
-            "body": trust::body(&project), "go": "Trust and run" });
+            "body": trust::body(&project), "go": "Trust and run",
+            "with": { "seen": digest } });
         return Reply::json(&json!({ "said": [], "asks": asks }));
     }
     let (ask, said) = match (what, only) {
@@ -125,6 +129,7 @@ pub(super) fn run(id: &str, what: &str, command: &str, confirm: bool) -> Reply {
                     "title": format!("Stop \u{201c}{}\u{201d}?", project.name),
                     "body": body,
                     "go": "Stop project",
+                    "with": { "seen": digest },
                 });
                 return Reply::json(&json!({ "said": [], "asks": asks }));
             }
@@ -132,8 +137,8 @@ pub(super) fn run(id: &str, what: &str, command: &str, confirm: bool) -> Reply {
         }
         _ => return Reply::error(400, "Bad request"),
     };
-    // Stopping one command runs nothing new.
-    if !trusted && what != "stop" {
+    // Only Start's question shows them all; stopping runs nothing new.
+    if !trusted && matches!(what, "start" | "restart") {
         trust::trust(&project);
     }
     match flow_link::run_commands(id, ask) {

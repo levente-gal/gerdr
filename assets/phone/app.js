@@ -119,11 +119,12 @@ async function ask(path, body) {
     if (message === null || (sh.message == null && !(await sheetAsk(sheetArgs)))) { render(false, true); return false; }
     answer = await post("/api/ship", { p: body.p, s: body.s, asked: sh.asked, message });
   }
-  if (answer.asks) {
+  // Again when what it asked about changed before the yes.
+  while (answer.asks) {
     const a = answer.asks;
     const picked = await sheetAsk({ title: a.title, body: a.body, go: a.go || "Go", other: a.other });
     if (!picked) return false;
-    answer = await post(path, { ...body, confirm: true, other: picked === "other" });
+    answer = await post(path, { ...body, ...a.with, confirm: true, other: picked === "other" });
   }
   if (answer.error) { say([{ text: answer.error }], true); return false; }
   say(answer.said || []);
