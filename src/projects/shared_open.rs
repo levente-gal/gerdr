@@ -151,7 +151,14 @@ impl Gerdr {
         self.workspaces.push(open);
         let w = self.workspaces.len() - 1;
         let mut zed = false;
-        for tab in &ws.tabs {
+        // One the file gives no tab opens as any does, or it is pruned at once.
+        let first = [first_tab(kind)];
+        let tabs = if ws.tabs.is_empty() {
+            &first[..]
+        } else {
+            &ws.tabs[..]
+        };
+        for tab in tabs {
             zed |= self.open_shared_tab(w, &dir, tab, true);
         }
         if zed {
@@ -252,9 +259,25 @@ impl Gerdr {
     }
 }
 
+/// The tab a workspace of `kind` opens with: Zed over a terminal for a
+/// project, else a terminal.
+fn first_tab(kind: WorkspaceKind) -> SharedTab {
+    let rows = match kind {
+        WorkspaceKind::Project => vec![vec![ZED.to_owned()], vec![SHELL.to_owned()]],
+        WorkspaceKind::Terminal | WorkspaceKind::Cursor => vec![vec![SHELL.to_owned()]],
+    };
+    SharedTab { label: None, rows }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_workspace_with_no_tab_opens_as_any_does() {
+        assert_eq!(first_tab(WorkspaceKind::Project).rows, [["zed"], ["shell"]]);
+        assert_eq!(first_tab(WorkspaceKind::Terminal).rows, [["shell"]]);
+    }
 
     #[test]
     fn leaves_are_zed_pages_shells_or_commands() {

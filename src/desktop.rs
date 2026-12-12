@@ -1059,6 +1059,9 @@ pub struct PendingEnter {
     id: String,
     pick: bool,
     folders: Vec<PathBuf>,
+    /// A folder to open as a workspace of its kind once shown, as the
+    /// launcher's form asked (see `open_as`).
+    open: Option<(Option<PathBuf>, WorkspaceKind)>,
 }
 
 /// A divider that can be dragged with the mouse.
@@ -5668,6 +5671,7 @@ impl Gerdr {
                     id: id.to_owned(),
                     pick,
                     folders,
+                    open: None,
                 });
                 if still_starting {
                     return self.show_notice(format!("{name} is still starting"));
@@ -6123,17 +6127,28 @@ impl Gerdr {
         // The switch's notice says it was made, if there is one.
         self.life.just_created = Some(id.to_owned());
         self.enter_project(id, false, Vec::new());
-        match (folder, kind) {
-            (Some(folder), WorkspaceKind::Project) => self.open_project(folder),
-            (Some(folder), WorkspaceKind::Terminal) => self.open_terminal(folder),
-            (_, WorkspaceKind::Cursor) => self.open_cursor(None),
-            (None, _) => {}
+        match self.life.pending_enter.as_mut().filter(|p| p.id == id) {
+            // Waiting for its start commands: in it once shown, not here.
+            Some(pending) => pending.open = Some((folder, kind)),
+            None if self.project.as_deref() == Some(id) => self.open_as(folder, kind),
+            None => {}
         }
         // No switch said so: nothing was shown before.
         if self.life.just_created.take().is_some()
             && let Some(name) = self.projects.project(id).map(|p| p.name.clone())
         {
             self.show_success(format!("Created {name}"));
+        }
+    }
+
+    /// Open `folder` in the project shown as a workspace of `kind`; a
+    /// Cursor one opens in the project's Cursor workspace.
+    fn open_as(&mut self, folder: Option<PathBuf>, kind: WorkspaceKind) {
+        match (folder, kind) {
+            (Some(folder), WorkspaceKind::Project) => self.open_project(folder),
+            (Some(folder), WorkspaceKind::Terminal) => self.open_terminal(folder),
+            (_, WorkspaceKind::Cursor) => self.open_cursor(None),
+            (None, _) => {}
         }
     }
 
@@ -6543,9 +6558,18 @@ impl Gerdr {
         if hook == Hook::BeforeStart {
             self.life.starting.remove(id);
             if self.life.pending_enter.as_ref().is_some_and(|p| p.id == id)
-                && let Some(PendingEnter { id, pick, folders }) = self.life.pending_enter.take()
+                && let Some(PendingEnter {
+                    id,
+                    pick,
+                    folders,
+                    open,
+                }) = self.life.pending_enter.take()
             {
                 self.enter_project_now(&id, pick, folders);
+                if let Some((folder, kind)) = open.filter(|_| self.project.as_deref() == Some(&id))
+                {
+                    self.open_as(folder, kind);
+                }
                 entered = true;
             }
         }
