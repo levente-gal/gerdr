@@ -74,6 +74,10 @@ pub enum ShipRun {
         how: FeatureRemoval,
         tabs: Vec<Value>,
     },
+    /// Take its worktrees away as `how` says, asked on the web: the desktop
+    /// showing its workspace closes it first, or with none the daemon
+    /// closes its panes (`Effect::RemoveFeature`).
+    RemoveAsked { how: FeatureRemoval },
 }
 
 impl crate::flow::engine::Engine {
@@ -83,6 +87,11 @@ impl crate::flow::engine::Engine {
             ShipRun::Ship { asked, message } => self.ship_now(project, slug, asked, message),
             ShipRun::Finish { unshipped } => self.finish_ship(project, slug, unshipped),
             ShipRun::Remove { how, tabs } => self.remove_feature_now(project, slug, how, tabs),
+            ShipRun::RemoveAsked { how } => self.out.push(Effect::RemoveFeature {
+                project: project.to_owned(),
+                slug: slug.to_owned(),
+                how,
+            }),
             ShipRun::UpdateBase { repos, way } => self.update_base(project, slug, repos, way),
             ShipRun::PullBase { repo } => self.pull_base(project, slug, &repo),
             ShipRun::Undo { repo, step } => self.undo_ship(project, slug, &repo, step),
@@ -456,10 +465,11 @@ impl crate::flow::engine::Engine {
         });
     }
 
-    /// `Effect::RemoveAfterShip` with nothing to lose and no desktop
-    /// running feature `slug`'s flow: its panes close and its worktrees go
-    /// now, as a desktop would do.
-    pub(crate) fn remove_after_ship_here(&mut self, project: &str, slug: &str) {
+    /// Remove feature `slug`'s worktrees as `how` says with no desktop
+    /// running its flow (`Effect::RemoveAfterShip` with nothing to lose,
+    /// `Effect::RemoveFeature`): its panes close and its worktrees go now,
+    /// as a desktop would do.
+    pub(crate) fn remove_here(&mut self, project: &str, slug: &str, how: FeatureRemoval) {
         let Some(feature) = self.feature(project, slug).cloned() else {
             return;
         };
@@ -481,10 +491,6 @@ impl crate::flow::engine::Engine {
                 }
             }
         }
-        let how = FeatureRemoval {
-            abandon: false,
-            force: false,
-        };
         // shortcut: no tabs kept, so Restore brings back the worktrees but not their tabs; keep them once the daemon reads tab layouts.
         let run = ShipRun::Remove {
             how,

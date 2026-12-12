@@ -1186,8 +1186,19 @@ const settledWord = (xs) => [...new Set(xs.map((x) =>
   .map((w, i) => i ? w.toLowerCase() : w).join(" or ");
 
 // The stage's rare buttons, in a ⋯ menu in the page head.
+// Its worktrees' Remove (Abandon while it is open) and Restore are the
+// web's own: the desktop has them on a key and a toast.
+document.addEventListener("click", async (e) => {
+  const b = e.target.closest("button[data-removal]");
+  if (!b) return;
+  b.closest("details.menu")?.removeAttribute("open");
+  const [, p, s] = here();
+  await ask(`/api/${b.dataset.removal}`, { p, s });
+});
 const stageMenu = (f, p) => `<details class="menu"><summary aria-label="More">⋯</summary>
     <div class="menu-list">${f.offer.elsewhere ? "" : (f.offer.menu || []).map((b) => btn(b)).join("")}
+      ${f.offer.elsewhere || !f.removal.restore ? "" : `<button data-removal="restore">Restore worktrees</button>`}
+      ${f.offer.elsewhere || !f.removal.remove ? "" : `<button class="danger" data-removal="remove">${esc(f.removal.remove)}…</button>`}
       <a href="${href("settings", p)}">Project settings</a></div></details>`;
 
 // A stage's page: what it is for, how it stands (its rare buttons are in

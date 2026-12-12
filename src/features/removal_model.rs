@@ -14,11 +14,11 @@ pub(super) struct Removed {
 }
 
 /// What the confirm dialog before removing a feature's worktrees says.
-pub(super) struct RemovalQuestion {
-    pub(super) question: String,
-    pub(super) go: &'static str,
-    pub(super) lines: Vec<String>,
-    pub(super) abandon: bool,
+pub(crate) struct RemovalQuestion {
+    pub(crate) question: String,
+    pub(crate) go: &'static str,
+    pub(crate) lines: Vec<String>,
+    pub(crate) abandon: bool,
 }
 
 impl Feature {
@@ -93,7 +93,7 @@ impl Feature {
     /// What to ask before removing this feature's worktrees, with `losses`
     /// going with them: an open feature is abandoned, a done one loses only
     /// its worktrees. The shell adds the workspace's line and the last.
-    pub(super) fn removal_question(&self, losses: &[String]) -> RemovalQuestion {
+    pub(crate) fn removal_question(&self, losses: &[String]) -> RemovalQuestion {
         let title = &self.title;
         let abandon = self.status != Status::Done;
         let what = worktrees_words(self);

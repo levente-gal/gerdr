@@ -20,6 +20,7 @@ pub(crate) mod devices;
 mod flow_link;
 mod home;
 mod manage;
+mod removal;
 mod repos;
 pub(crate) mod sandbox_lan;
 mod settings;
@@ -691,6 +692,11 @@ fn act(target: &str, body: &[u8], host: &str, from: &str) -> Reply {
             doc_approve(&project, &slug, &name, confirm)
         }
         "/api/code-review" => code_review(&project, &slug, &Value::Object(args)),
+        "/api/remove" => {
+            let flag = |name| args.get(name).and_then(Value::as_bool) == Some(true);
+            removal::remove(&project, &slug, flag("confirm"), flag("force"))
+        }
+        "/api/restore" => removal::restore(&project, &slug),
         "/api/ship" => {
             let Ok(asked) = serde_json::from_value(asked) else {
                 return Reply::error(400, "Bad request");
@@ -2222,6 +2228,7 @@ fn feature_page(project: &str, slug: &str, stage: Option<usize>) -> Reply {
         let mut page = summary(&project, f, &status);
         add_cards(view, &store, std::slice::from_mut(&mut page));
         let touched = f.touched().next().is_some();
+        page["removal"] = removal::offer(f);
         Ok((page, offer, fix_plan_waits(f), f.history.clone(), touched))
     });
     let (mut page, mut offer, waits, history, touched) = match built {
