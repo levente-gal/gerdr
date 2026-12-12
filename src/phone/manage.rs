@@ -208,7 +208,9 @@ fn untrust(id: &str) {
     let mut all = trusted_all();
     if all.remove(id).is_some() {
         let json = serde_json::to_vec_pretty(&all).unwrap_or_default();
-        let _ = projects::write_atomic(&trusted_path(), &json);
+        if let Err(err) = projects::write_atomic(&trusted_path(), &json) {
+            tracing::warn!("web: saving {}: {err}", trusted_path().display());
+        }
     }
 }
 
