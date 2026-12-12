@@ -8,6 +8,7 @@
 //! the event loop is the frontend's.
 
 #[cfg_attr(target_os = "linux", path = "linux.rs")]
+#[cfg_attr(windows, path = "windows.rs")]
 mod imp;
 
 /// gerdr's connection to the notification daemon: `connect`, `send`,

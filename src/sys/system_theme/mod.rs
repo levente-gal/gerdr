@@ -16,6 +16,7 @@
 //! The OS seam for the system's look (ADR 0017).
 
 #[cfg_attr(target_os = "linux", path = "linux.rs")]
+#[cfg_attr(windows, path = "windows.rs")]
 mod imp;
 
 /// The first read, started at once (`read`, `Reading::wait`), and the

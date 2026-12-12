@@ -17,7 +17,6 @@ desktop = [
 
 [dependencies]
 calloop-wayland-source = { version = "0.4", optional = true }
-dbus = { version = "0.9.12", features = ["vendored"] }
 rusqlite = { version = "0.40", features = ["bundled", "serialize"] }
 libc = "0.2.190"
 resvg = { version = "0.48.1", default-features = false, features = ["text", "system-fonts", "memmap-fonts"] }
@@ -52,6 +51,11 @@ zune-jpeg = "0.5.9"
 image-webp = "0.2.4"
 gif = "0.14.1"
 
+
+# The desktop services gerdr talks to on Linux: keyring, notifications, the
+# system's look (src/sys). Other systems have their own or none.
+[target.'cfg(target_os = "linux")'.dependencies]
+dbus = { version = "0.9.12", features = ["vendored"] }
 # For trying a change: a one-file rebuild takes about a quarter of what
 # --release does, with paint about twice as slow. install.sh stays on release.
 [profile.fast]
