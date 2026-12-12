@@ -155,6 +155,18 @@ impl List {
         }
     }
 
+    /// What its lines do, as an empty list says.
+    fn purpose(self) -> &'static str {
+        match self {
+            List::Checks => "Verify runs these to check a feature",
+            List::Setup => "these run in each new worktree",
+            List::Run => "these start the app in a sandbox",
+            List::Prepare => "these run before the sandbox commands",
+            List::Cleanup => "these run before a worktree is removed",
+            List::Copy => "ignored files a new worktree gets",
+        }
+    }
+
     /// Its `workflow` key, as the shared file names it.
     fn shared(self) -> &'static [&'static str] {
         match self {
@@ -1039,7 +1051,11 @@ fn listed(rows: Vec<Row>) -> Vec<Row> {
         };
         if head.cells[1].is_empty() {
             head.cells[1] = match (&head.item, under.len()) {
-                (_, 0) => "None yet".into(),
+                (Item::Port(_), 0) => "none, sandboxes reach nothing outside".into(),
+                (Item::Env(_), 0) => "none, sandbox commands get no added variables".into(),
+                (Item::Ticket(_), 0) => "none, the inbox reads no other repository".into(),
+                (Item::Folder(..), 0) => "none, folders have the same path there".into(),
+                (_, 0) => "none".into(),
                 (Item::Page(_), 2..) => "Open app opens the first".into(),
                 _ => String::new(),
             };
@@ -1053,8 +1069,8 @@ fn listed(rows: Vec<Row>) -> Vec<Row> {
 }
 
 /// The rows of repository `name`'s page: how features use it, then each of
-/// its lists that has lines, the first row of one adding to it, then what
-/// has none.
+/// its lists, the first row of one adding to it and saying what it is for
+/// while it has no lines.
 fn repo_rows(name: &str, project: &Project, known: &Known) -> Vec<Row> {
     let w = &project.workflow;
     let found = known.repos.iter().find(|r| r.name == name);
@@ -1092,26 +1108,18 @@ fn repo_rows(name: &str, project: &Project, known: &Known) -> Vec<Row> {
             out.push(row(item, "Features can change it", String::new()));
         }
     }
-    let mut unset = Vec::new();
     for list in lists(name) {
         let lines = lines(w, *list, name);
-        if lines.is_empty() {
-            unset.push(list.title());
-            continue;
-        }
+        let none = match lines.is_empty() {
+            true => format!("none, {}", list.purpose()),
+            false => String::new(),
+        };
         let item = Item::Line(*list, name.into(), None);
-        out.push(row(item, list.title(), String::new()));
+        out.push(row(item, list.title(), none));
         out.extend(lines.into_iter().enumerate().map(|(i, line)| {
             let item = Item::Line(*list, name.into(), Some(i));
             row(item, "", line.replace('\n', " "))
         }));
-    }
-    if !unset.is_empty() {
-        out.push(row(
-            Item::AddLine(name.into()),
-            "None yet",
-            unset.join(", "),
-        ));
     }
     out
 }
@@ -1245,6 +1253,11 @@ pub(super) fn placed(
     let sheet = match (item, item.repo()) {
         (Item::Line(..) | Item::AddLine(_), Some(repo)) => Sheet::Repo(repo.to_owned()),
         _ => return (section, 0),
+    };
+    // A repository's page has no row adding a line: each list has its own.
+    let item = match (item, to) {
+        (Item::AddLine(repo), Place::Lines(list)) => &Item::Line(list, repo.clone(), None),
+        _ => item,
     };
     let there = sheet_rows(&sheet, project, known);
     let at = there.iter().position(|r| r.item == *item).unwrap_or(0);
@@ -2388,14 +2401,23 @@ mod tests {
                 line(None),
                 line(Some(0)),
                 line(Some(1)),
-                Item::AddLine("api".into()),
+                Item::Line(List::Setup, "api".into(), None),
+                Item::Line(List::Run, "api".into(), None),
+                Item::Line(List::Prepare, "api".into(), None),
+                Item::Line(List::Cleanup, "api".into(), None),
+                Item::Line(List::Copy, "api".into(), None),
             ]
         );
-        // Opened at its checks, it is on the first; at the rest, where one
-        // is added.
+        // An empty list says what it is for, dim: nothing to take away.
+        let rows = sheet_rows(&api, &project, &known);
+        assert_eq!(rows[5].cells[1], "none, these run in each new worktree");
+        assert!(!rows[5].removable);
+        // Opened at its checks, it is on the first; at the rest, on the
+        // list's own row.
         let place = |list| placed(Place::Lines(list), &project, &known, &["api".into()]);
         assert_eq!(place(List::Checks), (api.clone(), 3));
         assert_eq!(place(List::Setup), (api.clone(), 5));
+        assert_eq!(place(List::Copy), (api.clone(), 9));
         let named = sheets(&project, &known);
         assert!(named.contains(&(api, "api".into(), "left out")));
         assert_eq!(
