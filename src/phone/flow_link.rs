@@ -105,6 +105,9 @@ static LINK: LazyLock<Mutex<Option<Arc<Link>>>> = LazyLock::new(Mutex::default);
 pub(crate) struct Changes {
     n: Mutex<u64>,
     rung: Condvar,
+    /// What the flow said with no desktop there to say it, as toasts of the
+    /// page, each with the change it came with: the newest few.
+    said: Mutex<std::collections::VecDeque<(u64, serde_json::Value)>>,
 }
 
 pub(crate) static CHANGES: Changes = Changes::new();
@@ -114,7 +117,31 @@ impl Changes {
         Self {
             n: Mutex::new(0),
             rung: Condvar::new(),
+            said: Mutex::new(std::collections::VecDeque::new()),
         }
+    }
+
+    /// A change that says `line`, a toast, to the pages listening.
+    pub(crate) fn say(&self, line: serde_json::Value) {
+        let mut n = self.n.lock().unwrap_or_else(PoisonError::into_inner);
+        *n += 1;
+        let mut said = self.said.lock().unwrap_or_else(PoisonError::into_inner);
+        said.push_back((*n, line));
+        if said.len() > 20 {
+            said.pop_front();
+        }
+        drop(said);
+        drop(n);
+        self.rung.notify_all();
+    }
+
+    /// What was said after change `seen`, up to change `upto`.
+    pub(crate) fn said_between(&self, seen: u64, upto: u64) -> Vec<serde_json::Value> {
+        let said = self.said.lock().unwrap_or_else(PoisonError::into_inner);
+        (said.iter())
+            .filter(|(n, _)| *n > seen && *n <= upto)
+            .map(|(_, line)| line.clone())
+            .collect()
     }
 
     pub(crate) fn bump(&self) {
@@ -322,8 +349,15 @@ fn took(view: &mut View, reply: Reply) {
         } => view.features.took_probe(&(project, slug), *probe),
         // Read when a page shows them: it only has to look again.
         Reply::Settings { .. } => {}
-        // What the flow did on its own, and what it asks of desktops, aren't
-        // a web client's: the daemon pushes its notifications itself.
+        // What the flow said with no desktop there: the pages say it.
+        Reply::Said { effect } => {
+            if let Some(line) = super::said_json(*effect) {
+                CHANGES.say(line);
+            }
+            return;
+        }
+        // What the flow did on its own isn't a web client's: the daemon
+        // pushes its notifications itself.
         _ => return,
     }
     CHANGES.bump();

@@ -859,6 +859,8 @@ function listen() {
       if (here()[0] !== "pane") render(false);
     }, 150);
   };
+  // What the flow said with no window there to say it.
+  events.addEventListener("said", (e) => say([JSON.parse(e.data)]));
   // It tries again by itself; till then, pages poll.
   events.onerror = () => { live = false; };
 }

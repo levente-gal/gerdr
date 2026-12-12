@@ -205,6 +205,9 @@ fn stream_events(
             return Ok(());
         }
         if n > seen {
+            for line in changes.said_between(seen, n) {
+                write!(out, "event: said\ndata: {line}\n\n")?;
+            }
             seen = n;
             write!(out, "data: {n}\n\n")?;
         } else {
@@ -794,6 +797,26 @@ fn level_word(level: crate::ui::toast::Level) -> &'static str {
     }
 }
 
+/// What flow effect `effect` says, as a toast of the page; none for what
+/// shows a desktop's tab or page.
+pub(crate) fn said_json(effect: crate::flow::engine::Effect) -> Option<Value> {
+    use crate::{flow::engine::Effect, ui::toast::Level};
+    let (text, level, button) = match effect {
+        Effect::Say {
+            text,
+            level,
+            button,
+        } => (text, level, button),
+        Effect::Shipped { text, .. }
+        | Effect::ReviewPosted { text, .. }
+        | Effect::WorktreesBack { text, .. } => (text, Level::Success, None),
+        Effect::ShipFailed { text, .. } => (text, Level::Error, None),
+        _ => return None,
+    };
+    let button = button.and_then(|(label, b)| button_json(&label, &b));
+    Some(json!({ "text": text, "level": level_word(level), "button": button }))
+}
+
 /// A flow button as the page offers it on a toast: a link for what it
 /// shows, a press for what it does; none for one the page can't do.
 /// shortcut: Pause agents has no command yet: left off the page.
@@ -931,16 +954,7 @@ fn run_acts(project: &str, slug: &str, acts: Vec<crate::flow::Act>, confirm: Opt
             stop = true;
         }
         for effect in said {
-            let (text, level, button) = match effect {
-                Effect::Say {
-                    text,
-                    level,
-                    button,
-                } => (text, level, button),
-                Effect::Shipped { text, .. } | Effect::ReviewPosted { text, .. } => {
-                    (text, crate::ui::toast::Level::Success, None)
-                }
-                Effect::ShipFailed { text, .. } => (text, crate::ui::toast::Level::Error, None),
+            let effect = match effect {
                 Effect::Ask(ask) => {
                     match confirm {
                         None => {
@@ -961,17 +975,15 @@ fn run_acts(project: &str, slug: &str, acts: Vec<crate::flow::Act>, confirm: Opt
                     }
                     continue;
                 }
-                // What shows a desktop's tab or page has nothing to show here.
-                _ => continue,
+                effect => effect,
+            };
+            // What shows a desktop's tab or page has nothing to show here.
+            let Some(line) = said_json(effect) else {
+                continue;
             };
             // Not done, as it says: what comes after it isn't either.
-            stop |= matches!(
-                level,
-                crate::ui::toast::Level::Warning | crate::ui::toast::Level::Error
-            );
-            let button = button.and_then(|(label, b)| button_json(&label, &b));
-            out.said
-                .push(json!({ "text": text, "level": level_word(level), "button": button }));
+            stop |= matches!(line["level"].as_str(), Some("warning" | "error"));
+            out.said.push(line);
         }
         if stop {
             break;
@@ -3260,6 +3272,32 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(5));
         let out = String::from_utf8(out).unwrap();
         assert!(out.ends_with("data: 0\n\ndata: 1\n\n"), "{out}");
+    }
+
+    #[test]
+    fn an_event_stream_says_what_the_flow_said_once() {
+        let changes = std::sync::Arc::new(flow_link::Changes::new());
+        changes.say(json!({ "text": "before" }));
+        let says = changes.clone();
+        let sayer = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(20));
+            says.say(json!({ "text": "Review posted", "level": "success" }));
+        });
+        let mut out = Vec::new();
+        let mut wakes = 0;
+        let still = || {
+            wakes += 1;
+            wakes <= 2
+        };
+        stream_events(&mut out, &changes, Duration::from_millis(300), still).unwrap();
+        sayer.join().unwrap();
+        let out = String::from_utf8(out).unwrap();
+        // What was said before the page listened isn't said again.
+        assert!(!out.contains("before"), "{out}");
+        assert!(
+            out.ends_with("data: 1\n\nevent: said\ndata: {\"level\":\"success\",\"text\":\"Review posted\"}\n\ndata: 2\n\n"),
+            "{out}"
+        );
     }
 
     #[test]
