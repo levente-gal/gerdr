@@ -742,6 +742,7 @@ impl SettingsPanel {
                 false => usize::from(form || (!tabular && untitled && row.item.listed())),
             },
             heading,
+            inert: said,
             group: !tabular && row.item.adds(),
             cells,
             quiet,
@@ -937,6 +938,7 @@ impl SettingsPanel {
                     true => vec![0],
                     false => Vec::new(),
                 },
+                inert: true,
                 ..StatsRow::default()
             })
             .collect();

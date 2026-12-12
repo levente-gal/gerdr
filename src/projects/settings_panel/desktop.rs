@@ -315,26 +315,7 @@ impl Gerdr {
     fn apply_project_settings(&mut self, outcome: Outcome) {
         match outcome {
             Outcome::Close => self.close_project_settings(),
-            Outcome::Compare => {
-                // The shown project's tabs as they are now go in its file.
-                let shown = self
-                    .ui
-                    .overlays
-                    .project_settings
-                    .as_ref()
-                    .is_some_and(|p| self.project.as_deref() == Some(p.project.as_str()));
-                if shown && self.record_tabs() {
-                    self.projects.save();
-                }
-                let Some(project) = self.settings_project() else {
-                    return;
-                };
-                let agents = &self.settings.agent_config;
-                let compared = crate::projects::shared_sync::compare(project, agents);
-                if let Some(panel) = self.ui.overlays.project_settings.as_mut() {
-                    panel.show_compare(compared);
-                }
-            }
+            Outcome::Compare => self.compare_project_settings(),
             Outcome::Enter(item) => self.enter_project_setting(item),
             Outcome::Menu(item) => self.open_setting_menu(item),
             Outcome::Run(Item::Before) => {
@@ -370,6 +351,46 @@ impl Gerdr {
                 self.save_project_field();
             }
         }
+    }
+
+    /// Show the open panel's project's shared file compared (see
+    /// `shared_sync::compare`), once worked out off the event loop: without
+    /// a file, what Share would write asks git each repository's origin.
+    fn compare_project_settings(&mut self) {
+        use calloop::channel;
+        // The shown project's tabs as they are now go in its file.
+        let shown = (self.ui.overlays.project_settings.as_ref())
+            .is_some_and(|p| self.project.as_deref() == Some(p.project.as_str()));
+        if shown && self.record_tabs() {
+            self.projects.save();
+        }
+        let Some(project) = self.settings_project().cloned() else {
+            return;
+        };
+        let agents = self.settings.agent_config.clone();
+        let id = project.id.clone();
+        let (tx, rx) = channel::channel::<super::Compared>();
+        let inserted = self.loop_handle.insert_source(rx, move |event, _, state| {
+            let channel::Event::Msg(compared) = event else {
+                return;
+            };
+            if let Err(err) = &compared {
+                tracing::warn!("comparing {id} with its shared file: {err}");
+            }
+            // Closed or on another project since: nothing to show it on.
+            let panel = state.ui.overlays.project_settings.as_mut();
+            if let Some(panel) = panel.filter(|p| p.project == id) {
+                panel.show_compare(compared);
+            }
+        });
+        if let Err(err) = inserted {
+            tracing::warn!("comparing {}: {err}", project.id);
+            return self.show_error(format!("Couldn't compare {}'s shared file", project.name));
+        }
+        std::thread::spawn(move || {
+            // The loop is gone only as gerdr quits.
+            let _ = tx.send(crate::projects::shared_sync::compare(&project, &agents));
+        });
     }
 
     /// The open panel's project.
