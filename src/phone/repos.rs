@@ -196,15 +196,6 @@ pub(super) fn page(id: &str, name: &str, file: &str) -> Reply {
     Reply::json(&out)
 }
 
-/// `paths`, named: the first three and how many more.
-fn files(paths: &[String]) -> String {
-    let mut said = paths.iter().take(3).cloned().collect::<Vec<_>>().join(", ");
-    if paths.len() > 3 {
-        said += &format!(" and {} more", paths.len() - 3);
-    }
-    said
-}
-
 /// Why repository `name` can't switch to `branch` now, if it can't: as
 /// it stands, then the check a window makes.
 fn switch_refusal(dir: &Path, name: &str, status: &GitStatus, branch: &str) -> Option<String> {
@@ -396,12 +387,5 @@ mod tests {
         assert!(create_refusal("api", &status(), "other").is_some());
         assert!(create_refusal("api", &status(), "a b").is_some());
         assert_eq!(create_refusal("api", &status(), "feat/x"), None);
-    }
-
-    #[test]
-    fn files_names_three_and_counts_the_rest() {
-        let all: Vec<String> = ["a", "b", "c", "d", "e"].map(String::from).to_vec();
-        assert_eq!(files(&all[..2]), "a, b");
-        assert_eq!(files(&all), "a, b, c and 2 more");
     }
 }
