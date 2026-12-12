@@ -467,10 +467,10 @@ fn rgb(h: f32, s: f32, l: f32) -> Rgb {
 /// default and dark where the browser prefers it, as the desktop follows
 /// the system. Made here so the page can't drift from the desktop.
 pub(crate) fn web_css() -> String {
-    use super::consts::{CARD_RADIUS, POPUP_RADIUS};
+    use super::consts::{BUTTON_RADIUS, CARD_RADIUS, POPUP_RADIUS};
     use super::toast::{TOAST_GAP, TOAST_MARGIN, TOAST_WIDTH};
     let sizes = format!(
-        "--popup-radius: {POPUP_RADIUS}px; --card-radius: {CARD_RADIUS}px; \
+        "--popup-radius: {POPUP_RADIUS}px; --card-radius: {CARD_RADIUS}px; --button-radius: {BUTTON_RADIUS}px; \
          --toast-w: {TOAST_WIDTH}px; --toast-margin: {TOAST_MARGIN}px; --toast-gap: {TOAST_GAP}px;",
     );
     format!(
