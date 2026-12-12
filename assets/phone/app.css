@@ -255,6 +255,7 @@ button.primary { background: var(--accent); border-color: var(--accent); color: 
 button:disabled, button.held { opacity: .5; }
 .buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .buttons + .card { margin-top: 10px; }
+.buttons + .lines { margin-top: 10px; }
 textarea, input, select {
   font: inherit; font-size: 16px; color: var(--text); background: var(--card);
   border: 1px solid var(--line); border-radius: 10px; padding: 9px 10px; width: 100%;
@@ -462,8 +463,13 @@ body.with-bar #end { bottom: calc(var(--kb, 0px) + var(--bar-h, 110px) + 12px); 
 /* A stage's page, as the desktop has it, in words. */
 .page-head h2 { font-size: 20px; margin: 18px 0 2px; }
 .pstatus { font-size: 15px; margin-top: 4px; overflow-wrap: anywhere; }
-h3 { font-size: 13px; font-weight: 650; margin: 14px 0 6px; color: var(--quiet); }
-h3 .count { font-weight: 500; }
+/* A page's sections: headed in the text's colour, room above to part them. */
+h3 { font-size: 14px; font-weight: 650; margin: 22px 0 6px; color: var(--text); }
+h3:empty { display: none; }
+h3 .count { font-weight: 500; color: var(--quiet); }
+.card h3 { font-size: 13px; margin: 14px 0 6px; color: var(--quiet); }
+/* A repository's name over its files, inside their group. */
+.group > h3 { margin: 0; padding: 12px 14px 6px; background: var(--card); }
 .card h3:first-of-type { margin-top: 10px; }
 .t-blocker { color: var(--wait); }
 .t-ready { color: var(--ok); }
@@ -644,7 +650,49 @@ button.failed { border-color: var(--bad); color: var(--bad); background: color-m
   #side .new-link { margin: 12px 0 0; }
   #side .quiet { padding: 0 6px; }
   #keysBtn { display: inline-flex; font-size: 13px; padding: 4px 10px; min-height: 0; }
-  main { max-width: 1100px; padding: 8px 28px 40px; }
+  /* The page reads as one column beside the sidebar, as the desktop's
+     feature page: left-aligned, lines kept short. */
+  body { font-size: 15px; }
+  header { padding-left: 40px; padding-right: 20px; }
+  #back { margin-left: -34px; width: 24px; padding: 0 0 3px; }
+  main { max-width: 900px; margin: 0; padding: 12px 40px 56px; }
+  .page-head h2 { font-size: 24px; font-weight: 650; letter-spacing: -0.01em; margin: 26px 0 4px; }
+  .page-head .quiet { font-size: 14px; }
+  /* The desktop's corners. */
+  .card, .group, .doc pre, .set a.row { border-radius: var(--card-radius); }
+  button, .new-link, .buttons a.button, .menu > summary, textarea, input, select, a.waits, .set .seg {
+    border-radius: var(--button-radius, 6px);
+  }
+  .set .seg button { border-radius: calc(var(--button-radius, 6px) - 2px); }
+  .buttons.picks button { border-radius: 999px; }
+  button, .buttons a.button { font-size: 14px; min-height: 36px; padding: 7px 14px; }
+  .buttons.picks button { min-height: 32px; padding: 4px 11px; }
+  /* A criterion or issue: its name on the left, its presses on the right. */
+  .card.finding:has(> details.in + .buttons:last-child) {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 20px; align-items: start;
+  }
+  .card.finding:has(> details.in + .buttons:last-child) > .buttons { margin-top: 0; justify-content: flex-end; }
+  .card.finding { margin-bottom: 8px; }
+  /* The reply bar keeps to the page's column. */
+  #bar { padding-left: 40px; padding-right: 40px; }
+  #bar > * { max-width: 820px; }
+  /* The sidebar's rare links: quiet rows, not buttons. */
+  #side .new-link {
+    margin: 2px 0 0; padding: 8px 10px; text-align: left; background: transparent; border-color: transparent;
+    color: var(--quiet); font-weight: 550;
+  }
+  #side .new-link:first-of-type { margin-top: 14px; }
+  #side .brand { padding: 6px 6px 8px; }
+}
+/* Under a pointer, what a press reaches shows it. */
+@media (hover: hover) and (pointer: fine) {
+  button:not(:disabled):hover, .new-link:hover, .buttons a.button:hover, .menu > summary:hover { filter: brightness(1.08); }
+  #side .new-link:hover { background: var(--raised); color: var(--text); filter: none; }
+  a.card:hover, a.row:hover, a.node:hover { background: var(--raised); }
+  #side .card.here:hover { background: var(--selected); }
+  details > summary:hover .name { text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--dim); }
+}
+@media (min-width: 900px) {
   .rail-wrap { margin: 6px 0 0; border-bottom: 1px solid var(--line-soft); }
   #bar { left: var(--side-w); }
   #note { left: auto; right: var(--toast-margin); bottom: var(--toast-margin); width: var(--toast-w); }
