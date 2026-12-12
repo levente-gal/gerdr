@@ -580,7 +580,8 @@ pub struct SharedSync {
     pub home: super::home::Shown,
     watch: Option<Watch>,
     marks: Vec<SharedMark>,
-    /// The items already marked, so a toast tells only new ones.
+    /// The items marked Shared changed when last told, so a toast tells
+    /// only new ones.
     told: BTreeSet<String>,
 }
 
@@ -650,13 +651,17 @@ impl SharedSync {
     }
 
     /// The items marked Shared changed not told yet, by label; told from
-    /// here.
+    /// here. Told is only what is marked so now: an item of yours the team
+    /// changes too, or one settled and changed again, is news.
     pub fn news(&mut self) -> Vec<String> {
-        let new = (self.marks.iter())
-            .filter(|m| m.mark == Mark::SharedChanged && !self.told.contains(&m.key))
+        let shared: Vec<&SharedMark> = (self.marks.iter())
+            .filter(|m| m.mark == Mark::SharedChanged)
+            .collect();
+        let new = (shared.iter())
+            .filter(|m| !self.told.contains(&m.key))
             .map(|m| m.label.clone())
             .collect();
-        (self.told).extend(self.marks.iter().map(|m| m.key.clone()));
+        self.told = shared.into_iter().map(|m| m.key.clone()).collect();
         new
     }
 
@@ -1104,6 +1109,31 @@ mod tests {
         sync.due("a", None);
         assert!(sync.news().is_empty());
         sync.due("b", None);
+        assert_eq!(sync.news(), ["start commands"]);
+    }
+
+    #[test]
+    fn an_item_of_yours_the_team_changes_too_is_news() {
+        let mark = |mark| SharedMark {
+            key: "before_start".into(),
+            label: "start commands".into(),
+            mark,
+            parts: BTreeMap::new(),
+            record: None,
+        };
+        let mut sync = SharedSync {
+            marks: vec![mark(Mark::Changed)],
+            ..Default::default()
+        };
+        sync.due("a", None);
+        assert!(sync.news().is_empty());
+        sync.marks = vec![mark(Mark::SharedChanged)];
+        assert_eq!(sync.news(), ["start commands"]);
+        assert!(sync.news().is_empty());
+        // Settled, then changed by the team again: news again.
+        sync.marks = vec![];
+        assert!(sync.news().is_empty());
+        sync.marks = vec![mark(Mark::SharedChanged)];
         assert_eq!(sync.news(), ["start commands"]);
     }
 
