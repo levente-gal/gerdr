@@ -30,11 +30,14 @@ use crate::{
 use super::{Project, Retro, Workflow};
 
 /// The panel's sections, a tab each, with the titles of their columns.
-pub(crate) const SECTIONS: [&str; 5] = ["Stages", "Repositories", "Features", "Sandbox", "Project"];
-pub(crate) const AGENTS: usize = 0;
+pub(crate) const SECTIONS: [&str; 4] = ["Features", "Repositories", "Sandbox", "Project"];
+/// The stages, then how features end.
+pub(crate) const FEATURES: usize = 0;
 pub(crate) const REPOS: usize = 1;
-const FLOW: usize = 2;
-pub(super) const SANDBOX: usize = 3;
+pub(super) const SANDBOX: usize = 2;
+
+/// What heads the rows of how features end, under the stages.
+pub(crate) const HOW_FEATURES_END: &str = "How features end";
 
 /// The titles of the columns of what a search found, in every section.
 pub(super) const FOUND: [&str; 4] = ["Section", "Setting", "Value", "Shared"];
@@ -49,7 +52,7 @@ pub(crate) enum Sheet {
 
 impl Default for Sheet {
     fn default() -> Self {
-        Sheet::Section(AGENTS)
+        Sheet::Section(FEATURES)
     }
 }
 
@@ -64,7 +67,7 @@ pub(super) const REPO_COLUMNS: [&str; 4] = [
 /// The titles of section `tab`'s columns.
 pub(crate) fn columns(tab: usize) -> &'static [&'static str] {
     match tab {
-        AGENTS => &["Stage", "Agent", "Skills", "Machine"],
+        FEATURES => &["Stage", "Agent", "Skills", "Machine"],
         REPOS => &[
             "Repository",
             "Base branch, or command",
@@ -322,6 +325,8 @@ pub enum Item {
     /// A folder of this machine's on machine `.0`; none for the row adding
     /// one there.
     Folder(String, Option<String>),
+    /// A title over the rows after it, which nothing changes.
+    Heading,
 }
 
 impl Item {
@@ -355,7 +360,8 @@ impl Item {
             | Item::Machine(_)
             | Item::SameReviewer
             | Item::Env(_)
-            | Item::Folder(..) => &[],
+            | Item::Folder(..)
+            | Item::Heading => &[],
         }
     }
 
@@ -793,9 +799,6 @@ fn chosen(project: &Project, item: &Item) -> usize {
 
 /// The rows of section `tab` for `project`.
 pub(crate) fn rows(tab: usize, project: &Project, known: &Known) -> Vec<Row> {
-    if tab == AGENTS {
-        return agent_rows(&project.workflow, known);
-    }
     let w = &project.workflow;
     let row = |item: Item, mut cells: Vec<String>| {
         cells.push(match item.shared() {
@@ -839,7 +842,7 @@ pub(crate) fn rows(tab: usize, project: &Project, known: &Known) -> Vec<Row> {
             }
             rows
         }
-        FLOW => {
+        FEATURES => {
             let ship = match w.ship {
                 Some(mode) => ship_word(mode).to_owned(),
                 None => "Pull request on GitHub, else a squash (default)".to_owned(),
@@ -848,11 +851,30 @@ pub(crate) fn rows(tab: usize, project: &Project, known: &Known) -> Vec<Row> {
                 Some(s) => time_word(s),
                 None => format!("{} (default)", time_word(verify::TIMEOUT.as_secs())),
             };
-            vec![
+            let same = match w.allow_same_reviewer {
+                true => "Yes",
+                false => "No (default)",
+            };
+            let heading = Row {
+                item: Item::Heading,
+                cells: vec![HOW_FEATURES_END.into(), String::new(), String::new()],
+                removable: false,
+                runs: false,
+                on: 0,
+                icon: None,
+            };
+            let mut rows = agent_rows(w, known);
+            rows.extend([
+                heading,
                 row(Item::Ship, vec!["Features ship as".into(), ship]),
                 row(Item::Retro, vec!["Retro".into(), retro_word(w.retro)]),
                 row(Item::Timeout, vec!["A check runs at most".into(), timeout]),
-            ]
+                row(
+                    Item::SameReviewer,
+                    vec!["Build's agent reviews its own code".into(), same.into()],
+                ),
+            ]);
+            rows
         }
         SANDBOX => {
             let mut rows: Vec<Row> = (pages(w).iter().enumerate())
@@ -1003,8 +1025,8 @@ pub(crate) fn sheet_rows(sheet: &Sheet, project: &Project, known: &Known) -> Vec
             }
             repos
         }
-        Sheet::Section(FLOW) => {
-            let mut all = rows(FLOW, project, known);
+        Sheet::Section(FEATURES) => {
+            let mut all = rows(FEATURES, project, known);
             for row in &mut all {
                 // What is picked shows in its choice: left is what the
                 // default comes to.
@@ -1017,7 +1039,6 @@ pub(crate) fn sheet_rows(sheet: &Sheet, project: &Project, known: &Known) -> Vec
             }
             all
         }
-        Sheet::Section(AGENTS) => rows(AGENTS, project, known),
         Sheet::Section(tab) => listed(rows(*tab, project, known)),
         Sheet::Repo(name) => repo_rows(name, project, known),
     }
@@ -1127,34 +1148,36 @@ fn repo_rows(name: &str, project: &Project, known: &Known) -> Vec<Row> {
 /// Every section's rows, for a search, in the columns of `FOUND`.
 pub(super) fn all_rows(project: &Project, known: &Known) -> Vec<Row> {
     let of = |tab: usize| {
-        (rows(tab, project, known).into_iter()).map(move |mut row| {
-            let mut cells = std::mem::take(&mut row.cells).into_iter();
-            let mut next = || cells.next().unwrap_or_default();
-            let (name, mut value) = (next(), next());
-            let shared = match tab {
-                AGENTS if row.item == Item::SameReviewer => "Never shared".to_owned(),
-                AGENTS => {
-                    let (skills, machine) = (format!("skills: {}", next()), next());
-                    // A dash stands for what the stage doesn't have.
-                    let parts = match value.as_str() {
-                        "\u{2014}" => vec![machine],
-                        _ => vec![value, skills, machine],
-                    };
-                    let parts: Vec<_> = (parts.into_iter()).filter(|p| p != "\u{2014}").collect();
-                    value = parts.join("; ");
-                    "Never shared".to_owned()
-                }
-                REPOS => {
-                    if next() == LEFT_OUT {
-                        value.push_str(", left out");
+        let rows = rows(tab, project, known).into_iter();
+        rows.filter(|r| r.item != Item::Heading)
+            .map(move |mut row| {
+                let mut cells = std::mem::take(&mut row.cells).into_iter();
+                let mut next = || cells.next().unwrap_or_default();
+                let (name, mut value) = (next(), next());
+                let shared = match tab {
+                    FEATURES if matches!(row.item, Item::Stage(_)) => {
+                        let (skills, machine) = (format!("skills: {}", next()), next());
+                        // A dash stands for what the stage doesn't have.
+                        let parts = match value.as_str() {
+                            "\u{2014}" => vec![machine],
+                            _ => vec![value, skills, machine],
+                        };
+                        let parts: Vec<_> =
+                            (parts.into_iter()).filter(|p| p != "\u{2014}").collect();
+                        value = parts.join("; ");
+                        "Never shared".to_owned()
                     }
-                    next()
-                }
-                _ => next(),
-            };
-            row.cells = vec![SECTIONS[tab].to_owned(), name, value, shared];
-            row
-        })
+                    REPOS => {
+                        if next() == LEFT_OUT {
+                            value.push_str(", left out");
+                        }
+                        next()
+                    }
+                    _ => next(),
+                };
+                row.cells = vec![SECTIONS[tab].to_owned(), name, value, shared];
+                row
+            })
     };
     (0..SECTIONS.len()).flat_map(of).collect()
 }
@@ -1472,7 +1495,7 @@ pub(crate) fn typed(
             }
             Setting::Lines(*list, repo.clone(), lines)
         }
-        Item::AddLine(_) => return Ok(None),
+        Item::AddLine(_) | Item::Heading => return Ok(None),
         Item::Page(at) => {
             let mut lines = sandbox_pages::to_lines(&pages(w));
             match at.and_then(|i| lines.get_mut(i)) {
@@ -1786,7 +1809,7 @@ pub(super) fn run_of(
     list.runs().then_some((dir, line))
 }
 
-/// The stages the Stages section has a row for: those a new feature starts
+/// The stages the Features section has a row for: those a new feature starts
 /// an agent on, and those run on a machine.
 fn agent_rows_stages() -> Vec<Stage> {
     let agents = agent_stages();
@@ -1804,12 +1827,12 @@ fn unset_why(stage: Stage) -> &'static str {
     }
 }
 
-/// The Stages section's rows for `workflow`.
+/// The stages' rows for `workflow`, first in the Features section.
 fn agent_rows(workflow: &Workflow, known: &Known) -> Vec<Row> {
     let agents = agent_stages();
     agent_rows_stages()
         .into_iter()
-        .flat_map(|stage| {
+        .map(|stage| {
             let starts = match (agents.contains(&stage), workflow.agents.get(&stage)) {
                 (false, _) => None,
                 (true, Some(name)) => Some(name.clone()),
@@ -1849,7 +1872,7 @@ fn agent_rows(workflow: &Workflow, known: &Known) -> Vec<Row> {
                 (true, Some(name)) if name == LEAST_BUSY => "Least busy".to_owned(),
                 (true, Some(name)) => name.clone(),
             };
-            let row = Row {
+            Row {
                 item: Item::Stage(stage),
                 removable: workflow.agents.contains_key(&stage)
                     || workflow.skills.contains_key(&stage)
@@ -1858,23 +1881,7 @@ fn agent_rows(workflow: &Workflow, known: &Known) -> Vec<Row> {
                 on: 0,
                 icon,
                 cells: vec![stage.label().to_owned(), agent, skills, machine],
-            };
-            // What its agent can be.
-            let same = workflow.allow_same_reviewer;
-            let reviewer = (stage == Stage::AiReview).then(|| Row {
-                item: Item::SameReviewer,
-                removable: same,
-                runs: false,
-                on: usize::from(same),
-                icon: None,
-                cells: vec![
-                    "Build's agent reviews too".into(),
-                    if same { "Yes" } else { "No (default)" }.into(),
-                    String::new(),
-                    String::new(),
-                ],
-            });
-            std::iter::once(row).chain(reviewer)
+            }
         })
         .collect()
 }
@@ -2287,7 +2294,7 @@ mod tests {
         };
         let mut p = project();
         p.before_start = "make up".into();
-        let all = rows(4, &p, &known);
+        let all = rows(3, &p, &known);
         assert_eq!(all[0].cells, ["Start commands", "make up", "Changed"]);
         assert_eq!(all[1].cells[2], "");
         // A repository's checks, none of its own, mark it in the overview.
@@ -2364,7 +2371,7 @@ mod tests {
         let mut p = project();
         let item = Item::Stage(Stage::Build);
         let removable = |p: &Project| {
-            let rows = rows(AGENTS, p, &known);
+            let rows = rows(FEATURES, p, &known);
             rows.iter().find(|r| r.item == item).unwrap().removable
         };
         assert!(!removable(&p));
@@ -2380,7 +2387,7 @@ mod tests {
     }
 
     #[test]
-    fn a_repositorys_page_heads_each_list_it_has_lines_of() {
+    fn a_repositorys_page_heads_each_list() {
         let mut project = project();
         let w = &mut project.workflow;
         w.verify
@@ -2444,8 +2451,8 @@ mod tests {
         );
         assert_eq!(sandbox[3].cells[..2], ["", "A=1"]);
         // What a section lists, its page does: a machine's no longer saved too.
-        assert_eq!(page(4).len(), rows(4, &p, &known).len());
-        assert_eq!(page(4).last().unwrap().cells[0], "Folder on gone");
+        assert_eq!(page(3).len(), rows(3, &p, &known).len());
+        assert_eq!(page(3).last().unwrap().cells[0], "Folder on gone");
     }
 
     #[test]

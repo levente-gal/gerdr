@@ -178,8 +178,7 @@ fn page_json(seen: &Seen) -> Value {
                 }
                 _ => None,
             };
-            let note =
-                (sheet == Sheet::Section(rows::AGENTS)).then_some("Only yours, never shared");
+            let note = (sheet == Sheet::Section(rows::FEATURES)).then_some("Stages are only yours");
             let path = match &sheet {
                 Sheet::Section(tab) => vec![rows::SECTIONS[*tab].to_lowercase()],
                 Sheet::Repo(name) => vec![rows::SECTIONS[rows::REPOS].to_lowercase(), name.clone()],
@@ -234,12 +233,14 @@ fn row_json(seen: &Seen, row: Row, title: &str, under: &mut String) -> Value {
         });
     }
     let item = &row.item;
+    if *item == Item::Heading {
+        return json!({ "kind": "heading", "label": label });
+    }
     let choices: Vec<&str> = item.choices().into_iter().map(|(label, _)| label).collect();
     let adds = item.adds() || matches!(item, Item::AddLine(_));
     let kind = match item {
         _ if adds => "head",
         _ if item.listed() => "line",
-        Item::SameReviewer => "under",
         _ if !choices.is_empty() => "choice",
         _ => "value",
     };
@@ -252,9 +253,6 @@ fn row_json(seen: &Seen, row: Row, title: &str, under: &mut String) -> Value {
         _ if item.listed() && label.is_empty() => under.clone(),
         _ => label.clone(),
     };
-    // Under its stage, the reviewer's other cells are empty; its value
-    // shows in its choices.
-    let value = if kind == "under" { "" } else { value };
     json!({
         "kind": kind, "item": item, "label": label, "ask": ask, "value": value,
         "quiet": !row.removable || rows::is_default(value), "mark": mark,
@@ -513,6 +511,8 @@ mod tests {
                         continue;
                     }
                     "stage" => row["parts"].as_array().unwrap().iter().collect(),
+                    // Nothing changes it.
+                    "heading" => continue,
                     _ => {
                         let item: Item = serde_json::from_value(row["item"].clone()).unwrap();
                         assert_eq!(item, was.item);
@@ -543,13 +543,18 @@ mod tests {
             rows.iter().find(|r| r["label"] == label).unwrap().clone()
         };
         let parts = |label| {
-            let stage = find("stages", label);
+            let stage = find("features", label);
             let parts = stage["parts"].as_array().unwrap().clone();
             parts.iter().map(|p| p["name"].clone()).collect::<Vec<_>>()
         };
         assert_eq!(parts("Verify"), ["Machine"]);
         assert_eq!(parts("Build"), ["Agent", "Skills", "Machine"]);
-        assert_eq!(find("stages", "Build's agent reviews too")["kind"], "under");
+        assert_eq!(find("features", "How features end")["kind"], "heading");
+        let same = find("features", "Build's agent reviews its own code");
+        assert_eq!(
+            (&same["kind"], &same["mark"]),
+            (&json!("choice"), &json!("Never shared"))
+        );
         let retro = find("features", "Retro");
         assert_eq!(
             (&retro["kind"], &retro["on"]),

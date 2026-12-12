@@ -773,10 +773,10 @@ button.tick.box { padding: 0; background: transparent; min-height: 0; border: no
 /* The stages, stops down one line. */
 .set .stop { position: relative; padding: 0 0 20px 24px; }
 .set .stop::before { content: ""; position: absolute; left: 5px; top: 8px; bottom: -8px; width: 2px; background: var(--line); }
-.set .stop:last-child::before { bottom: auto; height: 0; }
+.set .stop:not(:has(+ .stop))::before { bottom: auto; height: 0; }
 .set .stop::after { content: ""; position: absolute; left: 0; top: 5px; width: 12px; height: 12px; border-radius: 50%; background: var(--bg); border: 2px solid var(--quiet); }
-.set .stop.aside::after { content: none; }
-.set .stop:has(+ .aside) { padding-bottom: 12px; }
+/* How features end, under the stages. */
+.set h3.sub { color: var(--quiet); font-weight: 600; margin-top: 8px; }
 .set .parts { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin-top: 6px; }
 .set .caption { color: var(--quiet); font-size: 13px; margin-bottom: 2px; }
 /* What opens a menu, with its chevron, and what opens a field. */
@@ -786,7 +786,7 @@ button.tick.box { padding: 0; background: transparent; min-height: 0; border: no
 .set .more { flex: none; width: 42px; padding: 0; background: transparent; border-color: transparent; color: var(--quiet); font-size: 20px; }
 .set .add { flex: none; font-size: 14px; }
 /* A setting a row: its name, then what it is. */
-.set .one, .set .stop.aside { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.set .one { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
 .set .one { padding: 10px 0; }
 .set .label { flex: 1 0 100%; font-weight: 600; }
 .set .one .field, .set .one .pick { flex: 1 1 0; width: auto; }

@@ -6,11 +6,12 @@
 //! section each and a repository each, the rows of the one picked right of
 //! them, and over those the search, which looks in every section.
 //!
-//! The Stages section has a row per stage that starts an agent, or runs on
-//! a machine, down a line as they go: its agent, the skills its agent is
-//! told to use and its machine, a box each opening its menu. Repositories lists the project's, and the page of each what it
-//! checks, sets up, runs in a sandbox, cleans up and copies; Features how
-//! features go, Sandbox what their sandboxes are told, Project its start and stop
+//! The Features section has first a row per stage that starts an agent, or
+//! runs on a machine, down a line as they go: its agent, the skills its
+//! agent is told to use and its machine, a box each opening its menu; under
+//! a heading, how features end. Repositories lists the project's, and the
+//! page of each what it checks, sets up, runs in a sandbox, cleans up and
+//! copies; Sandbox what their sandboxes are told, Project its start and stop
 //! commands, ticket repositories and folders on machines (what they list is
 //! `settings_rows`). Enter or a click on a row opens a menu of what it can
 //! be, the one in use ticked, or edits it in place: Enter saves what was
@@ -44,7 +45,7 @@ use crate::{
     },
 };
 
-use super::settings_rows::{self as rows, AGENTS, Known, REPOS, Row, Sheet};
+use super::settings_rows::{self as rows, FEATURES, Known, REPOS, Row, Sheet};
 pub use super::settings_rows::{Change, Item, List, Look, Place, Setting};
 
 /// What a key or a click asks of the panel.
@@ -453,10 +454,22 @@ impl SettingsPanel {
                 };
                 self.go_to(sheets.get(at)?.0.clone());
             }
-            Key::Step(by) => self.step(by, count, page),
-            Key::Page(by) => self.step(by * page.max(1) as isize, count, page),
-            Key::First => self.settle(0, count, page),
-            Key::Last => self.settle(usize::MAX, count, page),
+            Key::Step(by) => {
+                self.step(by, count, page);
+                self.off_heading(rows, by < 0, page);
+            }
+            Key::Page(by) => {
+                self.step(by * page.max(1) as isize, count, page);
+                self.off_heading(rows, by < 0, page);
+            }
+            Key::First => {
+                self.settle(0, count, page);
+                self.off_heading(rows, false, page);
+            }
+            Key::Last => {
+                self.settle(usize::MAX, count, page);
+                self.off_heading(rows, true, page);
+            }
             Key::Search => self.searching = true,
             Key::Enter if self.focus != StatsFocus::List => self.focus = StatsFocus::List,
             Key::Enter => {
@@ -526,7 +539,7 @@ impl SettingsPanel {
                 None
             }
             StatsHit::Row(i) | StatsHit::Button(i, _) | StatsHit::Control(i, _) => {
-                let row = rows.get(i)?;
+                let row = rows.get(i).filter(|r| r.item != Item::Heading)?;
                 let item = row.item.clone();
                 self.searching = false;
                 self.focus = StatsFocus::List;
@@ -557,7 +570,7 @@ impl SettingsPanel {
 
     /// The buttons of `row`, on a page that is a form.
     fn buttons(&self, row: &Row) -> Vec<&'static str> {
-        if self.tabular() {
+        if self.in_table(&row.item) {
             return Vec::new();
         }
         match &row.item {
@@ -574,7 +587,33 @@ impl SettingsPanel {
 
     /// Whether its rows are a table, with titled columns.
     fn tabular(&self) -> bool {
-        self.finding() || matches!(self.sheet, Sheet::Section(AGENTS | REPOS))
+        self.finding() || matches!(self.sheet, Sheet::Section(FEATURES | REPOS))
+    }
+
+    /// Whether the stages are shown, first in the Features section.
+    fn in_features(&self) -> bool {
+        self.sheet == Sheet::Section(FEATURES) && !self.finding()
+    }
+
+    /// Whether `item`'s row is in the table's columns: under the stages,
+    /// how features end is a form.
+    fn in_table(&self, item: &Item) -> bool {
+        self.tabular() && !(self.in_features() && !matches!(item, Item::Stage(_)))
+    }
+
+    /// Off a heading: the selection goes on to the row after it, or before
+    /// it going `up`, as nothing changes a heading.
+    fn off_heading(&mut self, rows: &[Row], up: bool, page: usize) {
+        if rows
+            .get(self.selected)
+            .is_some_and(|r| r.item == Item::Heading)
+        {
+            let next = match up && self.selected > 0 {
+                true => self.selected - 1,
+                false => self.selected + 1,
+            };
+            self.settle(next, rows.len(), page);
+        }
     }
 
     /// How `row` is painted, its value in cell `value`.
@@ -584,11 +623,12 @@ impl SettingsPanel {
             true => Vec::new(),
             false => row_controls(&row),
         };
-        let stages = self.sheet == Sheet::Section(AGENTS) && !self.finding();
-        // Under its stage, it isn't in the columns.
-        let aside = stages && row.item == Item::SameReviewer;
-        let tabular = self.tabular() && !aside;
-        let icon = row.icon.filter(|_| stages).map(|icon| (1, icon));
+        let stage = self.in_features() && matches!(row.item, Item::Stage(_));
+        // Under the stages, how features end is a form.
+        let tabular = self.in_table(&row.item);
+        let form = self.tabular() && !tabular;
+        let heading = row.item == Item::Heading;
+        let icon = row.icon.filter(|_| stage).map(|icon| (1, icon));
         let armed = self.armed.as_ref() == Some(&row.item);
         let mut cells = row.cells;
         // Last is how it stands beside the shared file, in a table a column
@@ -597,8 +637,8 @@ impl SettingsPanel {
         let mark = match tabular {
             false => cells.pop().unwrap_or_default(),
             true => {
-                // The Stages have no such column: there the footer says it.
-                if let Some(last) = cells.last_mut().filter(|_| armed && !stages) {
+                // The stages have no such column: there the title says it.
+                if let Some(last) = cells.last_mut().filter(|_| armed && !stage) {
                     *last = again();
                 }
                 String::new()
@@ -608,13 +648,8 @@ impl SettingsPanel {
             .filter(|k| !row.removable || rows::is_default(&cells[*k]))
             .collect();
         // Said quietly is said to be a default, where room is short.
-        for cell in cells.iter_mut().filter(|_| stages) {
+        for cell in cells.iter_mut().filter(|_| stage) {
             *cell = rows::short(cell);
-        }
-        // What is picked shows in its choice.
-        if aside {
-            cells.truncate(1);
-            cells.push(String::new());
         }
         let mark = match armed && !tabular {
             true => (again(), true),
@@ -623,7 +658,8 @@ impl SettingsPanel {
         // Without a title of its own, one of a list takes the whole row.
         let untitled = cells.first().is_some_and(String::is_empty);
         StatsRow {
-            set: usize::from(aside || (!tabular && untitled && row.item.listed())),
+            set: usize::from(form || (!tabular && untitled && row.item.listed())),
+            heading,
             group: !tabular && row.item.adds(),
             cells,
             quiet,
@@ -662,7 +698,7 @@ impl SettingsPanel {
             .to_owned()
         };
         let in_repos = self.sheet == Sheet::Section(REPOS) && !finding;
-        let in_agents = self.sheet == Sheet::Section(AGENTS) && !finding;
+        let in_features = self.in_features();
         let note = match (&self.repos, rows.is_empty(), !finding) {
             // Theirs may be what it looks for.
             (Some(Err(why)), true, false) => Some((
@@ -692,7 +728,7 @@ impl SettingsPanel {
         // The forms, of a setting a row, need no titles.
         let (titles, widths): (&[&str], &[i32]) = match self.sheet {
             _ if finding => (&rows::FOUND, &[100, 200, 0, 120]),
-            Sheet::Section(AGENTS) => (rows::columns(AGENTS), &[116, 155, 0, 124]),
+            Sheet::Section(FEATURES) => (rows::columns(FEATURES), &[116, 155, 0, 124]),
             Sheet::Section(REPOS) => (&rows::REPO_COLUMNS, &[170, 0, 130, 120]),
             _ => (&["", ""], &[160, 0]),
         };
@@ -706,7 +742,7 @@ impl SettingsPanel {
                 .collect()
         };
         // Those of what a list has, under its title.
-        let under = if in_agents { 160 } else { 8 };
+        let under = if in_features { 200 } else { 8 };
         let columns = vec![columns(titles, widths), columns(&["", ""], &[under, 0])];
         let hints = match self.edit {
             Some(_) => key_table::hints(EDIT_KEYS, &(), |key| {
@@ -727,12 +763,14 @@ impl SettingsPanel {
         {
             rows[at.row].cells[value - 1] = label;
         }
-        let count = rows.len();
+        let stages = (rows.iter())
+            .filter(|r| matches!(r.item, Item::Stage(_)))
+            .count();
         let selected = (self.focus == StatsFocus::List && !rows.is_empty())
             .then(|| self.selected.min(rows.len() - 1));
         StatsView {
-            title: match in_agents {
-                true => format!("Project settings \u{b7} {name} \u{b7} only yours, never shared"),
+            title: match in_features {
+                true => format!("Project settings \u{b7} {name} \u{b7} stages are only yours"),
                 false => format!("Project settings \u{b7} {name}"),
             },
             tabs: Vec::new(),
@@ -759,10 +797,10 @@ impl SettingsPanel {
             header: self.tabular(),
             rows: (rows.into_iter().enumerate())
                 .map(|(i, row)| {
-                    let stop = in_agents.then(|| StatsStop {
+                    let stop = (in_features && i < stages).then(|| StatsStop {
                         first: i == 0,
-                        last: i + 1 == count,
-                        aside: row.item == Item::SameReviewer,
+                        last: i + 1 == stages,
+                        aside: false,
                     });
                     StatsRow {
                         stop,
@@ -884,15 +922,17 @@ pub(crate) mod fixtures {
         let section = Sheet::Section;
         [
             (section(REPOS), ""),
-            (section(2), ""),
-            (section(4), ""),
+            (section(FEATURES), ""),
             (section(3), ""),
-            (section(AGENTS), "command"),
-            (section(AGENTS), ""),
+            (section(rows::SANDBOX), ""),
+            (section(FEATURES), "command"),
+            (section(FEATURES), ""),
             (repo("api"), ""),
             (repo("docs"), ""),
         ]
-        .map(|(sheet, query)| {
+        .into_iter()
+        .enumerate()
+        .map(|(i, (sheet, query))| {
             let mut panel = SettingsPanel::new("app".into());
             panel.sheet = sheet;
             panel.query = query.into();
@@ -903,18 +943,23 @@ pub(crate) mod fixtures {
             }));
             let rows = panel.rows(&project, &known);
             match &panel.sheet {
-                Sheet::Section(2) => {
-                    panel.selected = 2;
+                // How features end, under the stages.
+                Sheet::Section(FEATURES) if i == 1 => {
+                    let at = rows.iter().position(|r| r.item == Item::Timeout).unwrap();
+                    panel.settle(at, rows.len(), 12);
                     panel.armed = Some(Item::Timeout);
                 }
                 Sheet::Repo(name) if name == "docs" => panel.focus = StatsFocus::Tabs,
-                Sheet::Section(4) => {
+                Sheet::Section(3) => {
                     panel.edit = Some((Item::Before, "docker compose up -d --wait".into()))
                 }
                 _ => {}
             }
             panel.view("app", rows, &rows::sheets(&project, &known))
         })
+        .collect::<Vec<_>>()
+        .try_into()
+        .unwrap()
     }
 }
 
@@ -958,7 +1003,7 @@ mod tests {
         let sheet = |s| (s, "x".to_owned(), "");
         let repo = Sheet::Repo("api".into());
         let section = Sheet::Section;
-        [section(AGENTS), section(REPOS), repo, section(2)]
+        [section(FEATURES), section(REPOS), repo, section(2)]
             .map(sheet)
             .to_vec()
     }
@@ -986,6 +1031,19 @@ mod tests {
             press(&mut panel, Keysym::Delete, &rows),
             Some(Outcome::Remove(Item::After))
         );
+    }
+
+    #[test]
+    fn up_and_down_and_a_click_step_over_a_heading() {
+        let stage = Item::Stage(crate::feature::Stage::Build);
+        let rows = [row(stage.clone()), row(Item::Heading), row(Item::Ship)];
+        let mut panel = SettingsPanel::new("p".into());
+        press(&mut panel, Keysym::Down, &rows);
+        assert_eq!(panel.selected, 2);
+        press(&mut panel, Keysym::Up, &rows);
+        assert_eq!(panel.selected, 0);
+        assert_eq!(panel.click(StatsHit::Row(1), &rows, 10, &sheets()), None);
+        assert_eq!(panel.selected, 0);
     }
 
     #[test]
@@ -1043,7 +1101,7 @@ mod tests {
         };
         let next = Keysym::Page_Down;
         panel.key(&ctrl, next, next, &rows, 10, &sheets());
-        assert_eq!(panel.sheet, Sheet::Section(AGENTS));
+        assert_eq!(panel.sheet, Sheet::Section(FEATURES));
     }
 
     #[test]
