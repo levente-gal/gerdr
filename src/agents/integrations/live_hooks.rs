@@ -108,7 +108,10 @@ fn undo(kept: &Path) -> Result<(), String> {
     for k in read(kept) {
         let now = std::fs::read_to_string(&k.path).ok();
         let put_back = if now.as_deref() != Some(k.after.as_str()) {
-            Err(format!("{} changed since gerdr added its hooks", k.path.display()))
+            Err(format!(
+                "{} changed since gerdr added its hooks",
+                k.path.display()
+            ))
         } else {
             super::common::install::undo(&Changed {
                 path: k.path.clone(),
@@ -167,14 +170,21 @@ mod tests {
     #[test]
     fn added_once_then_undone_unless_changed_since() {
         let dir = TempDir::new();
-        let (home, kept) = (dir.path().join("home"), dir.path().join("data/live-hooks.json"));
+        let (home, kept) = (
+            dir.path().join("home"),
+            dir.path().join("data/live-hooks.json"),
+        );
         let file = home.join(".agent/settings.json");
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(&file, "{}").unwrap();
 
         let before = look(&home, &kept, true, &fake);
         assert_eq!(before["ask"], true);
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), "{}", "a look writes nothing");
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            "{}",
+            "a look writes nothing"
+        );
         assert_eq!(look(&home, &kept, false, &fake)["ask"], false, "declined");
 
         add(&home, &kept, &fake).unwrap();

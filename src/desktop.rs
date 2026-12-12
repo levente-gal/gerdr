@@ -6366,7 +6366,10 @@ impl Gerdr {
             if let Some(why) = unreadable.filter(|_| !line.is_empty()) {
                 tracing::warn!("not running {}'s stop commands: {why}", project.id);
             } else if !line.is_empty() && !projects::trust::trusted(project) {
-                tracing::warn!("not running {}'s stop commands: they aren't trusted", project.id);
+                tracing::warn!(
+                    "not running {}'s stop commands: they aren't trusted",
+                    project.id
+                );
             } else if !line.is_empty() {
                 let dir = projects::home::dir(project);
                 projects::hooks::spawn_detached(&project.id, Hook::AfterStop, line, &dir);

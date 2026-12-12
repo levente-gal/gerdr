@@ -278,7 +278,9 @@ mod tests {
         assert_eq!(install(&path, |t| Ok(t.unwrap().into())).unwrap(), None);
         undo(&changed).unwrap();
         assert!(!path.exists());
-        let would = dry(|| install(&path, |_| Ok("{}".into()))).unwrap().unwrap();
+        let would = dry(|| install(&path, |_| Ok("{}".into())))
+            .unwrap()
+            .unwrap();
         assert_eq!(would.path, path);
         assert!(!path.exists(), "a dry run writes nothing");
     }

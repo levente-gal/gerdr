@@ -165,10 +165,15 @@ fn secret_key() -> Option<SecretKey> {
 
 /// Write `bytes` to `path`, readable by the user only.
 fn write_private(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
-    crate::sys::fs::private(std::fs::OpenOptions::new().write(true).create(true).truncate(true))
-        .open(path)
-        .and_then(|mut f| f.write_all(bytes))
-        .map_err(|e| format!("{}: {e}", path.display()))
+    crate::sys::fs::private(
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true),
+    )
+    .open(path)
+    .and_then(|mut f| f.write_all(bytes))
+    .map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// `N` random bytes, from the kernel.

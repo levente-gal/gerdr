@@ -9,9 +9,9 @@
 //! through, the address each machine answered at last) in
 //! `~/.local/share/gerdr/state.json`.
 
+pub(crate) mod clones;
 #[cfg(test)]
 pub(crate) mod fixtures;
-pub(crate) mod clones;
 pub(crate) mod home;
 pub(crate) mod home_setup;
 pub(crate) mod hooks;
@@ -27,7 +27,6 @@ pub(crate) mod reload;
 pub(crate) mod rename;
 pub(crate) mod restart;
 pub(crate) mod run_commands;
-pub(crate) mod trust;
 pub(crate) mod services;
 pub(crate) mod settings;
 pub(crate) mod settings_panel;
@@ -39,6 +38,7 @@ pub(crate) mod shared_clone;
 mod shared_open;
 pub(crate) mod shared_sync;
 pub(crate) mod team;
+pub(crate) mod trust;
 pub(crate) mod welcome;
 
 use std::{
