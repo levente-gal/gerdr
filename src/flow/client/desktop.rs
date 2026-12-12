@@ -178,6 +178,8 @@ impl Gerdr {
         project: &str,
         settings: crate::projects::settings::ProjectSettings,
     ) {
+        // Its file reads again.
+        crate::problems::clear_at(SETTINGS_READ_PROBLEM, project);
         if !self.projects.settings_came(project, settings) {
             return;
         }
@@ -209,8 +211,9 @@ impl Gerdr {
                     self.project_settings_came(&project, *settings)
                 }
                 Ok(Reply::Error { why }) => {
-                    crate::problems::report(
-                        SETTINGS_PROBLEM,
+                    crate::problems::report_at(
+                        SETTINGS_READ_PROBLEM,
+                        &project,
                         format!("Couldn't read a project's settings: {why}"),
                     );
                 }

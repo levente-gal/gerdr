@@ -41,6 +41,10 @@ pub const NOT_RUNNING: &str = "Flow not running";
 /// The source of the problem of project settings that aren't saved.
 const SETTINGS_PROBLEM: &str = "project-settings";
 
+/// The source of the problem of a project's settings file that couldn't be
+/// read, by project id (`problems::report_at`).
+pub(crate) const SETTINGS_READ_PROBLEM: &str = "project-settings-read";
+
 /// What the toast says while a daemon restarted doesn't listen yet.
 const STARTING: &str = "Starting the flow daemon\u{2026}";
 

@@ -510,6 +510,15 @@ impl Gerdr {
             let raise = MenuItem::new("Raise inotify limit…", MenuAction::RaiseInotifyLimit);
             items.insert(items.len().saturating_sub(2), raise);
         }
+        // A project's settings file that doesn't read: open it to fix it.
+        for (id, _) in crate::problems::at_under(crate::flow::client::SETTINGS_READ_PROBLEM, "") {
+            let path = self.projects.settings_file(&id);
+            let name = path
+                .file_name()
+                .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+            let open = MenuItem::new(&format!("Open {name}"), MenuAction::OpenSettingsFile(path));
+            items.insert(items.len().saturating_sub(2), open);
+        }
         MenuSpec { anchor, items }
     }
 

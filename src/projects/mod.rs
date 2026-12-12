@@ -234,6 +234,22 @@ struct Books {
     down: bool,
 }
 
+/// Whether to log that the settings file at `path` couldn't be read
+/// (`why`), or `None`, that it reads: the store is read again and again (by
+/// the flow daemon every few seconds), and the log says each error once.
+fn first_unreadable(path: &Path, why: Option<&str>) -> bool {
+    static SAID: std::sync::Mutex<BTreeMap<PathBuf, String>> =
+        std::sync::Mutex::new(BTreeMap::new());
+    let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
+    match why {
+        None => {
+            said.remove(path);
+            false
+        }
+        Some(why) => said.insert(path.to_owned(), why.to_owned()).as_deref() != Some(why),
+    }
+}
+
 /// Bookkeeping, not part of what a store holds.
 impl PartialEq for Books {
     fn eq(&self, _: &Self) -> bool {
@@ -1251,10 +1267,14 @@ impl Store {
     /// still works.
     fn own_settings(&mut self, project: &mut Project, was: Option<String>) {
         let id = project.id.clone();
-        let own = settings::read(&self.books.root(), &id).unwrap_or_else(|err| {
-            tracing::warn!("reading project {id}'s settings: {err}");
-            None
-        });
+        let root = self.books.root();
+        let read = settings::read(&root, &id);
+        let why = read.as_ref().err().map(String::as_str);
+        let first = first_unreadable(&settings::path(&root, &id), why);
+        if let Some(why) = why.filter(|_| first) {
+            tracing::warn!("reading project {id}'s settings: {why}");
+        }
+        let own = read.unwrap_or(None);
         let file = settings::ProjectSettings::of(project);
         let stamp = file.stamp();
         let edited = was.is_some_and(|was| was != stamp);
@@ -1292,6 +1312,11 @@ impl Store {
     /// The flow daemon holds project `id`'s settings, of stamp `stamp`.
     pub fn settings_sent(&mut self, id: &str, stamp: String) {
         self.books.settings.insert(id.to_owned(), stamp);
+    }
+
+    /// Where project `id`'s settings file is.
+    pub fn settings_file(&self, id: &str) -> PathBuf {
+        settings::path(&self.books.root(), id)
     }
 
     /// The flow daemon's settings of project `id` are `now`: here too, from
@@ -3184,6 +3209,17 @@ mod tests {
             },
             ..store
         }
+    }
+
+    #[test]
+    fn a_broken_settings_file_is_logged_once_until_it_reads() {
+        let path = scratch("broken-settings").join("web.settings.json");
+        assert!(first_unreadable(&path, Some("EOF")));
+        // Read again, by a store read anew: still the one error.
+        assert!(!first_unreadable(&path, Some("EOF")));
+        assert!(first_unreadable(&path, Some("other")));
+        assert!(!first_unreadable(&path, None));
+        assert!(first_unreadable(&path, Some("other")));
     }
 
     #[test]
