@@ -232,9 +232,22 @@ struct Books {
     daemon: bool,
     /// It didn't answer: see `Store::daemon_down`.
     down: bool,
-    /// Per project id, why its settings file couldn't be read, as last
-    /// logged: each reread reads it again, the log says it once.
-    unreadable: BTreeMap<String, String>,
+}
+
+/// Whether to log that the settings file at `path` couldn't be read
+/// (`why`), or `None`, that it reads: the store is read again and again (by
+/// the flow daemon every few seconds), and the log says each error once.
+fn first_unreadable(path: &Path, why: Option<&str>) -> bool {
+    static SAID: std::sync::Mutex<BTreeMap<PathBuf, String>> =
+        std::sync::Mutex::new(BTreeMap::new());
+    let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
+    match why {
+        None => {
+            said.remove(path);
+            false
+        }
+        Some(why) => said.insert(path.to_owned(), why.to_owned()).as_deref() != Some(why),
+    }
 }
 
 /// Bookkeeping, not part of what a store holds.
@@ -1254,19 +1267,14 @@ impl Store {
     /// still works.
     fn own_settings(&mut self, project: &mut Project, was: Option<String>) {
         let id = project.id.clone();
-        let own = match settings::read(&self.books.root(), &id) {
-            Ok(own) => {
-                self.books.unreadable.remove(&id);
-                own
-            }
-            Err(err) => {
-                if self.books.unreadable.get(&id) != Some(&err) {
-                    tracing::warn!("reading project {id}'s settings: {err}");
-                    self.books.unreadable.insert(id.clone(), err);
-                }
-                None
-            }
-        };
+        let root = self.books.root();
+        let read = settings::read(&root, &id);
+        let why = read.as_ref().err().map(String::as_str);
+        let first = first_unreadable(&settings::path(&root, &id), why);
+        if let Some(why) = why.filter(|_| first) {
+            tracing::warn!("reading project {id}'s settings: {why}");
+        }
+        let own = read.unwrap_or(None);
         let file = settings::ProjectSettings::of(project);
         let stamp = file.stamp();
         let edited = was.is_some_and(|was| was != stamp);
@@ -3205,18 +3213,13 @@ mod tests {
 
     #[test]
     fn a_broken_settings_file_is_logged_once_until_it_reads() {
-        let root = scratch("broken-settings");
-        at(&root, two()).save();
-        std::fs::write(settings::path(&root, "web"), b"{\"before_start\": \"ma").unwrap();
-        let (store, _) = Store::load_from(&root, || None);
-        let why = store.books.unreadable.get("web").cloned();
-        assert!(why.is_some());
-        // Read again on each reread: still the one error, not said again.
-        let store = store.reread().store;
-        assert_eq!(store.books.unreadable.get("web"), why.as_ref());
-        let own = settings::ProjectSettings::of(&two().projects[1]);
-        settings::write(&root, "web", &own).unwrap();
-        assert!(store.reread().store.books.unreadable.is_empty());
+        let path = scratch("broken-settings").join("web.settings.json");
+        assert!(first_unreadable(&path, Some("EOF")));
+        // Read again, by a store read anew: still the one error.
+        assert!(!first_unreadable(&path, Some("EOF")));
+        assert!(first_unreadable(&path, Some("other")));
+        assert!(!first_unreadable(&path, None));
+        assert!(first_unreadable(&path, Some("other")));
     }
 
     #[test]
