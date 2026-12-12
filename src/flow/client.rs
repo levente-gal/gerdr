@@ -187,6 +187,11 @@ pub enum Push {
         project: String,
         settings: Box<crate::projects::settings::ProjectSettings>,
     },
+    /// Project `project`'s settings file doesn't read, as `why` says.
+    SettingsUnread {
+        project: String,
+        why: String,
+    },
     /// Where project `project`'s home setup stands.
     HomeSetup {
         project: String,
@@ -457,6 +462,11 @@ fn subscribe(
                             project, settings, ..
                         }) => {
                             if tx.send(Push::Settings { project, settings }).is_err() {
+                                return;
+                            }
+                        }
+                        Ok(Reply::SettingsUnread { project, why }) => {
+                            if tx.send(Push::SettingsUnread { project, why }).is_err() {
                                 return;
                             }
                         }
