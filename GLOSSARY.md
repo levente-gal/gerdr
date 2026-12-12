@@ -110,7 +110,7 @@ _Avoid_: fetch repos, checkout.
 **Port to shared**: writing one of the user's own changes (a workspace, a workflow key, the start or stop commands, the ticket repositories) into the shared project file, for the user to commit. It shows the lines it changes first, and changes only that item, the file's comments kept. Offered for an item marked Changed (the user changed it since last taking or porting it, the team didn't) or Only yours (never in the file).
 _Avoid_: push, sync.
 
-**Take shared**: replacing the user's own value of an item with the shared project file's, where both changed (marked Shared changed). Where only the team changed it, gerdr takes it unasked, but for a workspace the team dropped: that is marked Shared changed, and Take shared closes it.
+**Take shared**: replacing the user's own value of an item with the shared project file's, where both changed (marked Shared changed). Where only the team changed it, gerdr takes it unasked, but for a workspace the team dropped (marked Shared changed; Take shared closes it) and for the setup, cleanup and sandbox preparation commands and the checks: features run them on their own, so they wait to be taken, and features run the user's till then.
 _Avoid_: pull, reset.
 
 **Retro**: an optional look back at a shipped feature. Its own agent reads what gerdr kept of the feature and writes proposals shaped as a brief (`retro.md`). Approved, the retro becomes a new feature that starts at Plan. See ADR 0001.
