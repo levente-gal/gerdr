@@ -86,6 +86,14 @@ pub(super) fn run(id: &str, what: &str, command: &str, confirm: bool, seen: &str
         Ok(project) => project,
         Err(reply) => return reply,
     };
+    // Its settings as the store fell back to may be older than the daemon's.
+    let root = crate::projects::data_dir();
+    if let Err(why) = crate::projects::settings::read(&root, id) {
+        return refused(crate::projects::run_commands::unreadable(
+            &project.name,
+            &why,
+        ));
+    }
     let only = (!command.is_empty()).then(|| command.to_owned());
     // What it runs may have come with a clone or a pull: asked once each
     // time it changes, as Stop project asks anyway.
@@ -137,8 +145,14 @@ pub(super) fn run(id: &str, what: &str, command: &str, confirm: bool, seen: &str
         }
         _ => return Reply::error(400, "Bad request"),
     };
-    // Only Start's question shows them all; stopping runs nothing new.
-    if !trusted && matches!(what, "start" | "restart") {
+    // Start's question shows them all, and so does Stop project's when it
+    // has stop commands; stopping one runs nothing new.
+    let shown = match what {
+        "start" | "restart" => true,
+        "stop-project" => !project.after_stop.trim().is_empty(),
+        _ => false,
+    };
+    if !trusted && confirm && shown {
         trust::trust(&project);
     }
     match flow_link::run_commands(id, ask) {

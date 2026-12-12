@@ -228,6 +228,12 @@ fn end_said(run: &Run, now: Now) -> Option<String> {
         .then(|| format!("{} ended with exit code {code}", run.command))
 }
 
+/// Why nothing of project `name` runs while its settings file doesn't
+/// read (`why`): what it held may be older than what the user saw.
+pub(crate) fn unreadable(name: &str, why: &str) -> String {
+    format!("{name}'s settings file doesn't read, so none of its commands run. Fix it: {why}")
+}
+
 /// The name of a console's tab.
 fn tab_name(run: &Listed, several: bool) -> String {
     let name = match several {
@@ -260,12 +266,21 @@ impl Daemon {
         }
     }
 
-    /// Project `project` as last read.
+    /// Project `project` as last read, with its settings file as it is
+    /// now: one edited by hand reaches the daemon only at its next tick
+    /// (`settings_tick`), and a client asked about what the file says.
     fn runs_project(&mut self, project: &str) -> Result<Project, String> {
+        let root = self.data_root();
         let engine = self.engine();
         // It reads the list again when it is old.
         engine.session(project);
-        (engine.projects.project(project).cloned()).ok_or_else(|| "The project is gone".into())
+        let mut held = (engine.projects.project(project).cloned()).ok_or("The project is gone")?;
+        match super::settings::read(&root, project) {
+            Ok(Some(now)) => now.apply(&mut held),
+            Ok(None) => {}
+            Err(why) => return Err(unreadable(&held.name, &why)),
+        }
+        Ok(held)
     }
 
     fn book(&mut self, project: &str) -> &mut Book {
@@ -522,6 +537,10 @@ impl Worker {
         if wanted.is_empty() {
             return Ok(());
         }
+        // The commands a yes trusted, not ones changed since it.
+        if !super::trust::trusted(&project) {
+            return Err(format!("{}'s commands changed: look again", project.name));
+        }
         let line = Hook::BeforeStart.line(&project);
         if hook && first && !line.is_empty() {
             hooks::run_of(
@@ -665,6 +684,12 @@ impl Worker {
         let line = Hook::AfterStop.line(&project);
         if line.is_empty() {
             return Ok(());
+        }
+        if !super::trust::trusted(&project) {
+            let name = &project.name;
+            return Err(format!(
+                "Didn't run {name}'s stop commands: they aren't trusted. Open {name} while it's stopped to see them"
+            ));
         }
         let home = super::home::dir(&project);
         hooks::run_of(&project.id, Hook::AfterStop, line, &home)
