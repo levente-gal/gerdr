@@ -74,6 +74,15 @@ pub enum Then {
         enter: Option<(bool, Vec<std::path::PathBuf>)>,
         seen: String,
     },
+    /// Clone the missing repositories of this project's shared file in
+    /// `home` and run their setup commands (see `Gerdr::clone_missing_in`).
+    /// `seen` is the `clones::digest` the question showed: what changed
+    /// since asks again.
+    CloneMissing {
+        id: String,
+        home: std::path::PathBuf,
+        seen: String,
+    },
     /// Stop this project's session and apps, then forget it (see
     /// `Gerdr::forget_project`).
     ForgetProject(String),
@@ -290,6 +299,7 @@ impl Then {
             self,
             Then::TakeOver(..)
                 | Then::TrustStart { .. }
+                | Then::CloneMissing { .. }
                 | Then::PortShared { .. }
                 | Then::ChangeProjectId(..)
                 | Then::ImportProfile(..)

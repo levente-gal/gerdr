@@ -21,7 +21,8 @@ use crate::{
     git::runner::{self, Failure, Reach},
     home_dir,
     projects::{
-        self, Kind, Project, clones,
+        self, Kind, Project,
+        clones::{self, ToClone},
         keeper::{Kept, Save},
         menu, shared,
     },
@@ -159,54 +160,30 @@ pub(super) fn missing(project: &Project) -> Value {
     json!({ "repos": missing, "cloning": cloning, "error": error })
 }
 
-/// A repository to clone, with its setup commands.
-type ToClone = (shared::Repo, Vec<String>);
-
 /// Project `project`'s home, and its shared file's repositories missing
 /// there, each with its setup commands.
 fn to_clone(project: &Project) -> Result<(PathBuf, Vec<ToClone>), String> {
     let home = projects::home::of(project).ok_or("It has no home folder")?;
     let file = shared::read(&home)?.ok_or("It has no shared file")?;
-    let repos = (clones::missing(&home, &file.repos).into_iter())
-        .map(|repo| {
-            let name = repo
-                .folder
-                .file_name()
-                .unwrap_or_default()
-                .to_string_lossy();
-            let setup = project.workflow.setup.get(name.as_ref()).cloned();
-            (repo.clone(), setup.unwrap_or_default())
-        })
-        .collect();
+    let repos = clones::with_setup(
+        clones::missing(&home, &file.repos),
+        Some(&project.workflow.setup),
+    );
     Ok((home, repos))
 }
 
-/// The question asked before cloning `repos`: what each clones and runs.
+/// The question asked before cloning `repos`: what each clones and runs,
+/// and the fingerprint a yes sends back.
 fn asks(repos: &[ToClone]) -> Value {
-    let lines: Vec<String> = (repos.iter())
-        .map(|(repo, setup)| {
-            let mut line = format!("{} from {}", repo.folder.display(), repo.url);
-            for command in setup.iter().map(|s| s.trim()).filter(|s| !s.is_empty()) {
-                line.push_str(&format!("\n  then: {command}"));
-            }
-            line
-        })
-        .collect();
-    let n = repos.len();
-    let title = match n {
-        1 => "Clone 1 repository?".to_owned(),
-        n => format!("Clone {n} repositories?"),
-    };
-    let body = format!(
-        "{}\n\nThe commands come from the project's shared file: run them only if you trust it.",
-        lines.join("\n")
-    );
-    json!({ "title": title, "body": body, "go": "Clone and set up" })
+    let (title, body) = clones::question(repos);
+    json!({ "title": title, "body": body, "go": "Clone and set up",
+        "with": { "seen": clones::digest(repos) } })
 }
 
 /// Clone project `id`'s missing repositories and set each up, once
-/// `confirm`ed; or, as `what` says, `dismiss` how the last ones went.
-pub(super) fn act(id: &str, what: &str, confirm: bool) -> Reply {
+/// `confirm`ed for what its question showed (`seen`); or, as `what` says,
+/// `dismiss` how the last ones went.
+pub(super) fn act(id: &str, what: &str, confirm: bool, seen: &str) -> Reply {
     let project = match project_of(id) {
         Ok(project) => project,
         Err(reply) => return reply,
@@ -244,7 +221,8 @@ pub(super) fn act(id: &str, what: &str, confirm: bool) -> Reply {
             if repos.is_empty() {
                 return refused("Every repository of its shared file is here".into());
             }
-            if !confirm {
+            // A yes counts only for what its question showed.
+            if !confirm || seen != clones::digest(&repos) {
                 return Reply::json(&json!({ "said": [], "asks": asks(&repos) }));
             }
             forget_scripts(id, before.len());
@@ -417,12 +395,16 @@ mod tests {
         let status = dir.join("0.status");
         let mut cmd = std::process::Command::new("sh");
         // The sleep stands for git: a child of the script, in its group.
-        cmd.args(["-c", "sleep 30; echo 0 > never"]).current_dir(&dir);
+        cmd.args(["-c", "sleep 30; echo 0 > never"])
+            .current_dir(&dir);
         process::new_group(&mut cmd);
         let child = cmd.spawn().unwrap();
         let script = Process::new(child.id());
         let start = Instant::now();
-        wait_for(vec![(child, script, status.clone())], Duration::from_millis(300));
+        wait_for(
+            vec![(child, script, status.clone())],
+            Duration::from_millis(300),
+        );
         assert!(start.elapsed() < Duration::from_secs(10));
         assert_eq!(std::fs::read_to_string(&status).unwrap(), "timed out\n");
         assert!(!process::group_exists(Pid(script.pid)));
