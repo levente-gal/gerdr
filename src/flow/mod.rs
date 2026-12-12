@@ -1652,7 +1652,10 @@ impl Daemon {
                 Ok(None) => continue,
                 // Half written, or broken by hand: what it held stays.
                 Err(why) => {
-                    tracing::warn!("flow: {why}");
+                    // The store's next read says it too: one says it.
+                    if crate::projects::first_unreadable(&settings::path(&root, &id), Some(&why)) {
+                        tracing::warn!("reading project {id}'s settings: {why}");
+                    }
                     self.settings_broken.insert(id.clone());
                     continue;
                 }

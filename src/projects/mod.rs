@@ -237,7 +237,7 @@ struct Books {
 /// Whether to log that the settings file at `path` couldn't be read
 /// (`why`), or `None`, that it reads: the store is read again and again (by
 /// the flow daemon every few seconds), and the log says each error once.
-fn first_unreadable(path: &Path, why: Option<&str>) -> bool {
+pub(crate) fn first_unreadable(path: &Path, why: Option<&str>) -> bool {
     static SAID: std::sync::Mutex<BTreeMap<PathBuf, String>> =
         std::sync::Mutex::new(BTreeMap::new());
     let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
