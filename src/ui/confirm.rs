@@ -605,6 +605,7 @@ mod tests {
         life.running.insert("a".into(), true);
         life.running.insert("b".into(), false);
         assert!(life.session_runs(&projects, "a"));
+        // Seen stopped: asked again, and no such project to ask about.
         assert!(!life.session_runs(&projects, "b"));
         life.stopping.insert("a".into());
         assert!(!life.session_runs(&projects, "a"));

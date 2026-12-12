@@ -87,11 +87,16 @@ pub(super) fn run(id: &str, what: &str, command: &str, confirm: bool, seen: &str
         Err(reply) => return reply,
     };
     // Its settings as the store fell back to may be older than the daemon's.
+    // Stopping runs none of them, so it goes on: Stop project only skips
+    // its stop commands.
     let root = crate::projects::data_dir();
-    if let Err(why) = crate::projects::settings::read(&root, id) {
+    let broken = crate::projects::settings::read(&root, id).err();
+    if let Some(why) = &broken
+        && !matches!(what, "stop" | "stop-project")
+    {
         return refused(crate::projects::run_commands::unreadable(
             &project.name,
-            &why,
+            why,
         ));
     }
     let only = (!command.is_empty()).then(|| command.to_owned());
@@ -130,7 +135,10 @@ pub(super) fn run(id: &str, what: &str, command: &str, confirm: bool, seen: &str
                     })
                     .collect();
                 let mut body = stop_body(&names);
-                if !trusted && !project.after_stop.trim().is_empty() {
+                if let Some(why) = &broken {
+                    let line = crate::projects::run_commands::unreadable(&project.name, why);
+                    body.push_str(&format!("\n\n{line}"));
+                } else if !trusted && !project.after_stop.trim().is_empty() {
                     body.push_str(&format!("\n\n{}", trust::body(&project)));
                 }
                 let asks = json!({
@@ -149,7 +157,7 @@ pub(super) fn run(id: &str, what: &str, command: &str, confirm: bool, seen: &str
     // has stop commands; stopping one runs nothing new.
     let shown = match what {
         "start" | "restart" => true,
-        "stop-project" => !project.after_stop.trim().is_empty(),
+        "stop-project" => broken.is_none() && !project.after_stop.trim().is_empty(),
         _ => false,
     };
     if !trusted && confirm && shown {
