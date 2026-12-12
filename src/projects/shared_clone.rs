@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use super::clones::{missing, script, went_through};
+use super::clones::{self, missing, script, went_through};
 use super::shared::{self, Repo, SharedTab};
 use crate::panes::desktop::shell_quote;
 use crate::ui::toast::Level;
@@ -216,12 +216,13 @@ impl Gerdr {
         let Some(home) = self.sides_home() else {
             return self.show_warning("This project has no shared file now".into());
         };
-        self.clone_missing_in(home);
+        self.clone_missing_in(home, None);
     }
 
     /// Clone the missing repositories of the shared file in `home`, the
-    /// shown project's.
-    pub(crate) fn clone_missing_in(&mut self, home: PathBuf) {
+    /// shown project's, once a question listing what that runs was said
+    /// yes to; `seen` is the `clones::digest` of the one said yes to.
+    pub(crate) fn clone_missing_in(&mut self, home: PathBuf, seen: Option<&str>) {
         let Some(id) = self.project.clone() else {
             return;
         };
@@ -230,32 +231,39 @@ impl Gerdr {
         {
             return self.show_notice("Cloning still runs in its Clone tab".into());
         }
-        let missing: Vec<Repo> = match shared::read(&home) {
-            Ok(Some(file)) => missing(&home, &file.repos).into_iter().cloned().collect(),
+        let file = match shared::read(&home) {
+            Ok(Some(file)) => file,
             Ok(None) => return self.show_warning("This project has no shared file now".into()),
             Err(err) => return self.show_error(err),
         };
-        if missing.is_empty() {
+        let setups = (self.projects.project(&id)).map(|p| &p.workflow.setup);
+        let to_clone = clones::with_setup(missing(&home, &file.repos), setups);
+        if to_clone.is_empty() {
             return self.show_notice("Every repository of the shared file is here".into());
+        }
+        // The setup commands come from the shared file: a yes counts only
+        // for what its question showed.
+        let digest = clones::digest(&to_clone);
+        if seen != Some(digest.as_str()) {
+            let (title, body) = clones::question(&to_clone);
+            let then = crate::ui::confirm::Then::CloneMissing {
+                id,
+                home,
+                seen: digest,
+            };
+            return self.ask(title, body, "Clone and set up", then);
         }
         let dir = crate::projects::data_dir().join("clone");
         if let Err(err) = std::fs::create_dir_all(&dir) {
             return self.show_error(format!("Couldn't make {}: {err}", dir.display()));
         }
-        let setups = (self.projects.project(&id)).map(|p| p.workflow.setup.clone());
         let mut rows = Vec::new();
         let mut repos = Vec::new();
-        for (n, repo) in missing.iter().enumerate() {
-            let name = repo
-                .folder
-                .file_name()
-                .unwrap_or_default()
-                .to_string_lossy();
-            let setup = (setups.as_ref()).and_then(|s| s.get(name.as_ref()));
+        for (n, (repo, setup)) in to_clone.iter().enumerate() {
             let status = dir.join(format!("{id}-{n}.status"));
             let path = dir.join(format!("{id}-{n}.sh"));
             let _ = std::fs::remove_file(&status);
-            let text = script(repo, setup.map_or(&[][..], Vec::as_slice), &status);
+            let text = script(repo, setup, &status);
             if let Err(err) = std::fs::write(&path, text) {
                 return self.show_error(format!("Couldn't write {}: {err}", path.display()));
             }

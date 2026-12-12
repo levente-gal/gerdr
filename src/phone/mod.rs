@@ -654,9 +654,9 @@ fn act(target: &str, body: &[u8], host: &str, from: &str) -> Reply {
             home::act(&project, &what, &url, &bools(args.get("ticked")))
         }
         "/api/missing" => {
-            let what = text("what");
+            let (what, seen) = (text("what"), text("seen"));
             let confirm = args.get("confirm").and_then(Value::as_bool) == Some(true);
-            clone::act(&project, &what, confirm)
+            clone::act(&project, &what, confirm, &seen)
         }
         "/api/project-rename" => manage::rename(&project, &text("name")),
         "/api/project-forget" => {

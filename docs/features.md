@@ -525,9 +525,11 @@ A new project made on a folder holding the file takes it: its commands,
 tickets and keys, then its workspaces open with their tabs. A workspace
 whose folder isn't there yet is named in a warning, with **Clone** when a
 `[[repo]]` of the file is missing (the review list, Alt+Shift+U, has
-"Clone missing repos" too). That opens a Clone tab in the home's
-workspace: a terminal per missing repo clones it and runs the project's
-`workflow.setup` commands for its folder. A failure stays in its terminal
+"Clone missing repos" too). It first asks, naming each repo, where it
+clones from and the setup commands it runs, as they come from the file;
+should they change before the yes, it asks again. Then a Clone tab opens
+in the home's workspace: a terminal per missing repo clones it and runs
+the project's `workflow.setup` commands for its folder. A failure stays in its terminal
 while the others go on; once all are done, the workspaces in the cloned
 folders open, and the tab closes if every one went through. What you
 change in gerdr afterwards stays yours.
@@ -542,7 +544,7 @@ a Clone tab of a terminal workspace on that folder, where ssh can ask for
 a passphrase and a big clone takes as long as it needs. Once it is cloned,
 that workspace closes (unless you run something in it), the project takes
 its file (and its `name`, unless you typed one or another project has it)
-and clones the repos it lists, unasked. A clone without the file opens as
+and asks to clone the repos it lists, as above. A clone without the file opens as
 a plain project. A repository cloned there already isn't cloned again: the
 project starts on it. A url pasted in the menu's search opens the form
 filled in.
