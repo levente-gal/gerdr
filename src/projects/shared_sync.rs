@@ -49,6 +49,18 @@ const UNSEEN: [&str; 4] = [
     "workflow.prepare",
 ];
 
+/// `shared` without its `UNSEEN` commands: what a project meeting it takes
+/// as its base, so they wait to be taken (marked Shared changed).
+pub fn without_unseen(shared: &Shared) -> Shared {
+    let mut seen = shared.clone();
+    for key in UNSEEN {
+        if let Err(err) = put(&mut seen, key, None) {
+            tracing::warn!("{err}");
+        }
+    }
+    seen
+}
+
 /// How long a project shows before its shared file is set against it:
 /// till then its workspaces are still coming back.
 const SHOWN_SETTLE: std::time::Duration = std::time::Duration::from_secs(3);
@@ -680,11 +692,12 @@ impl SharedSync {
 
     /// Take what only the team changed in `project`'s shared file
     /// (`now`), quietly. A project meeting its file for the first time
-    /// takes it as its base: what differs from it is the user's.
+    /// takes it as its base: what differs from it is the user's, but for
+    /// its `UNSEEN` commands, which wait to be taken.
     pub fn sync(&mut self, project: &mut Project, now: &Now) -> Vec<Effect> {
         let Some(mut base) = now.base.clone() else {
             tracing::info!("project {} takes its shared file as its base", now.id);
-            project.shared_base = Some(Box::new(now.shared.clone()));
+            project.shared_base = Some(Box::new(without_unseen(&now.shared)));
             return Vec::new();
         };
         let (shared, old, mine) = now.items();
@@ -1031,6 +1044,35 @@ mod tests {
             .unwrap()
             .unwrap()
             .0
+    }
+
+    #[test]
+    fn a_project_made_from_its_file_waits_to_take_the_commands_features_run() {
+        let tmp = home(
+            "name = \"app\"\n\n[workflow.verify]\napi = [\"make test\"]\n\n\
+             [workflow.setup]\napi = [\"npm ci\"]\n\n[workflow.copy]\napi = [\".env\"]\n",
+        );
+        let mut p = project(&[]);
+        p.take_shared(&shared::read(&tmp.0).unwrap().unwrap());
+        assert!(p.workflow.verify.is_empty() && p.workflow.setup.is_empty());
+        assert_eq!(p.workflow.copy["api"], [".env"]);
+        let mut sync = SharedSync::default();
+        let n = now(&mut p, &tmp.0);
+        assert_eq!(sync.sync(&mut p, &n), []);
+        sync.mark(&p, &n);
+        let marks: Vec<(&str, Mark)> = (sync.marks().iter())
+            .map(|m| (m.key.as_str(), m.mark))
+            .collect();
+        assert_eq!(
+            marks,
+            [
+                ("workflow.setup", Mark::SharedChanged),
+                ("workflow.verify", Mark::SharedChanged)
+            ]
+        );
+        sync.take(&mut p, &n, None);
+        assert_eq!(p.workflow.verify["api"], ["make test"]);
+        assert_eq!(p.workflow.setup["api"], ["npm ci"]);
     }
 
     #[test]

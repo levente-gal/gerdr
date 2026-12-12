@@ -236,8 +236,8 @@ impl Gerdr {
             Ok(None) => return self.show_warning("This project has no shared file now".into()),
             Err(err) => return self.show_error(err),
         };
-        let setups = (self.projects.project(&id)).map(|p| &p.workflow.setup);
-        let to_clone = clones::with_setup(missing(&home, &file.repos), setups);
+        let setups = clones::setups(&file, self.projects.project(&id));
+        let to_clone = clones::with_setup(missing(&home, &file.repos), Some(&setups));
         if to_clone.is_empty() {
             return self.show_notice("Every repository of the shared file is here".into());
         }

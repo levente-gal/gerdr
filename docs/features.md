@@ -571,7 +571,10 @@ opens, and a tab the team dropped closes unless something runs in it. A
 workspace the team dropped is never closed unasked: it is marked Shared
 changed. So are the setup, cleanup and sandbox preparation commands and
 the checks: features run them on their own, so a team change to them
-waits for you to take it, and until then features run yours. What you changed stays yours, marked Changed (Only yours when the
+waits for you to take it, and until then features run yours. A project
+made from a shared file (opened, cloned or added) starts without them, so
+they wait the same way; cloning a missing repository runs the setup
+commands its question shows. What you changed stays yours, marked Changed (Only yours when the
 file never had it). A shared workspace you closed stays closed, unmarked.
 Where both changed, yours stays, marked Shared changed. A toast offers
 **Review** for each item newly marked Shared changed.

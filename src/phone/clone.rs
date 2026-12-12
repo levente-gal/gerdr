@@ -165,10 +165,8 @@ pub(super) fn missing(project: &Project) -> Value {
 fn to_clone(project: &Project) -> Result<(PathBuf, Vec<ToClone>), String> {
     let home = projects::home::of(project).ok_or("It has no home folder")?;
     let file = shared::read(&home)?.ok_or("It has no shared file")?;
-    let repos = clones::with_setup(
-        clones::missing(&home, &file.repos),
-        Some(&project.workflow.setup),
-    );
+    let setups = clones::setups(&file, Some(project));
+    let repos = clones::with_setup(clones::missing(&home, &file.repos), Some(&setups));
     Ok((home, repos))
 }
 
