@@ -1588,13 +1588,17 @@ impl Project {
         }
     }
 
-    /// Take `shared`'s settings, its shared file's, as its base.
+    /// Take `shared`'s settings, its shared file's, as its base; but for
+    /// the commands features run on their own, which wait to be taken
+    /// (marked Shared changed): none runs before the user saw it. The start
+    /// commands are asked about before they run (`trust`).
     pub fn take_shared(&mut self, shared: &shared::Shared) {
+        let shared = shared_sync::without_unseen(shared);
         self.before_start = shared.before_start.clone();
         self.after_stop = shared.after_stop.clone();
         self.tickets = shared.tickets.clone();
         shared.workflow.apply(&mut self.workflow);
-        self.shared_base = Some(Box::new(shared.clone()));
+        self.shared_base = Some(Box::new(shared));
     }
 
     /// Give the workspace records saved before they had ids of their own

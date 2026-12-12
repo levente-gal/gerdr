@@ -62,7 +62,7 @@ impl crate::Gerdr {
         let new = self.life.shared.news();
         if !new.is_empty() {
             let text = format!(
-                "{}'s shared file changed {}: yours kept until you take them",
+                "{}'s shared file has changes to {} you haven't taken: yours stay until you take them",
                 now.name,
                 new.join(", ")
             );
