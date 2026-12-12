@@ -740,6 +740,12 @@ pub enum Reply {
         settings: Box<crate::projects::settings::ProjectSettings>,
         stamp: String,
     },
+    /// Project `project`'s settings file stopped reading, as `why` says:
+    /// sent to every client showing it, once a break.
+    SettingsUnread {
+        project: String,
+        why: String,
+    },
     /// The settings asked were saved, of stamp `stamp`.
     SettingsSaved {
         stamp: String,
@@ -1656,7 +1662,12 @@ impl Daemon {
                     if crate::projects::first_unreadable(&settings::path(&root, &id), Some(&why)) {
                         tracing::warn!("reading project {id}'s settings: {why}");
                     }
-                    self.settings_broken.insert(id.clone());
+                    if self.settings_broken.insert(id.clone()) {
+                        self.state.tell(&id, || Reply::SettingsUnread {
+                            project: id.clone(),
+                            why,
+                        });
+                    }
                     continue;
                 }
             };
@@ -3130,9 +3141,26 @@ mod tests {
             let at = std::time::SystemTime::now() + Duration::from_secs(secs);
             file.unwrap().set_modified(at).unwrap();
         };
+        // A window showing it hears so, so it shows the problem now.
+        let (here, mut window) = Stream::pair().unwrap();
+        daemon.state.subscribe(1, &here, vec!["p".into()]);
         std::fs::write(settings::path(&root, "p"), "{ \"after_stop\": ").unwrap();
         touch(10);
         assert!(daemon.settings_tick().is_empty());
+        // Still broken, touched again: not told twice.
+        touch(12);
+        assert!(daemon.settings_tick().is_empty());
+        daemon.state.subscribers.clear();
+        drop(here);
+        let mut heard = String::new();
+        std::io::Read::read_to_string(&mut window, &mut heard).unwrap();
+        let unread: Vec<_> = (heard.lines())
+            .filter_map(|l| match serde_json::from_str(l).unwrap() {
+                Reply::SettingsUnread { project, .. } => Some(project),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(unread, ["p"]);
         settings::write(&root, "p", &edited).unwrap();
         touch(15);
         assert_eq!(daemon.settings_tick(), ["p"]);

@@ -125,6 +125,7 @@ impl Gerdr {
             Push::Settings { project, settings } => {
                 self.project_settings_came(&project, *settings);
             }
+            Push::SettingsUnread { project, why } => settings_unread(&project, &why),
         }
     }
 
@@ -210,13 +211,7 @@ impl Gerdr {
                 Ok(Reply::Settings { settings, .. }) => {
                     self.project_settings_came(&project, *settings)
                 }
-                Ok(Reply::Error { why }) => {
-                    crate::problems::report_at(
-                        SETTINGS_READ_PROBLEM,
-                        &project,
-                        format!("Couldn't read a project's settings: {why}"),
-                    );
-                }
+                Ok(Reply::Error { why }) => settings_unread(&project, &why),
                 Ok(_) => {}
                 Err(err) => {
                     tracing::warn!("flow: reading {project}'s settings: {err}");
@@ -945,4 +940,14 @@ impl Gerdr {
             self.show_success("Flow running again".into());
         }
     }
+}
+
+/// Project `project`'s settings file doesn't read, as `why` says: the
+/// problems show it until its settings come (`project_settings_came`).
+fn settings_unread(project: &str, why: &str) {
+    crate::problems::report_at(
+        SETTINGS_READ_PROBLEM,
+        project,
+        format!("Couldn't read a project's settings: {why}"),
+    );
 }
