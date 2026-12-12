@@ -809,7 +809,8 @@ pub(crate) fn said_json(effect: crate::flow::engine::Effect) -> Option<Value> {
         } => (text, level, button),
         Effect::Shipped { text, .. }
         | Effect::ReviewPosted { text, .. }
-        | Effect::WorktreesBack { text, .. } => (text, Level::Success, None),
+        | Effect::WorktreesBack { text, .. }
+        | Effect::FeatureRemoved { text, .. } => (text, Level::Success, None),
         Effect::ShipFailed { text, .. } => (text, Level::Error, None),
         _ => return None,
     };
