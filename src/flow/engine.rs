@@ -1592,7 +1592,13 @@ impl Herdr for Sessions {
 pub struct Fake {
     pub opened: std::sync::Arc<std::sync::Mutex<Vec<(String, std::path::PathBuf, String)>>>,
     pub sessions: std::sync::Arc<std::sync::Mutex<BTreeMap<String, Seen>>>,
+    /// What `tabs` lists, wherever asked.
+    pub tabs: std::sync::Arc<std::sync::Mutex<FakeTabs>>,
 }
+
+/// Tab labels with their panes, as `Herdr::tabs` gives them.
+#[cfg(test)]
+type FakeTabs = Vec<(String, Vec<String>)>;
 
 #[cfg(test)]
 impl Herdr for Fake {
@@ -1643,7 +1649,7 @@ impl Herdr for Fake {
     }
 
     fn tabs(&mut self, _: &Place) -> Result<Vec<(String, Vec<String>)>, String> {
-        Ok(Vec::new())
+        Ok(self.tabs.lock().unwrap().clone())
     }
 
     fn at_prompt(&mut self, session: &str, pane: &str) -> bool {
@@ -1759,6 +1765,7 @@ mod tests {
         let herdr = Fake {
             opened: fake.opened.clone(),
             sessions: fake.sessions.clone(),
+            tabs: fake.tabs.clone(),
         };
         let mut engine = Engine::new(Box::new(herdr));
         engine.projects.projects.push(crate::projects::Project {
@@ -1783,6 +1790,55 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("gerdr-engine-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir
+    }
+
+    #[test]
+    fn a_removal_refused_leaves_the_features_panes_open() {
+        let root = root("refused");
+        let (mut engine, fake) = engine(&root);
+        let feature = Feature {
+            project: "p".into(),
+            slug: "a".into(),
+            title: "A".into(),
+            ..Default::default()
+        };
+        engine
+            .view
+            .features
+            .all
+            .insert("p".into(), vec![feature.clone()]);
+        let mut seen = Seen::default();
+        seen.panes.insert("p7".into());
+        fake.sessions.lock().unwrap().insert("gerdr-p".into(), seen);
+        *fake.tabs.lock().unwrap() = vec![("Build".into(), vec!["p7".into()])];
+        let open = || {
+            fake.sessions.lock().unwrap()["gerdr-p"]
+                .panes
+                .contains("p7")
+        };
+        let (tx, _rx) = calloop::channel::channel();
+        engine.jobs.done = Some(tx);
+        let how = crate::features::FeatureRemoval {
+            abandon: true,
+            force: false,
+        };
+        engine.remove_here("p", "a", how);
+        assert!(open(), "its panes closed before its worktrees went");
+        engine.out.clear();
+        let refused = Err("locked".to_owned());
+        engine.feature_removed(
+            "p",
+            "a",
+            true,
+            refused,
+            (Vec::new(), Vec::new()),
+            Vec::new(),
+        );
+        assert!(open(), "a refused removal closed its panes");
+        assert!(matches!(&engine.out[..], [Effect::Say { text, .. }] if text.contains("locked")));
+        // Gone, what ran in them goes too.
+        engine.close_panes_of(&feature);
+        assert!(!open());
     }
 
     #[test]

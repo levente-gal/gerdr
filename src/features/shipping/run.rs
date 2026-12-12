@@ -470,10 +470,20 @@ impl crate::flow::engine::Engine {
     /// `Effect::RemoveFeature`): its panes close and its worktrees go now,
     /// as a desktop would do.
     pub(crate) fn remove_here(&mut self, project: &str, slug: &str, how: FeatureRemoval) {
-        let Some(feature) = self.feature(project, slug).cloned() else {
-            return;
+        // Its panes close once its worktrees went (`feature_removed`): a
+        // removal refused leaves it as it was.
+        // shortcut: no tabs kept, so Restore brings back the worktrees but not their tabs; keep them once the daemon reads tab layouts.
+        let run = ShipRun::Remove {
+            how,
+            tabs: Vec::new(),
         };
-        if let Ok((session, workspace, _)) = self.panes_of(&feature) {
+        self.ship_run(project, slug, run);
+    }
+
+    /// Close the herdr panes `feature`'s workspace still has: none once a
+    /// desktop closed it.
+    pub(crate) fn close_panes_of(&mut self, feature: &feature::Feature) {
+        if let Ok((session, workspace, _)) = self.panes_of(feature) {
             let at = crate::flow::engine::Place {
                 session: &session,
                 workspace: workspace.as_deref(),
@@ -491,12 +501,6 @@ impl crate::flow::engine::Engine {
                 }
             }
         }
-        // shortcut: no tabs kept, so Restore brings back the worktrees but not their tabs; keep them once the daemon reads tab layouts.
-        let run = ShipRun::Remove {
-            how,
-            tabs: Vec::new(),
-        };
-        self.ship_run(project, slug, run);
     }
 
     /// Remove feature `slug`'s worktrees off the thread as `how` says, its
@@ -537,8 +541,6 @@ impl crate::flow::engine::Engine {
         let venv = self.feature_venv(project, slug);
         let cleanup_log =
             crate::feature::setup::cleanup_log_path(&feature::store::dir(None, project, slug));
-        // Its agents on other machines go with its tabs.
-        self.close_machine_panes_of(&feature);
         let graphs = (self.jobs.graphs)
             .get(&(project.to_owned(), slug.to_owned()))
             .cloned();
@@ -607,6 +609,11 @@ impl crate::flow::engine::Engine {
             return self.show_error(format!(
                 "Couldn't remove the worktrees of \u{201c}{title}\u{201d}: {why}"
             ));
+        }
+        // What ran in them goes with them, here and on other machines.
+        if let Some(feature) = self.feature(project, slug).cloned() {
+            self.close_panes_of(&feature);
+            self.close_machine_panes_of(&feature);
         }
         if abandon {
             crate::panes::launch::remove_sandbox_profiles(project, slug);
