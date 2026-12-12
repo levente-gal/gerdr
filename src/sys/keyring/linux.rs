@@ -8,6 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use super::State;
 use calloop::channel;
 use dbus::{Message, blocking::Connection, message::MatchRule};
 
@@ -27,28 +28,7 @@ const POLL_OPEN: Duration = Duration::from_secs(15);
 /// How long the user is given to answer the unlock prompt.
 const PROMPT_WAIT: Duration = Duration::from_secs(600);
 
-/// What gerdr knows of the keyring.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum State {
-    /// Not read yet.
-    Unknown,
-    /// No keyring answers, or it has no default collection: apps go
-    /// without, so there is nothing to wait for.
-    Absent,
-    Open,
-    Locked,
-    /// gerdr asked to unlock it, and the prompt is up.
-    Asking,
-    /// The user dismissed the prompt: it stays locked until asked again.
-    Dismissed,
-}
-
 impl State {
-    /// Whether an app that keeps its logins in the keyring can start.
-    pub fn ready(self) -> bool {
-        matches!(self, State::Open | State::Absent)
-    }
-
     fn from_u8(n: u8) -> Self {
         match n {
             1 => State::Absent,

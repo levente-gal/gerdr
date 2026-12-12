@@ -19,9 +19,33 @@
 #[cfg(feature = "desktop")]
 mod desktop;
 #[cfg_attr(target_os = "linux", path = "linux.rs")]
+#[cfg_attr(windows, path = "windows.rs")]
 mod imp;
 
-/// What gerdr knows of the keyring; the keyring as last read (`state`);
-/// asking to unlock it (`ask`). `Gerdr::watch_keyring` reads it on a
-/// thread of its own.
-pub use imp::{State, ask, state};
+/// The keyring as last read (`state`); asking to unlock it (`ask`).
+/// `Gerdr::watch_keyring` reads it on a thread of its own.
+pub use imp::{ask, state};
+
+/// What gerdr knows of the keyring.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum State {
+    /// Not read yet.
+    Unknown,
+    /// No keyring answers, or it has no default collection: apps go
+    /// without, so there is nothing to wait for.
+    Absent,
+    Open,
+    Locked,
+    /// gerdr asked to unlock it, and the prompt is up.
+    Asking,
+    /// The user dismissed the prompt: it stays locked until asked again.
+    Dismissed,
+}
+
+impl State {
+    /// Whether an app that keeps its logins in the keyring can start.
+    pub fn ready(self) -> bool {
+        matches!(self, State::Open | State::Absent)
+    }
+}
+
