@@ -421,6 +421,19 @@ impl Gerdr {
                     slug,
                     losses,
                 } => self.remove_after_ship(project, slug, losses),
+                // Its own workspace closes with it; anything else in it refuses.
+                super::super::engine::Effect::RemoveFeature { project, slug, how } => {
+                    match self.feature_folder_in_use(&project, &slug) {
+                        Some(user) => {
+                            let title = self.feature(&project, &slug).map(|f| f.title.clone());
+                            let title = title.unwrap_or(slug);
+                            self.show_warning(format!(
+                                "\u{201c}{title}\u{201d} has {user} in it; close it first"
+                            ))
+                        }
+                        None => self.remove_feature(&project, &slug, how),
+                    }
+                }
                 super::super::engine::Effect::FeatureRemoved {
                     project,
                     slug,

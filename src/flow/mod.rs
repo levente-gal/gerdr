@@ -39,7 +39,7 @@ use crate::sys::ipc::{Listener, Stream};
 
 /// What a desktop and the daemon must both speak; a daemon of another is
 /// told to quit.
-pub const PROTOCOL: u32 = 14;
+pub const PROTOCOL: u32 = 15;
 
 /// The command line option that runs the daemon.
 pub const COMMAND: &str = "--flow";
@@ -1894,7 +1894,9 @@ impl Daemon {
                 continue;
             }
             // Its project's desktop does it, else the daemon (`route`).
-            if let engine::Effect::RemoveAfterShip { project, .. } = &effect {
+            if let engine::Effect::RemoveAfterShip { project, .. }
+            | engine::Effect::RemoveFeature { project, .. } = &effect
+            {
                 let project = project.clone();
                 self.route(&project, effect);
                 continue;
@@ -1952,13 +1954,20 @@ impl Daemon {
                 self.type_here(project, pane, act.clone(), then.clone());
             }
             (None, engine::Effect::RemoveAfterShip { slug, losses, .. }) if losses.is_empty() => {
-                self.engine.remove_after_ship_here(project, slug);
+                let how = crate::features::FeatureRemoval {
+                    abandon: false,
+                    force: false,
+                };
+                self.engine.remove_here(project, slug, how);
+            }
+            (None, engine::Effect::RemoveFeature { slug, how, .. }) => {
+                self.engine.remove_here(project, slug, *how);
             }
             // Removing unsaved work is the user's to say: a desktop asks.
             (None, engine::Effect::RemoveAfterShip { slug, .. }) => {
                 let title = (self.engine.feature(project, slug)).map(|f| f.title.clone());
                 let summary = format!(
-                    "\u{201c}{}\u{201d} shipped; its worktrees have unsaved work: remove them in the gerdr window",
+                    "\u{201c}{}\u{201d} shipped; its worktrees have unsaved work: remove them from its page",
                     title.as_deref().unwrap_or(slug)
                 );
                 let slug = slug.clone();
@@ -3682,7 +3691,7 @@ mod tests {
     }
 
     #[test]
-    fn with_no_desktop_the_daemon_removes_shipped_worktrees_unless_work_would_go() {
+    fn with_no_desktop_the_daemon_removes_worktrees_unless_shipped_work_would_go() {
         let mut daemon = Daemon {
             state: State::new(Some(root()), 1),
             engine: engine::Engine::new(Box::new(engine::Fake::default())),
@@ -3699,7 +3708,10 @@ mod tests {
             live: Default::default(),
         };
         let all = &mut daemon.engine.view.features.all;
-        all.insert("p".into(), vec![feature("p", "a"), feature("p", "b")]);
+        all.insert(
+            "p".into(),
+            vec![feature("p", "a"), feature("p", "b"), feature("p", "c")],
+        );
         let removing = |slug: &str, losses: Vec<String>| engine::Effect::RemoveAfterShip {
             project: "p".into(),
             slug: slug.into(),
@@ -3713,17 +3725,31 @@ mod tests {
         // Nothing to lose: the daemon removes it now.
         assert!(daemon.engine.view.feature_busy("p", "a"));
         assert!(!daemon.engine.view.feature_busy("p", "b"));
-        let since = std::time::Instant::now();
-        let removed = loop {
-            if let Ok(came) = done.try_recv() {
-                break came;
+        let came = || {
+            let since = std::time::Instant::now();
+            loop {
+                if let Ok(came) = done.try_recv() {
+                    break came;
+                }
+                assert!(since.elapsed() < std::time::Duration::from_secs(30));
+                std::thread::sleep(std::time::Duration::from_millis(10));
             }
-            assert!(since.elapsed() < std::time::Duration::from_secs(30));
-            std::thread::sleep(std::time::Duration::from_millis(10));
         };
         assert!(matches!(
-            removed,
+            came(),
             crate::features::Done::Removed { slug, abandon: false, .. } if slug == "a"
+        ));
+        // Asked on the web: abandoned as asked, with no desktop to close it.
+        let how = crate::features::FeatureRemoval {
+            abandon: true,
+            force: false,
+        };
+        let run = crate::features::shipping::run::ShipRun::RemoveAsked { how };
+        daemon.engine.ship_run("p", "c", run);
+        daemon.said("p");
+        assert!(matches!(
+            came(),
+            crate::features::Done::Removed { slug, abandon: true, .. } if slug == "c"
         ));
         // Unsaved work: it waits for a desktop to ask.
         assert!(matches!(

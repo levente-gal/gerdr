@@ -217,6 +217,13 @@ pub enum Effect {
         slug: String,
         losses: Vec<String>,
     },
+    /// Remove feature `slug`'s worktrees as `how` says, asked on the web:
+    /// its workspace closes first.
+    RemoveFeature {
+        project: String,
+        slug: String,
+        how: crate::features::FeatureRemoval,
+    },
     /// Feature `slug`'s worktrees went: `text` says so, with Restore when
     /// they can come back; its problems go.
     FeatureRemoved {
