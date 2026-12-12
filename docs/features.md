@@ -569,10 +569,12 @@ file's `name` and `[[repo]]` entries are not items. What only the team
 changed is taken at once and a notice names it: a new workspace or tab
 opens, and a tab the team dropped closes unless something runs in it. A
 workspace the team dropped is never closed unasked: it is marked Shared
-changed. What you changed stays yours, marked Changed (Only yours when the
+changed. So are the setup, cleanup and sandbox preparation commands and
+the checks: features run them on their own, so a team change to them
+waits for you to take it, and until then features run yours. What you changed stays yours, marked Changed (Only yours when the
 file never had it). A shared workspace you closed stays closed, unmarked.
-Where both changed, yours stays, marked Shared changed, and a toast offers
-**Review**.
+Where both changed, yours stays, marked Shared changed. A toast offers
+**Review** for each item newly marked Shared changed.
 
 Share opens the file once there is one. What differs from it is listed by
 Alt+Shift+U in the project menu (the project shown) and by the toast's

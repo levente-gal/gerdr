@@ -4,7 +4,9 @@
 //! took or ported it (the base, kept in the user's project file), and as
 //! the user's project holds it. Then one rule:
 //!
-//! - the team changed it, the user didn't: taken, quietly;
+//! - the team changed it, the user didn't: taken, quietly; but commands
+//!   features run on their own (`UNSEEN`) are marked Shared changed, so
+//!   none runs before the user saw it;
 //! - the user changed it, the team didn't: the user's stays, marked
 //!   Changed (Only yours when the file never had it), to Port to shared;
 //! - both changed it: the user's stays, marked Shared changed, to Take
@@ -36,6 +38,16 @@ pub type Items = BTreeMap<String, Value>;
 const WORKFLOW: &str = "workflow.";
 /// The key of a workspace's item: `workspace api`, by its folder.
 const WORKSPACE: &str = "workspace ";
+
+/// The keys of commands features run on their own (set up, Verify, clean
+/// up, sandbox preparation): a team change to them isn't taken unseen.
+/// The start commands are asked about before they run (`trust`).
+const UNSEEN: [&str; 4] = [
+    "workflow.setup",
+    "workflow.verify",
+    "workflow.cleanup",
+    "workflow.prepare",
+];
 
 /// How long a project shows before its shared file is set against it:
 /// till then its workspaces are still coming back.
@@ -119,7 +131,8 @@ pub fn put(shared: &mut Shared, key: &str, value: Option<Value>) -> Result<(), S
 /// How an item stands that differs, as marked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mark {
-    /// The team changed it, and so did the user: Take shared.
+    /// The team changed it, and so did the user, or it is commands
+    /// (`UNSEEN`): Take shared.
     SharedChanged,
     /// The user changed it: Port to shared.
     Changed,
@@ -162,7 +175,7 @@ pub fn step(key: &str, shared: Option<&Value>, base: Option<&Value>, mine: Optio
     }
     if shared != base {
         // A workspace the team dropped isn't closed unasked.
-        if mine == base && !(workspace && shared.is_none()) {
+        if mine == base && !(workspace && shared.is_none()) && !UNSEEN.contains(&key) {
             Step::Take
         } else {
             Step::Mark(Mark::SharedChanged)
@@ -945,6 +958,12 @@ mod tests {
         assert_eq!(w(None, Some(&a), Some(&a)), Step::Mark(Mark::SharedChanged));
         // One the user closed is theirs to open again.
         assert_eq!(w(Some(&a), Some(&a), None), Step::Same);
+        // Commands features run on their own wait to be taken.
+        let c = |key| step(key, Some(&b), Some(&a), Some(&a));
+        for key in UNSEEN {
+            assert_eq!(c(key), Step::Mark(Mark::SharedChanged));
+        }
+        assert_eq!(c("workflow.copy"), Step::Take);
     }
 
     #[test]
