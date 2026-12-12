@@ -3223,6 +3223,17 @@ mod tests {
         std::fs::write(settings::path(&root, "p"), "{ \"after_stop\": ").unwrap();
         let why = commands(&mut daemon).unwrap_err();
         assert!(why.starts_with("P's settings file doesn't read"), "{why}");
+        let refusal = |daemon: &mut Daemon, ask| match daemon.run_commands("p", ask) {
+            Reply::Refused { why, .. } => why,
+            other => panic!("{other:?}"),
+        };
+        let why = refusal(&mut daemon, Ask::Start { only: None });
+        assert!(why.starts_with("P's settings file doesn't read"), "{why}");
+        // Stopping runs none of them: it gets past the file, to the worker
+        // this test has none of.
+        for ask in [Ask::Stop { only: None }, Ask::StopProject] {
+            assert_eq!(refusal(&mut daemon, ask), "The flow daemon isn't up yet");
+        }
         let _ = std::fs::remove_dir_all(&root);
     }
 

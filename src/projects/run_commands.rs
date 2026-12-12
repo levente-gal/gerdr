@@ -271,16 +271,22 @@ impl Daemon {
     /// (`settings_tick`), and a client asked about what the file says.
     fn runs_project(&mut self, project: &str) -> Result<Project, String> {
         let root = self.data_root();
-        let engine = self.engine();
-        // It reads the list again when it is old.
-        engine.session(project);
-        let mut held = (engine.projects.project(project).cloned()).ok_or("The project is gone")?;
+        let mut held = self.runs_held(project)?;
         match super::settings::read(&root, project) {
             Ok(Some(now)) => now.apply(&mut held),
             Ok(None) => {}
             Err(why) => return Err(unreadable(&held.name, &why)),
         }
         Ok(held)
+    }
+
+    /// Project `project` as last read, without its settings file: enough
+    /// to stop what runs, which needs no command of the file.
+    fn runs_held(&mut self, project: &str) -> Result<Project, String> {
+        let engine = self.engine();
+        // It reads the list again when it is old.
+        engine.session(project);
+        Ok((engine.projects.project(project).cloned()).ok_or("The project is gone")?)
     }
 
     fn book(&mut self, project: &str) -> &mut Book {
@@ -339,7 +345,17 @@ impl Daemon {
     /// Project `project`'s commands: those its settings list, then those
     /// started that they list no more, with how each does.
     fn runs_all(&mut self, project: &str) -> Result<Vec<Standing>, String> {
-        let listed = listed(&self.runs_project(project)?.workflow.run);
+        self.runs_of(project, false)
+    }
+
+    /// As `runs_all`; when `stopping`, a settings file that doesn't read
+    /// leaves only what runs, as stopping it runs nothing.
+    fn runs_of(&mut self, project: &str, stopping: bool) -> Result<Vec<Standing>, String> {
+        let listed = match self.runs_project(project) {
+            Ok(held) => listed(&held.workflow.run),
+            Err(_) if stopping => Vec::new(),
+            Err(why) => return Err(why),
+        };
         let dir = root().join(project);
         let mut runs = self.book(project).runs.clone();
         let with_now = |id: &str, run: Run| {
@@ -399,7 +415,8 @@ impl Daemon {
     }
 
     fn runs_ask(&mut self, project: &str, ask: Ask) -> Result<(), String> {
-        let all = self.runs_all(project)?;
+        let stopping = matches!(ask, Ask::Stop { .. } | Ask::StopProject);
+        let all = self.runs_of(project, stopping)?;
         if let Some(doing) = self.runs().doing.get(project) {
             return Err(format!("Wait until this is done: {doing}"));
         }
@@ -613,7 +630,7 @@ impl Worker {
     /// Press Ctrl+C on command `only`, or on all that run.
     fn stop(&self, only: Option<&str>) -> Result<(), String> {
         let (project, up) = self.with(|d| {
-            let mut up = d.runs_all(&self.project)?;
+            let mut up = d.runs_of(&self.project, true)?;
             up.retain(|(l, run)| {
                 run.as_ref().is_some_and(|(_, now)| now.up()) && only.is_none_or(|id| l.id == id)
             });
@@ -624,7 +641,7 @@ impl Worker {
                     }
                 }
             });
-            Ok::<_, String>((d.runs_project(&self.project)?, up))
+            Ok::<_, String>((d.runs_held(&self.project)?, up))
         })?;
         let mut herdr = Herdr::on_socket(herdr::socket_path(&project.session));
         let mut problems = Vec::new();
@@ -645,7 +662,7 @@ impl Worker {
         let deadline = Instant::now() + wait;
         loop {
             let up = self.with(|d| {
-                d.runs_all(&self.project).is_ok_and(|all| {
+                d.runs_of(&self.project, true).is_ok_and(|all| {
                     all.iter().any(|(l, run)| {
                         run.as_ref().is_some_and(|(_, now)| now.up())
                             && only.is_none_or(|id| l.id == id)
@@ -674,13 +691,15 @@ impl Worker {
             tracing::warn!("stopping {}: {why}", self.project);
         }
         self.stopped(None, PROJECT_STOP_WAIT);
-        let project = self.with(|d| d.runs_project(&self.project))?;
-        herdr::stop_server(&project.session)
+        let held = self.with(|d| d.runs_held(&self.project))?;
+        herdr::stop_server(&held.session)
             .map_err(|why| format!("Couldn't stop the project: {why}"))?;
         // A window starting on its own isn't to open it.
         if let Err(why) = self.keep_stopped() {
             tracing::warn!("keeping that {} was stopped: {why}", self.project);
         }
+        let project = (self.with(|d| d.runs_project(&self.project)))
+            .map_err(|why| format!("Stopped {}. {why}", held.name))?;
         let line = Hook::AfterStop.line(&project);
         if line.is_empty() {
             return Ok(());

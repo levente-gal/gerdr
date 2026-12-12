@@ -699,9 +699,10 @@ impl crate::state::Life {
         if self.stopping.contains(id) {
             return false;
         }
+        // One seen stopped may have been started since, from the web.
         match self.running.get(id) {
-            Some(running) => *running,
-            None => projects
+            Some(true) => true,
+            _ => projects
                 .project(id)
                 .is_some_and(|p| herdr::is_running(&p.session)),
         }
