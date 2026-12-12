@@ -1893,6 +1893,12 @@ impl Daemon {
                 self.state.say_all(effect);
                 continue;
             }
+            // Its project's desktop does it, else the daemon (`route`).
+            if let engine::Effect::RemoveAfterShip { project, .. } = &effect {
+                let project = project.clone();
+                self.route(&project, effect);
+                continue;
+            }
             match (self.state.any_desktop(), &effect) {
                 (Some(id), _) => self.state.say(id, effect),
                 (
@@ -1945,6 +1951,22 @@ impl Daemon {
             (None, engine::Effect::Drive { pane, act, then }) if self.lines.is_some() => {
                 self.type_here(project, pane, act.clone(), then.clone());
             }
+            (None, engine::Effect::RemoveAfterShip { slug, losses, .. }) if losses.is_empty() => {
+                self.engine.remove_after_ship_here(project, slug);
+            }
+            // Removing unsaved work is the user's to say: a desktop asks.
+            (None, engine::Effect::RemoveAfterShip { slug, .. }) => {
+                let title = (self.engine.feature(project, slug)).map(|f| f.title.clone());
+                let summary = format!(
+                    "\u{201c}{}\u{201d} shipped; its worktrees have unsaved work: remove them in the gerdr window",
+                    title.as_deref().unwrap_or(slug)
+                );
+                let slug = slug.clone();
+                self.notify(project, &slug, &summary);
+                tracing::info!("flow: no desktop runs {project}: {effect:?} waits");
+                let waiting = self.state.waiting.entry(project.to_owned()).or_default();
+                waiting.push(effect);
+            }
             // A line waits for a desktop when the daemon can't type, and
             // what it tells the user, who wasn't there; the rest is for
             // eyes on it now.
@@ -1952,7 +1974,6 @@ impl Daemon {
                 None,
                 engine::Effect::Drive { .. }
                 | engine::Effect::Say { .. }
-                | engine::Effect::RemoveAfterShip { .. }
                 | engine::Effect::FeatureRemoved { .. },
             ) => {
                 tracing::info!("flow: no desktop runs {project}: {effect:?} waits");
@@ -3658,6 +3679,57 @@ mod tests {
         });
         let facts = daemon.facts("p").unwrap();
         assert!(facts.here.contains("p5"), "{:?}", facts.here);
+    }
+
+    #[test]
+    fn with_no_desktop_the_daemon_removes_shipped_worktrees_unless_work_would_go() {
+        let mut daemon = Daemon {
+            state: State::new(Some(root()), 1),
+            engine: engine::Engine::new(Box::new(engine::Fake::default())),
+            synced: None,
+            settings_at: settings_changed(),
+            listed: None,
+            notifier: None,
+            pusher: None,
+            kept_read: BTreeSet::new(),
+            settings_files: Default::default(),
+            settings_broken: BTreeSet::new(),
+            idle_since: None,
+            lines: None,
+            live: Default::default(),
+        };
+        let all = &mut daemon.engine.view.features.all;
+        all.insert("p".into(), vec![feature("p", "a"), feature("p", "b")]);
+        let removing = |slug: &str, losses: Vec<String>| engine::Effect::RemoveAfterShip {
+            project: "p".into(),
+            slug: slug.into(),
+            losses,
+        };
+        let (tx, done) = calloop::channel::channel();
+        daemon.engine.jobs.done = Some(tx);
+        daemon.engine.out = vec![removing("a", Vec::new()), removing("b", vec!["x".into()])];
+        // Off a thread's answer, as `Done::ShippedLosses` gives them.
+        daemon.said_anywhere();
+        // Nothing to lose: the daemon removes it now.
+        assert!(daemon.engine.view.feature_busy("p", "a"));
+        assert!(!daemon.engine.view.feature_busy("p", "b"));
+        let since = std::time::Instant::now();
+        let removed = loop {
+            if let Ok(came) = done.try_recv() {
+                break came;
+            }
+            assert!(since.elapsed() < std::time::Duration::from_secs(30));
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        };
+        assert!(matches!(
+            removed,
+            crate::features::Done::Removed { slug, abandon: false, .. } if slug == "a"
+        ));
+        // Unsaved work: it waits for a desktop to ask.
+        assert!(matches!(
+            &daemon.state.waiting["p"][..],
+            [engine::Effect::RemoveAfterShip { slug, .. }] if slug == "b"
+        ));
     }
 
     #[test]
