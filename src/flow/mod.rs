@@ -836,7 +836,8 @@ struct Subscriber {
     facts: Option<engine::PaneFacts>,
     /// It was sent `State::mirror` as it is now.
     mirrored: bool,
-    /// A web client is never asked to do what the flow says (`Said`).
+    /// A web client is never asked to do what the flow says (`Said`), only
+    /// told what it says with no desktop there (`State::tell_web`).
     kind: ClientKind,
 }
 
@@ -1060,6 +1061,35 @@ impl State {
         };
         self.subscribers.retain_mut(|s| {
             s.id != id
+                || writeln!(s.out, "{line}")
+                    .inspect_err(|err| tracing::info!("flow: subscriber {} gone: {err}", s.id))
+                    .is_ok()
+        });
+    }
+
+    /// Tell every web client what `effect` says, with no desktop there to
+    /// say it: a page listening shows it.
+    fn tell_web(&mut self, effect: &engine::Effect) {
+        use engine::Effect;
+        let says = matches!(
+            effect,
+            Effect::Say { .. }
+                | Effect::Shipped { .. }
+                | Effect::ShipFailed { .. }
+                | Effect::ReviewPosted { .. }
+                | Effect::WorktreesBack { .. }
+        );
+        if !says {
+            return;
+        }
+        let line = match serde_json::to_string(&Reply::Said {
+            effect: Box::new(effect.clone()),
+        }) {
+            Ok(line) => line,
+            Err(err) => return tracing::warn!("flow: {err}"),
+        };
+        self.subscribers.retain_mut(|s| {
+            s.kind != ClientKind::Web
                 || writeln!(s.out, "{line}")
                     .inspect_err(|err| tracing::info!("flow: subscriber {} gone: {err}", s.id))
                     .is_ok()
@@ -1918,7 +1948,10 @@ impl Daemon {
                     let (project, slug, summary) = (project.clone(), slug.clone(), summary.clone());
                     self.notify(&project, &slug, &summary);
                 }
-                (None, _) => tracing::info!("flow: no desktop: {effect:?} dropped"),
+                (None, _) => {
+                    self.state.tell_web(&effect);
+                    tracing::info!("flow: no desktop: {effect:?} dropped");
+                }
             }
         }
     }
@@ -1938,8 +1971,13 @@ impl Daemon {
         if effect.to_every_desktop() {
             return self.state.say_all(effect);
         }
-        match (self.state.runner(project), &effect) {
-            (Some((id, _)), _) => self.state.say(id, effect),
+        let runner = self.state.runner(project).map(|(id, _)| id);
+        // What the flow says late, a web page shows when no desktop would.
+        if runner.is_none() {
+            self.state.tell_web(&effect);
+        }
+        match (runner, &effect) {
+            (Some(id), _) => self.state.say(id, effect),
             // Any desktop tells the user; with none, the daemon does.
             (None, engine::Effect::Notify { slug, summary, .. }) => {
                 match self.state.any_desktop() {
@@ -1986,7 +2024,8 @@ impl Daemon {
                 None,
                 engine::Effect::Drive { .. }
                 | engine::Effect::Say { .. }
-                | engine::Effect::FeatureRemoved { .. },
+                | engine::Effect::FeatureRemoved { .. }
+                | engine::Effect::DropRepos { .. },
             ) => {
                 tracing::info!("flow: no desktop runs {project}: {effect:?} waits");
                 let waiting = self.state.waiting.entry(project.to_owned()).or_default();
@@ -3635,6 +3674,66 @@ mod tests {
             .map(Result::unwrap)
             .collect();
         assert!(lines.iter().all(|l| !l.contains("\"said\"")), "{lines:?}");
+    }
+
+    #[test]
+    fn what_the_flow_says_late_with_no_desktop_a_web_client_hears() {
+        let mut daemon = Daemon {
+            state: State::new(Some(root()), 1),
+            engine: engine::Engine::new(Box::new(engine::Fake::default())),
+            synced: None,
+            settings_at: settings_changed(),
+            listed: None,
+            notifier: None,
+            pusher: None,
+            kept_read: BTreeSet::new(),
+            settings_files: Default::default(),
+            settings_broken: BTreeSet::new(),
+            idle_since: None,
+            lines: None,
+            live: Default::default(),
+        };
+        let (web, web_read) = Stream::pair().unwrap();
+        daemon.state.subscribe(1, &web, vec!["p".into()]);
+        daemon.state.subscribers[0].kind = ClientKind::Web;
+        let posted = engine::Effect::ReviewPosted {
+            project: "p".into(),
+            slug: "a".into(),
+            text: "Review posted".into(),
+            url: String::new(),
+        };
+        let failed = engine::Effect::Say {
+            text: "Couldn't submit the review of #3: no".into(),
+            level: crate::ui::toast::Level::Error,
+            button: None,
+        };
+        let drop_repos = engine::Effect::DropRepos {
+            project: "p".into(),
+            slug: "a".into(),
+            keys: vec!["r".into()],
+        };
+        // As off a thread's answer: no desktop runs the project.
+        daemon.engine.out = vec![posted, failed, drop_repos, engine::Effect::RefreshGit];
+        daemon.said("p");
+        // What a desktop would ask the user about waits for one.
+        let waiting = &daemon.state.waiting["p"];
+        assert!(
+            matches!(
+                waiting[..],
+                [engine::Effect::Say { .. }, engine::Effect::DropRepos { .. }]
+            ),
+            "{waiting:?}"
+        );
+        drop((daemon, web));
+        let lines: Vec<String> = (BufReader::new(web_read).lines())
+            .map(Result::unwrap)
+            .filter(|l| l.contains("\"said\""))
+            .collect();
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert!(
+            lines[0].contains("Review posted") && lines[1].contains("#3"),
+            "{lines:?}"
+        );
     }
 
     #[test]
