@@ -6056,6 +6056,28 @@ impl Gerdr {
         id
     }
 
+    /// A new project called `name`, as `add_project`. On `folder` with a
+    /// shared file it starts as the file says (`take_shared`), and the
+    /// folder opens with the file's workspaces. Its id, and the folder
+    /// still to open in it, if any.
+    fn add_project_on(&mut self, name: &str, folder: Option<PathBuf>) -> (String, Option<PathBuf>) {
+        let id = self.add_project(name);
+        let folder = match folder.as_deref().map(projects::shared::read) {
+            Some(Ok(Some(shared))) => {
+                let home = folder.unwrap_or_default();
+                self.take_shared(&id, home, &shared);
+                None
+            }
+            Some(Err(err)) => {
+                tracing::warn!("{err}");
+                self.show_error(err);
+                folder
+            }
+            _ => folder,
+        };
+        (id, folder)
+    }
+
     /// The id a new project called `name` gets.
     pub(crate) fn new_project_id(&self, name: &str) -> String {
         self.projects.new_id(name)
@@ -6081,21 +6103,7 @@ impl Gerdr {
             ));
             return self.switch_project(&id);
         }
-        let id = self.add_project(name);
-        // A folder with a shared file starts the project as the file says.
-        let folder = match folder.as_deref().map(projects::shared::read) {
-            Some(Ok(Some(shared))) => {
-                let home = folder.unwrap_or_default();
-                self.take_shared(&id, home, &shared);
-                None
-            }
-            Some(Err(err)) => {
-                tracing::warn!("{err}");
-                self.show_error(err);
-                folder
-            }
-            _ => folder,
-        };
+        let (id, folder) = self.add_project_on(name, folder);
         self.ask_switch(projects::quit::Switch {
             id,
             then: projects::quit::Then::Open { folder, kind },
@@ -6429,19 +6437,20 @@ impl Gerdr {
                     .find(|p| p.id == name || p.name == name);
                 match found {
                     Some(project) => project.id.clone(),
-                    None => self.add_project(name),
+                    None => return self.start_new_project(name, folders),
                 }
             }
             // Not into a project another gerdr has open.
-            None if !folders.is_empty() => last
-                .filter(|id| !self.open_elsewhere(id))
-                .unwrap_or_else(|| {
+            None if !folders.is_empty() => match last.filter(|id| !self.open_elsewhere(id)) {
+                Some(id) => id,
+                None => {
                     let dir = folders[0].canonicalize().unwrap_or(folders[0].clone());
                     let name = dir
                         .file_name()
                         .map_or("project".into(), |n| n.to_string_lossy().into_owned());
-                    self.add_project(&name)
-                }),
+                    return self.start_new_project(&name, folders);
+                }
+            },
             None => match last {
                 Some(id)
                     if self
@@ -6455,6 +6464,19 @@ impl Gerdr {
             },
         };
         self.enter_project(&id, folders.is_empty(), folders);
+    }
+
+    /// Start a new project called `name` from the command line and show
+    /// it, opening `folders` in it; the first, with a shared file, starts
+    /// it as the file says (see `add_project_on`).
+    fn start_new_project(&mut self, name: &str, mut folders: Vec<PathBuf>) {
+        let first = (!folders.is_empty()).then(|| folders.remove(0));
+        let shared = first.is_some();
+        let (id, first) = self.add_project_on(name, first);
+        let shared = shared && first.is_none();
+        folders.splice(0..0, first);
+        // Its shared workspaces open once shown: no folder to ask for.
+        self.enter_project(&id, folders.is_empty() && !shared, folders);
     }
 
     /// Run project `id`'s `hook` commands off the event loop, if it has
