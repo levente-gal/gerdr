@@ -341,16 +341,18 @@ document.addEventListener("click", async (e) => {
 // A team project's repositories not cloned yet, and how the scripts that
 // cloned and set up the last ones went.
 function missingSection(m) {
-  const states = { running: "Cloning…", done: "Cloned and set up" };
+  const states = { running: "Cloning…", done: "Cloned and set up", stopped: "Stopped",
+    timed_out: "Stopped after 30 minutes" };
+  const failedWith = (c) => c.code == null ? "Ended before it finished" : `Failed with exit code ${c.code}`;
   const failed = m.error ? `<p class="error small">Couldn't read its shared file: ${esc(m.error)}</p>` : "";
   const ran = m.cloning.map((c) => `<details class="repo-file" data-id="${esc(`clone ${c.folder}`)}"${repoOpen.has(`clone ${c.folder}`) ? " open" : ""}><summary class="row"><span class="path">${esc(c.folder)}</span>
-      <span class="small${c.state === "failed" ? " t-error" : ""}">${esc(states[c.state] || `Failed with exit code ${c.code}`)}</span></summary>
+      <span class="small${c.state === "failed" ? " t-error" : ""}">${esc(states[c.state] || failedWith(c))}</span></summary>
       <div class="term-box short"><pre class="term">${esc(c.log)}</pre></div></details>`).join("");
   const running = m.cloning.some((c) => c.state === "running");
   const repos = m.repos.map((r) => `<div class="row"><span class="two"><span><b>${esc(r.folder)}</b></span>
       <span class="quiet small">${esc(r.url)}${r.setup.length ? ` · then ${esc(r.setup.join("; "))}` : ""}</span></span></div>`).join("");
   return failed + (ran ? `<h2>Cloning <span class="count">${m.cloning.length}</span></h2>${ran}
-      ${running ? "" : `<div class="buttons"><button data-missing="dismiss">Dismiss</button></div>`}` : "")
+      <div class="buttons">${running ? `<button data-missing="stop">Stop…</button>` : `<button data-missing="dismiss">Dismiss</button>`}</div>` : "")
     + (m.repos.length ? `<h2>Missing repositories <span class="count">${m.repos.length}</span></h2>
       <p class="quiet small">The project's shared file lists these, but they aren't in its folder yet.</p>
       <div class="group">${repos}</div>
