@@ -42,7 +42,7 @@ const WORKSPACE: &str = "workspace ";
 /// The keys of commands features run on their own (set up, Verify, clean
 /// up, sandbox preparation): a team change to them isn't taken unseen.
 /// The start commands are asked about before they run (`trust`).
-const UNSEEN: [&str; 4] = [
+pub(crate) const UNSEEN: [&str; 4] = [
     "workflow.setup",
     "workflow.verify",
     "workflow.cleanup",
@@ -476,7 +476,7 @@ const PREVIEW_LINES: usize = 14;
 
 /// What Port to shared changes in the file, as lines for its dialog: the
 /// changed ones and a line around each.
-fn preview(key: &str, shared: Option<&Value>, mine: Option<&Value>) -> String {
+pub(crate) fn preview(key: &str, shared: Option<&Value>, mine: Option<&Value>) -> String {
     let diff = line_diff(&piece_text(key, shared), &piece_text(key, mine));
     let near = |i: usize| {
         (i.saturating_sub(1)..=(i + 1).min(diff.len().saturating_sub(1)))
@@ -508,6 +508,11 @@ pub struct SharedMark {
     pub parts: BTreeMap<String, Mark>,
     /// The user's workspace it is, for a workspace's item.
     pub record: Option<String>,
+    /// The item as the file has it now, and had it when last taken or
+    /// ported, and as the user has it; none where it isn't.
+    pub shared: Option<Value>,
+    pub base: Option<Value>,
+    pub mine: Option<Value>,
 }
 
 /// When the shown project's shared file was last set against it.
@@ -584,6 +589,20 @@ impl Now {
         (name, body)
     }
 
+    /// The shared file's lines against what it would be with every item of
+    /// `marks` ported (see `line_diff`).
+    pub fn compare(&self, marks: &[SharedMark]) -> Result<Vec<String>, String> {
+        let path = self.home.join(FILE);
+        let text = std::fs::read_to_string(&path)
+            .map_err(|err| format!("Couldn't read {}: {err}", path.display()))?;
+        let mine = items(&self.mine);
+        let mut all = text.clone();
+        for m in marks {
+            all = ported(&all, &m.key, mine.get(&m.key))?;
+        }
+        Ok(line_diff(&text, &all))
+    }
+
     fn items(&self) -> (Items, Items, Items) {
         let base = items(self.base.as_ref().unwrap_or(&self.shared));
         (items(&self.shared), base, items(&self.mine))
@@ -623,6 +642,8 @@ pub struct SharedSync {
     /// The items marked Shared changed when last told, so a toast tells
     /// only new ones.
     told: BTreeSet<String>,
+    /// Whether the marks are of a shared file: without one, none are.
+    file: bool,
 }
 
 impl SharedSync {
@@ -659,6 +680,7 @@ impl SharedSync {
 
     pub fn clear(&mut self) {
         self.marks.clear();
+        self.file = false;
     }
 
     /// Mark again what of `project` differs from its shared file (`now`).
@@ -683,11 +705,20 @@ impl SharedSync {
                     label: with_parts(name, &parts),
                     parts,
                     record: records.get(&key).cloned(),
+                    shared: shared.get(&key).cloned(),
+                    base: base.get(&key).cloned(),
+                    mine: mine.get(&key).cloned(),
                     key,
                     mark,
                 })
             })
             .collect();
+        self.file = true;
+    }
+
+    /// Whether the shown project was last set against a shared file.
+    pub fn has_file(&self) -> bool {
+        self.file
     }
 
     /// The items marked Shared changed not told yet, by label; told from
@@ -781,6 +812,26 @@ impl SharedSync {
             effects.push(Effect::Notice(text));
         }
         effects
+    }
+}
+
+/// What Compare shows of `project`: its shared file's lines against what
+/// porting all that differs makes of them, or without a file, every line
+/// Share would write, as come. Whether it has a file comes with them.
+pub fn compare(
+    project: &Project,
+    agents: &BTreeMap<String, String>,
+) -> Result<(Vec<String>, bool), String> {
+    let Some(home) = super::home::of(project) else {
+        return Err(format!("{} has no workspace to share", project.name));
+    };
+    match beside(project, agents) {
+        Some(Ok((now, sync))) => Ok((now.compare(sync.marks())?, true)),
+        Some(Err(err)) => Err(err),
+        None => {
+            let (text, _) = shared::export_text(project, &home, agents)?;
+            Ok((line_diff("", &text), false))
+        }
     }
 }
 
@@ -1064,6 +1115,42 @@ mod tests {
     }
 
     #[test]
+    fn compare_shows_the_file_with_all_that_differs_ported() {
+        let tmp = home("name = \"app\"\nbefore_start = \"make db\"\n");
+        let mut p = project(&[]);
+        let n = now(&mut p, &tmp.0);
+        let mut sync = SharedSync::default();
+        sync.sync(&mut p, &n);
+        p.before_start = "make up".into();
+        p.after_stop = "make down".into();
+        let n = now(&mut p, &tmp.0);
+        sync.mark(&p, &n);
+        let before = (sync.marks().iter())
+            .find(|m| m.key == "before_start")
+            .unwrap();
+        assert_eq!(
+            (before.shared.clone(), before.mine.clone()),
+            (Some(json!("make db")), Some(json!("make up")))
+        );
+        let lines = n.compare(sync.marks()).unwrap();
+        assert!(
+            lines.contains(&"- before_start = \"make db\"".to_owned()),
+            "{lines:?}"
+        );
+        assert!(
+            lines.contains(&"+ before_start = \"make up\"".to_owned()),
+            "{lines:?}"
+        );
+        assert!(
+            lines.contains(&"+ after_stop = \"make down\"".to_owned()),
+            "{lines:?}"
+        );
+        assert!(sync.has_file());
+        sync.clear();
+        assert!(!sync.has_file());
+    }
+
+    #[test]
     fn a_project_made_from_its_file_waits_to_take_the_commands_features_run() {
         let tmp = home(
             "name = \"app\"\n\n[workflow.verify]\napi = [\"make test\"]\n\n\
@@ -1213,6 +1300,9 @@ mod tests {
                 mark: Mark::SharedChanged,
                 parts: BTreeMap::new(),
                 record: None,
+                shared: None,
+                base: None,
+                mine: None,
             }],
             ..Default::default()
         };
@@ -1233,6 +1323,9 @@ mod tests {
             mark,
             parts: BTreeMap::new(),
             record: None,
+            shared: None,
+            base: None,
+            mine: None,
         };
         let mut sync = SharedSync {
             marks: vec![mark(Mark::Changed)],

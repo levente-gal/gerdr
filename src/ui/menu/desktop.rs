@@ -106,6 +106,7 @@ impl Gerdr {
             MenuAction::SharedReview => self.open_shared_review(),
             MenuAction::TakeShared(key) => self.take_shared_item(key),
             MenuAction::PortShared(key) => self.ask_port_shared(key),
+            MenuAction::ShareProject(id) => self.share_project(&id),
             MenuAction::CloneMissing => self.clone_missing_repos(),
             MenuAction::RestartWorkspace(w) => self.restart_workspace(w),
             MenuAction::ChooseRestarts(w) => self.choose_restarts(w),

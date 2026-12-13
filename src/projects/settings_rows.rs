@@ -6,6 +6,8 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use serde_json::Value;
+
 use crate::{
     agents::icons::AgentIcon,
     feature::{
@@ -30,14 +32,25 @@ use crate::{
 use super::{Project, Retro, Workflow};
 
 /// The panel's sections, a tab each, with the titles of their columns.
-pub(crate) const SECTIONS: [&str; 5] = ["Stages", "Repositories", "Features", "Sandbox", "Project"];
-pub(crate) const AGENTS: usize = 0;
+pub(crate) const SECTIONS: [&str; 5] = [
+    "Features",
+    "Repositories",
+    "Sandbox",
+    "Project",
+    "Shared file",
+];
+/// The stages, then how features end.
+pub(crate) const FEATURES: usize = 0;
 pub(crate) const REPOS: usize = 1;
-const FLOW: usize = 2;
-pub(super) const SANDBOX: usize = 3;
+pub(super) const SANDBOX: usize = 2;
+/// What differs from the shared file, to take or to share.
+pub(crate) const SHARED: usize = 4;
+
+/// What heads the rows of how features end, under the stages.
+pub(crate) const HOW_FEATURES_END: &str = "How features end";
 
 /// The titles of the columns of what a search found, in every section.
-pub(super) const FOUND: [&str; 4] = ["Section", "Setting", "Value", "Shared"];
+pub(super) const FOUND: [&str; 4] = ["Section", "Setting", "Value", "Shared file"];
 
 /// A page of the panel: a section, or a repository, by its folder's name
 /// (`FEATURE_KEY` for the feature as a whole).
@@ -49,7 +62,7 @@ pub(crate) enum Sheet {
 
 impl Default for Sheet {
     fn default() -> Self {
-        Sheet::Section(AGENTS)
+        Sheet::Section(FEATURES)
     }
 }
 
@@ -58,20 +71,20 @@ pub(super) const REPO_COLUMNS: [&str; 4] = [
     "Repository",
     "Features start from",
     "Features change it",
-    "Shared",
+    "Shared file",
 ];
 
 /// The titles of section `tab`'s columns.
 pub(crate) fn columns(tab: usize) -> &'static [&'static str] {
     match tab {
-        AGENTS => &["Stage", "Agent", "Skills", "Machine"],
+        FEATURES => &["Stage", "Agent", "Skills", "Machine"],
         REPOS => &[
             "Repository",
             "Base branch, or command",
             "Features change it",
-            "Shared",
+            "Shared file",
         ],
-        _ => &["Setting", "Value", "Shared"],
+        _ => &["Setting", "Value", "Shared file"],
     }
 }
 
@@ -152,6 +165,18 @@ impl List {
             List::Prepare => "Sandbox preparation",
             List::Cleanup => "Cleanup commands",
             List::Copy => "Files to copy",
+        }
+    }
+
+    /// What its lines do, as an empty list says.
+    fn purpose(self) -> &'static str {
+        match self {
+            List::Checks => "Verify runs these to check a feature",
+            List::Setup => "these run in each new worktree",
+            List::Run => "these start the app in a sandbox",
+            List::Prepare => "these run before the sandbox commands",
+            List::Cleanup => "these run before a worktree is removed",
+            List::Copy => "ignored files a new worktree gets",
         }
     }
 
@@ -310,6 +335,15 @@ pub enum Item {
     /// A folder of this machine's on machine `.0`; none for the row adding
     /// one there.
     Folder(String, Option<String>),
+    /// A title over the rows after it, which nothing changes.
+    Heading,
+    /// A line said of the rows around it, which nothing changes.
+    Note,
+    /// An item of the shared file that differs, by its key (see
+    /// `shared_sync`), on the Shared file page.
+    Shared(String),
+    /// Write a shared file from the project, which has none.
+    Share,
 }
 
 impl Item {
@@ -343,7 +377,11 @@ impl Item {
             | Item::Machine(_)
             | Item::SameReviewer
             | Item::Env(_)
-            | Item::Folder(..) => &[],
+            | Item::Folder(..)
+            | Item::Heading
+            | Item::Note
+            | Item::Shared(_)
+            | Item::Share => &[],
         }
     }
 
@@ -374,6 +412,12 @@ impl Item {
                 | Item::SameReviewer
                 | Item::Timeout
         )
+    }
+
+    /// Whether it is only said, a heading or a note: nothing changes it,
+    /// and the selection steps over it.
+    pub(crate) fn said(&self) -> bool {
+        matches!(self, Item::Heading | Item::Note)
     }
 
     /// Whether it is a row adding to a list, so nothing of it is set.
@@ -741,6 +785,8 @@ pub struct Known<'a> {
     pub listening: Option<Vec<u16>>,
     /// Whether it is the shown project: a command can run in a tab of it.
     pub shown: bool,
+    /// Whether `marks` are of a shared file: without one, nothing is in it.
+    pub shared_file: bool,
     /// The user's home, for a folder written from `~`.
     pub home: Option<PathBuf>,
 }
@@ -781,15 +827,9 @@ fn chosen(project: &Project, item: &Item) -> usize {
 
 /// The rows of section `tab` for `project`.
 pub(crate) fn rows(tab: usize, project: &Project, known: &Known) -> Vec<Row> {
-    if tab == AGENTS {
-        return agent_rows(&project.workflow, known);
-    }
     let w = &project.workflow;
     let row = |item: Item, mut cells: Vec<String>| {
-        cells.push(match item.shared() {
-            [] => "Never shared".to_owned(),
-            _ => mark_of(w, known.marks, &item).map_or_else(String::new, |m| m.word().into()),
-        });
+        cells.push(shared_cell(w, known, &item));
         Row {
             removable: removed(project, &item).is_some(),
             runs: false,
@@ -827,7 +867,7 @@ pub(crate) fn rows(tab: usize, project: &Project, known: &Known) -> Vec<Row> {
             }
             rows
         }
-        FLOW => {
+        FEATURES => {
             let ship = match w.ship {
                 Some(mode) => ship_word(mode).to_owned(),
                 None => "Pull request on GitHub, else a squash (default)".to_owned(),
@@ -836,12 +876,32 @@ pub(crate) fn rows(tab: usize, project: &Project, known: &Known) -> Vec<Row> {
                 Some(s) => time_word(s),
                 None => format!("{} (default)", time_word(verify::TIMEOUT.as_secs())),
             };
-            vec![
+            let same = match w.allow_same_reviewer {
+                true => "Yes",
+                false => "No (default)",
+            };
+            let heading = Row {
+                item: Item::Heading,
+                cells: vec![HOW_FEATURES_END.into(), String::new(), String::new()],
+                removable: false,
+                runs: false,
+                on: 0,
+                icon: None,
+            };
+            let mut rows = agent_rows(w, known);
+            rows.extend([
+                heading,
                 row(Item::Ship, vec!["Features ship as".into(), ship]),
                 row(Item::Retro, vec!["Retro".into(), retro_word(w.retro)]),
                 row(Item::Timeout, vec!["A check runs at most".into(), timeout]),
-            ]
+                row(
+                    Item::SameReviewer,
+                    vec!["Build's agent reviews its own code".into(), same.into()],
+                ),
+            ]);
+            rows
         }
+        SHARED => shared_rows(known),
         SANDBOX => {
             let mut rows: Vec<Row> = (pages(w).iter().enumerate())
                 .map(|(i, page)| {
@@ -936,13 +996,152 @@ pub(crate) fn rows(tab: usize, project: &Project, known: &Known) -> Vec<Row> {
     }
 }
 
+/// What the shared file's keys of what is never shared say, as one line.
+const NEVER_SHARED: &str =
+    "Never shared: agents, skills, machines, sandbox variables, folders. They hold only for you.";
+
+/// The Shared file page: what the team changed, what you changed, what only
+/// you have, a line for what is never shared, and who commits the file.
+fn shared_rows(known: &Known) -> Vec<Row> {
+    let row = |item: Item, cells: [String; 3], removable: bool| Row {
+        item,
+        cells: cells.to_vec(),
+        removable,
+        runs: false,
+        on: 0,
+        icon: None,
+    };
+    let heading = |text: &str| {
+        row(
+            Item::Heading,
+            [text.into(), String::new(), String::new()],
+            false,
+        )
+    };
+    let note = |text: &str| {
+        row(
+            Item::Note,
+            [text.into(), String::new(), String::new()],
+            false,
+        )
+    };
+    if !known.shared_file {
+        let share = [
+            "Share".into(),
+            "writes .gerdr/project.toml from this project".into(),
+            String::new(),
+        ];
+        return vec![
+            note("No shared file. Share writes one from this project."),
+            row(Item::Share, share, false),
+            note(NEVER_SHARED),
+        ];
+    }
+    let mut out = Vec::new();
+    let groups = [
+        (Mark::SharedChanged, "Team changed this: take it?"),
+        (Mark::Changed, "You changed this: share it?"),
+        (Mark::OnlyYours, "Only you have this"),
+    ];
+    for (mark, title) in groups {
+        let of: Vec<&SharedMark> = known.marks.iter().filter(|m| m.mark == mark).collect();
+        if of.is_empty() {
+            continue;
+        }
+        out.push(heading(title));
+        for m in of {
+            let item = Item::Shared(m.key.clone());
+            let text = |v: &Option<Value>| cut(&shared_text(v.as_ref(), &item));
+            let value = match mark {
+                Mark::SharedChanged => {
+                    format!("shared now: {}; yours: {}", text(&m.shared), text(&m.mine))
+                }
+                Mark::Changed => format!("yours: {}; shared: {}", text(&m.mine), text(&m.shared)),
+                Mark::OnlyYours => format!("yours: {}", text(&m.mine)),
+            };
+            let advice = advice(m, &known.machines).to_owned();
+            let label = (m.label.chars().next())
+                .map(|c| c.to_uppercase().chain(m.label.chars().skip(1)).collect())
+                .unwrap_or_default();
+            let removable = mark == Mark::OnlyYours && m.record.is_none();
+            out.push(row(item, [label, value, advice], removable));
+        }
+    }
+    if out.is_empty() {
+        out.push(note("Your project is as its shared file says."));
+    }
+    out.push(note(NEVER_SHARED));
+    out.push(note("Port writes .gerdr/project.toml; you commit it."));
+    out
+}
+
+/// The menu of item `key` on the Shared file page: what porting it changes
+/// in the file, then taking the team's or sharing yours.
+fn shared_menu(key: &str, known: &Known) -> Vec<MenuItem> {
+    let Some(m) = known.marks.iter().find(|m| m.key == key) else {
+        return Vec::new();
+    };
+    let diff = crate::projects::shared_sync::preview(key, m.shared.as_ref(), m.mine.as_ref());
+    let mut items: Vec<MenuItem> = diff.lines().map(MenuItem::note).collect();
+    let take = MenuItem::new(
+        &format!("Take shared {}", m.label),
+        MenuAction::TakeShared(Some(key.to_owned())),
+    );
+    let port = MenuItem::new(
+        &format!("Port {} to shared", m.label),
+        MenuAction::PortShared(key.to_owned()),
+    );
+    match m.mark {
+        Mark::SharedChanged => items.extend([take, port]),
+        Mark::Changed => items.extend([port, take]),
+        Mark::OnlyYours => {
+            items.push(port);
+            // Taking none of a workspace would close it: that is the sidebar's.
+            if m.record.is_none() {
+                let remove = MenuAction::TakeShared(Some(key.to_owned()));
+                items.push(MenuItem::new("Remove yours", remove));
+            }
+        }
+    }
+    items
+}
+
+/// A word on item `m` of the Shared file page, from its text alone: what
+/// to look at before sharing yours, or before taking the team's commands.
+/// It only advises.
+pub(crate) fn advice(m: &SharedMark, machines: &[String]) -> &'static str {
+    if m.mark == Mark::SharedChanged {
+        return match crate::projects::shared_sync::UNSEEN.contains(&m.key.as_str()) {
+            true => "runs on its own: read it first",
+            false => "",
+        };
+    }
+    let text = m.mine.as_ref().map_or_else(String::new, Value::to_string);
+    let lower = text.to_lowercase();
+    let words = || lower.split(|c: char| !c.is_alphanumeric() && c != '.' && c != '_');
+    let secret = ["key", "token", "secret", "password"];
+    if words().any(|w| w.starts_with(".env")) || secret.iter().any(|s| lower.contains(s)) {
+        "check before sharing: it may hold a secret"
+    } else if lower.contains("/home/") || lower.contains("\"/") || lower.contains("\"~/") {
+        "only works on this machine"
+    } else if (machines.iter()).any(|n| words().any(|w| w == n.to_lowercase())) {
+        "names a machine: a teammate's differ"
+    } else {
+        "safe to share"
+    }
+}
+
 /// The panel's pages in order, each with its name and, for a repository,
 /// what there is to know of it: the repositories under their section.
 pub(crate) fn sheets(project: &Project, known: &Known) -> Vec<(Sheet, String, &'static str)> {
     let w = &project.workflow;
     let mut out = Vec::new();
     for (tab, title) in SECTIONS.into_iter().enumerate() {
-        out.push((Sheet::Section(tab), title.to_owned(), ""));
+        let title = match known.marks.len() {
+            n if tab == SHARED && known.shared_file && n > 0 => format!("{title} ({n})"),
+            _ => title.to_owned(),
+        };
+        out.push((Sheet::Section(tab), title, ""));
         if tab != REPOS {
             continue;
         }
@@ -976,23 +1175,25 @@ pub(crate) fn sheet_rows(sheet: &Sheet, project: &Project, known: &Known) -> Vec
                 .filter(|r| matches!(r.item, Item::Repo(_)))
                 .cloned()
                 .collect();
-            // Its row stands for all of it: the team's change first.
-            for row in &mut repos {
-                let repo = row.item.repo().map(str::to_owned);
-                let marks: Vec<&String> = (all.iter())
-                    .filter(|r| r.item.repo() == repo.as_deref())
-                    .map(|r| &r.cells[3])
-                    .filter(|m| !m.is_empty())
+            // Its row stands for all of it: its values are on its page.
+            for row in repos.iter_mut().filter(|_| known.shared_file) {
+                let Some(repo) = row.item.repo() else {
+                    continue;
+                };
+                let parts: Vec<Mark> = (known.marks.iter())
+                    .filter_map(|m| m.parts.get(repo).copied())
                     .collect();
-                let shared = Mark::SharedChanged.word();
-                if let Some(m) = (marks.iter().find(|m| **m == shared)).or(marks.first()) {
-                    row.cells[3] = (*m).clone();
+                row.cells[3] = match parts.iter().all(|m| *m == Mark::OnlyYours) {
+                    _ if parts.is_empty() => "same",
+                    true => "not in file",
+                    false => "differs",
                 }
+                .into();
             }
             repos
         }
-        Sheet::Section(FLOW) => {
-            let mut all = rows(FLOW, project, known);
+        Sheet::Section(FEATURES) => {
+            let mut all = rows(FEATURES, project, known);
             for row in &mut all {
                 // What is picked shows in its choice: left is what the
                 // default comes to.
@@ -1005,7 +1206,6 @@ pub(crate) fn sheet_rows(sheet: &Sheet, project: &Project, known: &Known) -> Vec
             }
             all
         }
-        Sheet::Section(AGENTS) => rows(AGENTS, project, known),
         Sheet::Section(tab) => listed(rows(*tab, project, known)),
         Sheet::Repo(name) => repo_rows(name, project, known),
     }
@@ -1039,7 +1239,11 @@ fn listed(rows: Vec<Row>) -> Vec<Row> {
         };
         if head.cells[1].is_empty() {
             head.cells[1] = match (&head.item, under.len()) {
-                (_, 0) => "None yet".into(),
+                (Item::Port(_), 0) => "none, sandboxes reach nothing outside".into(),
+                (Item::Env(_), 0) => "none, sandbox commands get no added variables".into(),
+                (Item::Ticket(_), 0) => "none, the inbox reads no other repository".into(),
+                (Item::Folder(..), 0) => "none, folders have the same path there".into(),
+                (_, 0) => "none".into(),
                 (Item::Page(_), 2..) => "Open app opens the first".into(),
                 _ => String::new(),
             };
@@ -1053,16 +1257,16 @@ fn listed(rows: Vec<Row>) -> Vec<Row> {
 }
 
 /// The rows of repository `name`'s page: how features use it, then each of
-/// its lists that has lines, the first row of one adding to it, then what
-/// has none.
+/// its lists, the first row of one adding to it and saying what it is for
+/// while it has no lines.
 fn repo_rows(name: &str, project: &Project, known: &Known) -> Vec<Row> {
     let w = &project.workflow;
     let found = known.repos.iter().find(|r| r.name == name);
     let row = |item: Item, label: &str, value: String| {
-        // A list's mark is on its first row.
-        let mark = match item {
-            Item::Line(_, _, Some(_)) => None,
-            _ => mark_of(w, known.marks, &item),
+        // A list's is on its first row.
+        let shared = match item {
+            Item::Line(_, _, Some(_)) => String::new(),
+            _ => shared_cell(w, known, &item),
         };
         Row {
             removable: removed(project, &item).is_some(),
@@ -1072,11 +1276,7 @@ fn repo_rows(name: &str, project: &Project, known: &Known) -> Vec<Row> {
             on: chosen(project, &item),
             icon: None,
             item,
-            cells: vec![
-                label.to_owned(),
-                value,
-                mark.map_or_else(String::new, |m| m.word().into()),
-            ],
+            cells: vec![label.to_owned(), value, shared],
         }
     };
     let mut out = Vec::new();
@@ -1092,26 +1292,18 @@ fn repo_rows(name: &str, project: &Project, known: &Known) -> Vec<Row> {
             out.push(row(item, "Features can change it", String::new()));
         }
     }
-    let mut unset = Vec::new();
     for list in lists(name) {
         let lines = lines(w, *list, name);
-        if lines.is_empty() {
-            unset.push(list.title());
-            continue;
-        }
+        let none = match lines.is_empty() {
+            true => format!("none, {}", list.purpose()),
+            false => String::new(),
+        };
         let item = Item::Line(*list, name.into(), None);
-        out.push(row(item, list.title(), String::new()));
+        out.push(row(item, list.title(), none));
         out.extend(lines.into_iter().enumerate().map(|(i, line)| {
             let item = Item::Line(*list, name.into(), Some(i));
             row(item, "", line.replace('\n', " "))
         }));
-    }
-    if !unset.is_empty() {
-        out.push(row(
-            Item::AddLine(name.into()),
-            "None yet",
-            unset.join(", "),
-        ));
     }
     out
 }
@@ -1119,13 +1311,13 @@ fn repo_rows(name: &str, project: &Project, known: &Known) -> Vec<Row> {
 /// Every section's rows, for a search, in the columns of `FOUND`.
 pub(super) fn all_rows(project: &Project, known: &Known) -> Vec<Row> {
     let of = |tab: usize| {
-        (rows(tab, project, known).into_iter()).map(move |mut row| {
+        let rows = rows(tab, project, known).into_iter();
+        rows.filter(|r| !r.item.said()).map(move |mut row| {
             let mut cells = std::mem::take(&mut row.cells).into_iter();
             let mut next = || cells.next().unwrap_or_default();
             let (name, mut value) = (next(), next());
             let shared = match tab {
-                AGENTS if row.item == Item::SameReviewer => "Never shared".to_owned(),
-                AGENTS => {
+                FEATURES if matches!(row.item, Item::Stage(_)) => {
                     let (skills, machine) = (format!("skills: {}", next()), next());
                     // A dash stands for what the stage doesn't have.
                     let parts = match value.as_str() {
@@ -1134,7 +1326,7 @@ pub(super) fn all_rows(project: &Project, known: &Known) -> Vec<Row> {
                     };
                     let parts: Vec<_> = (parts.into_iter()).filter(|p| p != "\u{2014}").collect();
                     value = parts.join("; ");
-                    "Never shared".to_owned()
+                    "never shared".to_owned()
                 }
                 REPOS => {
                     if next() == LEFT_OUT {
@@ -1148,7 +1340,11 @@ pub(super) fn all_rows(project: &Project, known: &Known) -> Vec<Row> {
             row
         })
     };
-    (0..SECTIONS.len()).flat_map(of).collect()
+    // The Shared file page has the others' again.
+    (0..SECTIONS.len())
+        .filter(|t| *t != SHARED)
+        .flat_map(of)
+        .collect()
 }
 
 /// The repositories the Repos section lists: those found, and those a
@@ -1246,6 +1442,11 @@ pub(super) fn placed(
         (Item::Line(..) | Item::AddLine(_), Some(repo)) => Sheet::Repo(repo.to_owned()),
         _ => return (section, 0),
     };
+    // A repository's page has no row adding a line: each list has its own.
+    let item = match (item, to) {
+        (Item::AddLine(repo), Place::Lines(list)) => &Item::Line(list, repo.clone(), None),
+        _ => item,
+    };
     let there = sheet_rows(&sheet, project, known);
     let at = there.iter().position(|r| r.item == *item).unwrap_or(0);
     (sheet, at)
@@ -1324,12 +1525,87 @@ fn marks_of<'a>(w: &Workflow, marks: &'a [SharedMark], item: &Item) -> Vec<(&'a 
         .collect()
 }
 
-/// How `item` differs from the shared file, the team's change first.
-fn mark_of(w: &Workflow, marks: &[SharedMark], item: &Item) -> Option<Mark> {
-    let of = marks_of(w, marks, item);
-    (of.iter().find(|(_, mark)| *mark == Mark::SharedChanged))
-        .or_else(|| of.first())
-        .map(|(_, mark)| *mark)
+/// What the shared file has of `item`, where it differs, the team's change
+/// first: its value, cut short, or `same`, `not in file`, `never shared`.
+/// Nothing without a file.
+fn shared_cell(w: &Workflow, known: &Known, item: &Item) -> String {
+    if item.shared().is_empty() {
+        return "never shared".into();
+    }
+    if !known.shared_file {
+        return String::new();
+    }
+    let of = marks_of(w, known.marks, item);
+    let first = (of.iter().find(|(_, mark)| *mark == Mark::SharedChanged)).or_else(|| of.first());
+    let Some((m, mark)) = first else {
+        return "same".into();
+    };
+    const MOST: usize = 28;
+    let value = shared_text(m.shared.as_ref(), item);
+    let value = match value.char_indices().nth(MOST) {
+        Some((at, _)) => format!("{}\u{2026}", &value[..at]),
+        None => value,
+    };
+    match mark {
+        Mark::OnlyYours => "not in file".into(),
+        Mark::SharedChanged => format!("shared now: {value}"),
+        Mark::Changed => value,
+    }
+}
+
+/// A Shared file column's `cell` where no column title says what it is of.
+pub(crate) fn shared_said(cell: &str) -> String {
+    match cell {
+        "" | "never shared" => cell.to_owned(),
+        "same" => "same as shared".into(),
+        "not in file" => "not in shared file".into(),
+        "differs" => "differs from shared".into(),
+        _ if cell.starts_with("shared now: ") => cell.to_owned(),
+        _ => format!("shared: {cell}"),
+    }
+}
+
+/// What a shared file's `value` says of `item`, whole: a repository's part
+/// for a row of one. `none` where it has nothing.
+pub(crate) fn shared_text(value: Option<&Value>, item: &Item) -> String {
+    fn text(value: &Value) -> String {
+        match value {
+            Value::Null => String::new(),
+            Value::String(s) => s.replace('\n', " "),
+            Value::Array(all) => {
+                let all: Vec<String> = all.iter().map(text).filter(|t| !t.is_empty()).collect();
+                all.join(", ")
+            }
+            Value::Object(map) => {
+                let all: Vec<String> = map.values().map(text).collect();
+                all.join(" ")
+            }
+            other => other.to_string(),
+        }
+    }
+    let value = match (value, item) {
+        // A whole item kept by repository names them.
+        (Some(Value::Object(map)), Item::Shared(_)) => {
+            let all: Vec<String> = map
+                .iter()
+                .map(|(k, v)| format!("{k}: {}", text(v)))
+                .collect();
+            Some(all.join("; "))
+        }
+        (Some(Value::Array(names)), Item::InFeatures(repo)) => {
+            let out = names.iter().any(|n| n.as_str() == Some(repo));
+            return if out { LEFT_OUT } else { "Yes" }.into();
+        }
+        (Some(Value::Number(n)), Item::Timeout) => n.as_u64().map(time_word),
+        (Some(v), _) => match item.repo() {
+            Some(repo) => v.get(repo).map(text),
+            None => Some(text(v)),
+        },
+        (None, _) => None,
+    };
+    value
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| "none".into())
 }
 
 /// What takes `item` of `project` away: its list without it, or nothing
@@ -1459,7 +1735,9 @@ pub(crate) fn typed(
             }
             Setting::Lines(*list, repo.clone(), lines)
         }
-        Item::AddLine(_) => return Ok(None),
+        Item::AddLine(_) | Item::Heading | Item::Note | Item::Shared(_) | Item::Share => {
+            return Ok(None);
+        }
         Item::Page(at) => {
             let mut lines = sandbox_pages::to_lines(&pages(w));
             match at.and_then(|i| lines.get_mut(i)) {
@@ -1591,6 +1869,14 @@ fn tick(project: &Project, label: &str, on: bool, to: Setting, reopen: bool) -> 
 /// what puts it and the shared file together.
 pub(crate) fn menu(project: &Project, item: &Item, known: &Known) -> Vec<MenuItem> {
     let w = &project.workflow;
+    match item {
+        Item::Shared(key) => return shared_menu(key, known),
+        Item::Share => {
+            let share = MenuAction::ShareProject(project.id.clone());
+            return vec![MenuItem::new("Share: write .gerdr/project.toml", share)];
+        }
+        _ => {}
+    }
     let edit = |label: &str| MenuItem::new(label, MenuAction::EditSetting(item.clone()));
     let mut items = match item {
         Item::Stage(stage) => {
@@ -1741,8 +2027,18 @@ pub(crate) fn menu(project: &Project, item: &Item, known: &Known) -> Vec<MenuIte
             ),
         })
         .collect();
-    if !shared.is_empty() {
-        items.push(MenuItem::note("Shared file"));
+    if let Some((m, mark)) = marks_of(w, known.marks, item).first() {
+        let text = |v: &Option<Value>| shared_text(v.as_ref(), item);
+        items.push(MenuItem::note(&match mark {
+            Mark::OnlyYours => "Not in the shared file".to_owned(),
+            Mark::Changed => format!("Shared file: {}", text(&m.shared)),
+            Mark::SharedChanged => format!(
+                "Shared file was: {}; shared now: {}; yours: {}",
+                text(&m.base),
+                text(&m.shared),
+                text(&m.mine)
+            ),
+        }));
         items.extend(shared);
     }
     items
@@ -1773,7 +2069,7 @@ pub(super) fn run_of(
     list.runs().then_some((dir, line))
 }
 
-/// The stages the Stages section has a row for: those a new feature starts
+/// The stages the Features section has a row for: those a new feature starts
 /// an agent on, and those run on a machine.
 fn agent_rows_stages() -> Vec<Stage> {
     let agents = agent_stages();
@@ -1791,12 +2087,12 @@ fn unset_why(stage: Stage) -> &'static str {
     }
 }
 
-/// The Stages section's rows for `workflow`.
+/// The stages' rows for `workflow`, first in the Features section.
 fn agent_rows(workflow: &Workflow, known: &Known) -> Vec<Row> {
     let agents = agent_stages();
     agent_rows_stages()
         .into_iter()
-        .flat_map(|stage| {
+        .map(|stage| {
             let starts = match (agents.contains(&stage), workflow.agents.get(&stage)) {
                 (false, _) => None,
                 (true, Some(name)) => Some(name.clone()),
@@ -1836,7 +2132,7 @@ fn agent_rows(workflow: &Workflow, known: &Known) -> Vec<Row> {
                 (true, Some(name)) if name == LEAST_BUSY => "Least busy".to_owned(),
                 (true, Some(name)) => name.clone(),
             };
-            let row = Row {
+            Row {
                 item: Item::Stage(stage),
                 removable: workflow.agents.contains_key(&stage)
                     || workflow.skills.contains_key(&stage)
@@ -1845,23 +2141,7 @@ fn agent_rows(workflow: &Workflow, known: &Known) -> Vec<Row> {
                 on: 0,
                 icon,
                 cells: vec![stage.label().to_owned(), agent, skills, machine],
-            };
-            // What its agent can be.
-            let same = workflow.allow_same_reviewer;
-            let reviewer = (stage == Stage::AiReview).then(|| Row {
-                item: Item::SameReviewer,
-                removable: same,
-                runs: false,
-                on: usize::from(same),
-                icon: None,
-                cells: vec![
-                    "Build's agent reviews too".into(),
-                    if same { "Yes" } else { "No (default)" }.into(),
-                    String::new(),
-                    String::new(),
-                ],
-            });
-            std::iter::once(row).chain(reviewer)
+            }
         })
         .collect()
 }
@@ -2012,6 +2292,7 @@ mod tests {
             pages: &[],
             listening: None,
             shown: true,
+            shared_file: true,
             home: Some("/home/me".into()),
         }
     }
@@ -2228,7 +2509,7 @@ mod tests {
         let mut p = project();
         p.workflow.ignore = vec!["gone".into()];
         let cells = |p: &Project| rows(REPOS, p, &known)[0].cells.clone();
-        assert_eq!(cells(&p), ["api", "main (default)", "Yes", ""]);
+        assert_eq!(cells(&p), ["api", "main (default)", "Yes", "same"]);
         // One only a setting names is listed too, to be taken back.
         assert_eq!(rows(REPOS, &p, &known)[2].cells[0], "gone (not found)");
         // What its files suggest is offered, until it has some.
@@ -2246,7 +2527,7 @@ mod tests {
         let to = typed(&p, &api, "develop", &known).unwrap().unwrap();
         put(&mut p, to);
         put(&mut p, Setting::Ignored("api".into(), true));
-        assert_eq!(cells(&p), ["api", "develop", "Left out", ""]);
+        assert_eq!(cells(&p), ["api", "develop", "Left out", "same"]);
         let labels: Vec<String> = menu(&p, &api, &known)
             .into_iter()
             .map(|i| i.label)
@@ -2267,6 +2548,9 @@ mod tests {
             mark: Mark::Changed,
             parts: BTreeMap::new(),
             record: None,
+            shared: Some("make start".into()),
+            base: Some("make start".into()),
+            mine: None,
         }];
         let known = Known {
             marks: &marks,
@@ -2274,9 +2558,17 @@ mod tests {
         };
         let mut p = project();
         p.before_start = "make up".into();
-        let all = rows(4, &p, &known);
-        assert_eq!(all[0].cells, ["Start commands", "make up", "Changed"]);
-        assert_eq!(all[1].cells[2], "");
+        let all = rows(3, &p, &known);
+        // The column has the file's value where it differs.
+        assert_eq!(all[0].cells, ["Start commands", "make up", "make start"]);
+        assert_eq!(all[1].cells[2], "same");
+        assert_eq!(shared_said(&all[0].cells[2]), "shared: make start");
+        // Without a file, nothing is in it.
+        let none = Known {
+            shared_file: false,
+            ..self::known(&[], &skills)
+        };
+        assert_eq!(rows(3, &p, &none)[1].cells[2], "");
         // A repository's checks, none of its own, mark it in the overview.
         let checks = [SharedMark {
             key: "workflow.verify".into(),
@@ -2284,6 +2576,9 @@ mod tests {
             mark: Mark::Changed,
             parts: [("api".to_owned(), Mark::Changed)].into(),
             record: None,
+            shared: None,
+            base: None,
+            mine: None,
         }];
         let mut q = project();
         q.workflow.base.insert("api".into(), "main".into());
@@ -2293,9 +2588,9 @@ mod tests {
         };
         let overview = sheet_rows(&Sheet::Section(REPOS), &q, &known_checks);
         assert_eq!(overview[0].cells[..1], ["api (not found)"]);
-        assert_eq!(overview[0].cells[3], "Changed");
+        assert_eq!(overview[0].cells[3], "differs");
         let folder = all.iter().find(|r| r.item.shared().is_empty()).unwrap();
-        assert_eq!(folder.cells[2], "Never shared");
+        assert_eq!(folder.cells[2], "never shared");
         let actions: Vec<MenuAction> = (menu(&p, &Item::Before, &known).into_iter())
             .map(|i| i.action)
             .collect();
@@ -2312,6 +2607,9 @@ mod tests {
             mark: Mark::SharedChanged,
             parts: [(repo.to_owned(), Mark::OnlyYours)].into(),
             record: None,
+            shared: Some(serde_json::json!({ "web": ["make"] })),
+            base: None,
+            mine: None,
         };
         let marks = [
             mark("workflow.base", "api"),
@@ -2329,13 +2627,26 @@ mod tests {
             put(&mut p, Setting::Lines(List::Checks, repo.into(), check));
         }
         let said: Vec<Vec<String>> = (rows(REPOS, &p, &known).into_iter())
-            .filter(|r| r.cells[3] == "Only yours")
-            .map(|r| r.cells[..1].to_vec())
+            .filter(|r| r.cells[3] != "same")
+            .map(|r| vec![r.cells[0].clone(), r.cells[3].clone()])
             .collect();
         // web's setup is only in the shared file: the row adding one says so.
+        let not = "not in file".to_owned();
         assert_eq!(
             said,
-            [["api (not found)"], ["api: check"], ["web: add\u{2026}"]]
+            [
+                ["api (not found)".to_owned(), not.clone()],
+                ["api: check".to_owned(), not.clone()],
+                ["web: add\u{2026}".to_owned(), not],
+            ]
+        );
+        // Of what the team changed, the file's value.
+        assert_eq!(
+            shared_text(
+                marks[2].shared.as_ref(),
+                &Item::Line(List::Setup, "web".into(), None)
+            ),
+            "make"
         );
         let offers = |repo: &str| {
             (menu(&p, &Item::Repo(repo.into()), &known).iter())
@@ -2351,7 +2662,7 @@ mod tests {
         let mut p = project();
         let item = Item::Stage(Stage::Build);
         let removable = |p: &Project| {
-            let rows = rows(AGENTS, p, &known);
+            let rows = rows(FEATURES, p, &known);
             rows.iter().find(|r| r.item == item).unwrap().removable
         };
         assert!(!removable(&p));
@@ -2367,7 +2678,7 @@ mod tests {
     }
 
     #[test]
-    fn a_repositorys_page_heads_each_list_it_has_lines_of() {
+    fn a_repositorys_page_heads_each_list() {
         let mut project = project();
         let w = &mut project.workflow;
         w.verify
@@ -2388,14 +2699,23 @@ mod tests {
                 line(None),
                 line(Some(0)),
                 line(Some(1)),
-                Item::AddLine("api".into()),
+                Item::Line(List::Setup, "api".into(), None),
+                Item::Line(List::Run, "api".into(), None),
+                Item::Line(List::Prepare, "api".into(), None),
+                Item::Line(List::Cleanup, "api".into(), None),
+                Item::Line(List::Copy, "api".into(), None),
             ]
         );
-        // Opened at its checks, it is on the first; at the rest, where one
-        // is added.
+        // An empty list says what it is for, dim: nothing to take away.
+        let rows = sheet_rows(&api, &project, &known);
+        assert_eq!(rows[5].cells[1], "none, these run in each new worktree");
+        assert!(!rows[5].removable);
+        // Opened at its checks, it is on the first; at the rest, on the
+        // list's own row.
         let place = |list| placed(Place::Lines(list), &project, &known, &["api".into()]);
         assert_eq!(place(List::Checks), (api.clone(), 3));
         assert_eq!(place(List::Setup), (api.clone(), 5));
+        assert_eq!(place(List::Copy), (api.clone(), 9));
         let named = sheets(&project, &known);
         assert!(named.contains(&(api, "api".into(), "left out")));
         assert_eq!(
@@ -2422,8 +2742,8 @@ mod tests {
         );
         assert_eq!(sandbox[3].cells[..2], ["", "A=1"]);
         // What a section lists, its page does: a machine's no longer saved too.
-        assert_eq!(page(4).len(), rows(4, &p, &known).len());
-        assert_eq!(page(4).last().unwrap().cells[0], "Folder on gone");
+        assert_eq!(page(3).len(), rows(3, &p, &known).len());
+        assert_eq!(page(3).last().unwrap().cells[0], "Folder on gone");
     }
 
     #[test]
@@ -2463,8 +2783,9 @@ mod tests {
         p.workflow.ignore = vec!["docs".into()];
         let all = all_rows(&p, &known);
         assert!(all.iter().all(|r| r.cells.len() == FOUND.len()));
-        for section in SECTIONS {
-            assert!(all.iter().any(|r| r.cells[0] == section), "{section}");
+        // The Shared file page has the others' again.
+        for section in &SECTIONS[..SHARED] {
+            assert!(all.iter().any(|r| r.cells[0] == *section), "{section}");
         }
         let verify = Item::Stage(Stage::Verify);
         let verify = all.iter().find(|r| r.item == verify).unwrap();
@@ -2472,6 +2793,110 @@ mod tests {
         let docs = Item::Repo("docs".into());
         let docs = all.iter().find(|r| r.item == docs).unwrap();
         assert!(docs.cells[2].ends_with(", left out"));
+    }
+
+    #[test]
+    fn the_shared_file_page_groups_what_differs_and_advises() {
+        let skills = nothing();
+        let mark = |key: &str, mark, mine: Value| SharedMark {
+            key: key.into(),
+            label: crate::projects::shared_sync::label(key, &[]),
+            mark,
+            parts: BTreeMap::new(),
+            record: None,
+            shared: Some(Value::from("make db")),
+            base: Some(Value::from("make db")),
+            mine: Some(mine),
+        };
+        let marks = [
+            mark("workflow.verify", Mark::SharedChanged, Value::from("x")),
+            mark("before_start", Mark::Changed, Value::from("make up")),
+            mark(
+                "workflow.copy",
+                Mark::OnlyYours,
+                serde_json::json!({ "api": [".env"] }),
+            ),
+        ];
+        let known = Known {
+            marks: &marks,
+            machines: vec!["box".into()],
+            ..known(&[], &skills)
+        };
+        let p = project();
+        let all = rows(SHARED, &p, &known);
+        let said: Vec<(&str, &str)> = (all.iter())
+            .map(|r| (r.cells[0].as_str(), r.cells[2].as_str()))
+            .collect();
+        assert_eq!(
+            said,
+            [
+                ("Team changed this: take it?", ""),
+                ("Checks", "runs on its own: read it first"),
+                ("You changed this: share it?", ""),
+                ("Start commands", "safe to share"),
+                ("Only you have this", ""),
+                (
+                    "Files to copy",
+                    "check before sharing: it may hold a secret"
+                ),
+                (NEVER_SHARED, ""),
+                ("Port writes .gerdr/project.toml; you commit it.", ""),
+            ]
+        );
+        assert_eq!(all[3].cells[1], "yours: make up; shared: make db");
+        assert_eq!(all[5].cells[1], "yours: api: .env");
+        // Only what is only yours goes with Del, and its menu says so.
+        assert_eq!((all[3].removable, all[5].removable), (false, true));
+        let copy = Item::Shared("workflow.copy".into());
+        let labels: Vec<String> = menu(&p, &copy, &known)
+            .into_iter()
+            .map(|i| i.label)
+            .collect();
+        assert!(labels.contains(&"Remove yours".to_owned()), "{labels:?}");
+        let start = Item::Shared("before_start".into());
+        let offers = menu(&p, &start, &known);
+        assert!(offers[0].note, "the diff comes first");
+        let acts: Vec<&MenuAction> = offers
+            .iter()
+            .filter(|i| !i.note)
+            .map(|i| &i.action)
+            .collect();
+        assert_eq!(
+            acts,
+            [
+                &MenuAction::PortShared("before_start".into()),
+                &MenuAction::TakeShared(Some("before_start".into())),
+            ]
+        );
+        // Its title counts them.
+        let titles = sheets(&p, &known);
+        assert!(titles.iter().any(|(_, t, _)| t == "Shared file (3)"));
+        // A path of this machine, a machine's name.
+        let home = mark(
+            "before_start",
+            Mark::Changed,
+            Value::from("cd /home/me/app"),
+        );
+        assert_eq!(advice(&home, &[]), "only works on this machine");
+        let boxed = mark("before_start", Mark::Changed, Value::from("ssh box make"));
+        assert_eq!(
+            advice(&boxed, &known.machines),
+            "names a machine: a teammate's differ"
+        );
+        // Without a file: Share.
+        let none = Known {
+            shared_file: false,
+            ..self::known(&[], &skills)
+        };
+        let items: Vec<Item> = rows(SHARED, &p, &none)
+            .into_iter()
+            .map(|r| r.item)
+            .collect();
+        assert_eq!(items, [Item::Note, Item::Share, Item::Note]);
+        assert!(matches!(
+            menu(&p, &Item::Share, &none)[0].action,
+            MenuAction::ShareProject(_)
+        ));
     }
 
     #[test]

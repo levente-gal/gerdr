@@ -674,6 +674,18 @@ struct Written {
     left_out: usize,
 }
 
+/// Write `project`'s shared file in its home, never over one there, for
+/// a client with no window: off any event loop, as it asks git.
+pub(crate) fn share(
+    project: &Project,
+    agents: &BTreeMap<String, String>,
+) -> Result<PathBuf, String> {
+    let Some(home) = super::home::of(project) else {
+        return Err(format!("{} has no workspace to share", project.name));
+    };
+    write_export(project, &home, agents).map(|w| w.path)
+}
+
 /// Write `project`'s shared file in `home`, never over one there: off the
 /// event loop, as it asks git each repository's origin.
 fn write_export(
@@ -746,7 +758,7 @@ pub fn mine(project: &Project, home: &Path, agents: &BTreeMap<String, String>) -
 
 /// `project`'s shared file as written in `home`, what it left out listed
 /// at its end, and how many that is.
-fn export_text(
+pub(super) fn export_text(
     project: &Project,
     home: &Path,
     agents: &BTreeMap<String, String>,

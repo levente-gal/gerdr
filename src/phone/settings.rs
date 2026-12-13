@@ -47,6 +47,8 @@ struct Seen {
     look: Result<Look, String>,
     /// The project beside its shared file, or what is wrong with the file.
     shared: Option<Result<(Now, SharedSync), String>>,
+    /// The shared file compared (see `shared_sync::compare`).
+    compare: Result<(Vec<String>, bool), String>,
 }
 
 impl Seen {
@@ -64,6 +66,7 @@ impl Seen {
         Ok(Self {
             look: look(&project),
             shared: shared_sync::beside(&project, &config.agents),
+            compare: shared_sync::compare(&project, &config.agents),
             machines: config.machines.into_keys().collect(),
             project,
             stamp,
@@ -88,6 +91,7 @@ impl Seen {
             machines: self.machines.clone(),
             repos: look.map_or(&[], |l| &l.repos),
             marks: self.marks(),
+            shared_file: matches!(self.shared, Some(Ok(_))),
             pages: look.map_or(&[], |l| &l.pages),
             listening: self.listening.clone(),
             // No tab here to run a command in.
@@ -112,6 +116,7 @@ fn here(action: &MenuAction) -> bool {
             | MenuAction::EditSetting(_)
             | MenuAction::PortShared(_)
             | MenuAction::TakeShared(Some(_))
+            | MenuAction::ShareProject(_)
     )
 }
 
@@ -178,8 +183,7 @@ fn page_json(seen: &Seen) -> Value {
                 }
                 _ => None,
             };
-            let note =
-                (sheet == Sheet::Section(rows::AGENTS)).then_some("Only yours, never shared");
+            let note = (sheet == Sheet::Section(rows::FEATURES)).then_some("Stages are only yours");
             let path = match &sheet {
                 Sheet::Section(tab) => vec![rows::SECTIONS[*tab].to_lowercase()],
                 Sheet::Repo(name) => vec![rows::SECTIONS[rows::REPOS].to_lowercase(), name.clone()],
@@ -194,9 +198,21 @@ fn page_json(seen: &Seen) -> Value {
         Some(Err(why)) => Some(why),
         _ => None,
     };
+    let name = &seen.project.name;
+    let compare = match &seen.compare {
+        Ok((lines, true)) => json!({
+            "title": format!("{name}'s shared file, with all that differs ported"),
+            "lines": lines,
+        }),
+        Ok((lines, false)) => json!({
+            "title": format!("No shared file: what Share would write for {name}"),
+            "lines": lines,
+        }),
+        Err(why) => json!({ "title": "Compare with the shared file", "error": why }),
+    };
     json!({
         "id": seen.project.id, "name": seen.project.name, "stamp": seen.stamp,
-        "pages": pages, "error": shared_error,
+        "pages": pages, "error": shared_error, "compare": compare,
     })
 }
 
@@ -224,7 +240,7 @@ fn row_json(seen: &Seen, row: Row, title: &str, under: &mut String) -> Value {
             .collect();
         return json!({ "kind": "stage", "label": label, "parts": parts });
     }
-    let mark = row.cells.last().map_or("", String::as_str);
+    let mark = rows::shared_said(row.cells.last().map_or("", String::as_str));
     let value = &row.cells[1];
     if let Item::Repo(name) = &row.item {
         let about = format!("From {value}; features change it: {}", row.cells[2]);
@@ -234,12 +250,16 @@ fn row_json(seen: &Seen, row: Row, title: &str, under: &mut String) -> Value {
         });
     }
     let item = &row.item;
+    match item {
+        Item::Heading => return json!({ "kind": "heading", "label": label }),
+        Item::Note => return json!({ "kind": "note", "label": label }),
+        _ => {}
+    }
     let choices: Vec<&str> = item.choices().into_iter().map(|(label, _)| label).collect();
     let adds = item.adds() || matches!(item, Item::AddLine(_));
     let kind = match item {
         _ if adds => "head",
         _ if item.listed() => "line",
-        Item::SameReviewer => "under",
         _ if !choices.is_empty() => "choice",
         _ => "value",
     };
@@ -252,9 +272,6 @@ fn row_json(seen: &Seen, row: Row, title: &str, under: &mut String) -> Value {
         _ if item.listed() && label.is_empty() => under.clone(),
         _ => label.clone(),
     };
-    // Under its stage, the reviewer's other cells are empty; its value
-    // shows in its choices.
-    let value = if kind == "under" { "" } else { value };
     json!({
         "kind": kind, "item": item, "label": label, "ask": ask, "value": value,
         "quiet": !row.removable || rows::is_default(value), "mark": mark,
@@ -337,6 +354,7 @@ pub(super) fn change(id: &str, args: Value) -> Reply {
         }
         Some(MenuAction::PortShared(key)) => port(seen, &key, ask.confirm),
         Some(MenuAction::TakeShared(Some(key))) => take(seen, key),
+        Some(MenuAction::ShareProject(_)) => share(seen),
         _ => refused(CHANGED.into()),
     }
 }
@@ -454,11 +472,27 @@ fn take(seen: Seen, key: String) -> Reply {
         match effect {
             Effect::Notice(took) => text = took,
             Effect::Error(why) => return refused(why),
-            // No row of the page is a workspace.
-            Effect::Workspace { .. } => return refused(CHANGED.into()),
+            // Its panes are on the desktop.
+            Effect::Workspace { .. } => {
+                return refused("A workspace is taken on the desktop".into());
+            }
         }
     }
     keep_shared(project, seen.stamp, text)
+}
+
+/// Write the project's shared file, which it has none of.
+fn share(seen: Seen) -> Reply {
+    let config = crate::config::load();
+    match crate::projects::shared::share(&seen.project, &config.agents) {
+        Ok(path) => {
+            let file = crate::sys::paths::tilde(&path, crate::home_dir().as_deref());
+            tracing::info!("web: wrote {file}");
+            let text = format!("Wrote {file}: commit it for the team");
+            Reply::json(&json!({ "said": [{ "text": text, "level": "success" }] }))
+        }
+        Err(why) => refused(why),
+    }
 }
 
 /// Keep what `project` and its shared file came to, saying `text`.
@@ -491,6 +525,7 @@ mod tests {
             machines: vec!["box".into()],
             look: Err("no git".into()),
             shared: None,
+            compare: Ok((vec!["+ name = \"app\"".into()], false)),
         }
     }
 
@@ -513,6 +548,8 @@ mod tests {
                         continue;
                     }
                     "stage" => row["parts"].as_array().unwrap().iter().collect(),
+                    // Nothing changes it.
+                    "heading" | "note" => continue,
                     _ => {
                         let item: Item = serde_json::from_value(row["item"].clone()).unwrap();
                         assert_eq!(item, was.item);
@@ -526,6 +563,14 @@ mod tests {
                 }
             }
         }
+        // Without a shared file, Compare shows what Share would write.
+        assert!(
+            page["compare"]["title"]
+                .as_str()
+                .unwrap()
+                .starts_with("No shared file")
+        );
+        assert_eq!(page["compare"]["lines"][0], "+ name = \"app\"");
         // What was found wrong is said; nothing runs from here.
         let repos = pages.iter().find(|p| p["path"] == json!(["repositories"]));
         let error = repos.unwrap()["error"].as_str().unwrap();
@@ -543,13 +588,18 @@ mod tests {
             rows.iter().find(|r| r["label"] == label).unwrap().clone()
         };
         let parts = |label| {
-            let stage = find("stages", label);
+            let stage = find("features", label);
             let parts = stage["parts"].as_array().unwrap().clone();
             parts.iter().map(|p| p["name"].clone()).collect::<Vec<_>>()
         };
         assert_eq!(parts("Verify"), ["Machine"]);
         assert_eq!(parts("Build"), ["Agent", "Skills", "Machine"]);
-        assert_eq!(find("stages", "Build's agent reviews too")["kind"], "under");
+        assert_eq!(find("features", "How features end")["kind"], "heading");
+        let same = find("features", "Build's agent reviews its own code");
+        assert_eq!(
+            (&same["kind"], &same["mark"]),
+            (&json!("choice"), &json!("never shared"))
+        );
         let retro = find("features", "Retro");
         assert_eq!(
             (&retro["kind"], &retro["on"]),

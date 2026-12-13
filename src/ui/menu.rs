@@ -130,6 +130,9 @@ pub enum MenuAction {
     TakeShared(Option<String>),
     /// Ask to write the user's item into the shown project's shared file.
     PortShared(String),
+    /// Write this project's shared file, which it has none of (see
+    /// `Gerdr::share_project`).
+    ShareProject(String),
     /// Clone the shown project's missing repositories (see
     /// `Gerdr::clone_missing_repos`).
     CloneMissing,

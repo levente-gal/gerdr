@@ -128,6 +128,8 @@ pub struct StatsRow {
     pub icon: Option<(usize, AgentIcon)>,
     /// Where it is on the line down the first cells.
     pub stop: Option<StatsStop>,
+    /// Only read: no press takes it, and the pointer over it is no hand.
+    pub inert: bool,
 }
 
 /// A row on a line from the first row to the last: the line starts or ends
@@ -263,6 +265,8 @@ pub struct StatsLayout {
     /// The list's ground, and the rows shown on it (by index).
     pub list: Rect,
     pub rows: Vec<(usize, Rect)>,
+    /// Those of them only read (`StatsRow::inert`), by index.
+    pub inert: Vec<usize>,
     /// The trash buttons of the rows shown that have one (by index).
     pub deletes: Vec<(usize, Rect)>,
     /// The buttons and the controls of the rows shown, by row and index.
@@ -364,7 +368,8 @@ pub(super) fn stats_hit_rects(layout: &StatsLayout) -> Vec<Rect> {
     rects.extend(layout.scope.iter().flat_map(|(_, segs)| *segs));
     rects.extend(layout.back);
     rects.push(layout.query);
-    rects.extend(layout.rows.iter().map(|(_, r)| *r));
+    let pressed = layout.rows.iter().filter(|(i, _)| !layout.inert.contains(i));
+    rects.extend(pressed.map(|(_, r)| *r));
     rects.extend(layout.deletes.iter().map(|(_, r)| *r));
     rects.extend(layout.buttons.iter().map(|(_, r)| *r));
     rects.extend(layout.controls.iter().map(|(_, r)| *r));

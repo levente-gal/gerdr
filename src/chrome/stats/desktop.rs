@@ -243,6 +243,10 @@ pub fn stats_layout(view: &StatsView, size: Size<i32, Logical>) -> StatsLayout {
         ((w - 2 * HELP_PADDING).max(0), footer_px()).into(),
     );
     let hints = hint_spots(&hint_strs(&view.hints), hint_row);
+    let inert = (rows.iter())
+        .filter(|(i, _)| view.rows.get(*i).is_some_and(|r| r.inert))
+        .map(|(i, _)| *i)
+        .collect();
     StatsLayout {
         panel,
         title,
@@ -254,6 +258,7 @@ pub fn stats_layout(view: &StatsView, size: Size<i32, Logical>) -> StatsLayout {
         header,
         list,
         rows,
+        inert,
         deletes,
         buttons,
         controls,
@@ -314,7 +319,13 @@ pub fn stats_hit(
         return Some(StatsHit::Control(*i, *k));
     }
     if let Some((i, _)) = layout.rows.iter().find(|(_, r)| on(r)) {
-        return Some(StatsHit::Row(*i));
+        let inert = layout.inert.contains(i);
+        // On the panel, but taking no press.
+        return Some(if inert {
+            StatsHit::Panel
+        } else {
+            StatsHit::Row(*i)
+        });
     }
     let hints = hint_strs(&view.hints);
     if let Some(i) = hint_at(&hints, &layout.hints, pos) {
@@ -602,7 +613,7 @@ impl Painter {
             let on_delete = view.hover == Some(StatsHit::Delete(i));
             let on_part = |h: StatsHit| matches!(h, StatsHit::Button(r, _) | StatsHit::Control(r, _) if r == i);
             let over = view.hover == Some(StatsHit::Row(i)) || view.hover.is_some_and(on_part);
-            let hovered = (over || on_delete) && !row.heading;
+            let hovered = (over || on_delete) && !row.heading && !row.inert;
             let selected = view.selected == Some(i);
             self.row_highlight(
                 c,
