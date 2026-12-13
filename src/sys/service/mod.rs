@@ -9,6 +9,7 @@ use crate::sys::process::Pid;
 use std::process::Command;
 
 #[cfg_attr(target_os = "linux", path = "linux.rs")]
+#[cfg_attr(windows, path = "windows.rs")]
 mod imp;
 
 /// The command running `program` in `group`, a group of the user's whose

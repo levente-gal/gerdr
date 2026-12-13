@@ -9,6 +9,7 @@
 use std::{fs::File, io, path::Path};
 
 #[cfg_attr(unix, path = "unix.rs")]
+#[cfg_attr(windows, path = "windows.rs")]
 mod imp;
 
 /// Take `file`'s lock for this process alone, without waiting. Held until
