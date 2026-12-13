@@ -24,6 +24,7 @@ mod removal;
 mod repos;
 pub(crate) mod sandbox_lan;
 mod settings;
+mod shell;
 pub(crate) mod web_push;
 
 use std::{
@@ -156,9 +157,10 @@ impl Drop for Slot<'_> {
 }
 
 /// `GET /api/events`: an event each time the flow view changes, so the page
-/// reads again what it shows, and a beat when nothing does. The flow link
-/// stays up while it is open; a phone blocked meanwhile is cut off.
-fn events(mut stream: TcpStream, request: &Request) {
+/// reads again what it shows, and a beat when nothing does; or, for a
+/// shell page of `project`, its regions that changed. The flow link stays
+/// up while it is open; a phone blocked meanwhile is cut off.
+fn events(mut stream: TcpStream, request: &Request, project: Option<String>) {
     let Some(_slot) = Slot::take(&OPEN, STREAMS) else {
         tracing::warn!("Refused an event stream: {STREAMS} are open");
         return send(stream, &Reply::error(503, "Too many pages open"));
@@ -175,7 +177,13 @@ fn events(mut stream: TcpStream, request: &Request) {
         }
         refuse(request).is_none()
     };
-    if let Err(err) = stream_events(&mut stream, &flow_link::CHANGES, BEAT, still) {
+    let ended = match project {
+        Some(id) => shell::stream(&mut stream, &flow_link::CHANGES, BEAT, still, || {
+            shell::regions(&id)
+        }),
+        None => stream_events(&mut stream, &flow_link::CHANGES, BEAT, still),
+    };
+    if let Err(err) = ended {
         tracing::debug!("An event stream ended: {err}");
     }
 }
@@ -259,6 +267,8 @@ struct Reply {
     status: u16,
     kind: &'static str,
     body: Vec<u8>,
+    /// Its page runs Datastar, whose expressions need `'unsafe-eval'`.
+    eval: bool,
 }
 
 impl Reply {
@@ -267,6 +277,7 @@ impl Reply {
             status: 200,
             kind,
             body: body.into(),
+            eval: false,
         }
     }
 
@@ -279,6 +290,7 @@ impl Reply {
             status,
             kind: "application/json",
             body: json!({ "error": why }).to_string().into_bytes(),
+            eval: false,
         }
     }
 }
@@ -295,9 +307,17 @@ fn serve(stream: TcpStream, icons: &Icons) {
             } else if let Some(refused) = refuse(&request) {
                 refused
             } else if request.method == "GET" && request.target == "/api/events" {
-                return events(stream, &request);
+                return events(stream, &request, None);
+            } else if let Some(id) = shell_events(&request) {
+                return events(stream, &request, Some(id));
             } else if request.method == "GET" {
                 answer(&request.target, icons, &request.from)
+            } else if request.method == "POST" && request.target.starts_with("/p/") {
+                if from_datastar(&request) {
+                    shell::act(&request.target, &request.body)
+                } else {
+                    Reply::error(403, "Not from the web view")
+                }
             } else if request.method == "POST" && request.from_page {
                 act(&request.target, &request.body, &request.host, &request.from)
             } else if request.method == "POST" {
@@ -324,11 +344,12 @@ fn send(stream: TcpStream, reply: &Reply) {
         421 => "Misdirected Request",
         _ => "Error",
     };
+    let eval = if reply.eval { " 'unsafe-eval'" } else { "" };
     let head = format!(
         "HTTP/1.1 {} {reason}\r\nContent-Type: {}\r\nContent-Length: {}\r\n\
          Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n\
          Referrer-Policy: no-referrer\r\n\
-         Content-Security-Policy: default-src 'self'; script-src 'self'; \
+         Content-Security-Policy: default-src 'self'; script-src 'self'{eval}; \
          style-src 'self' 'unsafe-inline'; img-src 'self' data:\r\n\
          Connection: close\r\n\r\n",
         reply.status,
@@ -352,6 +373,10 @@ struct Request {
     host: String,
     /// It says it comes from the phone view's page (`X-Gerdr: phone`).
     from_page: bool,
+    /// Datastar sent it (`Datastar-Request: true`).
+    datastar: bool,
+    /// The page it says it comes from (`Origin`).
+    origin: String,
     /// The tailnet address it comes from, as `tailscale serve` passes it:
     /// empty for one from this machine itself.
     from: String,
@@ -393,6 +418,10 @@ fn read_request(stream: impl Read) -> Option<Request> {
             length = value.parse().ok()?;
         } else if name.eq_ignore_ascii_case("x-gerdr") {
             request.from_page = value == "phone";
+        } else if name.eq_ignore_ascii_case("datastar-request") {
+            request.datastar = value == "true";
+        } else if name.eq_ignore_ascii_case("origin") {
+            value.clone_into(&mut request.origin);
         } else if name.eq_ignore_ascii_case("x-forwarded-for") {
             // The last is the one `tailscale serve` added: what came before
             // is the sender's own say.
@@ -428,6 +457,23 @@ fn host_ok(host: &str) -> bool {
     };
     let name = name.to_ascii_lowercase();
     name == "localhost" || name == "127.0.0.1" || name.ends_with(".ts.net")
+}
+
+/// Whether a POST comes from a shell page of this server: Datastar sent
+/// it, which another site's form can't, and its page is on our own host.
+fn from_datastar(request: &Request) -> bool {
+    let host = request.host.to_ascii_lowercase();
+    let origin = request.origin.to_ascii_lowercase();
+    let page = (origin.strip_prefix("https://")).or_else(|| origin.strip_prefix("http://"));
+    request.datastar && page == Some(host.as_str())
+}
+
+/// The project of a shell page's event stream: `GET /p/<project>/events`.
+fn shell_events(request: &Request) -> Option<String> {
+    // Datastar adds its signals as `?datastar=...`.
+    let path = request.target.split('?').next().unwrap_or_default();
+    let id = path.strip_prefix("/p/")?.strip_suffix("/events")?;
+    (request.method == "GET" && !id.contains('/')).then(|| decode(id))
 }
 
 /// A phone's request, written down (see `phone_devices`): refused while
@@ -476,6 +522,12 @@ fn answer(target: &str, icons: &Icons, from: &str) -> Reply {
         "/" => Reply::ok("text/html; charset=utf-8", INDEX),
         "/app.js" => Reply::ok("text/javascript; charset=utf-8", APP_JS),
         "/app.css" => Reply::ok("text/css; charset=utf-8", APP_CSS),
+        "/datastar.js" => Reply::ok("text/javascript; charset=utf-8", shell::DATASTAR),
+        "/shell.css" => Reply::ok("text/css; charset=utf-8", shell::SHELL_CSS),
+        path if path.starts_with("/p/") => match path[3..].split_once('/') {
+            None => shell::get(&decode(&path[3..])),
+            Some(_) => Reply::error(404, "Not found"),
+        },
         "/theme.css" => Reply::ok("text/css; charset=utf-8", crate::chrome::web_css()),
         "/ansi_up.js" => Reply::ok("text/javascript; charset=utf-8", ANSI_UP),
         "/icon.svg" => Reply::ok("image/svg+xml", ICON),
@@ -3317,6 +3369,51 @@ mod tests {
             }
         }
         assert!(stream_events(&mut Gone, &changes, Duration::from_millis(1), || true).is_err());
+    }
+
+    #[test]
+    fn a_shell_post_needs_datastar_from_our_own_host() {
+        let post = |datastar: bool, origin: &str, host: &str| Request {
+            method: "POST".into(),
+            target: "/p/a/x".into(),
+            host: host.into(),
+            datastar,
+            origin: origin.into(),
+            ..Request::default()
+        };
+        assert!(from_datastar(&post(true, "http://localhost:8080", "localhost:8080")));
+        assert!(from_datastar(&post(true, "https://Me.ts.net", "me.ts.net")));
+        assert!(!from_datastar(&post(false, "http://localhost:8080", "localhost:8080")));
+        assert!(!from_datastar(&post(true, "https://evil.com", "localhost:8080")));
+        assert!(!from_datastar(&post(true, "", "localhost:8080")));
+        assert!(!from_datastar(&post(true, "http://localhost:9999", "localhost:8080")));
+        let head = "POST /p/a HTTP/1.1\r\nHost: a\r\nDatastar-Request: true\r\n\
+                    Origin: http://a\r\nContent-Length: 0\r\n\r\n";
+        let read = read_request(head.as_bytes()).unwrap();
+        assert!(read.datastar && read.origin == "http://a" && from_datastar(&read));
+    }
+
+    #[test]
+    fn a_shell_event_stream_names_its_project() {
+        let get = |target: &str| Request {
+            method: "GET".into(),
+            target: target.into(),
+            ..Request::default()
+        };
+        assert_eq!(shell_events(&get("/p/my-app/events")), Some("my-app".into()));
+        let signals = get("/p/my-app/events?datastar=%7B%7D");
+        assert_eq!(shell_events(&signals), Some("my-app".into()));
+        assert_eq!(shell_events(&get("/p/a/b/events")), None);
+        assert_eq!(shell_events(&get("/p/my-app")), None);
+        assert_eq!(shell_events(&get("/api/events")), None);
+    }
+
+    #[test]
+    fn the_shell_files_are_served_and_only_its_pages_allow_eval() {
+        assert!(!Reply::ok("text/html; charset=utf-8", "x").eval);
+        assert!(!Reply::error(404, "x").eval);
+        assert_eq!(answer("/datastar.js", &Icons::default(), "").body, shell::DATASTAR.as_bytes());
+        assert_eq!(answer("/p/a/b", &Icons::default(), "").status, 404);
     }
 
     #[test]
