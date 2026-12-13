@@ -70,3 +70,30 @@ button.go { background: var(--accent); color: var(--on-accent); border-color: va
 .console { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column-reverse; background: var(--term-bg); color: var(--term-text); border-radius: var(--card-radius); }
 .console pre { margin: 0; padding: .5rem .75rem; font-size: .8125rem; white-space: pre-wrap; overflow-wrap: anywhere; }
 .console a { color: inherit; }
+
+.agent-head { padding-bottom: .5rem; }
+.agent-out { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column-reverse; }
+.agent-out .console { overflow: visible; flex: none; }
+.chat { display: flex; flex-direction: column; gap: .5rem; }
+.msg { padding: .375rem .625rem; border-radius: var(--card-radius); max-width: 52rem; }
+.msg.you { align-self: flex-end; background: var(--selected); white-space: pre-wrap; }
+.msg.agent, .msg.plan { background: var(--raised); }
+.doc > :first-child { margin-top: 0; }
+.doc > :last-child { margin-bottom: 0; }
+.step summary { cursor: pointer; }
+.step.failed > summary { color: var(--bad); }
+.steps { padding-left: 1rem; }
+pre.out { margin: .25rem 0; padding: .375rem .5rem; background: var(--term-bg); color: var(--term-text); border-radius: var(--button-radius); font-size: .8125rem; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 24rem; overflow: auto; }
+pre.out.failed { border-left: 3px solid var(--bad); }
+.add { color: var(--ok); }
+.del { color: var(--bad); }
+.sdot { display: inline-block; width: .4rem; height: .4rem; border-radius: 50%; background: var(--accent); }
+.blink { animation: blink 1s infinite alternate; }
+@keyframes blink { to { opacity: .2; } }
+.work-row { margin: .5rem 0 0; }
+.ask-card { margin-top: .5rem; padding: .5rem .75rem; border: 1px solid var(--wait); border-radius: var(--card-radius); background: var(--raised); }
+.ask-card p { margin: 0 0 .25rem; }
+gerdr-composer { display: block; margin-top: .5rem; }
+gerdr-composer .say { display: flex; gap: .5rem; align-items: flex-end; }
+gerdr-composer textarea { flex: 1; font: inherit; color: inherit; background: var(--raised); border: 1px solid var(--line); border-radius: var(--button-radius); padding: .375rem .5rem; resize: vertical; }
+gerdr-composer .error { margin: .25rem 0 0; }

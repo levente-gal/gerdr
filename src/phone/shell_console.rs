@@ -43,7 +43,7 @@ pub(super) fn tab(place: &Place, console: Result<Value, String>) -> Markup {
 
 /// `output`, with the escape sequences a terminal colours it by, as HTML:
 /// its colours, bold and dim as spans, its web links as links.
-fn output_html(output: &str) -> Markup {
+pub(super) fn output_html(output: &str) -> Markup {
     let mut lines = parse_ansi(output);
     while lines.last().is_some_and(|(line, _)| line.trim().is_empty()) {
         lines.pop();
@@ -146,7 +146,7 @@ mod tests {
 
     #[test]
     fn a_console_tab_shows_its_command_its_actions_and_why_there_is_no_output() {
-        let place = Place { project: "p".into(), workspace: Some("w".into()), console: Some("c1".into()) };
+        let place = Place { project: "p".into(), workspace: Some("w".into()), tab: None };
         let page = serde_json::json!({ "id": "c1", "repo": "api", "command": "make <up>", "state": "running", "text": "hi\n" });
         let html = tab(&place, Ok(page)).into_string();
         assert!(html.contains("make &lt;up&gt;"), "{html}");

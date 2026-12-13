@@ -25,6 +25,7 @@ mod repos;
 pub(crate) mod sandbox_lan;
 mod settings;
 mod shell;
+mod shell_agent;
 mod shell_console;
 mod shell_git;
 pub(crate) mod web_push;
@@ -137,6 +138,8 @@ const STREAMS: usize = 16;
 const BEAT: Duration = Duration::from_secs(10);
 /// How often a shell page with a console open reads it again.
 const CONSOLE_BEAT: Duration = Duration::from_secs(1);
+/// How often an agent tab reads its pane again, as the agent page did.
+const AGENT_BEAT: Duration = Duration::from_secs(2);
 /// The event streams open now.
 static OPEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
@@ -164,7 +167,7 @@ impl Drop for Slot<'_> {
 /// reads again what it shows, and a beat when nothing does; or, for a
 /// shell page of `project`, its regions that changed. The flow link stays
 /// up while it is open; a phone blocked meanwhile is cut off.
-fn events(mut stream: TcpStream, request: &Request, project: Option<(shell::Place, Vec<String>)>) {
+fn events(mut stream: TcpStream, request: &Request, project: Option<(shell::Place, Vec<shell::Tab>)>) {
     let Some(_slot) = Slot::take(&OPEN, STREAMS) else {
         tracing::warn!("Refused an event stream: {STREAMS} are open");
         return send(stream, &Reply::error(503, "Too many pages open"));
@@ -184,8 +187,13 @@ fn events(mut stream: TcpStream, request: &Request, project: Option<(shell::Plac
     let ended = match project {
         Some((place, tabs)) => {
             let _git = shell_git::watch(&place.project);
-            // A console's output changes with no news: it is read again each second.
-            let beat = if place.console.is_some() { CONSOLE_BEAT } else { BEAT };
+            // A console's output, an agent's pane, change with no news:
+            // they are read again each beat.
+            let beat = match place.tab {
+                Some(shell::Tab::Console(_)) => CONSOLE_BEAT,
+                Some(shell::Tab::Agent(_)) => AGENT_BEAT,
+                None => BEAT,
+            };
             shell::stream(&mut stream, &flow_link::CHANGES, beat, still, || {
                 shell::regions(&place, &tabs)
             })
@@ -480,7 +488,7 @@ fn from_datastar(request: &Request) -> bool {
 /// The place of a shell page's event stream, `GET <place>/events`, and
 /// the console tabs its page has open: Datastar adds its signals as
 /// `?datastar={"tabs":[...]}`.
-fn shell_events(request: &Request) -> Option<(shell::Place, Vec<String>)> {
+fn shell_events(request: &Request) -> Option<(shell::Place, Vec<shell::Tab>)> {
     let (path, query) = request.target.split_once('?').unwrap_or((&request.target, ""));
     let place = path.strip_prefix("/p/")?.strip_suffix("/events")?;
     let place = (request.method == "GET").then(|| shell::place(place)).flatten()?;
@@ -488,8 +496,8 @@ fn shell_events(request: &Request) -> Option<(shell::Place, Vec<String>)> {
     let tabs: Vec<String> = (serde_json::from_str::<Value>(&signals).ok())
         .and_then(|s| serde_json::from_value(s["tabs"].clone()).ok())
         .unwrap_or_default();
-    // The page keeps them encoded, as its paths do.
-    Some((place, tabs.iter().map(|t| decode(t)).collect()))
+    // The page keeps them as its paths name them.
+    Some((place, tabs.iter().filter_map(|t| shell::Tab::parse(t)).collect()))
 }
 
 /// A phone's request, written down (see `phone_devices`): refused while
@@ -540,6 +548,7 @@ fn answer(target: &str, icons: &Icons, from: &str) -> Reply {
         "/app.css" => Reply::ok("text/css; charset=utf-8", APP_CSS),
         "/datastar.js" => Reply::ok("text/javascript; charset=utf-8", shell::DATASTAR),
         "/shell.css" => Reply::ok("text/css; charset=utf-8", shell::SHELL_CSS),
+        "/composer.js" => Reply::ok("text/javascript; charset=utf-8", shell::COMPOSER),
         path if path.starts_with("/p/") => match shell::place(&path[3..]) {
             Some(place) => shell::get(&place),
             None => Reply::error(404, "Not found"),
@@ -3419,13 +3428,14 @@ mod tests {
         let at = |p: &str, w: Option<&str>| shell::Place {
             project: p.into(),
             workspace: w.map(Into::into),
-            console: None,
+            tab: None,
         };
         assert_eq!(shell_events(&get("/p/my-app/events")), Some((at("my-app", None), vec![])));
         let signals = get("/p/my-app/events?datastar=%7B%7D");
         assert_eq!(shell_events(&signals), Some((at("my-app", None), vec![])));
-        let tabs = get("/p/a/g1/events?datastar=%7B%22tabs%22%3A%5B%22c1%22%2C%22c%252F2%22%5D%7D");
-        let open = vec!["c1".to_owned(), "c/2".to_owned()];
+        // {"tabs":["console/c1","agent/c%2F2","old"]}
+        let tabs = get("/p/a/g1/events?datastar=%7B%22tabs%22%3A%5B%22console%2Fc1%22%2C%22agent%2Fc%252F2%22%2C%22old%22%5D%7D");
+        let open = vec![shell::Tab::Console("c1".into()), shell::Tab::Agent("c/2".into())];
         assert_eq!(shell_events(&tabs), Some((at("a", Some("g1")), open)));
         assert_eq!(shell_events(&get("/p/a/g1/events")), Some((at("a", Some("g1")), vec![])));
         assert_eq!(shell_events(&get("/p/a/b/c/events")), None);
@@ -3438,6 +3448,7 @@ mod tests {
         assert!(!Reply::ok("text/html; charset=utf-8", "x").eval);
         assert!(!Reply::error(404, "x").eval);
         assert_eq!(answer("/datastar.js", &Icons::default(), "").body, shell::DATASTAR.as_bytes());
+        assert_eq!(answer("/composer.js", &Icons::default(), "").body, shell::COMPOSER.as_bytes());
         assert_eq!(answer("/p/a/b/c", &Icons::default(), "").status, 404);
     }
 

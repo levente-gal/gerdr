@@ -24,6 +24,7 @@ use crate::{
 /// Datastar v1.0.5, `bundles/datastar.js` at its tag (git blob 6943114011a4cd301238e6cfdbba23b1c2cae6d9).
 pub(super) const DATASTAR: &str = include_str!("../../assets/web/datastar.js");
 pub(super) const SHELL_CSS: &str = include_str!("../../assets/web/shell.css");
+pub(super) const COMPOSER: &str = include_str!("../../assets/web/composer.js");
 
 /// A part of the page pushed on its own: the id of its outer element, and
 /// its HTML.
@@ -33,32 +34,67 @@ pub(super) struct Region {
 }
 
 /// What a shell path names: `<project>`, `<project>/<workspace>` or
-/// `<project>/<workspace>/console/<command>`.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// `<project>/<workspace>/<tab>`, a tab past Run.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Place {
     pub(super) project: String,
     pub(super) workspace: Option<String>,
-    /// The console tab open: a run command's id. None, the Run tab.
-    pub(super) console: Option<String>,
+    /// The tab open past Run. None, the Run tab.
+    pub(super) tab: Option<Tab>,
+}
+
+/// A tab past Run: a run command's console, or an agent's pane.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Tab {
+    Console(String),
+    Agent(String),
+}
+
+impl Tab {
+    /// Its part of a path, `console/<command>` or `agent/<pane>`: also its
+    /// name in the browser's list of open tabs.
+    pub(super) fn key(&self) -> String {
+        match self {
+            Tab::Console(c) => format!("console/{}", encode(c)),
+            Tab::Agent(p) => format!("agent/{}", encode(p)),
+        }
+    }
+
+    /// The tab a key names, if one does.
+    pub(super) fn parse(key: &str) -> Option<Tab> {
+        let (kind, id) = key.split_once('/')?;
+        Tab::of(kind, id)
+    }
+
+    fn of(kind: &str, id: &str) -> Option<Tab> {
+        if id.is_empty() || id.contains('/') {
+            return None;
+        }
+        match kind {
+            "console" => Some(Tab::Console(decode(id))),
+            "agent" => Some(Tab::Agent(decode(id))),
+            _ => None,
+        }
+    }
 }
 
 impl Place {
     /// The path of this place's page.
-    fn path(&self) -> String {
+    pub(super) fn path(&self) -> String {
         let mut path = format!("/p/{}", encode(&self.project));
         if let Some(w) = &self.workspace {
             path.push_str(&format!("/{}", encode(w)));
-            if let Some(c) = &self.console {
-                path.push_str(&format!("/console/{}", encode(c)));
+            if let Some(tab) = &self.tab {
+                path.push('/');
+                path.push_str(&tab.key());
             }
         }
         path
     }
 
-    /// This place with console `command` open; none, the Run tab.
-    fn with(&self, command: Option<&str>) -> Place {
-        let console = command.map(str::to_owned);
-        Place { console, ..self.clone() }
+    /// This place with `tab` open; none, the Run tab.
+    pub(super) fn with(&self, tab: Option<Tab>) -> Place {
+        Place { tab, ..self.clone() }
     }
 }
 
@@ -67,20 +103,20 @@ pub(super) fn place(path: &str) -> Option<Place> {
     if parts.iter().any(|p| p.is_empty()) {
         return None;
     }
-    let (workspace, console) = match parts[1..] {
+    let (workspace, tab) = match parts[1..] {
         [] => (None, None),
         [w] => (Some(w), None),
-        [w, "console", c] => (Some(w), Some(c)),
+        [w, kind, id] => (Some(w), Some(Tab::of(kind, id)?)),
         _ => return None,
     };
     Some(Place {
         project: decode(parts[0]),
         workspace: workspace.map(decode),
-        console: console.map(decode),
+        tab,
     })
 }
 
-/// `GET /p/<project>[/<workspace>[/console/<command>]]`: the page, with its
+/// `GET /p/<project>[/<workspace>[/<tab>]]`: the page, with its
 /// regions as they are now; with no workspace named, its first.
 pub(super) fn get(place: &Place) -> Reply {
     let store = projects::Store::load().0;
@@ -101,9 +137,13 @@ pub(super) fn get(place: &Place) -> Reply {
 }
 
 /// `POST /p/<project>/run?what=…`, from a page Datastar drives (the caller
-/// checked that): its answer, as patches of the page's `#said` and `#ask`.
-pub(super) fn act(target: &str, _body: &[u8]) -> Reply {
+/// checked that): its answer, as patches of the page's `#said` and `#ask`;
+/// `POST /p/<project>/agent?…`, to an agent (see `shell_agent::act`).
+pub(super) fn act(target: &str, body: &[u8]) -> Reply {
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
+    if let Some(id) = path.strip_prefix("/p/").and_then(|p| p.strip_suffix("/agent")) {
+        return super::shell_agent::act(&decode(id), &parse_query(query), body);
+    }
     let Some(id) = path.strip_prefix("/p/").and_then(|p| p.strip_suffix("/run")) else {
         return Reply::error(404, "Not found");
     };
@@ -166,7 +206,7 @@ fn ask_html(title: &str, body: &str, go_label: &str, go: &str) -> Markup {
 }
 
 /// What an action said, shown under the header.
-fn said_html(text: &str, level: &str) -> Markup {
+pub(super) fn said_html(text: &str, level: &str) -> Markup {
     html! {
         div #said {
             @if !text.is_empty() {
@@ -186,8 +226,8 @@ fn tabs_key(place: &Place) -> String {
 /// storage, adds its own, and listens on its events with them.
 fn page(place: &Place, name: &str, regions: Vec<Region>) -> Markup {
     let key = tabs_key(place);
-    let own = match &place.console {
-        Some(c) => format!("$tabs = $tabs.includes('{0}') ? $tabs : [...$tabs, '{0}']; ", encode(c)),
+    let own = match &place.tab {
+        Some(tab) => format!("$tabs = $tabs.includes('{0}') ? $tabs : [...$tabs, '{0}']; ", tab.key()),
         None => String::new(),
     };
     let init = format!(
@@ -206,6 +246,7 @@ fn page(place: &Place, name: &str, regions: Vec<Region>) -> Markup {
                 link rel="stylesheet" href="/theme.css";
                 link rel="stylesheet" href="/shell.css";
                 script type="module" src="/datastar.js" {}
+                script type="module" src="/composer.js" {}
             }
             body data-signals:tabs="[]" data-init=(init) {
                 header {
@@ -221,8 +262,8 @@ fn page(place: &Place, name: &str, regions: Vec<Region>) -> Markup {
 }
 
 /// The regions of `place`'s page, read from the flow daemon: `tabs`, the
-/// console tabs its browser has open in the workspace.
-pub(super) fn regions(place: &Place, tabs: &[String]) -> Vec<Region> {
+/// tabs its browser has open in the workspace.
+pub(super) fn regions(place: &Place, tabs: &[Tab]) -> Vec<Region> {
     let id = place.project.as_str();
     let spaces = flow_link::with_view(|view| {
         view.mirror.workspaces.get(id).cloned().unwrap_or_default()
@@ -232,21 +273,22 @@ pub(super) fn regions(place: &Place, tabs: &[String]) -> Vec<Region> {
         _ => None,
     };
     let standing = open.map(|_| flow_link::run_commands(id, Ask::Standing));
-    let console = (open.zip(place.console.as_ref()))
-        .map(|(_, c)| flow_link::run_commands(id, Ask::Console { only: c.clone() }));
     let commands = (standing.as_ref())
         .and_then(|s| s.as_ref().ok())
         .and_then(|s| s["commands"].as_array().cloned())
         .unwrap_or_default();
-    let body = match (open, standing, console) {
-        (None, ..) => body_none(place.workspace.is_some()),
-        (Some(_), _, Some(console)) => super::shell_console::tab(place, console),
-        (Some(space), Some(standing), None) => body_run(place, space, standing),
-        (Some(_), None, None) => body_none(false),
+    let body = match (open.zip(standing), &place.tab) {
+        (None, _) => body_none(place.workspace.is_some()),
+        (Some(_), Some(Tab::Console(c))) => super::shell_console::tab(
+            place,
+            flow_link::run_commands(id, Ask::Console { only: c.clone() }),
+        ),
+        (Some(_), Some(Tab::Agent(pane))) => super::shell_agent::tab(place, pane),
+        (Some((space, standing)), None) => body_run(place, space, standing),
     };
     vec![
         side(id, open.map(|s| s.id.as_str()), &spaces),
-        tabs_region(place, tabs, &commands),
+        tabs_region(place, tabs, &commands, open),
         Region { id: "body", html: html! { main #body { (body) } } },
     ]
 }
@@ -269,7 +311,16 @@ fn side(id: &str, open: Option<&str>, spaces: &Result<Vec<Space>, String>) -> Re
                             @if !space.agents.is_empty() {
                                 ul.agents {
                                     @for agent in &space.agents {
-                                        li { span class=(format!("dot {}", status_word(agent.status))) title=(status_word(agent.status)) {} " " (agent.label) }
+                                        @let at = Place {
+                                            project: id.to_owned(),
+                                            workspace: Some(space.id.clone()),
+                                            tab: Some(Tab::Agent(agent.pane.clone())),
+                                        };
+                                        li {
+                                            span class=(format!("dot {}", status_word(agent.status))) title=(status_word(agent.status)) {}
+                                            " "
+                                            a href=(at.path()) title="Open its tab" { (agent.label) }
+                                        }
                                     }
                                 }
                             }
@@ -361,38 +412,46 @@ fn status_word(status: AgentStatus) -> &'static str {
     }
 }
 
-/// The tab bar: Run, which stays, then each console tab open whose
-/// command is still there, which closes with its ×.
-fn tabs_region(place: &Place, tabs: &[String], commands: &[Value]) -> Region {
-    let mut open: Vec<&str> = tabs.iter().map(String::as_str).collect();
-    if let Some(c) = place.console.as_deref()
-        && !open.contains(&c)
+/// The tab bar: Run, which stays, then each tab open whose command or
+/// agent is still there, which closes with its ×.
+fn tabs_region(place: &Place, tabs: &[Tab], commands: &[Value], space: Option<&Space>) -> Region {
+    let mut open: Vec<&Tab> = tabs.iter().collect();
+    if let Some(tab) = &place.tab
+        && !open.contains(&tab)
     {
-        open.push(c);
+        open.push(tab);
     }
     let key = tabs_key(place);
-    let close = |c: &str| {
-        let to = match place.console.as_deref() == Some(c) {
+    let close = |tab: &Tab| {
+        let to = match place.tab.as_ref() == Some(tab) {
             true => place.with(None).path(),
             false => place.path(),
         };
         format!(
             "$tabs = $tabs.filter(t => t !== '{}'); \
              localStorage.setItem('{key}', JSON.stringify($tabs)); window.location.replace('{to}')",
-            encode(c),
+            tab.key(),
         )
     };
-    let on = |c: Option<&str>| (place.console.as_deref() == c).then_some("page");
+    // Its name, while there is what it shows: a command, an agent.
+    let name = |tab: &Tab| match tab {
+        Tab::Console(c) => (commands.iter())
+            .find(|x| x["id"] == c.as_str())
+            .map(|x| text(&x["command"]).to_owned()),
+        Tab::Agent(p) => (space.into_iter().flat_map(|s| &s.agents))
+            .find(|a| a.pane == *p)
+            .map(|a| a.label.clone()),
+    };
+    let on = |tab: Option<&Tab>| (place.tab.as_ref() == tab).then_some("page");
     let html = html! {
         nav #tabs aria-label="Tabs" {
-            a.tab.on[place.console.is_none()] href=(place.with(None).path()) aria-current=[on(None)] { "Run" }
-            @for c in open {
-                @if let Some(command) = commands.iter().find(|x| x["id"] == c) {
-                    span.tab.on[place.console.as_deref() == Some(c)] {
-                        @let full = text(&command["command"]);
-                        a href=(place.with(Some(c)).path()) aria-current=[on(Some(c))] title=(full) { (short(full)) }
+            a.tab.on[place.tab.is_none()] href=(place.with(None).path()) aria-current=[on(None)] { "Run" }
+            @for tab in open {
+                @if let Some(full) = name(tab) {
+                    span.tab.on[place.tab.as_ref() == Some(tab)] {
+                        a href=(place.with(Some(tab.clone())).path()) aria-current=[on(Some(tab))] title=(full) { (short(&full)) }
                         button.close type="button" aria-label="Close the tab" title="Close the tab"
-                            data-on:click=(close(c)) { "×" }
+                            data-on:click=(close(tab)) { "×" }
                     }
                 }
             }
@@ -464,7 +523,7 @@ fn run_tab(place: &Place, space: &Space, standing: &Value) -> Markup {
                     @let (word, class) = state_word(c);
                     li {
                         span.repo.quiet { (text(&c["repo"])) }
-                        a.command href=(place.with(Some(cid)).path()) title="Open its console" {
+                        a.command href=(place.with(Some(Tab::Console(cid.to_owned()))).path()) title="Open its console" {
                             code { (text(&c["command"])) }
                         }
                         @if c["on"] == false { span.quiet { " off" } }
@@ -551,7 +610,7 @@ fn push(
 }
 
 /// `html` as a `datastar-patch-elements` event, morphed in by its id.
-fn patch(out: &mut impl Write, html: &str) -> std::io::Result<()> {
+pub(super) fn patch(out: &mut impl Write, html: &str) -> std::io::Result<()> {
     out.write_all(b"event: datastar-patch-elements\n")?;
     // SSE ends a line at \r too: one there would cut the HTML short.
     for line in html.replace("\r\n", "\n").replace('\r', "\n").lines() {
@@ -627,40 +686,59 @@ mod tests {
     }
 
     #[test]
-    fn shell_paths_name_a_project_a_workspace_and_a_console() {
-        let at = |p: &str, w: Option<&str>, c: Option<&str>| Place {
+    fn shell_paths_name_a_project_a_workspace_and_a_tab() {
+        let at = |p: &str, w: Option<&str>, tab: Option<Tab>| Place {
             project: p.into(),
             workspace: w.map(Into::into),
-            console: c.map(Into::into),
+            tab,
         };
         assert_eq!(place("my%20app"), Some(at("my app", None, None)));
         assert_eq!(place("a/g1"), Some(at("a", Some("g1"), None)));
-        let console = at("a", Some("g 1"), Some("c/1"));
+        let console = at("a", Some("g 1"), Some(Tab::Console("c/1".into())));
         assert_eq!(place("a/g%201/console/c%2F1"), Some(console.clone()));
         assert_eq!(console.path(), "/p/a/g%201/console/c%2F1");
         assert_eq!(console.with(None).path(), "/p/a/g%201");
+        let agent = at("a", Some("g1"), Some(Tab::Agent("w-1:p 2".into())));
+        assert_eq!(place("a/g1/agent/w-1%3Ap%202"), Some(agent.clone()));
+        assert_eq!(agent.path(), "/p/a/g1/agent/w-1%3Ap%202");
+        assert_eq!(Tab::parse("agent/w-1%3Ap%202"), agent.tab);
+        assert_eq!(Tab::parse("nope/x"), None);
         assert_eq!(place("a/"), None);
         assert_eq!(place("a/b/c"), None);
+        assert_eq!(place("a/b/other/c"), None);
         assert_eq!(place("a/b/console/"), None);
         assert_eq!(place(""), None);
     }
 
     #[test]
-    fn the_tab_bar_keeps_run_and_each_console_open_that_is_still_there() {
-        let place = Place { project: "p".into(), workspace: Some("w".into()), console: Some("c2".into()) };
+    fn the_tab_bar_keeps_run_and_each_tab_open_that_is_still_there() {
+        let place = Place { project: "p".into(), workspace: Some("w".into()), tab: Some(Tab::Console("c2".into())) };
         let commands = [
             serde_json::json!({ "id": "c1", "command": "make <up>" }),
             serde_json::json!({ "id": "c2", "command": "worker" }),
         ];
-        let html = tabs_region(&place, &["c1".into(), "gone".into()], &commands).html.into_string();
+        let mut w = space("w", "w", "/w");
+        w.agents.push(crate::flow::spaces::SpaceAgent {
+            pane: "p9".into(),
+            label: "<claude>".into(),
+            status: AgentStatus::Working,
+        });
+        let tabs = [
+            Tab::Console("c1".into()),
+            Tab::Console("gone".into()),
+            Tab::Agent("p9".into()),
+            Tab::Agent("left".into()),
+        ];
+        let html = tabs_region(&place, &tabs, &commands, Some(&w)).html.into_string();
         assert!(html.contains("href=\"/p/p/w\">Run</a>"), "{html}");
         assert!(html.contains("make &lt;up&gt;"), "{html}");
         assert!(html.contains("aria-current=\"page\" title=\"worker\">worker</a>"), "{html}");
-        assert!(!html.contains("gone"), "{html}");
+        assert!(html.contains("href=\"/p/p/w/agent/p9\" title=\"&lt;claude&gt;\""), "{html}");
+        assert!(!html.contains("gone") && !html.contains("left"), "{html}");
         assert_eq!(short(&"x".repeat(40)).chars().count(), TAB_NAME);
         // Closing another tab stays; closing this one goes to Run.
-        assert!(html.contains("t !== 'c1'") && html.contains("replace('/p/p/w/console/c2')"), "{html}");
-        assert!(html.contains("t !== 'c2'") && html.contains("replace('/p/p/w')"), "{html}");
+        assert!(html.contains("t !== 'console/c1'") && html.contains("replace('/p/p/w/console/c2')"), "{html}");
+        assert!(html.contains("t !== 'console/c2'") && html.contains("replace('/p/p/w')"), "{html}");
     }
 
     #[test]
@@ -728,6 +806,7 @@ mod tests {
         assert!(html.contains("&lt;b&gt;api&lt;/b&gt;"), "{html}");
         assert!(html.contains("&lt;claude&gt;"), "{html}");
         assert!(html.contains("dot blocked"), "{html}");
+        assert!(html.contains("href=\"/p/p/g1/agent/p1\""), "{html}");
         assert!(html.contains("href=\"/p/p/g2\" aria-current=\"page\""), "{html}");
         assert!(html.contains("closed"), "{html}");
         let down = side("p", None, &Err("<gone>".into())).html.into_string();
@@ -744,7 +823,7 @@ mod tests {
             { "id": "c2", "repo": "api", "command": "worker", "on": false, "state": "ended", "code": 2 },
             { "id": "c3", "repo": "other", "command": "x", "on": true, "state": "idle" },
         ]});
-        let place = Place { project: "p".into(), workspace: Some("g1".into()), console: None };
+        let place = Place { project: "p".into(), workspace: Some("g1".into()), tab: None };
         let html = run_tab(&place, &home, &standing).into_string();
         assert!(html.contains("make &lt;run&gt;"), "{html}");
         assert!(html.contains("href=\"/p/p/g1/console/c1\""), "{html}");
@@ -769,11 +848,11 @@ mod tests {
 
     #[test]
     fn the_page_keeps_its_tabs_and_listens_on_its_own_place() {
-        let at = Place { project: "my-app".into(), workspace: Some("g 1".into()), console: Some("c1".into()) };
+        let at = Place { project: "my-app".into(), workspace: Some("g 1".into()), tab: Some(Tab::Console("c1".into())) };
         let html = page(&at, "My <app>", vec![region("side", "s")]).into_string();
         assert!(html.contains("@get('/p/my-app/g%201/console/c1/events')"), "{html}");
         assert!(html.contains("localStorage.getItem('gerdr.tabs.my-app/g%201')"), "{html}");
-        assert!(html.contains("[...$tabs, 'c1']"), "{html}");
+        assert!(html.contains("[...$tabs, 'console/c1']"), "{html}");
         assert!(html.contains("<title>My &lt;app&gt; · gerdr</title>"), "{html}");
         assert!(html.contains("src=\"/datastar.js\""), "{html}");
         let first = page(&Place { project: "my-app".into(), ..Place::default() }, "x", Vec::new()).into_string();
