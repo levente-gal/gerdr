@@ -618,6 +618,77 @@ pub fn save_worktrees(root: Option<&Path>, reviews: &Worktrees) -> std::io::Resu
     crate::projects::write_atomic(&path, &bytes)
 }
 
+/// What a client asks of the review files the flow daemon keeps
+/// (ADR 0026): the repositories panel's, by project, and the worktrees'
+/// diffs'.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Ask {
+    /// Project `project`'s review.
+    Project { project: String },
+    /// Keep `review` as project `project`'s.
+    KeepProject { project: String, review: Review },
+    /// The review of the worktree at `path`, on `branch`.
+    Worktree {
+        path: PathBuf,
+        branch: Option<String>,
+    },
+    /// Keep `review` for the worktree at `path`, on `branch`.
+    KeepWorktree {
+        path: PathBuf,
+        branch: Option<String>,
+        review: Review,
+    },
+    /// Drop the reviews of the worktrees at `paths`, deleted.
+    ForgetWorktrees { paths: Vec<PathBuf> },
+}
+
+/// Answer `ask` with the files under `root` (gerdr's data folder by
+/// default), at `now`: the review asked for, empty for a keep. The
+/// worktrees' reviews of worktrees gone, on another branch or too old are
+/// dropped on the way.
+pub fn answer(root: Option<&Path>, ask: Ask, now: u64) -> Result<Review, String> {
+    let saved = |reviews: &Worktrees| {
+        save_worktrees(root, reviews).map_err(|err| format!("saving the worktrees' reviews: {err}"))
+    };
+    match ask {
+        Ask::Project { project } => Ok(load(root, &project)),
+        Ask::KeepProject { project, review } => save(root, &project, &review)
+            .map(|()| Review::default())
+            .map_err(|err| format!("saving the review: {err}")),
+        Ask::Worktree { path, branch } => {
+            let mut reviews = load_worktrees(root);
+            if reviews.prune(now, Path::is_dir)
+                && let Err(err) = saved(&reviews)
+            {
+                tracing::warn!("{err}");
+            }
+            Ok(reviews.get(&path, branch.as_deref()))
+        }
+        Ask::KeepWorktree {
+            path,
+            branch,
+            review,
+        } => {
+            let mut reviews = load_worktrees(root);
+            reviews.put(&path, branch.as_deref(), &review, now);
+            reviews.prune(now, Path::is_dir);
+            saved(&reviews).map(|()| Review::default())
+        }
+        Ask::ForgetWorktrees { paths } => {
+            let mut reviews = load_worktrees(root);
+            let mut gone = false;
+            for path in &paths {
+                gone |= reviews.forget(path);
+            }
+            if gone {
+                saved(&reviews)?;
+            }
+            Ok(Review::default())
+        }
+    }
+}
+
 #[cfg(test)]
 mod numbered_tests {
     use super::*;
@@ -930,6 +1001,50 @@ mod tests {
         assert_eq!(load_worktrees(Some(&dir)), reviews);
         save_worktrees(Some(&dir), &Worktrees::default()).unwrap();
         assert!(!worktrees_file(Some(&dir)).exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_daemon_keeps_and_answers_the_panel_and_worktree_reviews() {
+        let dir = std::env::temp_dir().join(format!("gerdr-review-ask-{}", std::process::id()));
+        let wt = dir.join("wt");
+        std::fs::create_dir_all(&wt).unwrap();
+        let review = Review {
+            comments: vec![comment(&[line(LineKind::Added, 1, "x")], "y")],
+            ..Review::default()
+        };
+        let ask = |ask: Ask| answer(Some(&dir), ask, 100).unwrap();
+        let project = || Ask::Project {
+            project: "p".into(),
+        };
+        assert!(ask(project()).is_empty());
+        ask(Ask::KeepProject {
+            project: "p".into(),
+            review: review.clone(),
+        });
+        assert_eq!(ask(project()), review);
+        let worktree = |branch: &str| Ask::Worktree {
+            path: wt.clone(),
+            branch: Some(branch.into()),
+        };
+        ask(Ask::KeepWorktree {
+            path: wt.clone(),
+            branch: Some("x".into()),
+            review: review.clone(),
+        });
+        assert_eq!(ask(worktree("x")), review);
+        assert!(ask(worktree("y")).is_empty());
+        ask(Ask::ForgetWorktrees {
+            paths: vec![wt.clone()],
+        });
+        assert!(ask(worktree("x")).is_empty());
+        assert!(!worktrees_file(Some(&dir)).exists());
+        // The wire carries what is asked.
+        let text = serde_json::to_string(&project()).unwrap();
+        assert!(matches!(
+            serde_json::from_str(&text).unwrap(),
+            Ask::Project { .. }
+        ));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

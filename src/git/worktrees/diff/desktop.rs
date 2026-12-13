@@ -1,7 +1,7 @@
 //! What a gerdr with a window adds to `diff`.
 
 use super::*;
-use crate::git::diff_read::{self, Arrived, Ticket};
+use crate::git::diff_read::{Arrived, Ticket};
 
 impl crate::Gerdr {
     /// Which diff is on show (see `Shown`).
@@ -93,8 +93,19 @@ impl crate::Gerdr {
             self.repos.kept = Some((self.project.clone(), panel));
         }
         self.repos.close_worktree();
-        let review = (self.repos.worktree_reviews(&mut ui!(self))).get(&root, branch.as_deref());
+        let read = crate::git::repos::review::Ask::Worktree {
+            path: root.clone(),
+            branch: branch.clone(),
+        };
+        let (review, unread) = match self.flow_review(read) {
+            Ok(review) => (review, false),
+            Err(why) => {
+                tracing::warn!("reading the worktree's review: {why}");
+                (Default::default(), true)
+            }
+        };
         let mut wd = WorktreeDiff::new(root, label, branch, target, workspace, review);
+        wd.diff.review_unread = unread;
         wd.home = home;
         self.repos.worktree = Some(wd);
         self.worktree_diff_read();
@@ -158,13 +169,31 @@ impl crate::Gerdr {
             return;
         };
         wd.diff.review_dirty = false;
-        let (root, branch, review) = (wd.root.clone(), wd.branch.clone(), wd.diff.review.clone());
-        let now = crate::sys::clock::now_secs();
-        let mut ui = ui!(self);
-        let reviews = self.repos.worktree_reviews(&mut ui);
-        reviews.put(&root, branch.as_deref(), &review, now);
-        reviews.prune(now, Path::is_dir);
-        save_worktree_reviews(&mut ui, reviews);
+        let (root, branch) = (wd.root.clone(), wd.branch.clone());
+        let (unread, review) = (wd.diff.review_unread, wd.diff.review.clone());
+        let read = crate::git::repos::review::Ask::Worktree {
+            path: root.clone(),
+            branch: branch.clone(),
+        };
+        let Some(review) = self.review_caught_up(unread, read, review) else {
+            return;
+        };
+        if unread && let Some(wd) = self.repos.worktree.as_mut() {
+            wd.diff.review = review.clone();
+            wd.diff.review_unread = false;
+        }
+        let keep = crate::git::repos::review::Ask::KeepWorktree {
+            path: root,
+            branch,
+            review,
+        };
+        if let Err(err) = self.flow_review(keep) {
+            tracing::warn!("saving the worktree's review: {err}");
+            self.toast(
+                format!("Couldn't save the review: {err}"),
+                crate::ui::toast::Level::Error,
+            );
+        }
     }
 
     /// Close the worktree's diff, back to the worktrees popup; a
@@ -206,23 +235,13 @@ impl crate::Gerdr {
             return;
         }
         let last = wd.diff.seen(&wd.root).cloned();
-        let Some(tx) = self.repos_sender() else {
-            return;
-        };
         let Some(ticket) = self.repos.wd_reads.want(&target) else {
             return;
         };
-        diff_read::spawn(tx, move || {
-            let got = match &target {
-                Target::Commit(root, oid) => Got::Fresh(None, commit_read(root, oid)),
-                Target::Worktree(root, against) => worktree_read(root, against, last),
-                Target::Feature(..) => unreachable!("read by feature_diff_read"),
-            };
-            crate::git::repos::RepoEvent::WorktreeDiff {
-                target,
-                ticket,
-                got,
-            }
+        self.git_work(crate::git::work::Work::WorktreeDiff {
+            target,
+            ticket,
+            last,
         });
     }
 
@@ -627,53 +646,5 @@ impl crate::Gerdr {
             wd.hover = None;
         }
         moving
-    }
-}
-
-impl crate::git::repos::Repos {
-    /// The reviews of worktrees' diffs: read when first wanted, those of
-    /// worktrees gone, on another branch or too old dropped.
-    fn worktree_reviews(
-        &mut self,
-        ui: &mut crate::ui::toast::Ui,
-    ) -> &mut crate::git::repos::review::Worktrees {
-        if self.worktree_reviews.is_none() {
-            let mut reviews = crate::git::repos::review::load_worktrees(None);
-            if reviews.prune(crate::sys::clock::now_secs(), Path::is_dir) {
-                save_worktree_reviews(ui, &reviews);
-            }
-            self.worktree_reviews = Some(reviews);
-        }
-        self.worktree_reviews.get_or_insert_default()
-    }
-
-    /// Drop the reviews of the worktrees at `paths`, deleted.
-    pub(crate) fn forget_worktree_reviews(
-        &mut self,
-        ui: &mut crate::ui::toast::Ui,
-        paths: &[PathBuf],
-    ) {
-        let reviews = self.worktree_reviews(ui);
-        let mut gone = false;
-        for path in paths {
-            gone |= reviews.forget(path);
-        }
-        if gone {
-            save_worktree_reviews(ui, reviews);
-        }
-    }
-}
-
-/// Write the worktrees' reviews, saying so when that fails.
-fn save_worktree_reviews(
-    ui: &mut crate::ui::toast::Ui,
-    reviews: &crate::git::repos::review::Worktrees,
-) {
-    if let Err(err) = crate::git::repos::review::save_worktrees(None, reviews) {
-        tracing::warn!("saving the worktrees' reviews: {err}");
-        ui.toast(
-            format!("Couldn't save the review: {err}"),
-            crate::ui::toast::Level::Error,
-        );
     }
 }

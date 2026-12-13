@@ -2,7 +2,8 @@
 //! main worktree to another branch or a new one, pull (fast-forward only),
 //! push (never forced, asked first), and its uncommitted changes as a
 //! read-only diff. Nothing here commits, stashes or discards: that stays
-//! in a gerdr window's repositories panel.
+//! in a gerdr window's repositories panel. The flow daemon does the git
+//! work (ADR 0026), its checks the same as a window's.
 
 use std::path::Path;
 
@@ -14,7 +15,10 @@ use crate::{
     features::stages::code_review_flow::{FILE_LINES, binary, hunks_json},
     git::{
         self, GitStatus, InProgress,
-        runner::{self, Failed, Failure, Pull},
+        diff_read::Got,
+        repos::{BatchKind, Job, RepoEvent, batches::Task},
+        runner::{Failed, Failure, Pull, Verdict},
+        work::Work,
     },
     projects::run_commands::Ask,
 };
@@ -29,9 +33,77 @@ fn op_name(op: InProgress) -> &'static str {
     }
 }
 
+/// Have the flow daemon do `work`, and wait for what it comes to.
+fn ask(work: Work) -> Result<RepoEvent, String> {
+    #[cfg(test)]
+    return crate::git::work::wait(work).ok_or_else(|| "no answer".into());
+    #[cfg(not(test))]
+    super::flow_link::git(work)
+}
+
+/// The status of the checkout at `dir`; none when it isn't one, or the
+/// flow daemon couldn't read it.
+fn status(dir: &Path) -> Option<GitStatus> {
+    let dirs = vec![dir.to_owned()];
+    match ask(Work::Status { dirs }) {
+        Ok(RepoEvent::Status { mut git, .. }) => git.remove(dir),
+        Ok(other) => {
+            tracing::warn!("web: a status read told {other:?}");
+            None
+        }
+        Err(why) => {
+            tracing::warn!("web: reading {}: {why}", dir.display());
+            None
+        }
+    }
+}
+
+/// Run `kind` in the checkout at `dir`, standing as `status`: done, or how
+/// it failed.
+fn run(dir: &Path, status: &GitStatus, kind: BatchKind) -> Result<(), Failed> {
+    let job = Job {
+        root: dir.to_owned(),
+        files: Vec::new(),
+    };
+    let tasks = vec![Task::new(0, kind, job, status, None)];
+    let stopped = |why: String| Failed {
+        failure: Failure::Other,
+        why,
+        log: Vec::new(),
+    };
+    match ask(Work::Batch { id: 0, tasks }) {
+        Ok(RepoEvent::Finished { result, .. }) => result.map(|_| ()),
+        Ok(other) => Err(stopped(format!("git told {other:?}"))),
+        Err(why) => Err(stopped(why)),
+    }
+}
+
+/// The check a window makes before `kind` in the checkout at `dir`.
+fn check(dir: &Path, status: &GitStatus, kind: BatchKind) -> Verdict {
+    let job = Job {
+        root: dir.to_owned(),
+        files: Vec::new(),
+    };
+    let asked = Work::Check {
+        id: 0,
+        kind,
+        jobs: vec![job],
+        found: Vec::new(),
+        probes: vec![(dir.to_owned(), status.clone())],
+        fetches: Vec::new(),
+    };
+    match ask(asked) {
+        Ok(RepoEvent::Checked { mut verdicts, .. }) => verdicts
+            .pop()
+            .map_or(Verdict::Blocked("nothing was checked".into()), |(_, v)| v),
+        Ok(other) => Verdict::Blocked(format!("the check told {other:?}")),
+        Err(why) => Verdict::Blocked(why),
+    }
+}
+
 /// Repository `r` as the project page lists it.
 pub(super) fn line(r: &Found, shown: &str) -> Value {
-    let Some(status) = git::status(&r.main) else {
+    let Some(status) = status(&r.main) else {
         return json!({ "name": r.name, "folder": shown, "error": "Not a git repository" });
     };
     json!({
@@ -80,10 +152,24 @@ pub(super) fn page(id: &str, name: &str, file: &str) -> Reply {
         Ok(repo) => repo,
         Err(reply) => return reply,
     };
-    let Some(status) = git::status(&repo.main) else {
+    let Some(status) = status(&repo.main) else {
         return Reply::error(404, "Not a git repository");
     };
-    let (diffs, _) = runner::repo_diff_read(&repo.main, &status.changes, None);
+    let read = Work::Diffs {
+        root: repo.main.clone(),
+        changes: status.changes.clone(),
+        head: None,
+        last: None,
+        ticket: 0,
+    };
+    let diffs = match ask(read) {
+        Ok(RepoEvent::Diffs {
+            got: Got::Fresh(_, files),
+            ..
+        }) => files,
+        Ok(_) => Vec::new(),
+        Err(why) => return refused(why),
+    };
     let files: Vec<Value> = (diffs.iter())
         .map(|d| {
             let mut out = json!({
@@ -110,16 +196,8 @@ pub(super) fn page(id: &str, name: &str, file: &str) -> Reply {
     Reply::json(&out)
 }
 
-/// `paths`, named: the first three and how many more.
-fn files(paths: &[String]) -> String {
-    let mut said = paths.iter().take(3).cloned().collect::<Vec<_>>().join(", ");
-    if paths.len() > 3 {
-        said += &format!(" and {} more", paths.len() - 3);
-    }
-    said
-}
-
-/// Why repository `name` can't switch to `branch` now, if it can't.
+/// Why repository `name` can't switch to `branch` now, if it can't: as
+/// it stands, then the check a window makes.
 fn switch_refusal(dir: &Path, name: &str, status: &GitStatus, branch: &str) -> Option<String> {
     if let Some(op) = status.op {
         let op = op_name(op);
@@ -134,27 +212,10 @@ fn switch_refusal(dir: &Path, name: &str, status: &GitStatus, branch: &str) -> O
     if !known(&status.local_branches) && !known(&status.remote_branches) {
         return Some(format!("{name} has no branch {branch}"));
     }
-    if let Some(at) = git::checked_out_in(dir, branch) {
-        let at = super::manage::shown(&at);
-        return Some(format!("{branch} is checked out in {at}"));
+    match check(dir, status, BatchKind::Branch(branch.to_owned())) {
+        Verdict::Blocked(why) => Some(format!("{name}: {why}")),
+        _ => None,
     }
-    let dirty: Vec<String> = status.changes.iter().map(|c| c.path.clone()).collect();
-    let target = match known(&status.local_branches) {
-        true => branch.to_owned(),
-        false => format!("{}/{branch}", status.remote.as_deref().unwrap_or("origin")),
-    };
-    let blockers = runner::switch_blockers(dir, &target, &dirty);
-    (!blockers.is_empty()).then(|| {
-        let (files, verb) = (
-            files(&blockers),
-            if blockers.len() == 1 {
-                "differs"
-            } else {
-                "differ"
-            },
-        );
-        format!("{files} {verb} on {branch}: commit or stash in a gerdr window first")
-    })
 }
 
 /// Why a new branch `branch` can't be made in repository `name`.
@@ -176,6 +237,7 @@ fn create_refusal(name: &str, status: &GitStatus, branch: &str) -> Option<String
 /// A git operation's failure as the page says it.
 fn failed(failed: Failed) -> String {
     match failed.failure {
+        Failure::CheckedOut(at) => format!("It is checked out in {}", super::manage::shown(&at)),
         Failure::Diverged => {
             "The branch and its upstream both have new commits: pull in a gerdr window".into()
         }
@@ -213,7 +275,7 @@ pub(super) fn act(id: &str, name: &str, what: &str, branch: &str, confirm: bool)
         Err(reply) => return reply,
     };
     let dir = repo.main.as_path();
-    let Some(status) = git::status(dir) else {
+    let Some(status) = status(dir) else {
         return refused(format!("Couldn't read {name}"));
     };
     let on = status.branch.clone().unwrap_or_default();
@@ -223,7 +285,7 @@ pub(super) fn act(id: &str, name: &str, what: &str, branch: &str, confirm: bool)
                 return refused(why);
             }
             (
-                runner::switch_or_create(dir, branch),
+                run(dir, &status, BatchKind::Branch(branch.to_owned())),
                 format!("{name} is on {branch}"),
             )
         }
@@ -232,9 +294,15 @@ pub(super) fn act(id: &str, name: &str, what: &str, branch: &str, confirm: bool)
                 return refused(why);
             }
             let said = format!("{name} is on the new branch {branch}");
-            (runner::switch_or_create(dir, branch), said)
+            (
+                run(dir, &status, BatchKind::Branch(branch.to_owned())),
+                said,
+            )
         }
-        "pull" => (runner::pull(dir, Pull::FastForward), format!("Pulled {on}")),
+        "pull" => (
+            run(dir, &status, BatchKind::Pull(Pull::FastForward)),
+            format!("Pulled {on}"),
+        ),
         "push" => {
             if status.upstream.is_some() && status.ahead == 0 {
                 return refused(format!("{on} has no commits to push"));
@@ -249,7 +317,8 @@ pub(super) fn act(id: &str, name: &str, what: &str, branch: &str, confirm: bool)
                 let asks = json!({ "title": format!("Push {on}?"), "body": body, "go": "Push" });
                 return Reply::json(&json!({ "said": [], "asks": asks }));
             }
-            (runner::push(dir, None, false), format!("Pushed {on}"))
+            let push = BatchKind::Push { force: false };
+            (run(dir, &status, push), format!("Pushed {on}"))
         }
         _ => return Reply::error(400, "Bad request"),
     };
@@ -295,7 +364,7 @@ mod tests {
         std::fs::write(dir.join("a"), "2").unwrap();
         git(dir, &["commit", "-qam", "two"]);
         git(dir, &["switch", "-q", "main"]);
-        let status = || git::status(dir).unwrap();
+        let status = || status(dir).unwrap();
         let why = |b: &str| switch_refusal(dir, "api", &status(), b);
         assert_eq!(why("main").as_deref(), Some("api is on main already"));
         assert_eq!(why("nope").as_deref(), Some("api has no branch nope"));
@@ -304,30 +373,19 @@ mod tests {
         std::fs::write(dir.join("a"), "3").unwrap();
         assert_eq!(
             why("other").as_deref(),
-            Some("a differs on other: commit or stash in a gerdr window first")
+            Some("api: a differ on other: commit or stash them first")
         );
         std::fs::write(dir.join("a"), "1").unwrap();
-        // Out in another worktree.
-        let wt = tmp.0.join("wt");
-        git(
-            dir,
-            &["worktree", "add", "-q", wt.to_str().unwrap(), "other"],
+        // Switched: the daemon's batch did it.
+        assert_eq!(
+            run(dir, &status(), BatchKind::Branch("other".into())),
+            Ok(())
         );
-        assert!(why("other").is_some_and(|w| w.starts_with("other is checked out in")));
-        git(
-            dir,
-            &["worktree", "remove", "--force", wt.to_str().unwrap()],
-        );
+        assert_eq!(status().branch.as_deref(), Some("other"));
+        git(dir, &["switch", "-q", "main"]);
         // A new branch: a name taken, or not a name.
         assert!(create_refusal("api", &status(), "other").is_some());
         assert!(create_refusal("api", &status(), "a b").is_some());
         assert_eq!(create_refusal("api", &status(), "feat/x"), None);
-    }
-
-    #[test]
-    fn files_names_three_and_counts_the_rest() {
-        let all: Vec<String> = ["a", "b", "c", "d", "e"].map(String::from).to_vec();
-        assert_eq!(files(&all[..2]), "a, b");
-        assert_eq!(files(&all), "a, b, c and 2 more");
     }
 }

@@ -483,6 +483,37 @@ pub(crate) fn keep_project(request: Request) -> Result<Kept, String> {
     }
 }
 
+/// How long a piece of git work may take: a push or a pull over a slow
+/// network included.
+#[cfg_attr(test, allow(dead_code))]
+const GIT_TIME: Duration = Duration::from_secs(120);
+
+/// Have the flow daemon do `work` in git (ADR 0026), on a connection of
+/// its own, and wait for what it comes to (`work::ends_work`).
+// shortcut: the page waits on its git work; the rewrite's git tab (W5)
+// is told as it goes instead.
+#[cfg_attr(test, allow(dead_code))]
+pub(crate) fn git(work: crate::git::work::Work) -> Result<crate::git::repos::RepoEvent, String> {
+    use std::io::BufRead;
+    let (mut read, mut write) = hello()?.into_parts();
+    (read.get_ref().set_read_timeout(Some(GIT_TIME))).map_err(|e| e.to_string())?;
+    crate::flow::client::git_ask(&mut write, &work).map_err(|e| e.to_string())?;
+    let mut line = String::new();
+    loop {
+        line.clear();
+        match read.read_line(&mut line) {
+            Ok(0) => return Err("The flow daemon went away".into()),
+            Err(err) => return Err(format!("git took too long: {err}")),
+            Ok(_) => {}
+        }
+        if let Ok(Reply::Git { event }) = serde_json::from_str::<Reply>(&line)
+            && crate::git::work::ends_work(&event)
+        {
+            return Ok(*event);
+        }
+    }
+}
+
 /// Do `ask` of project `project`'s run commands: what it answers.
 pub(crate) fn run_commands(
     project: &str,

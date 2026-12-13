@@ -473,6 +473,9 @@ pub struct DiffView {
     /// `review_dirty`.
     pub(crate) review: Review,
     pub(crate) review_dirty: bool,
+    /// What was kept of the review couldn't be read: before a save, it is
+    /// read again and the comments written since added (`review_caught_up`).
+    pub(crate) review_unread: bool,
     /// The line cursor, once moved or clicked.
     pub(crate) cursor: Option<Cursor>,
     /// The comment being written.

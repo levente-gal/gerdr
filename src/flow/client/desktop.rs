@@ -721,6 +721,25 @@ impl Gerdr {
         None
     }
 
+    /// Ask the flow daemon `ask` of the review files it keeps (ADR 0026):
+    /// the review asked for, else why not; a daemon down is raised as such.
+    pub(crate) fn flow_review(
+        &mut self,
+        ask: crate::git::repos::review::Ask,
+    ) -> Result<crate::git::repos::review::Review, String> {
+        match self.flow.call(&Request::Review { ask }, COMMAND_TIME) {
+            Ok(Reply::Done { value, .. }) => {
+                serde_json::from_value(value).map_err(|e| e.to_string())
+            }
+            Ok(Reply::Error { why }) => Err(why),
+            Ok(other) => Err(unexpected(&other)),
+            Err(err) => {
+                self.flow_down();
+                Err(err)
+            }
+        }
+    }
+
     /// Take record `held` from the daemon in place of the one here, unless
     /// it is already the one here. `told`: what the user is told it changed.
     fn flow_take(&mut self, held: Held, told: Option<String>) {
@@ -794,6 +813,11 @@ impl Gerdr {
         self.flow_start();
     }
 
+    /// A daemon was started, and isn't listening yet.
+    pub(crate) fn flow_starting(&self) -> bool {
+        self.flow.starting
+    }
+
     /// Whether the daemon was found not running, and not started since.
     pub(crate) fn flow_is_down(&self) -> bool {
         self.flow.told
@@ -801,12 +825,12 @@ impl Gerdr {
 
     /// Say the daemon isn't running: with a toast unless one is shown, and
     /// in the problems until it runs again.
-    fn flow_down(&mut self) {
+    pub(crate) fn flow_down(&mut self) {
         self.flow_rejoin();
         if !std::mem::replace(&mut self.flow.told, true) {
             crate::problems::report(
                 PROBLEM,
-                "The flow daemon isn't running: features and projects aren't saved until it runs again",
+                "The flow daemon isn't running: features and projects aren't saved, and git isn't read or run, until it runs again",
             );
         }
         if self.ui.toasts.iter().any(|t| t.text == NOT_RUNNING) {

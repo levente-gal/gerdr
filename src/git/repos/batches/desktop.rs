@@ -9,10 +9,10 @@ use crate::ui::pointer::Grab;
 use crate::ui::tooltip::Tooltip;
 use crate::{
     Drag, Gerdr,
-    chrome::{DetailTab, RepoMark, ReposHit, TreeLine},
+    chrome::{RepoMark, ReposHit, TreeLine},
     git::{
-        diff_read::{self as diff_read, Got, Seen},
-        repos::{Found, MarkAt, MarkCommits, Outcome, Panel, RepoEvent, review},
+        repos::{MarkAt, MarkCommits, Outcome, Panel, RepoEvent, review},
+        work::Work,
     },
     keys::ModifiersState,
     panes::desktop,
@@ -72,8 +72,14 @@ impl Gerdr {
             Some((project, panel)) if project == self.project => panel,
             _ => {
                 let mut panel = Panel::new(&self.repos.items);
-                if let Some(id) = &self.project {
-                    panel.diff.review = review::load(None, id);
+                if let Some(project) = self.project.clone() {
+                    match self.flow_review(review::Ask::Project { project }) {
+                        Ok(review) => panel.diff.review = review,
+                        Err(why) => {
+                            tracing::warn!("reading the review: {why}");
+                            panel.diff.review_unread = true;
+                        }
+                    }
                 }
                 panel
             }
@@ -216,12 +222,56 @@ impl Gerdr {
     }
 
     fn repos_save_review(&mut self) {
-        let (Some(panel), Some(id)) = (self.repos.panel.as_ref(), self.project.as_deref()) else {
+        let (Some(panel), Some(project)) = (self.repos.panel.as_ref(), self.project.clone()) else {
             return;
         };
-        if let Err(err) = review::save(None, id, &panel.diff.review) {
+        let (unread, review) = (panel.diff.review_unread, panel.diff.review.clone());
+        let read = review::Ask::Project {
+            project: project.clone(),
+        };
+        let Some(review) = self.review_caught_up(unread, read, review) else {
+            return;
+        };
+        if unread && let Some(panel) = self.repos.panel.as_mut() {
+            panel.diff.review = review.clone();
+            panel.diff.review_unread = false;
+        }
+        if let Err(err) = self.flow_review(review::Ask::KeepProject { project, review }) {
             tracing::warn!("saving the review: {err}");
             self.toast(format!("Couldn't save the review: {err}"), Level::Error);
+        }
+    }
+
+    /// `review` as it is to be kept. When what was kept of it couldn't be
+    /// read before (`unread`), it is read now (`read`) and the comments
+    /// written since are added; `None`, the user told, while it still
+    /// can't be: saving then would lose what was kept.
+    pub(crate) fn review_caught_up(
+        &mut self,
+        unread: bool,
+        read: review::Ask,
+        review: review::Review,
+    ) -> Option<review::Review> {
+        if !unread {
+            return Some(review);
+        }
+        match self.flow_review(read) {
+            Ok(mut kept) => {
+                for comment in review.comments {
+                    if !kept.comments.contains(&comment) {
+                        kept.comments.push(comment);
+                    }
+                }
+                Some(kept)
+            }
+            Err(why) => {
+                tracing::warn!("reading the review: {why}");
+                self.toast(
+                    format!("Couldn't save the review: what was kept couldn't be read: {why}"),
+                    Level::Error,
+                );
+                None
+            }
         }
     }
 
@@ -281,22 +331,15 @@ impl Gerdr {
         if roots.is_empty() || self.repo_jobs.fetches > 0 {
             return;
         }
-        let Some(tx) = self.repos_sender() else {
-            return;
-        };
-        self.repo_jobs.fetches += 1;
-        std::thread::spawn(move || {
-            std::thread::scope(|scope| {
-                for (root, key) in &roots {
-                    scope.spawn(move || fetch_in_turn(root, key));
-                }
-            });
-            let _ = tx.send(RepoEvent::Fetched);
-        });
+        if self.git_work(Work::Fetch { roots }) {
+            self.repo_jobs.fetches += 1;
+        }
     }
 
-    /// Where the threads send what they came to; set up the first time.
-    pub(crate) fn repos_sender(&mut self) -> Option<channel::Sender<RepoEvent>> {
+    /// Have the flow daemon do `work` (ADR 0026); what it comes to is
+    /// handled as a `RepoEvent`. False when it couldn't be asked: the
+    /// daemon isn't running.
+    pub(crate) fn git_work(&mut self, work: Work) -> bool {
         if self.repo_jobs.done.is_none() {
             let (tx, rx) = channel::channel::<RepoEvent>();
             let inserted = self.loop_handle.insert_source(rx, |event, _, state| {
@@ -304,15 +347,88 @@ impl Gerdr {
                     state.repos_event(event);
                 }
             });
-            match inserted {
-                Ok(_) => self.repo_jobs.done = Some(tx),
+            if let Err(err) = inserted {
+                tracing::warn!("repositories panel: {err}");
+                return false;
+            }
+            self.repo_jobs.done = Some(tx);
+        }
+        // A link gone since is made again, once.
+        for _ in 0..2 {
+            if self.repo_jobs.link.is_none() {
+                let Some(tx) = self.repo_jobs.done.clone() else {
+                    return false;
+                };
+                let lost = tx.clone();
+                let tell: crate::git::work::Tell = Arc::new(move |event| {
+                    let _ = tx.send(event);
+                });
+                match crate::flow::client::git_link(tell, move || {
+                    let _ = lost.send(RepoEvent::Lost);
+                }) {
+                    Ok(link) => self.repo_jobs.link = Some(link),
+                    Err(why) => {
+                        tracing::debug!("git work: no flow daemon: {why}");
+                        // One being started is waited for: the next round asks it.
+                        if !self.flow_starting() {
+                            self.flow_down();
+                        }
+                        return false;
+                    }
+                }
+            }
+            let Some(link) = self.repo_jobs.link.as_mut() else {
+                return false;
+            };
+            match crate::flow::client::git_ask(link, &work) {
+                Ok(()) => return true,
                 Err(err) => {
-                    tracing::warn!("repositories panel: {err}");
-                    return None;
+                    tracing::info!("git work: the link went: {err}");
+                    self.repo_jobs.link = None;
                 }
             }
         }
-        self.repo_jobs.done.clone()
+        false
+    }
+
+    /// The link to the flow daemon went away: what it was doing won't be
+    /// told, so nothing waits on it any more; a batch's repositories not
+    /// done fail.
+    fn git_lost(&mut self) {
+        self.repo_jobs.link = None;
+        self.repo_jobs.turns.clear();
+        self.repo_jobs.fetches = 0;
+        self.repo_jobs.checking = None;
+        self.git.pending = false;
+        self.ci.pending = false;
+        self.repos.reading = None;
+        self.repos.diff_reads = Default::default();
+        self.repos.wd_reads = Default::default();
+        self.repos
+            .mark_commits
+            .retain(|_, read| read.commits.is_some());
+        if let Some(dialog) = self.repos.identity.as_mut().filter(|d| d.saving) {
+            dialog.saving = false;
+            dialog.error = Some("The flow daemon stopped; try again.".into());
+        }
+        let left: Vec<(u64, PathBuf)> = (self.repos.batch.iter())
+            .chain(&self.repos.background)
+            .flat_map(|b| {
+                (b.runs.iter())
+                    .filter(|r| !r.state.over())
+                    .map(|r| (b.id, r.root.clone()))
+            })
+            .collect();
+        for (batch, root) in left {
+            self.repos_event(RepoEvent::Finished {
+                batch,
+                root,
+                result: Err(blocked("the flow daemon stopped")),
+                before: None,
+                after: None,
+                staged_apart: Vec::new(),
+            });
+        }
     }
 
     /// The panel's state brought in line with the last Git status read,
@@ -337,7 +453,7 @@ impl Gerdr {
     /// What the panel's steps need of the shell, now.
     fn repos_step_env(&mut self) -> Env {
         Env {
-            reads: self.repos_sender().is_some(),
+            reads: true,
             ..self.repos_env()
         }
     }
@@ -376,45 +492,20 @@ impl Gerdr {
 
     /// Read `wanted`, each repository's diff on its own thread.
     fn repos_read_diffs(&mut self, wanted: Vec<(DiffWanted, Ticket)>) {
-        let Some(tx) = self.repos_sender() else {
-            return;
-        };
         for ((root, changes, head, last), ticket) in wanted {
-            diff_read::spawn(tx.clone(), move || {
-                // Taken before the diff is read: a change during it reads
-                // again next.
-                let seen = Seen::of(&root, &changes, head.into_iter().collect());
-                let got = match Seen::same(seen.as_ref(), last.as_ref()) {
-                    true => Got::Same,
-                    false => {
-                        let (files, failed) = runner::repo_diff_read(&root, &changes, None);
-                        // A failed read doesn't stand: the next reads again.
-                        Got::Fresh(seen.filter(|_| !failed), files)
-                    }
-                };
-                RepoEvent::Diffs { root, ticket, got }
+            self.git_work(Work::Diffs {
+                root,
+                changes,
+                head,
+                last,
+                ticket,
             });
         }
     }
 
     /// Read the log or stashes `key` is for, on its own thread.
     fn repos_read_detail(&mut self, key: DetailKey) {
-        let Some(tx) = self.repos_sender() else {
-            return;
-        };
-        std::thread::spawn(move || {
-            let (text, oids) = match key.tab {
-                DetailTab::Diff => (String::new(), Vec::new()),
-                DetailTab::Log => {
-                    let lines = runner::log_upstream(&key.root).lines();
-                    let text = lines.iter().map(|(l, _)| l.as_str());
-                    let text = text.collect::<Vec<_>>().join("\n");
-                    (text, lines.into_iter().map(|(_, oid)| oid).collect())
-                }
-                DetailTab::Stashes => runner::stash_list(&key.root),
-            };
-            let _ = tx.send(RepoEvent::Detail { key, text, oids });
-        });
+        self.git_work(Work::Detail { key });
     }
 
     /// A key while the panel has the keyboard; what to do once the
@@ -755,28 +846,13 @@ impl Gerdr {
             }
             _ => {}
         }
-        let Some(tx) = self.repos_sender() else {
-            return Vec::new();
-        };
         let reading = MarkCommits {
             at: at.clone(),
             commits: None,
         };
-        self.repos.mark_commits.insert(key, reading);
-        std::thread::spawn(move || {
-            let range = if ahead {
-                "@{upstream}..HEAD"
-            } else {
-                "HEAD..@{upstream}"
-            };
-            let commits = runner::commits_between(&root, range, MARK_COMMITS);
-            let _ = tx.send(RepoEvent::MarkCommits {
-                root,
-                ahead,
-                at,
-                commits,
-            });
-        });
+        if self.git_work(Work::MarkCommits { root, ahead, at }) {
+            self.repos.mark_commits.insert(key, reading);
+        }
         Vec::new()
     }
 
@@ -1001,7 +1077,11 @@ impl Gerdr {
             Outcome::Cut(edit) => self.repos_cut(edit),
             Outcome::Yank(edit) => self.repos_yank(edit),
             Outcome::Paste(put) => self.repos_paste(put),
-            Outcome::Stop => self.repos.stop_batches(&self.repo_jobs),
+            Outcome::Stop => {
+                for id in self.repos.stop_batches() {
+                    self.git_work(Work::Stop { id });
+                }
+            }
             Outcome::OpenCommit { root, oid, line } => self.open_commit_diff(root, oid, line),
             Outcome::Refresh => {
                 self.refresh_git();
@@ -1243,48 +1323,28 @@ impl Gerdr {
         if switching && found.is_empty() && clean {
             return self.start_batch(kind, jobs);
         }
-        let Some(tx) = self.repos_sender() else {
-            return;
-        };
         let id = self.repo_jobs.next_id;
+        let label = kind.label().to_lowercase();
+        let fetching = !fetches.is_empty();
+        let asked = Work::Check {
+            id,
+            kind,
+            jobs,
+            found,
+            probes,
+            fetches,
+        };
+        if !self.git_work(asked) {
+            return;
+        }
         self.repo_jobs.next_id += 1;
         self.repo_jobs.checking = Some(id);
-        if !fetches.is_empty() {
+        if fetching {
             self.repo_jobs.fetches += 1;
         }
         if let Some(panel) = self.repos.panel.as_mut() {
-            panel.error = Some(format!("Checking {}…", kind.label().to_lowercase()));
+            panel.error = Some(format!("Checking {label}…"));
         }
-        std::thread::spawn(move || {
-            let mut verdicts = found;
-            if !fetches.is_empty() {
-                std::thread::scope(|scope| {
-                    for (root, key) in &fetches {
-                        scope.spawn(move || fetch_in_turn(root, key));
-                    }
-                });
-                let _ = tx.send(RepoEvent::Fetched);
-            }
-            std::thread::scope(|scope| {
-                let kind = &kind;
-                let handles: Vec<_> = probes
-                    .iter()
-                    .map(|(root, status)| scope.spawn(move || verdict(kind, root, status)))
-                    .collect();
-                for ((root, _), handle) in probes.iter().zip(handles) {
-                    let verdict = handle
-                        .join()
-                        .unwrap_or_else(|_| Verdict::Blocked("the check failed".into()));
-                    verdicts.push((root.clone(), verdict));
-                }
-            });
-            let _ = tx.send(RepoEvent::Checked {
-                id,
-                kind,
-                jobs,
-                verdicts,
-            });
-        });
     }
 
     /// Before creating branch `name` in `jobs`, off the event loop: fetch
@@ -1311,49 +1371,27 @@ impl Gerdr {
                 .map(|i| (i.root.clone(), i.status.common_dir.clone()))
                 .collect(),
         );
-        let Some(tx) = self.repos_sender() else {
-            return;
-        };
         let id = self.repo_jobs.next_id;
+        let said = format!("Fetching to look for {name}…");
+        let fetching = !fetches.is_empty();
+        let asked = Work::LookFor {
+            id,
+            name,
+            jobs,
+            probes,
+            fetches,
+        };
+        if !self.git_work(asked) {
+            return;
+        }
         self.repo_jobs.next_id += 1;
         self.repo_jobs.checking = Some(id);
-        if !fetches.is_empty() {
+        if fetching {
             self.repo_jobs.fetches += 1;
         }
         if let Some(panel) = self.repos.panel.as_mut() {
-            panel.error = Some(format!("Fetching to look for {name}…"));
+            panel.error = Some(said);
         }
-        std::thread::spawn(move || {
-            if !fetches.is_empty() {
-                std::thread::scope(|scope| {
-                    for (root, key) in &fetches {
-                        scope.spawn(move || fetch_in_turn(root, key));
-                    }
-                });
-                let _ = tx.send(RepoEvent::Fetched);
-            }
-            let have = probes
-                .iter()
-                .filter_map(|(root, remote, on)| {
-                    let found = if on.as_deref() == Some(name.as_str()) {
-                        Found::On
-                    } else if runner::has_ref(root, &format!("refs/heads/{name}")) {
-                        Found::Local
-                    } else {
-                        let remote = remote.as_ref()?;
-                        let at = format!("refs/remotes/{remote}/{name}");
-                        runner::has_ref(root, &at).then(|| Found::Remote(remote.clone()))?
-                    };
-                    Some((root.clone(), found))
-                })
-                .collect();
-            let _ = tx.send(RepoEvent::Found {
-                id,
-                name,
-                jobs,
-                have,
-            });
-        });
     }
 
     /// Run `kind` over `jobs`, a few repositories at a time, off the event
@@ -1377,13 +1415,10 @@ impl Gerdr {
                 ),
             );
         }
-        let Some(tx) = self.repos_sender() else {
-            return;
-        };
         let id = self.repo_jobs.next_id;
         self.repo_jobs.next_id += 1;
         let previous = self.repos.batch.take();
-        let mut tasks = VecDeque::new();
+        let mut tasks = Vec::new();
         let mut runs = Vec::new();
         for job in jobs {
             let Some(item) = self.repos.items.iter().find(|i| i.root == job.root) else {
@@ -1402,16 +1437,7 @@ impl Gerdr {
                 _ => None,
             };
             let status = &item.status;
-            tasks.push_back(Task {
-                batch: id,
-                kind: kind.clone(),
-                job: job.clone(),
-                remote: status.remote.clone(),
-                base: base_of(status),
-                op: status.op,
-                undo,
-                common: status.common_dir.clone(),
-            });
+            tasks.push(Task::new(id, kind.clone(), job.clone(), status, undo));
             runs.push(RepoRun {
                 root: job.root.clone(),
                 job,
@@ -1426,12 +1452,13 @@ impl Gerdr {
             self.repos.batch = previous;
             return;
         }
-        let threads = tasks.len().min(BATCH_THREADS);
+        if !self.git_work(Work::Batch { id, tasks }) {
+            self.repos.batch = previous;
+            return;
+        }
         if let Some(previous) = previous.filter(|b| !b.finished()) {
             self.repos.background.push(previous);
         }
-        let stop = Arc::new(AtomicBool::new(false));
-        self.repo_jobs.stops.insert(id, stop.clone());
         self.repos.batch = Some(Batch {
             id,
             kind,
@@ -1442,81 +1469,16 @@ impl Gerdr {
         if let Some(panel) = self.repos.panel.as_mut() {
             panel.error = None;
         }
-        let queue = Arc::new(Mutex::new(Queue {
-            tasks,
-            busy: Vec::new(),
-        }));
-        for _ in 0..threads {
-            let (queue, tx, stop) = (queue.clone(), tx.clone(), stop.clone());
-            std::thread::spawn(move || {
-                while let Some(task) = Queue::next(&queue) {
-                    let root = task.job.root.clone();
-                    let step = |what: &str| {
-                        let _ = tx.send(RepoEvent::Step {
-                            batch: task.batch,
-                            root: root.clone(),
-                            what: what.to_owned(),
-                        });
-                    };
-                    // What its commands wait for is said too; stopped,
-                    // they are killed.
-                    let say = {
-                        let (tx, batch, root) = (tx.clone(), task.batch, root.clone());
-                        move |what: &str| {
-                            // "": a wait is over; the next step says what runs.
-                            if what.is_empty() {
-                                return;
-                            }
-                            let _ = tx.send(RepoEvent::Step {
-                                batch,
-                                root: root.clone(),
-                                what: what.to_owned(),
-                            });
-                        }
-                    };
-                    runner::watch(Some(runner::Watch {
-                        stop: stop.clone(),
-                        say: Box::new(say),
-                    }));
-                    // A fetch of the panel's own, or a check's, may run
-                    // there still: the wait says so through `say`.
-                    let key = task.common.clone().unwrap_or_else(|| root.clone());
-                    let what = format!("the {}", task.kind.label().to_lowercase());
-                    let turn = Turn::take_unless_stopped(&key, &what);
-                    let stopped = turn.is_none() || stop.load(AtomicOrdering::Relaxed);
-                    let before = (!stopped).then(|| runner::head(&root)).flatten();
-                    let result = match stopped {
-                        true => Err(blocked(runner::STOPPED)),
-                        false => perform(&task, &step),
-                    };
-                    let after = (!stopped).then(|| runner::head(&root)).flatten();
-                    let committed = matches!(
-                        task.kind,
-                        BatchKind::Commit { .. } | BatchKind::Amend { .. }
-                    );
-                    let staged_apart = match result.is_ok() && committed {
-                        true => runner::staged_apart(&root, &task.job.files),
-                        false => Vec::new(),
-                    };
-                    runner::watch(None);
-                    drop(turn);
-                    Queue::done(&queue, &task);
-                    let _ = tx.send(RepoEvent::Finished {
-                        batch: task.batch,
-                        root,
-                        result,
-                        before,
-                        after,
-                        staged_apart,
-                    });
-                }
-            });
-        }
     }
 
     /// A thread's news.
     fn repos_event(&mut self, event: RepoEvent) {
         match event {
+            RepoEvent::Status { asked, git } => self.git_read(asked, git),
+            RepoEvent::Lost => self.git_lost(),
+            RepoEvent::Turns(turns) => self.repo_jobs.turns = turns,
+            RepoEvent::Ci(read) => self.ci_done(read),
+            RepoEvent::Worktree(done) => self.worktree_work_done(*done),
             RepoEvent::IdentityGuess { serial, guess } => self.repos.identity_guess(serial, guess),
             RepoEvent::IdentitySaved { serial, result } => self.identity_saved(serial, result),
             RepoEvent::Step { batch, root, what } => {
@@ -1580,11 +1542,9 @@ impl Gerdr {
                     .as_ref()
                     .is_some_and(|b| b.id == batch && b.finished())
                 {
-                    self.repo_jobs.stops.remove(&batch);
                     self.batch_finished();
                 }
-                self.repos
-                    .background_finished(&mut ui!(self), &mut self.repo_jobs, batch);
+                self.repos.background_finished(&mut ui!(self), batch);
                 self.refresh_git();
             }
             RepoEvent::Checked {
@@ -1757,15 +1717,9 @@ impl Gerdr {
     /// Put the staged copy of `files` of the checkout at `root` back to
     /// HEAD's, off the event loop; said in a toast.
     pub fn unstage(&mut self, root: PathBuf, files: Vec<String>) {
-        let Some(tx) = self.repos_sender() else {
+        if !self.git_work(Work::Unstage { root, files }) {
             self.toast("Couldn't unstage: see the log".to_owned(), Level::Error);
-            return;
-        };
-        std::thread::spawn(move || {
-            let result = runner::unstage(&root, &files);
-            let n = files.len();
-            let _ = tx.send(RepoEvent::Unstaged { root, n, result });
-        });
+        }
     }
 
     /// Open `paths` of the checkout at `root` (the first at `at`) in the
@@ -2087,12 +2041,11 @@ impl crate::git::repos::Repos {
 
     /// A batch running in the background is done: told in a toast, as
     /// the result bar shows another.
-    fn background_finished(&mut self, ui: &mut crate::ui::toast::Ui, jobs: &mut RepoJobs, id: u64) {
+    fn background_finished(&mut self, ui: &mut crate::ui::toast::Ui, id: u64) {
         let Some(at) = (self.background.iter()).position(|b| b.id == id && b.finished()) else {
             return;
         };
         let batch = self.background.remove(at);
-        jobs.stops.remove(&id);
         let (summary, tone) = batch.summary();
         ui.toast(summary, level(tone));
     }

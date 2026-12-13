@@ -7,51 +7,46 @@ use crate::{
     agents::AgentKey,
     chrome::{CiChip, CiView},
 };
-use calloop::{
-    channel::Channel,
-    timer::{TimeoutAction, Timer},
-};
+use calloop::timer::{TimeoutAction, Timer};
 
 impl Gerdr {
-    /// Read the CI of the shown project's repositories now and then, off
-    /// the event loop: every `ci::BUSY_INTERVAL` while some of it runs,
-    /// else every `ci::IDLE_INTERVAL`.
+    /// Read the CI of the shown project's repositories now and then, in
+    /// the flow daemon (ADR 0026): every `ci::BUSY_INTERVAL` while some of
+    /// it runs, else every `ci::IDLE_INTERVAL`.
     pub fn watch_ci(&mut self) {
-        let (tx, rx): (_, Channel<CiRead>) = channel::channel();
-        let read = self.loop_handle.insert_source(rx, |event, _, state| {
-            if let channel::Event::Msg(read) = event {
-                state.ci.pending = false;
-                state.ci_read(read);
-                if std::mem::take(&mut state.ci.again) {
-                    state.refresh_ci();
-                }
-            }
-        });
-        self.ci.sender = Some(tx);
         let timer = self
             .loop_handle
             .insert_source(Timer::immediate(), move |_, _, state| {
                 state.refresh_ci();
                 TimeoutAction::ToDuration(state.ci.interval())
             });
-        if let Err(err) = read
-            .map_err(|e| e.to_string())
-            .and(timer.map_err(|e| e.to_string()))
-        {
+        if let Err(err) = timer {
             tracing::warn!("ci: {err}");
         }
     }
 
-    /// Read the CI now, off the event loop; once the round under way is
+    /// Read the CI now, in the flow daemon; once the round under way is
     /// done, if there is one.
     pub fn refresh_ci(&mut self) {
         let roots = self.git.roots(&self.workspaces);
-        let Some(tx) = self.ci.start(roots.clone()) else {
+        if !self.ci.start(roots.clone()) {
             return;
-        };
-        ci::read_all(roots, self.projects.ci_watched.clone(), move |read| {
-            let _ = tx.send(read);
-        });
+        }
+        let watched = self.projects.ci_watched.clone();
+        if !self.git_work(crate::git::work::Work::Ci { roots, watched }) {
+            self.ci.pending = false;
+        }
+    }
+
+    /// A round of the CI was read (`Work::Ci`); another, if one was
+    /// wanted meanwhile.
+    pub(crate) fn ci_done(&mut self, read: CiRead) {
+        self.ci.pending = false;
+        crate::problems::set(ci::CI_PROBLEMS, ci::ci_problems(&read));
+        self.ci_read(read);
+        if std::mem::take(&mut self.ci.again) {
+            self.refresh_ci();
+        }
     }
 
     /// The Git status was read again: a repository the CI wasn't read for
@@ -319,24 +314,23 @@ impl crate::state::CiWatch {
         }
     }
 
-    /// A round of reading the CI of `roots` is wanted: where to hand it,
-    /// unless there is nowhere, one is under way (then another is wanted
-    /// once it is done), or there is nothing to read.
-    fn start(&mut self, roots: Vec<PathBuf>) -> Option<channel::Sender<CiRead>> {
-        let tx = self.sender.clone()?;
+    /// A round of reading the CI of `roots` is wanted: whether to read
+    /// it now; not while one is under way (then another is wanted once it
+    /// is done), nor when there is nothing to read.
+    fn start(&mut self, roots: Vec<PathBuf>) -> bool {
         if self.pending {
             self.again = true;
-            return None;
+            return false;
         }
         self.asked = roots;
         if self.asked.is_empty() {
             self.repos.clear();
             // Nothing to read: nothing failed to be.
             crate::problems::clear(ci::CI_PROBLEMS);
-            return None;
+            return false;
         }
         self.pending = true;
-        Some(tx)
+        true
     }
 
     /// Take a round's CI in. A repository that couldn't be read keeps what
@@ -481,21 +475,18 @@ mod tests {
     #[test]
     fn a_round_starts_only_when_none_is_under_way_and_there_is_something_to_read() {
         let mut ci = CiWatch::default();
-        assert!(ci.start(vec!["/a".into()]).is_none());
-        let (tx, _rx) = channel::channel();
-        ci.sender = Some(tx);
-        assert!(ci.start(vec!["/a".into()]).is_some());
+        assert!(ci.start(vec!["/a".into()]));
         assert!(ci.pending && !ci.again);
         assert_eq!(ci.asked, [PathBuf::from("/a")]);
         // Under way: another is wanted once it is done.
-        assert!(ci.start(vec!["/b".into()]).is_none());
+        assert!(!ci.start(vec!["/b".into()]));
         assert!(ci.again);
         assert_eq!(ci.asked, [PathBuf::from("/a")]);
         // Nothing to read: what was read goes.
         ci.pending = false;
         ci.repos
             .insert("/a".into(), repo("o/a", Vec::new(), Vec::new()));
-        assert!(ci.start(Vec::new()).is_none());
+        assert!(!ci.start(Vec::new()));
         assert!(ci.repos.is_empty() && !ci.pending);
     }
 

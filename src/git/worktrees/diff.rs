@@ -783,6 +783,19 @@ pub enum Done {
     Refresh,
 }
 
+/// Read `target`'s diff, a worktree's or a commit's; slow, run it off the
+/// event loop. A feature's is read by `code_review::read_feature`.
+pub(crate) fn read_target(
+    target: &Target,
+    last: Option<Seen>,
+) -> Got<crate::git::repos::WorktreeRead> {
+    match target {
+        Target::Commit(root, oid) => Got::Fresh(None, commit_read(root, oid)),
+        Target::Worktree(root, against) => worktree_read(root, against, last),
+        Target::Feature(..) => Got::Fresh(None, Err("a feature is read apart".into())),
+    }
+}
+
 /// Read the changes of the worktree at `root` since it forked from
 /// `against` and their diff; slow, run it off the event loop. `Got::Same`
 /// when it stands as `last`, what the diff shown was read from.

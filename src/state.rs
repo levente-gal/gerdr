@@ -239,8 +239,6 @@ pub struct CiWatch {
     /// once it is done.
     pub pending: bool,
     pub again: bool,
-    /// Hands a round's CI to the event loop (see `watch_ci`).
-    pub sender: Option<channel::Sender<github::ci_watch::CiRead>>,
 }
 
 /// Git status of the repos: what was read, and the read under way.
@@ -252,9 +250,6 @@ pub struct GitWatch {
     pub pending: bool,
     /// Another round is wanted once it is done.
     pub again: bool,
-    /// Hands a round's folders and the Git status read of them to the
-    /// event loop (see `watch_git`).
-    pub read: Option<channel::Sender<GitRound>>,
     /// The address of each workspace folder's repository page, once read
     /// (see `git::web_url`).
     pub repo_pages: HashMap<PathBuf, Option<String>>,
@@ -264,10 +259,6 @@ pub struct GitWatch {
     /// a key or click in a workspace, an agent at work there.
     pub busy_at: HashMap<PathBuf, Instant>,
 }
-
-/// The folders a round of Git reads asked about, and the status of those in
-/// a repository.
-pub type GitRound = (Vec<PathBuf>, HashMap<PathBuf, git::GitStatus>);
 
 /// A folder something happened in is read each round until it has been
 /// quiet this long (an editor's format on save, a hook after a commit).

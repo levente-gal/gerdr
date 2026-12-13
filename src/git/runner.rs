@@ -71,7 +71,7 @@ const LOCK_RETRIES: [Duration; 3] = [
 const LOCK_RETRIES: [Duration; 3] = [Duration::from_millis(10); 3];
 
 /// A command that ran, for the log.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Ran {
     /// The command as a shell line, `git push -u origin HEAD`, quoted where
     /// needed: what "Run in terminal" runs again, in the repository's
@@ -83,7 +83,7 @@ pub struct Ran {
 }
 
 /// Why an operation stopped.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Failure {
     /// It stopped on conflicts in these files (from the worktree's top
     /// folder); the repository is left mid-operation to resolve.
@@ -114,7 +114,7 @@ pub enum Failure {
 }
 
 /// An operation that stopped.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Failed {
     pub failure: Failure,
     /// One line on why, for the row and a toast: git's last line, with
@@ -141,7 +141,7 @@ impl From<Failed> for String {
 pub type OpResult = Result<Vec<Ran>, Failed>;
 
 /// Where a checkout stands, recorded before a batch so it can be undone.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Head {
     /// `None` on a detached HEAD.
     pub branch: Option<String>,
@@ -150,7 +150,7 @@ pub struct Head {
 }
 
 /// How a pull joins the upstream's commits.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Pull {
     /// Only when nothing is lost: else `Failure::Diverged`.
     FastForward,
@@ -159,14 +159,14 @@ pub enum Pull {
 }
 
 /// How the default branch's new commits come into the checked-out branch.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Integrate {
     Merge,
     Rebase,
 }
 
 /// What the check before an operation found for a repository.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Verdict {
     Clean,
     /// These files would conflict (for a rebase: may).
@@ -1947,7 +1947,7 @@ pub fn changes_since(dir: &Path, target: Option<&str>) -> Result<Since, String> 
 }
 
 /// What a worktree changed since it forked (`changes_since`).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Since {
     /// The commit it forked at, which its diff is against.
     pub base: String,
@@ -2293,7 +2293,7 @@ fn stash_unchanged(dir: &Path, n: usize, seen: &StashSeen) -> bool {
 
 /// What a stash drop saw of the stash list, so that it refuses once the
 /// list changed: the stash's commit, or (no list read) how many there were.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum StashSeen {
     Oid(String),
     Count(u32),
@@ -2306,7 +2306,7 @@ pub fn stash_oid(dir: &Path, n: usize) -> Option<String> {
 }
 
 /// Who commits, as git's `user.name` and `user.email` have it.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Identity {
     pub name: String,
     pub email: String,

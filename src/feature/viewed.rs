@@ -124,7 +124,7 @@ impl Viewed {
 /// What code review reads of one touched repository, off the UI thread:
 /// its changes since it forked from its base, their diff, each changed
 /// file's committed blob and the files with changes not committed.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Read {
     pub since: Since,
     pub files: Vec<FileDiff>,

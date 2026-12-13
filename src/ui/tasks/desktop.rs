@@ -34,7 +34,14 @@ impl Gerdr {
 
     /// Every task running in the background, in the footer's order.
     pub fn tasks(&self) -> Vec<Task> {
-        let mut tasks = git_tasks(&runner::turns());
+        // The flow daemon's (ADR 0026), and any of this process's own.
+        let mut turns = self.repo_jobs.turns.clone();
+        for turn in runner::turns() {
+            if !turns.contains(&turn) {
+                turns.push(turn);
+            }
+        }
+        let mut tasks = git_tasks(&turns);
         tasks.extend(import_task(crate::panes::profile_import::importing()));
         tasks.extend(kept_tasks(&self.keep.kept));
         tasks.extend(self.view.feature_tasks(&self.projects));

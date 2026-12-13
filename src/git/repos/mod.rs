@@ -74,7 +74,6 @@ use std::{
     time::{Instant, SystemTime},
 };
 
-use calloop::channel;
 use serde::{Deserialize, Serialize};
 use xkeysym::Keysym;
 
@@ -154,9 +153,6 @@ pub struct Repos {
     pub(crate) register: crate::git::repos::diff_edit::Register,
     /// A worktree's diff, shown in the panel in its place, while open.
     pub(crate) worktree: Option<WorktreeDiff>,
-    /// The review comments written on worktrees' diffs, by worktree, as
-    /// saved: read once they are wanted.
-    pub(crate) worktree_reviews: Option<crate::git::repos::review::Worktrees>,
     /// The first commits to push (`true`) or pull of each repository, for
     /// the tooltips on its marks, by root: read when first hovered, read
     /// again once its counts or HEAD moved.
@@ -173,10 +169,12 @@ pub struct Repos {
 /// panel's own data in `Repos`.
 #[derive(Default)]
 pub struct RepoJobs {
-    /// The flags that stop each batch running, by id.
-    pub(crate) stops: HashMap<u64, std::sync::Arc<std::sync::atomic::AtomicBool>>,
-    /// Hands the batches' and checks' results to the event loop.
-    pub(crate) done: Option<channel::Sender<RepoEvent>>,
+    /// Hands what git work came to to the event loop.
+    pub(crate) done: Option<calloop::channel::Sender<RepoEvent>>,
+    /// The link to the flow daemon the git work is asked on (ADR 0026).
+    pub(crate) link: Option<crate::sys::ipc::Stream>,
+    /// What runs in each repository, as the daemon last told.
+    pub(crate) turns: Vec<(PathBuf, String)>,
     /// The id the next batch, check or detail read gets.
     pub(crate) next_id: u64,
     /// The check under way, by id: an older one's answer is stale.
@@ -511,7 +509,7 @@ pub struct BranchMenu {
 }
 
 /// Where a repository has the branch about to be created.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Found {
     /// It is the branch checked out.
     On,
@@ -674,7 +672,7 @@ pub enum Sheet {
 }
 
 /// A repository in a batch, and what it does there.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Job {
     pub root: PathBuf,
     /// For a commit: the checked files (both paths of a rename); for
@@ -683,7 +681,7 @@ pub struct Job {
 }
 
 /// What a batch does to each of its repositories.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum BatchKind {
     /// Switch to the branch, or make it from HEAD.
     Branch(String),
@@ -1063,7 +1061,7 @@ pub enum RunState {
 
 impl RunState {
     /// It is done with, one way or another.
-    fn over(&self) -> bool {
+    pub(crate) fn over(&self) -> bool {
         !matches!(self, RunState::Queued | RunState::Running(_))
     }
 
@@ -1077,7 +1075,7 @@ impl RunState {
 }
 
 /// What a detail read is for.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct DetailKey {
     pub root: PathBuf,
     /// The file whose diff it is; `None` for the repository's log or
@@ -1087,8 +1085,14 @@ pub struct DetailKey {
 }
 
 /// What the threads hand back to the event loop.
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub enum RepoEvent {
+    /// The status of the folders `asked` was read (`git::read_all`): those
+    /// in a repository.
+    Status {
+        asked: Vec<PathBuf>,
+        git: HashMap<PathBuf, GitStatus>,
+    },
     /// A repository of batch `batch` moved on to `what` (`pushing…`).
     Step {
         batch: u64,
@@ -1170,6 +1174,17 @@ pub enum RepoEvent {
         serial: u64,
         result: Result<(), String>,
     },
+    /// The GitHub CI of the repositories asked about, or why each
+    /// couldn't be read (`Work::Ci`).
+    Ci(crate::github::ci_watch::CiRead),
+    /// What git work on worktrees came to.
+    Worktree(Box<crate::git::worktrees::Done>),
+    /// What runs in each repository now, by shared git folder
+    /// (`runner::turns`), as it changes.
+    Turns(Vec<(PathBuf, String)>),
+    /// The link the work was asked on went away: what it was doing won't
+    /// be told. Never sent by the daemon.
+    Lost,
 }
 
 /// What the panel asked for.

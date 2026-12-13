@@ -26,14 +26,13 @@ use std::{
     time::Instant,
 };
 
-use calloop::channel;
 use xkeysym::Keysym;
 
 use crate::{
     chrome::{
         self, LineState, WorktreeButton, WorktreeEntry, WorktreeLine, WorktreesHit, WorktreesView,
     },
-    git::{self, Worktree},
+    git::{Untracked, Worktree},
     keys::ModifiersState,
     sys::paths,
     text::fuzzy,
@@ -108,8 +107,6 @@ pub struct WorktreeJobs {
     busy: HashMap<PathBuf, &'static str>,
     /// The worktrees squashed, by path, until they read as merged.
     merging: HashSet<PathBuf>,
-    /// Hands the deletes' and checkouts' results to the event loop.
-    done: Option<channel::Sender<Done>>,
 }
 
 /// What a key of the popup does (see `KEYS`).
@@ -308,10 +305,22 @@ pub enum Outcome {
 
 /// What deleting worktrees came to: per worktree, its name and path, and
 /// why it failed.
-type Deleted = Vec<(String, PathBuf, Result<(), String>)>;
+pub(crate) type Deleted = Vec<(String, PathBuf, Result<(), String>)>;
 
-/// What a thread working on worktrees came to.
-enum Done {
+/// What git work on worktrees came to (`git::work`).
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+pub(crate) enum Done {
+    /// The look before checking worktree `path`'s branch out in the main
+    /// worktree: the untracked files it could bring along, or why it can't.
+    CheckoutLooked {
+        path: PathBuf,
+        result: Result<Vec<Untracked>, String>,
+    },
+    /// The look before squashing worktree `path`'s branch: why it can't.
+    SquashLooked {
+        path: PathBuf,
+        result: Result<(), String>,
+    },
     Deleted(Deleted),
     /// Checking worktree `path`'s branch out in the main worktree, with
     /// what to say once it is, and how many untracked files came along

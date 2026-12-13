@@ -22,7 +22,7 @@ pub type Ticket = u64;
 /// What the worktree diff reads (`crate::git::worktrees::diff`): a
 /// worktree against what it merges into, a commit, or a feature's
 /// touched repositories.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Target {
     Worktree(PathBuf, Option<String>),
     Commit(PathBuf, String),
@@ -48,7 +48,7 @@ struct Reading {
 
 /// What a read thread brings back: what it read, with what it was read
 /// from; or that its checkout stands as the last read shown had it.
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub enum Got<T> {
     Fresh(Option<Seen>, T),
     Same,
@@ -124,21 +124,11 @@ impl<K: Eq + Hash + Clone> Reads<K> {
     }
 }
 
-/// Run `read` off the event loop, sending what it brings back on `tx`.
-pub fn spawn<E: Send + 'static>(
-    tx: calloop::channel::Sender<E>,
-    read: impl FnOnce() -> E + Send + 'static,
-) {
-    std::thread::spawn(move || {
-        let _ = tx.send(read());
-    });
-}
-
 /// What a checkout's diff was read from: its changed files, what they
 /// were read against (a base, the commit checked out, the blobs they were
 /// viewed on) and each one's size and time. A read seeing the same as the
 /// last one shown reads no diff.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Seen {
     changes: Vec<Change>,
     against: Vec<String>,

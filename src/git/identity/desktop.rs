@@ -1,10 +1,7 @@
 //! What a gerdr with a window adds to `identity`.
 
 use super::*;
-use crate::{
-    Gerdr,
-    git::{repos::RepoEvent, runner},
-};
+use crate::Gerdr;
 
 impl Gerdr {
     /// Open the dialog on the panel's batch's repositories that failed for
@@ -35,12 +32,11 @@ impl Gerdr {
         self.ui.overlays.context_menu = None;
         self.stop_key_repeat();
         self.repos.identity = Some(dialog);
-        if let Some(tx) = self.repos_sender() {
-            std::thread::spawn(move || {
-                let guess = runner::guess_identity(&roots, &others);
-                let _ = tx.send(RepoEvent::IdentityGuess { serial, guess });
-            });
-        }
+        self.git_work(crate::git::work::Work::GuessIdentity {
+            serial,
+            roots,
+            others,
+        });
         // It takes the pointer from the client under it.
         self.refresh_pointer_focus();
     }
@@ -64,21 +60,24 @@ impl Gerdr {
                 self.refresh_pointer_focus();
             }
             IdentityOutcome::Save { who, global } => {
-                let tx = self.repos_sender();
                 let Some(dialog) = self.repos.identity.as_mut() else {
-                    return;
-                };
-                let Some(tx) = tx else {
-                    dialog.error = Some("gerdr couldn't start writing them; try again.".into());
                     return;
                 };
                 dialog.saving = true;
                 dialog.error = None;
                 let (serial, roots) = (dialog.serial, dialog.roots.clone());
-                std::thread::spawn(move || {
-                    let result = runner::set_identity(&roots, global, &who);
-                    let _ = tx.send(RepoEvent::IdentitySaved { serial, result });
-                });
+                let asked = crate::git::work::Work::SaveIdentity {
+                    serial,
+                    roots,
+                    global,
+                    who,
+                };
+                if !self.git_work(asked)
+                    && let Some(dialog) = self.repos.identity.as_mut()
+                {
+                    dialog.saving = false;
+                    dialog.error = Some("gerdr couldn't start writing them; try again.".into());
+                }
             }
         }
     }
