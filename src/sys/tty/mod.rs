@@ -10,6 +10,7 @@ use crate::sys::process::Pid;
 use std::time::Duration;
 
 #[cfg_attr(target_os = "linux", path = "linux.rs")]
+#[cfg_attr(windows, path = "windows.rs")]
 mod imp;
 #[cfg(unix)]
 mod unix;
