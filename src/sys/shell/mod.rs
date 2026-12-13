@@ -10,6 +10,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 #[cfg_attr(unix, path = "unix.rs")]
+#[cfg_attr(windows, path = "windows.rs")]
 mod imp;
 
 /// The shell's program, for a script or a line that names it (`exec sh -c …`).
