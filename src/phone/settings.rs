@@ -185,7 +185,7 @@ fn page_json(seen: &Seen) -> Value {
             };
             let note = (sheet == Sheet::Section(rows::FEATURES)).then_some("Stages are only yours");
             let path = match &sheet {
-                Sheet::Section(tab) => vec![rows::SECTIONS[*tab].to_lowercase()],
+                Sheet::Section(tab) => vec![rows::SECTIONS[*tab].to_lowercase().replace(' ', "-")],
                 Sheet::Repo(name) => vec![rows::SECTIONS[rows::REPOS].to_lowercase(), name.clone()],
             };
             json!({
