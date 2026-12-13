@@ -377,9 +377,19 @@ pub(super) fn undo(change: Change) -> Went {
 
 /// Put back what a Take or Port changed, a toast's Undo.
 pub(super) fn undo_shared(undo: shared_sync::Undo) -> Went {
+    let ported = undo.file.clone();
     let put = settled(&undo.project).and_then(|(mut project, stamp)| {
         let text = undo.put_back(&mut project)?;
-        flow_link::set_settings(&project.id, ProjectSettings::of(&project), stamp)?;
+        let settings = ProjectSettings::of(&project);
+        if let Err(why) = flow_link::set_settings(&project.id, settings, stamp) {
+            // Settings not put back: neither is the file, so the two agree.
+            if let Some((path, _, wrote)) = ported
+                && let Err(err) = std::fs::write(&path, wrote)
+            {
+                tracing::warn!("Couldn't write {} again: {err}", path.display());
+            }
+            return Err(why);
+        }
         Ok(text)
     });
     match put {
