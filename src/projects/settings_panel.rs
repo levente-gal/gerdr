@@ -854,10 +854,10 @@ impl SettingsPanel {
         let stages = (rows.iter())
             .filter(|r| matches!(r.item, Item::Stage(_)))
             .count();
-        // Never on a heading: on the row the keys act on.
+        // Never on a heading or note: on the row the keys act on, else none.
         let selected = (self.focus == StatsFocus::List && !rows.is_empty())
             .then(|| self.selected.min(rows.len() - 1))
-            .map(|at| acted_on(&rows, at, false).unwrap_or(at));
+            .and_then(|at| acted_on(&rows, at, false));
         let view = StatsView {
             title: match in_features {
                 true => format!("Project settings \u{b7} {name} \u{b7} stages are only yours"),
@@ -1279,6 +1279,12 @@ mod tests {
         );
         press(&mut panel, Keysym::End, &rows);
         assert_eq!(panel.selected, 1);
+        // Notes alone, as a Take that empties the Shared file tab leaves:
+        // nothing selected.
+        let rows = [row(Item::Note), row(Item::Note)];
+        let mut panel = SettingsPanel::new("p".into());
+        press(&mut panel, Keysym::Down, &rows);
+        assert_eq!(panel.view("app", rows.to_vec(), &sheets()).selected, None);
     }
 
     #[test]
