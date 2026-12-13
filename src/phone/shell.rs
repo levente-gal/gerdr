@@ -15,6 +15,8 @@ use serde_json::Value;
 use super::{EVENTS_HEAD, Reply, decode, encode, flow_link, parse_query};
 use crate::{
     flow::spaces::Space,
+    git::GitStatus,
+    github::ci::{CiState, Group, RepoCi},
     panes::herdr::AgentStatus,
     projects::{self, run_commands::Ask},
 };
@@ -198,6 +200,8 @@ fn side(id: &str, open: Option<&str>, spaces: &Result<Vec<Space>, String>) -> Re
                                 (space.label)
                             }
                             @if !space.open { " " span.quiet { "closed" } }
+                            @let (status, ci) = super::shell_git::of(id, &space.dir);
+                            (space_git(status.as_ref(), ci.as_ref()))
                             @if !space.agents.is_empty() {
                                 ul.agents {
                                     @for agent in &space.agents {
@@ -213,6 +217,74 @@ fn side(id: &str, open: Option<&str>, spaces: &Result<Vec<Space>, String>) -> Re
         }
     };
     Region { id: "side", html }
+}
+
+/// The most worktrees needing a look a workspace lists, as a window does.
+const WORKTREE_LINES: usize = 3;
+
+/// Where a workspace's repository stands: its branch with what it has to
+/// push and pull and whether it has changes, the count of its other
+/// worktrees, those of them that need a look, then its CI and pull
+/// requests, a line per group, each a chip opening its page on GitHub.
+fn space_git(status: Option<&GitStatus>, ci: Option<&RepoCi>) -> Markup {
+    let short = |head: &Option<String>| head.as_deref().map_or("detached", |h| &h[..h.len().min(7)]).to_owned();
+    html! {
+        @if let Some(s) = status {
+            p.git {
+                span.branch { (s.branch.clone().unwrap_or_else(|| short(&s.head))) }
+                @if s.ahead > 0 { " " span.quiet title="Commits to push" { "↑" (s.ahead) } }
+                @if s.behind > 0 { " " span.quiet title="Commits to pull" { "↓" (s.behind) } }
+                @if s.dirty { " " span.changed title="Uncommitted changes" { "●" } }
+                @if !s.worktrees.is_empty() {
+                    " " span.quiet title="Other worktrees" { "+" (s.worktrees.len()) (if s.worktrees.len() == 1 { " worktree" } else { " worktrees" }) }
+                }
+            }
+            @let needing: Vec<_> = s.worktrees.iter().filter(|w| w.needs_attention()).collect();
+            @if !needing.is_empty() {
+                ul.worktrees {
+                    @for w in needing.iter().take(WORKTREE_LINES) {
+                        li {
+                            span.branch { (w.branch.clone().unwrap_or_else(|| short(&w.head))) }
+                            @if w.dirty { " " span.changed title="Uncommitted changes" { "●" } }
+                            @if let Some(tag) = w.attention_tag() { " " span.quiet { (tag) } }
+                        }
+                    }
+                    @if needing.len() > WORKTREE_LINES {
+                        li.quiet { "+" (needing.len() - WORKTREE_LINES) " more" }
+                    }
+                }
+            }
+        }
+        @if let Some(ci) = ci {
+            @for (group, label) in [(Group::Branch, "CI"), (Group::Mine, "Mine"), (Group::Review, "Review")] {
+                @let rows: Vec<_> = ci.rows.iter().filter(|r| r.group == group).collect();
+                @if !rows.is_empty() {
+                    p.ci {
+                        span.quiet { (label) }
+                        @for row in rows {
+                            " "
+                            a.chip href=[row.link.starts_with("https://").then_some(&row.link)]
+                                target="_blank" rel="noopener noreferrer"
+                                title=(row.title.clone().unwrap_or_else(|| ci_word(row.state).into())) {
+                                span class=(format!("dot {}", ci_word(row.state))) {} " "
+                                (crate::github::ci::subject_label(&row.subject))
+                            }
+                        }
+                    }
+                }
+            }
+            @if ci.other_prs > 0 { p.quiet { "+" (ci.other_prs) " PRs" } }
+        }
+    }
+}
+
+fn ci_word(state: CiState) -> &'static str {
+    match state {
+        CiState::Running => "running",
+        CiState::Passed => "passed",
+        CiState::Failed => "failed",
+        CiState::Unknown => "unknown",
+    }
 }
 
 fn status_word(status: AgentStatus) -> &'static str {
@@ -445,6 +517,56 @@ mod tests {
         assert_eq!(place("a/"), None);
         assert_eq!(place("a/b/c"), None);
         assert_eq!(place(""), None);
+    }
+
+    #[test]
+    fn a_workspace_shows_its_branch_worktrees_needing_a_look_and_its_ci() {
+        use crate::git::Worktree;
+        use crate::github::ci::{CiRow, Subject};
+        let worktree = |branch: &str, merged| Worktree {
+            branch: Some(branch.into()),
+            merged,
+            ..Worktree::default()
+        };
+        let status = GitStatus {
+            branch: Some("main".into()),
+            ahead: 2,
+            dirty: true,
+            worktrees: vec![worktree("feat/<x>", false), worktree("done", true)],
+            ..GitStatus::default()
+        };
+        let row = |subject, group, link: &str| CiRow {
+            subject,
+            title: Some("Fix <it>".into()),
+            head: None,
+            state: CiState::Failed,
+            checks: Vec::new(),
+            link: link.into(),
+            group,
+            watched: false,
+        };
+        let ci = RepoCi {
+            slug: "o/r".into(),
+            host: "github.com".into(),
+            rows: vec![
+                row(Subject::Branch("main".into()), Group::Branch, "https://github.com/o/r/actions/runs/1"),
+                row(Subject::Pr(7), Group::Review, "javascript:alert(1)"),
+            ],
+            other_prs: 3,
+            closed: Vec::new(),
+            error: None,
+        };
+        let html = space_git(Some(&status), Some(&ci)).into_string();
+        assert!(html.contains(r#"<span class="branch">main</span>"#), "{html}");
+        assert!(html.contains("↑2") && html.contains("+2 worktrees"), "{html}");
+        // Only the unmerged worktree needs a look; its name is escaped.
+        assert!(html.contains("feat/&lt;x&gt;") && html.contains("unmerged"), "{html}");
+        assert!(!html.contains(">done<"), "{html}");
+        assert!(html.contains(r#"href="https://github.com/o/r/actions/runs/1""#), "{html}");
+        assert!(!html.contains("javascript:"), "{html}");
+        assert!(html.contains("Review") && html.contains("#7") && html.contains("dot failed"), "{html}");
+        assert!(html.contains("Fix &lt;it&gt;") && html.contains("+3 PRs"), "{html}");
+        assert_eq!(space_git(None, None).into_string(), "");
     }
 
     #[test]

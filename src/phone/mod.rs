@@ -25,6 +25,7 @@ mod repos;
 pub(crate) mod sandbox_lan;
 mod settings;
 mod shell;
+mod shell_git;
 pub(crate) mod web_push;
 
 use std::{
@@ -178,9 +179,12 @@ fn events(mut stream: TcpStream, request: &Request, project: Option<(String, Opt
         refuse(request).is_none()
     };
     let ended = match project {
-        Some((id, workspace)) => shell::stream(&mut stream, &flow_link::CHANGES, BEAT, still, || {
-            shell::regions(&id, workspace.as_deref())
-        }),
+        Some((id, workspace)) => {
+            let _git = shell_git::watch(&id);
+            shell::stream(&mut stream, &flow_link::CHANGES, BEAT, still, || {
+                shell::regions(&id, workspace.as_deref())
+            })
+        }
         None => stream_events(&mut stream, &flow_link::CHANGES, BEAT, still),
     };
     if let Err(err) = ended {
