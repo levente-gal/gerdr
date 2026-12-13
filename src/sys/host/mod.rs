@@ -6,6 +6,7 @@
 #![allow(dead_code, reason = "wave 1 of the OS seams moves the callers here")]
 
 #[cfg_attr(target_os = "linux", path = "linux.rs")]
+#[cfg_attr(windows, path = "windows.rs")]
 mod imp;
 #[cfg(unix)]
 mod unix;
