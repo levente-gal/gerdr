@@ -366,20 +366,40 @@ pub(super) fn change(id: &str, args: Value) -> Reply {
 
 /// Make `change`, a toast's Undo, whatever the settings are by now.
 pub(super) fn undo(change: Change) -> Went {
-    let read = project_of(&change.project)
-        .map_err(|_| "gerdr has no such project".to_owned())
-        .and_then(|mut project| {
-            let (settings, stamp) = flow_link::settings(&change.project)?;
-            settings.apply(&mut project);
-            Ok((project, stamp))
-        });
-    match read {
+    match settled(&change.project) {
         Ok((project, stamp)) => set(project, stamp, change.to),
         Err(why) => Went {
             error: Some(why),
             ..Went::default()
         },
     }
+}
+
+/// Put back what a Take or Port changed, a toast's Undo.
+pub(super) fn undo_shared(undo: shared_sync::Undo) -> Went {
+    let put = settled(&undo.project).and_then(|(mut project, stamp)| {
+        let text = undo.put_back(&mut project)?;
+        flow_link::set_settings(&project.id, ProjectSettings::of(&project), stamp)?;
+        Ok(text)
+    });
+    match put {
+        Ok(text) => Went {
+            said: vec![json!({ "text": text, "level": "success" })],
+            ..Went::default()
+        },
+        Err(why) => Went {
+            error: Some(why),
+            ..Went::default()
+        },
+    }
+}
+
+/// Project `id` with its settings as the flow daemon holds them, and their stamp.
+fn settled(id: &str) -> Result<(Project, String), String> {
+    let mut project = project_of(id).map_err(|_| "gerdr has no such project".to_owned())?;
+    let (settings, stamp) = flow_link::settings(id)?;
+    settings.apply(&mut project);
+    Ok((project, stamp))
 }
 
 /// Set `to` in `project`, whose settings are of stamp `base`.
@@ -450,8 +470,8 @@ fn port(seen: Seen, key: &str, confirm: bool) -> Reply {
         return Reply::json(&json!({ "said": [], "asks": asks }));
     }
     let mut project = seen.project.clone();
-    let path = match shared_sync::port(&mut project, now, key) {
-        Ok((path, _)) => path,
+    let (path, undo) = match shared_sync::port(&mut project, now, key) {
+        Ok((path, _, undo)) => (path, undo),
         Err(why) => return refused(why),
     };
     let file = crate::sys::paths::tilde(&path, crate::home_dir().as_deref());
@@ -462,7 +482,14 @@ fn port(seen: Seen, key: &str, confirm: bool) -> Reply {
         return refused(format!("Ported {name} to {file}, but: {why}"));
     }
     let text = format!("Ported {name} to {file}: commit it for the team");
-    Reply::json(&json!({ "said": [{ "text": text, "level": "success" }] }))
+    said_undo(text, undo)
+}
+
+/// Say `text` with an Undo of `undo`.
+fn said_undo(text: String, undo: shared_sync::Undo) -> Reply {
+    let undo = hand_out(Handed::Shared(Box::new(undo)));
+    let button = json!({ "label": "Undo", "flow": undo });
+    Reply::json(&json!({ "said": [{ "text": text, "level": "success", "button": button }] }))
 }
 
 /// Take item `key` of the project's shared file over the user's.
@@ -472,6 +499,7 @@ fn take(seen: Seen, key: String) -> Reply {
         return refused("This project has no shared file now".into());
     };
     let mut project = seen.project;
+    let undo = shared_sync::Undo::before(&project);
     let mut text = String::new();
     for effect in sync.take(&mut project, &now, Some(key)) {
         match effect {
@@ -483,7 +511,11 @@ fn take(seen: Seen, key: String) -> Reply {
             }
         }
     }
-    keep_shared(project, seen.stamp, text)
+    let undo = undo.done(&project);
+    match flow_link::set_settings(&project.id, ProjectSettings::of(&project), seen.stamp) {
+        Ok(()) => said_undo(text, undo),
+        Err(why) => refused(why),
+    }
 }
 
 /// Write the project's shared file, which it has none of.
@@ -496,14 +528,6 @@ fn share(seen: Seen) -> Reply {
             let text = format!("Wrote {file}: commit it for the team");
             Reply::json(&json!({ "said": [{ "text": text, "level": "success" }] }))
         }
-        Err(why) => refused(why),
-    }
-}
-
-/// Keep what `project` and its shared file came to, saying `text`.
-fn keep_shared(project: Project, base: String, text: String) -> Reply {
-    match flow_link::set_settings(&project.id, ProjectSettings::of(&project), base) {
-        Ok(()) => Reply::json(&json!({ "said": [{ "text": text, "level": "success" }] })),
         Err(why) => refused(why),
     }
 }

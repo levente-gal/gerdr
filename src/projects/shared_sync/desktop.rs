@@ -192,10 +192,45 @@ impl crate::Gerdr {
         let Some(project) = self.projects.project_mut(&now.id) else {
             return;
         };
+        let undo = Undo::before(project);
         let effects = self.life.shared.take(project, &now, key);
+        let undo = undo.done(project);
         self.projects.save();
-        self.run_shared(&now.home, effects);
+        // Panes opened or closed don't come back: no Undo then.
+        let plain = (effects.iter()).all(|e| matches!(e, Effect::Notice(_)));
+        if !plain {
+            self.run_shared(&now.home, effects);
+            return self.refresh_shared_marks();
+        }
+        let said: Vec<String> = (effects.into_iter())
+            .filter_map(|e| match e {
+                Effect::Notice(text) => Some(text),
+                _ => None,
+            })
+            .collect();
         self.refresh_shared_marks();
+        if !said.is_empty() {
+            let undo = ("Undo".to_owned(), MenuAction::UndoShared(Box::new(undo)));
+            self.toast_with(said.join("; "), Level::Success, Some(undo));
+        }
+    }
+
+    /// Put back what a Take or Port changed.
+    pub(crate) fn undo_shared(&mut self, undo: Undo) {
+        let Some(project) = self.projects.project_mut(&undo.project) else {
+            return self.show_error(format!("There is no project {}", undo.project));
+        };
+        match undo.put_back(project) {
+            Ok(text) => {
+                self.projects.save();
+                self.refresh_shared_marks();
+                self.show_success(text.into());
+            }
+            Err(err) => {
+                tracing::warn!("{err}");
+                self.show_error(err);
+            }
+        }
     }
 
     /// Ask to write the user's item `key` into the shown project's shared
@@ -239,7 +274,7 @@ impl crate::Gerdr {
         let Some(project) = self.projects.project_mut(&now.id) else {
             return;
         };
-        let (path, name) = match port(project, &now, key) {
+        let (path, name, undo) = match port(project, &now, key) {
             Ok(done) => done,
             Err(err) => {
                 tracing::warn!("{err}");
@@ -251,8 +286,8 @@ impl crate::Gerdr {
         let file = crate::sys::paths::tilde(&path, crate::home_dir().as_deref());
         let text = format!("Ported {name} to {file}: commit it for the team");
         tracing::info!("{text}");
-        let open = ("Open".to_owned(), MenuAction::OpenSharedFile(path));
-        self.toast_with(text, Level::Success, Some(open));
+        let undo = ("Undo".to_owned(), MenuAction::UndoShared(Box::new(undo)));
+        self.toast_with(text, Level::Success, Some(undo));
     }
 
     /// The menu of what of the shown project differs from its shared file:
