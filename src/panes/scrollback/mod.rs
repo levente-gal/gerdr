@@ -477,6 +477,26 @@ pub enum Ink {
     Rgb([u8; 3]),
 }
 
+impl Ink {
+    /// The colour this names: the terminal's own `ansi` for the first 16
+    /// of its 256, xterm's for the rest.
+    pub fn rgb(self, ansi: &[[u8; 3]; 16]) -> [u8; 3] {
+        let level = |v: u8| if v == 0 { 0 } else { 55 + v * 40 };
+        match self {
+            Ink::Rgb(rgb) => rgb,
+            Ink::Index(i) if i < 16 => ansi[i as usize],
+            Ink::Index(i) if i < 232 => {
+                let i = i - 16;
+                [level(i / 36), level(i / 6 % 6), level(i % 6)]
+            }
+            Ink::Index(i) => {
+                let v = 8 + (i - 232) * 10;
+                [v, v, v]
+            }
+        }
+    }
+}
+
 /// The runs of a line drawn other than plainly, by character of it.
 pub(crate) type Styled = Vec<(Range<usize>, Style)>;
 

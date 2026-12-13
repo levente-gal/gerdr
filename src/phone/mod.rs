@@ -25,6 +25,7 @@ mod repos;
 pub(crate) mod sandbox_lan;
 mod settings;
 mod shell;
+mod shell_console;
 mod shell_git;
 pub(crate) mod web_push;
 
@@ -134,6 +135,8 @@ const STREAMS: usize = 16;
 /// How often an open stream says it is there: within `devices::CONNECTED`,
 /// so a page open keeps its phone connected.
 const BEAT: Duration = Duration::from_secs(10);
+/// How often a shell page with a console open reads it again.
+const CONSOLE_BEAT: Duration = Duration::from_secs(1);
 /// The event streams open now.
 static OPEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
@@ -161,7 +164,7 @@ impl Drop for Slot<'_> {
 /// reads again what it shows, and a beat when nothing does; or, for a
 /// shell page of `project`, its regions that changed. The flow link stays
 /// up while it is open; a phone blocked meanwhile is cut off.
-fn events(mut stream: TcpStream, request: &Request, project: Option<(String, Option<String>)>) {
+fn events(mut stream: TcpStream, request: &Request, project: Option<(shell::Place, Vec<String>)>) {
     let Some(_slot) = Slot::take(&OPEN, STREAMS) else {
         tracing::warn!("Refused an event stream: {STREAMS} are open");
         return send(stream, &Reply::error(503, "Too many pages open"));
@@ -179,10 +182,12 @@ fn events(mut stream: TcpStream, request: &Request, project: Option<(String, Opt
         refuse(request).is_none()
     };
     let ended = match project {
-        Some((id, workspace)) => {
-            let _git = shell_git::watch(&id);
-            shell::stream(&mut stream, &flow_link::CHANGES, BEAT, still, || {
-                shell::regions(&id, workspace.as_deref())
+        Some((place, tabs)) => {
+            let _git = shell_git::watch(&place.project);
+            // A console's output changes with no news: it is read again each second.
+            let beat = if place.console.is_some() { CONSOLE_BEAT } else { BEAT };
+            shell::stream(&mut stream, &flow_link::CHANGES, beat, still, || {
+                shell::regions(&place, &tabs)
             })
         }
         None => stream_events(&mut stream, &flow_link::CHANGES, BEAT, still),
@@ -472,13 +477,19 @@ fn from_datastar(request: &Request) -> bool {
     request.datastar && page == Some(host.as_str())
 }
 
-/// The project and workspace of a shell page's event stream:
-/// `GET /p/<project>[/<workspace>]/events`.
-fn shell_events(request: &Request) -> Option<(String, Option<String>)> {
-    // Datastar adds its signals as `?datastar=...`.
-    let path = request.target.split('?').next().unwrap_or_default();
+/// The place of a shell page's event stream, `GET <place>/events`, and
+/// the console tabs its page has open: Datastar adds its signals as
+/// `?datastar={"tabs":[...]}`.
+fn shell_events(request: &Request) -> Option<(shell::Place, Vec<String>)> {
+    let (path, query) = request.target.split_once('?').unwrap_or((&request.target, ""));
     let place = path.strip_prefix("/p/")?.strip_suffix("/events")?;
-    (request.method == "GET").then(|| shell::place(place)).flatten()
+    let place = (request.method == "GET").then(|| shell::place(place)).flatten()?;
+    let signals = parse_query(query).remove("datastar").unwrap_or_default();
+    let tabs: Vec<String> = (serde_json::from_str::<Value>(&signals).ok())
+        .and_then(|s| serde_json::from_value(s["tabs"].clone()).ok())
+        .unwrap_or_default();
+    // The page keeps them encoded, as its paths do.
+    Some((place, tabs.iter().map(|t| decode(t)).collect()))
 }
 
 /// A phone's request, written down (see `phone_devices`): refused while
@@ -530,7 +541,7 @@ fn answer(target: &str, icons: &Icons, from: &str) -> Reply {
         "/datastar.js" => Reply::ok("text/javascript; charset=utf-8", shell::DATASTAR),
         "/shell.css" => Reply::ok("text/css; charset=utf-8", shell::SHELL_CSS),
         path if path.starts_with("/p/") => match shell::place(&path[3..]) {
-            Some((id, workspace)) => shell::get(&id, workspace.as_deref()),
+            Some(place) => shell::get(&place),
             None => Reply::error(404, "Not found"),
         },
         "/theme.css" => Reply::ok("text/css; charset=utf-8", crate::chrome::web_css()),
@@ -3405,11 +3416,18 @@ mod tests {
             target: target.into(),
             ..Request::default()
         };
-        assert_eq!(shell_events(&get("/p/my-app/events")), Some(("my-app".into(), None)));
+        let at = |p: &str, w: Option<&str>| shell::Place {
+            project: p.into(),
+            workspace: w.map(Into::into),
+            console: None,
+        };
+        assert_eq!(shell_events(&get("/p/my-app/events")), Some((at("my-app", None), vec![])));
         let signals = get("/p/my-app/events?datastar=%7B%7D");
-        assert_eq!(shell_events(&signals), Some(("my-app".into(), None)));
-        let workspace = Some(("a".into(), Some("g1".into())));
-        assert_eq!(shell_events(&get("/p/a/g1/events")), workspace);
+        assert_eq!(shell_events(&signals), Some((at("my-app", None), vec![])));
+        let tabs = get("/p/a/g1/events?datastar=%7B%22tabs%22%3A%5B%22c1%22%2C%22c%252F2%22%5D%7D");
+        let open = vec!["c1".to_owned(), "c/2".to_owned()];
+        assert_eq!(shell_events(&tabs), Some((at("a", Some("g1")), open)));
+        assert_eq!(shell_events(&get("/p/a/g1/events")), Some((at("a", Some("g1")), vec![])));
         assert_eq!(shell_events(&get("/p/a/b/c/events")), None);
         assert_eq!(shell_events(&get("/p/my-app")), None);
         assert_eq!(shell_events(&get("/api/events")), None);

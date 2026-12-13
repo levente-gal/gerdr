@@ -16,7 +16,7 @@ use crate::{
         self, Kind, Project, Store, VenvSetting, WorkspaceRecord,
         keeper::{Kept, Save},
         lock, menu,
-        run_commands::{self, Ask},
+        run_commands::Ask,
         shared, trust,
     },
     sys::paths::{folder_name, tilde},
@@ -186,40 +186,14 @@ fn stop_body(agents: &[String]) -> String {
     }
 }
 
-/// How many lines a console's page shows: the most herdr gives in colour.
-const CONSOLE_LINES: usize = 1000;
-
 /// The page of project `id`'s command `command`: how it does and its
-/// console's last lines.
+/// console's last lines, which the flow daemon reads.
 pub(super) fn console(id: &str, command: &str) -> Reply {
-    let project = match project_of(id) {
-        Ok(project) => project,
-        Err(reply) => return reply,
-    };
-    let standing = match flow_link::run_commands(id, Ask::Standing) {
-        Ok(standing) => standing,
-        Err(why) => return Reply::error(502, &why),
-    };
-    let all = standing["commands"].as_array();
-    let Some(mut page) = all.and_then(|all| all.iter().find(|c| c["id"] == command).cloned())
-    else {
-        return Reply::error(404, "No such command");
-    };
-    let read = match (standing["workspace"].as_str(), page["pane"].as_str()) {
-        (Some(workspace), Some(pane)) => {
-            run_commands::console(&project.session, workspace, pane, CONSOLE_LINES)
-        }
-        _ => Err("It wasn't started yet".to_owned()),
-    };
-    match read {
-        Ok(text) => page["text"] = json!(text),
-        // herdr not running, most often: the project is stopped.
-        Err(why) if herdr::is_running(&project.session) => page["gone"] = json!(why),
-        Err(_) => page["gone"] = json!("The project is stopped"),
+    let only = command.to_owned();
+    match flow_link::run_commands(id, Ask::Console { only }) {
+        Ok(page) => Reply::json(&page),
+        Err(why) => Reply::error(502, &why),
     }
-    page["doing"] = standing["doing"].clone();
-    page["failed"] = standing["failed"].clone();
-    Reply::json(&page)
 }
 
 /// The folder `typed` names, `~` being the home folder.

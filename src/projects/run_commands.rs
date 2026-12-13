@@ -48,6 +48,8 @@ const PROJECT_STOP_WAIT: Duration = Duration::from_secs(5);
 const POLL: Duration = Duration::from_millis(200);
 /// The exit code of one Ctrl+C ended.
 const INTERRUPTED: i32 = 130;
+/// How many lines of a console's output a client is given.
+const CONSOLE_LINES: usize = 1000;
 
 /// What a client asks. `only` is one command's id; none, all of them.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -55,6 +57,10 @@ const INTERRUPTED: i32 = 130;
 pub enum Ask {
     /// How they stand.
     Standing,
+    /// How command `only` stands, with the end of its console's output.
+    Console {
+        only: String,
+    },
     Start {
         only: Option<String>,
     },
@@ -251,6 +257,7 @@ impl Daemon {
     pub(crate) fn run_commands(&mut self, project: &str, ask: Ask) -> Reply {
         let done = match ask {
             Ask::Standing => self.runs_standing(project),
+            Ask::Console { only } => self.runs_console(project, &only),
             ask => self.runs_ask(project, ask).map(|()| Value::Null),
         };
         match done {
@@ -414,6 +421,30 @@ impl Daemon {
         }))
     }
 
+    /// Command `only` of project `project` as `runs_standing` tells it,
+    /// with the end of its console's output as `text`, or why there is
+    /// none as `gone`, and what the project's commands are doing.
+    fn runs_console(&mut self, project: &str, only: &str) -> Result<Value, String> {
+        let standing = self.runs_standing(project)?;
+        let all = standing["commands"].as_array();
+        let mut page = (all.and_then(|all| all.iter().find(|c| c["id"] == only).cloned()))
+            .ok_or("No such command")?;
+        let session = self.runs_held(project)?.session;
+        let read = match (standing["workspace"].as_str(), page["pane"].as_str()) {
+            (Some(workspace), Some(pane)) => console(&session, workspace, pane, CONSOLE_LINES),
+            _ => Err("It wasn't started yet".to_owned()),
+        };
+        match read {
+            Ok(text) => page["text"] = json!(text),
+            // herdr not running, most often: the project is stopped.
+            Err(why) if herdr::is_running(&session) => page["gone"] = json!(why),
+            Err(_) => page["gone"] = json!("The project is stopped"),
+        }
+        page["doing"] = standing["doing"].clone();
+        page["failed"] = standing["failed"].clone();
+        Ok(page)
+    }
+
     fn runs_ask(&mut self, project: &str, ask: Ask) -> Result<(), String> {
         let stopping = matches!(ask, Ask::Stop { .. } | Ask::StopProject);
         let all = self.runs_of(project, stopping)?;
@@ -423,7 +454,7 @@ impl Daemon {
         let only = match &ask {
             Ask::Start { only } | Ask::Stop { only } => only.as_ref(),
             Ask::Restart { only } => Some(only),
-            Ask::Standing | Ask::StopProject => None,
+            Ask::Standing | Ask::Console { .. } | Ask::StopProject => None,
         };
         if let Some(id) = only
             && !all.iter().any(|(l, _)| l.id == *id)
@@ -439,7 +470,7 @@ impl Daemon {
             Ask::Start { .. } => "Starting…",
             Ask::Restart { .. } => "Restarting…",
             Ask::StopProject => "Stopping the project…",
-            Ask::Stop { .. } | Ask::Standing => "Stopping…",
+            Ask::Stop { .. } | Ask::Standing | Ask::Console { .. } => "Stopping…",
         };
         std::thread::Builder::new()
             .name("run commands".into())
@@ -449,7 +480,7 @@ impl Daemon {
                     Ask::Stop { only } => worker.stop(only.as_deref()),
                     Ask::Restart { only } => worker.restart(&only),
                     Ask::StopProject => worker.stop_project(),
-                    Ask::Standing => Ok(()),
+                    Ask::Standing | Ask::Console { .. } => Ok(()),
                 };
                 worker.with(|daemon| {
                     let project = &worker.project;
@@ -815,7 +846,7 @@ fn is_consoles(herdr: &mut Herdr, id: &str) -> bool {
 
 /// The last lines of console `pane`, with their colours: only of a pane in
 /// the consoles' workspace `workspace`, as a page may read no other.
-pub(crate) fn console(
+fn console(
     session: &str,
     workspace: &str,
     pane: &str,
