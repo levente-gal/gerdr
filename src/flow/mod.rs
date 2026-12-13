@@ -20,6 +20,7 @@ pub mod engine;
 mod lines;
 mod live;
 pub mod sandbox_ask;
+pub mod spaces;
 pub mod view;
 
 use std::{
@@ -39,7 +40,7 @@ use crate::sys::ipc::{Listener, Stream};
 
 /// What a desktop and the daemon must both speak; a daemon of another is
 /// told to quit.
-pub const PROTOCOL: u32 = 18;
+pub const PROTOCOL: u32 = 19;
 
 /// The command line option that runs the daemon.
 pub const COMMAND: &str = "--flow";
@@ -1448,8 +1449,10 @@ impl Daemon {
         self.hold_every_project();
         self.settings_tick();
         self.sync();
-        let features = self.state.held.values().flat_map(|p| p.values());
-        self.engine.poll(features.map(|(h, _)| &h.feature));
+        // Every project held: a web shell lists the workspaces of one with
+        // no feature too.
+        let held: Vec<String> = self.state.held.keys().cloned().collect();
+        self.engine.poll(held.iter().map(String::as_str));
         // What runs on other machines comes back, and starts not answered end.
         self.engine.machine_pulls_tick();
         self.engine.starts_overdue_tick();
@@ -3950,8 +3953,7 @@ mod tests {
         let mut seen = engine::Seen::default();
         seen.panes.insert("p5".into());
         sessions.lock().unwrap().insert("gerdr-p".into(), seen);
-        let held = daemon.state.feature("p", "a").unwrap().clone();
-        daemon.engine.poll([&held]);
+        daemon.engine.poll(["p"]);
         // The desktop running the flow shows none of it: desktop 2 took it over.
         let (a, _a_read) = Stream::pair().unwrap();
         daemon.state.subscribe(1, &a, vec!["p".into()]);
@@ -4085,16 +4087,13 @@ mod tests {
             [engine::Effect::Drive { pane, .. }] if pane == "p1"
         ));
         // Its session not running, it was stopped: the flow waits.
-        daemon
-            .engine
-            .poll([daemon.state.feature("p", "a").unwrap()]);
+        daemon.engine.poll(["p"]);
         assert!(daemon.facts("p").is_none());
         sessions
             .lock()
             .unwrap()
             .insert("gerdr-p".into(), Default::default());
-        let held = daemon.state.feature("p", "a").unwrap().clone();
-        daemon.engine.poll([&held]);
+        daemon.engine.poll(["p"]);
         let facts = daemon.facts("p").expect("no runs: nothing to wait for");
         assert_eq!(facts.shown.as_deref(), Some("p"));
         assert!(facts.here.is_empty());

@@ -10,11 +10,13 @@ use std::{
 };
 
 use maud::{DOCTYPE, Markup, html};
+use serde_json::Value;
 
-use super::{EVENTS_HEAD, Reply, encode, flow_link};
+use super::{EVENTS_HEAD, Reply, decode, encode, flow_link, parse_query};
 use crate::{
-    feature::Status,
-    projects,
+    flow::spaces::Space,
+    panes::herdr::AgentStatus,
+    projects::{self, run_commands::Ask},
 };
 
 /// Datastar v1.0.5, `bundles/datastar.js` at its tag (git blob 6943114011a4cd301238e6cfdbba23b1c2cae6d9).
@@ -28,25 +30,112 @@ pub(super) struct Region {
     pub(super) html: Markup,
 }
 
-/// `GET /p/<project>`: the page, with its regions as they are now.
-pub(super) fn get(id: &str) -> Reply {
+/// What a shell path names: `<project>` or `<project>/<workspace>`.
+pub(super) fn place(path: &str) -> Option<(String, Option<String>)> {
+    let mut parts = path.split('/');
+    let project = parts.next().filter(|p| !p.is_empty())?;
+    let workspace = parts.next();
+    if parts.next().is_some() || workspace == Some("") {
+        return None;
+    }
+    Some((decode(project), workspace.map(decode)))
+}
+
+/// `GET /p/<project>[/<workspace>]`: the page, with its regions as they are
+/// now; with no workspace named, its first.
+pub(super) fn get(id: &str, workspace: Option<&str>) -> Reply {
     let store = projects::Store::load().0;
     let Some(project) = store.project(id) else {
         return Reply::error(404, "No such project");
     };
-    let html = page(&project.id, &project.name, regions(id));
+    let html = page(&project.id, &project.name, workspace, regions(id, workspace));
     let mut reply = Reply::ok("text/html; charset=utf-8", html.into_string());
     reply.eval = true;
     reply
 }
 
-/// `POST /p/...`, from a page Datastar drives (the caller checked that).
-pub(super) fn act(_target: &str, _body: &[u8]) -> Reply {
-    Reply::error(404, "Not found")
+/// `POST /p/<project>/run?what=…`, from a page Datastar drives (the caller
+/// checked that): its answer, as patches of the page's `#said` and `#ask`.
+pub(super) fn act(target: &str, _body: &[u8]) -> Reply {
+    let (path, query) = target.split_once('?').unwrap_or((target, ""));
+    let Some(id) = path.strip_prefix("/p/").and_then(|p| p.strip_suffix("/run")) else {
+        return Reply::error(404, "Not found");
+    };
+    let id = decode(id);
+    let query = parse_query(query);
+    let arg = |name: &str| query.get(name).map(String::as_str).unwrap_or_default();
+    let what = arg("what");
+    let only = arg("only");
+    let answer = super::manage::run(&id, what, only, arg("confirm") == "1", arg("seen"));
+    let answer: Value = serde_json::from_slice(&answer.body).unwrap_or_default();
+    let mut out = Vec::new();
+    let asks = answer.get("asks").filter(|a| !a.is_null());
+    let ask = match asks {
+        Some(asks) => {
+            let seen = asks["with"]["seen"].as_str().unwrap_or_default();
+            let go = format!(
+                "@post('/p/{}/run?what={}&only={}&confirm=1&seen={}')",
+                encode(&id),
+                encode(what),
+                encode(only),
+                encode(seen),
+            );
+            ask_html(text(&asks["title"]), text(&asks["body"]), text(&asks["go"]), &go)
+        }
+        None => html! { div #ask {} },
+    };
+    let said = match answer.get("error").and_then(Value::as_str) {
+        Some(why) => said_html(why, "error"),
+        None => {
+            let first = &answer["said"][0];
+            said_html(text(&first["text"]), first["level"].as_str().unwrap_or("info"))
+        }
+    };
+    // Writing to a Vec can't fail.
+    let _ = patch(&mut out, &ask.into_string());
+    let _ = patch(&mut out, &said.into_string());
+    Reply::ok("text/event-stream", out)
 }
 
-fn page(id: &str, name: &str, regions: Vec<Region>) -> Markup {
-    let events = format!("@get('/p/{}/events')", encode(id));
+fn text(value: &Value) -> &str {
+    value.as_str().unwrap_or_default()
+}
+
+/// A question before an action: `go` (a Datastar expression) does it.
+fn ask_html(title: &str, body: &str, go_label: &str, go: &str) -> Markup {
+    let close = "el.closest('#ask').replaceChildren()";
+    html! {
+        div #ask {
+            div.ask role="dialog" aria-modal="true" aria-labelledby="ask-title"
+                data-on:keydown__window=(format!("evt.key === 'Escape' && {close}")) {
+                h2 #ask-title { (title) }
+                p.ask-body { (body) }
+                div.buttons {
+                    button type="button" data-on:click=(close) { "Cancel" }
+                    button.go type="button" autofocus data-on:click=(go) { (go_label) }
+                }
+            }
+        }
+    }
+}
+
+/// What an action said, shown under the header.
+fn said_html(text: &str, level: &str) -> Markup {
+    html! {
+        div #said {
+            @if !text.is_empty() {
+                p class=(format!("said {level}")) role="status" { (text) }
+            }
+        }
+    }
+}
+
+fn page(id: &str, name: &str, workspace: Option<&str>, regions: Vec<Region>) -> Markup {
+    let mut events = format!("/p/{}", encode(id));
+    if let Some(w) = workspace {
+        events.push_str(&format!("/{}", encode(w)));
+    }
+    let events = format!("@get('{events}/events')");
     html! {
         (DOCTYPE)
         html lang="en" {
@@ -63,35 +152,60 @@ fn page(id: &str, name: &str, regions: Vec<Region>) -> Markup {
                 header {
                     a.quiet-chip href="/" { "‹ gerdr" }
                     h1 { (name) }
+                    (said_html("", "info"))
                 }
                 @for region in regions { (region.html) }
+                div #ask {}
             }
         }
     }
 }
 
-/// The regions of project `id`'s page, read from the flow view.
-pub(super) fn regions(id: &str) -> Vec<Region> {
-    let features = flow_link::with_view(|view| {
-        let all = view.features.all.get(id).map(Vec::as_slice).unwrap_or_default();
-        (all.iter())
-            .filter(|f| f.status == Status::Open)
-            .map(|f| (f.title.clone(), f.current().map(|s| s.label())))
-            .collect::<Vec<_>>()
+/// The regions of project `id`'s page with `workspace` open (else its
+/// first), read from the flow daemon.
+pub(super) fn regions(id: &str, workspace: Option<&str>) -> Vec<Region> {
+    let spaces = flow_link::with_view(|view| {
+        view.mirror.workspaces.get(id).cloned().unwrap_or_default()
     });
-    vec![side(&features), tabs(), body()]
+    let open = match &spaces {
+        Ok(spaces) => match workspace {
+            Some(w) => spaces.iter().find(|s| s.id == w),
+            None => spaces.first(),
+        },
+        Err(_) => None,
+    };
+    let run = open.map(|space| {
+        let standing = flow_link::run_commands(id, Ask::Standing);
+        (space, standing)
+    });
+    vec![
+        side(id, open.map(|s| s.id.as_str()), &spaces),
+        tabs(),
+        body(id, workspace.is_some(), run),
+    ]
 }
 
-// shortcut: the sidebar lists the project's open features until W1 puts
-// its workspaces there.
-fn side(features: &Result<Vec<(String, Option<&'static str>)>, String>) -> Region {
+fn side(id: &str, open: Option<&str>, spaces: &Result<Vec<Space>, String>) -> Region {
     let html = html! {
         nav #side aria-label="Workspaces" {
-            @match features {
-                Ok(features) if features.is_empty() => p.quiet { "No open features" },
-                Ok(features) => ul {
-                    @for (title, stage) in features {
-                        li { (title) @if let Some(stage) = stage { " " span.quiet { (stage) } } }
+            @match spaces {
+                Ok(spaces) if spaces.is_empty() => p.quiet { "No workspaces" },
+                Ok(spaces) => ul {
+                    @for space in spaces {
+                        li.space.on[Some(space.id.as_str()) == open].closed[!space.open] {
+                            a href=(format!("/p/{}/{}", encode(id), encode(&space.id)))
+                                aria-current=[(Some(space.id.as_str()) == open).then_some("page")] {
+                                (space.label)
+                            }
+                            @if !space.open { " " span.quiet { "closed" } }
+                            @if !space.agents.is_empty() {
+                                ul.agents {
+                                    @for agent in &space.agents {
+                                        li { span class=(format!("dot {}", status_word(agent.status))) title=(status_word(agent.status)) {} " " (agent.label) }
+                                    }
+                                }
+                            }
+                        }
                     }
                 },
                 Err(why) => p.error { "The flow daemon can't be reached: " (why) },
@@ -101,18 +215,98 @@ fn side(features: &Result<Vec<(String, Option<&'static str>)>, String>) -> Regio
     Region { id: "side", html }
 }
 
+fn status_word(status: AgentStatus) -> &'static str {
+    match status {
+        AgentStatus::Idle => "idle",
+        AgentStatus::Working => "working",
+        AgentStatus::Blocked => "blocked",
+        AgentStatus::Done => "done",
+        AgentStatus::Unknown => "unknown",
+    }
+}
+
 fn tabs() -> Region {
     let html = html! {
-        nav #tabs aria-label="Tabs" { span.tab.on { "Run" } }
+        nav #tabs aria-label="Tabs" { span.tab.on aria-current="page" { "Run" } }
     };
     Region { id: "tabs", html }
 }
 
-fn body() -> Region {
+/// The Run tab: the commands of the open workspace's repositories, with how
+/// each does. `named`: the page named its workspace.
+fn body(id: &str, named: bool, run: Option<(&Space, Result<Value, String>)>) -> Region {
     let html = html! {
-        main #body { p.quiet { "The run commands come here." } }
+        main #body {
+            @match run {
+                None if named => p.quiet { "No such workspace" },
+                None => p.quiet { "No workspace" },
+                Some((_, Err(why))) => p.error { "Couldn't read the run commands: " (why) },
+                Some((space, Ok(standing))) => (run_tab(id, space, &standing)),
+            }
+        }
     };
     Region { id: "body", html }
+}
+
+fn run_tab(id: &str, space: &Space, standing: &Value) -> Markup {
+    let all = standing["commands"].as_array().map(Vec::as_slice).unwrap_or_default();
+    // shortcut: a command is the workspace's by its repository's folder
+    // name (the workspace is that folder, or holds it); one in a worktree
+    // named otherwise shows none. Upgrade once the daemon knows each
+    // workspace's repositories.
+    let mine: Vec<&Value> = (all.iter())
+        .filter(|c| {
+            let repo = text(&c["repo"]);
+            space.dir.file_name().is_some_and(|n| n == repo) || space.dir.join(repo).is_dir()
+        })
+        .collect();
+    let post = |what: &str, only: &str| {
+        format!("@post('/p/{}/run?what={what}&only={}')", encode(id), encode(only))
+    };
+    html! {
+        @if let Some(doing) = standing["doing"].as_str() { p.quiet { (doing) } }
+        @if let Some(failed) = standing["failed"].as_str() { p.error { (failed) } }
+        @if mine.is_empty() {
+            p.quiet { "No run commands for this workspace" }
+        } @else {
+            div.buttons {
+                button type="button" title="Stops every run command of the project"
+                    data-on:click=(post("stop", "")) { "Stop all" }
+            }
+            ul.runs {
+                @for c in &mine {
+                    @let cid = text(&c["id"]);
+                    @let (word, class) = state_word(c);
+                    li {
+                        span.repo.quiet { (text(&c["repo"])) }
+                        code { (text(&c["command"])) }
+                        @if c["on"] == false { span.quiet { " off" } }
+                        span class=(format!("state {class}")) { (word) }
+                        @if matches!(text(&c["state"]), "running" | "starting") {
+                            button type="button" data-on:click=(post("stop", cid)) { "Stop" }
+                            button type="button" data-on:click=(post("restart", cid)) { "Restart" }
+                        } @else {
+                            button type="button" data-on:click=(post("start", cid)) { "Start" }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// How a run command does, in words, and its style.
+fn state_word(command: &Value) -> (String, &'static str) {
+    match text(&command["state"]) {
+        "starting" => ("starting".into(), "wait"),
+        "running" => ("running".into(), "ok"),
+        "stopped" => ("stopped".into(), "quiet"),
+        "ended" => match command["code"].as_i64() {
+            Some(0) | None => ("ended".into(), "quiet"),
+            Some(code) => (format!("failed ({code})"), "bad"),
+        },
+        _ => ("not started".into(), "quiet"),
+    }
 }
 
 /// Write the shell's event stream to `out`: its head and every region at
@@ -234,25 +428,84 @@ mod tests {
         assert!(out.is_empty());
     }
 
+    fn space(id: &str, label: &str, dir: &str) -> Space {
+        Space {
+            id: id.into(),
+            label: label.into(),
+            dir: dir.into(),
+            open: true,
+            agents: Vec::new(),
+        }
+    }
+
     #[test]
-    fn text_from_features_is_escaped() {
-        let side = side(&Ok(vec![("<b>x</b>".into(), Some("Plan"))]));
-        let html = side.html.into_string();
-        assert!(html.contains("&lt;b&gt;x&lt;/b&gt;"), "{html}");
+    fn shell_paths_name_a_project_and_maybe_a_workspace() {
+        assert_eq!(place("my%20app"), Some(("my app".into(), None)));
+        assert_eq!(place("a/g1"), Some(("a".into(), Some("g1".into()))));
+        assert_eq!(place("a/"), None);
+        assert_eq!(place("a/b/c"), None);
+        assert_eq!(place(""), None);
+    }
+
+    #[test]
+    fn the_sidebar_links_each_workspace_and_escapes_its_text() {
+        let mut first = space("g1", "<b>api</b>", "/a");
+        first.agents.push(crate::flow::spaces::SpaceAgent {
+            pane: "p1".into(),
+            label: "<claude>".into(),
+            status: AgentStatus::Blocked,
+        });
+        let mut second = space("g2", "web", "/b");
+        second.open = false;
+        let html = side("p", Some("g2"), &Ok(vec![first, second])).html.into_string();
         assert!(html.starts_with("<nav id=\"side\""), "{html}");
-        let down = side_html(&Err("<gone>".into()));
+        assert!(html.contains("&lt;b&gt;api&lt;/b&gt;"), "{html}");
+        assert!(html.contains("&lt;claude&gt;"), "{html}");
+        assert!(html.contains("dot blocked"), "{html}");
+        assert!(html.contains("href=\"/p/p/g2\" aria-current=\"page\""), "{html}");
+        assert!(html.contains("closed"), "{html}");
+        let down = side("p", None, &Err("<gone>".into())).html.into_string();
         assert!(down.contains("&lt;gone&gt;"), "{down}");
     }
 
-    fn side_html(features: &Result<Vec<(String, Option<&'static str>)>, String>) -> String {
-        side(features).html.into_string()
+    #[test]
+    fn the_run_tab_shows_its_workspaces_commands_with_their_actions() {
+        let dir = std::env::temp_dir().join(format!("gerdr-shell-run-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("api")).unwrap();
+        let home = space("g1", "home", dir.to_str().unwrap());
+        let standing = serde_json::json!({ "commands": [
+            { "id": "c1", "repo": "api", "command": "make <run>", "on": true, "state": "running" },
+            { "id": "c2", "repo": "api", "command": "worker", "on": false, "state": "ended", "code": 2 },
+            { "id": "c3", "repo": "other", "command": "x", "on": true, "state": "idle" },
+        ]});
+        let html = run_tab("p", &home, &standing).into_string();
+        assert!(html.contains("make &lt;run&gt;"), "{html}");
+        assert!(html.contains("@post('/p/p/run?what=restart&amp;only=c1')"), "{html}");
+        assert!(html.contains("@post('/p/p/run?what=start&amp;only=c2')"), "{html}");
+        assert!(html.contains("failed (2)"), "{html}");
+        assert!(!html.contains(">x<"), "{html}");
+        let elsewhere = space("g2", "web", "/nowhere/web");
+        let none = run_tab("p", &elsewhere, &standing).into_string();
+        assert!(none.contains("No run commands for this workspace"), "{none}");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
-    fn the_page_listens_on_its_own_project() {
-        let html = page("my-app", "My <app>", vec![region("side", "s")]).into_string();
-        assert!(html.contains("data-init=\"@get('/p/my-app/events')\""), "{html}");
+    fn a_question_goes_on_with_its_own_post_and_escape_closes_it() {
+        let html = ask_html("Run <it>?", "body", "Trust and run", "@post('/x')").into_string();
+        assert!(html.contains("Run &lt;it&gt;?"), "{html}");
+        assert!(html.contains("data-on:click=\"@post('/x')\""), "{html}");
+        assert!(html.contains("Escape"), "{html}");
+        assert!(said_html("", "info").into_string() == "<div id=\"said\"></div>");
+    }
+
+    #[test]
+    fn the_page_listens_on_its_own_project_and_workspace() {
+        let html = page("my-app", "My <app>", Some("g 1"), vec![region("side", "s")]).into_string();
+        assert!(html.contains("data-init=\"@get('/p/my-app/g%201/events')\""), "{html}");
         assert!(html.contains("<title>My &lt;app&gt; · gerdr</title>"), "{html}");
         assert!(html.contains("src=\"/datastar.js\""), "{html}");
+        let first = page("my-app", "x", None, Vec::new()).into_string();
+        assert!(first.contains("@get('/p/my-app/events')"), "{first}");
     }
 }

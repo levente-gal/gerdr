@@ -160,7 +160,7 @@ impl Drop for Slot<'_> {
 /// reads again what it shows, and a beat when nothing does; or, for a
 /// shell page of `project`, its regions that changed. The flow link stays
 /// up while it is open; a phone blocked meanwhile is cut off.
-fn events(mut stream: TcpStream, request: &Request, project: Option<String>) {
+fn events(mut stream: TcpStream, request: &Request, project: Option<(String, Option<String>)>) {
     let Some(_slot) = Slot::take(&OPEN, STREAMS) else {
         tracing::warn!("Refused an event stream: {STREAMS} are open");
         return send(stream, &Reply::error(503, "Too many pages open"));
@@ -178,8 +178,8 @@ fn events(mut stream: TcpStream, request: &Request, project: Option<String>) {
         refuse(request).is_none()
     };
     let ended = match project {
-        Some(id) => shell::stream(&mut stream, &flow_link::CHANGES, BEAT, still, || {
-            shell::regions(&id)
+        Some((id, workspace)) => shell::stream(&mut stream, &flow_link::CHANGES, BEAT, still, || {
+            shell::regions(&id, workspace.as_deref())
         }),
         None => stream_events(&mut stream, &flow_link::CHANGES, BEAT, still),
     };
@@ -308,8 +308,8 @@ fn serve(stream: TcpStream, icons: &Icons) {
                 refused
             } else if request.method == "GET" && request.target == "/api/events" {
                 return events(stream, &request, None);
-            } else if let Some(id) = shell_events(&request) {
-                return events(stream, &request, Some(id));
+            } else if let Some(place) = shell_events(&request) {
+                return events(stream, &request, Some(place));
             } else if request.method == "GET" {
                 answer(&request.target, icons, &request.from)
             } else if request.method == "POST" && request.target.starts_with("/p/") {
@@ -468,12 +468,13 @@ fn from_datastar(request: &Request) -> bool {
     request.datastar && page == Some(host.as_str())
 }
 
-/// The project of a shell page's event stream: `GET /p/<project>/events`.
-fn shell_events(request: &Request) -> Option<String> {
+/// The project and workspace of a shell page's event stream:
+/// `GET /p/<project>[/<workspace>]/events`.
+fn shell_events(request: &Request) -> Option<(String, Option<String>)> {
     // Datastar adds its signals as `?datastar=...`.
     let path = request.target.split('?').next().unwrap_or_default();
-    let id = path.strip_prefix("/p/")?.strip_suffix("/events")?;
-    (request.method == "GET" && !id.contains('/')).then(|| decode(id))
+    let place = path.strip_prefix("/p/")?.strip_suffix("/events")?;
+    (request.method == "GET").then(|| shell::place(place)).flatten()
 }
 
 /// A phone's request, written down (see `phone_devices`): refused while
@@ -524,9 +525,9 @@ fn answer(target: &str, icons: &Icons, from: &str) -> Reply {
         "/app.css" => Reply::ok("text/css; charset=utf-8", APP_CSS),
         "/datastar.js" => Reply::ok("text/javascript; charset=utf-8", shell::DATASTAR),
         "/shell.css" => Reply::ok("text/css; charset=utf-8", shell::SHELL_CSS),
-        path if path.starts_with("/p/") => match path[3..].split_once('/') {
-            None => shell::get(&decode(&path[3..])),
-            Some(_) => Reply::error(404, "Not found"),
+        path if path.starts_with("/p/") => match shell::place(&path[3..]) {
+            Some((id, workspace)) => shell::get(&id, workspace.as_deref()),
+            None => Reply::error(404, "Not found"),
         },
         "/theme.css" => Reply::ok("text/css; charset=utf-8", crate::chrome::web_css()),
         "/ansi_up.js" => Reply::ok("text/javascript; charset=utf-8", ANSI_UP),
@@ -3400,10 +3401,12 @@ mod tests {
             target: target.into(),
             ..Request::default()
         };
-        assert_eq!(shell_events(&get("/p/my-app/events")), Some("my-app".into()));
+        assert_eq!(shell_events(&get("/p/my-app/events")), Some(("my-app".into(), None)));
         let signals = get("/p/my-app/events?datastar=%7B%7D");
-        assert_eq!(shell_events(&signals), Some("my-app".into()));
-        assert_eq!(shell_events(&get("/p/a/b/events")), None);
+        assert_eq!(shell_events(&signals), Some(("my-app".into(), None)));
+        let workspace = Some(("a".into(), Some("g1".into())));
+        assert_eq!(shell_events(&get("/p/a/g1/events")), workspace);
+        assert_eq!(shell_events(&get("/p/a/b/c/events")), None);
         assert_eq!(shell_events(&get("/p/my-app")), None);
         assert_eq!(shell_events(&get("/api/events")), None);
     }
@@ -3413,7 +3416,7 @@ mod tests {
         assert!(!Reply::ok("text/html; charset=utf-8", "x").eval);
         assert!(!Reply::error(404, "x").eval);
         assert_eq!(answer("/datastar.js", &Icons::default(), "").body, shell::DATASTAR.as_bytes());
-        assert_eq!(answer("/p/a/b", &Icons::default(), "").status, 404);
+        assert_eq!(answer("/p/a/b/c", &Icons::default(), "").status, 404);
     }
 
     #[test]
