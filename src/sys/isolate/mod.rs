@@ -14,6 +14,7 @@ use std::process::Command;
 use std::time::Duration;
 
 #[cfg_attr(target_os = "linux", path = "linux.rs")]
+#[cfg_attr(windows, path = "windows.rs")]
 mod imp;
 
 /// How far a sandbox can be kept from the host.
