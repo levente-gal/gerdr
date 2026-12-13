@@ -11,6 +11,7 @@ use std::io;
 use std::path::Path;
 
 #[cfg_attr(target_os = "linux", path = "linux.rs")]
+#[cfg_attr(windows, path = "windows.rs")]
 mod imp;
 #[cfg(unix)]
 mod unix;
