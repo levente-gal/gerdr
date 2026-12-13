@@ -789,7 +789,7 @@ impl SharedSync {
         };
         let shared = items(&now.shared);
         let mut base = now.base.clone().unwrap_or_else(|| now.shared.clone());
-        let (mut effects, mut taken) = (Vec::new(), Vec::new());
+        let (mut effects, mut taken, mut removed) = (Vec::new(), Vec::new(), Vec::new());
         for key in &keys {
             match take_item(project, now, key) {
                 Ok(effect) => effects.extend(effect),
@@ -804,11 +804,25 @@ impl SharedSync {
             if let Err(err) = put(&mut base, key, shared.get(key).cloned()) {
                 tracing::warn!("{err}");
             }
-            taken.push(label(key, &[shared.get(key)]));
+            // Taking what the file doesn't have removes the user's own.
+            let into = if shared.contains_key(key) {
+                &mut taken
+            } else {
+                &mut removed
+            };
+            into.push(label(key, &[shared.get(key)]));
         }
         project.shared_base = Some(Box::new(base));
         if !taken.is_empty() {
             let text = format!("Took {} from {}'s shared file", taken.join(", "), now.name);
+            effects.push(Effect::Notice(text));
+        }
+        if !removed.is_empty() {
+            let text = format!(
+                "Removed your {}: {}'s shared file has none",
+                removed.join(", "),
+                now.name
+            );
             effects.push(Effect::Notice(text));
         }
         effects
@@ -1212,6 +1226,22 @@ mod tests {
                 ("workflow.verify", Mark::SharedChanged)
             ]
         );
+    }
+
+    #[test]
+    fn taking_what_the_file_lacks_says_yours_went() {
+        let tmp = home("name = \"app\"\n");
+        let mut p = project(&[]);
+        let mut sync = SharedSync::default();
+        let n = now(&mut p, &tmp.0);
+        assert_eq!(sync.sync(&mut p, &n), []);
+        p.before_start = "make up".into();
+        let n = now(&mut p, &tmp.0);
+        let effects = sync.take(&mut p, &n, Some("before_start".into()));
+        let name = label("before_start", &[None]);
+        let said = format!("Removed your {name}: A's shared file has none");
+        assert_eq!(effects, [Effect::Notice(said)]);
+        assert_eq!(p.before_start, "");
     }
 
     #[test]

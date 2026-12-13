@@ -1446,7 +1446,7 @@ function settingRows(rows, at, to) {
   const choices = (r, key) => `<div class="seg" role="group" aria-label="${esc(r.ask)}">${r.choices.map((c, k) =>
     button(key, k, "", esc(c), ` aria-pressed="${k === r.on}"`)).join("")}</div>`;
   // How it stands beside the shared file.
-  const mark = (r) => r.mark ? ` <span class="mark${["never shared", "same as shared"].includes(r.mark) ? "" : " differs"}">${esc(r.mark)}</span>` : "";
+  const mark = (r) => r.mark ? ` <span class="mark${["never shared", "same as shared", "safe to share"].includes(r.mark) ? "" : " differs"}">${esc(r.mark)}</span>` : "";
   const label = (r) => `<div class="label">${esc(r.label)}${mark(r)}</div>`;
   // What its menu has past picking it: to put it back, or the shared file's.
   const shares = (r) => r.mark && r.menu.some((m) => m.note);

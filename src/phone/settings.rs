@@ -240,7 +240,12 @@ fn row_json(seen: &Seen, row: Row, title: &str, under: &mut String) -> Value {
             .collect();
         return json!({ "kind": "stage", "label": label, "parts": parts });
     }
-    let mark = rows::shared_said(row.cells.last().map_or("", String::as_str));
+    let last = row.cells.last().map_or("", String::as_str);
+    // A Shared file page row ends in its advice, not in a Shared file cell.
+    let mark = match row.item {
+        Item::Shared(_) => last.to_owned(),
+        _ => rows::shared_said(last),
+    };
     let value = &row.cells[1];
     if let Item::Repo(name) = &row.item {
         let about = format!("From {value}; features change it: {}", row.cells[2]);
