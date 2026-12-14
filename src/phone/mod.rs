@@ -32,6 +32,7 @@ mod git_tab;
 mod shell_review;
 mod home_page;
 mod setup_page;
+mod shell_repos;
 mod shell_new;
 mod shell_settings;
 mod shell_git;
@@ -531,9 +532,14 @@ fn from_datastar(request: &Request) -> bool {
 /// `?datastar={"tabs":[...]}`.
 fn shell_events(request: &Request) -> Option<(shell::Place, Vec<shell::Tab>)> {
     let (path, query) = request.target.split_once('?').unwrap_or((&request.target, ""));
-    let place = path.strip_prefix("/p/")?.strip_suffix("/events")?;
+    let (mobile, place) = match path.strip_prefix("/m/") {
+        Some(rest) => (true, rest),
+        None => (false, path.strip_prefix("/p/")?),
+    };
+    let place = place.strip_suffix("/events")?;
     let place = (request.method == "GET").then(|| shell::place(place)).flatten()?;
     let mut place = place;
+    place.mobile = mobile;
     let mut query = parse_query(query);
     place.look = shell::Look::of(&query);
     let signals = query.remove("datastar").unwrap_or_default();
@@ -604,8 +610,10 @@ fn answer(target: &str, icons: &Icons, from: &str) -> Reply {
         "/settings.js" => Reply::ok("text/javascript; charset=utf-8", shell::SETTINGS_JS),
         "/new.js" => Reply::ok("text/javascript; charset=utf-8", shell::NEW_JS),
         "/feature.css" => Reply::ok("text/css; charset=utf-8", shell::FEATURE_CSS),
-        path if path.starts_with("/p/") => match shell::place(&path[3..]) {
+        "/m" => home_page::get(),
+        path if path.starts_with("/p/") || path.starts_with("/m/") => match shell::place(&path[3..]) {
             Some(mut place) => {
+                place.mobile = path.starts_with("/m/");
                 place.look = shell::Look::of(&query);
                 shell::get(&place)
             }
@@ -808,9 +816,12 @@ fn act(target: &str, body: &[u8], host: &str, from: &str) -> Reply {
             manage::run(&project, &what, &command, confirm, &seen)
         }
         "/api/repo" => {
-            let (repo, what, branch) = (text("r"), text("what"), text("branch"));
+            let (repo, what, branch, msg) = (text("r"), text("what"), text("branch"), text("msg"));
             let confirm = args.get("confirm").and_then(Value::as_bool) == Some(true);
-            repos::act(&project, &repo, &what, branch.trim(), confirm)
+            let done = repos::act(&project, &repo, &what, branch.trim(), msg.trim(), confirm);
+            // The phone's git tab shows it at once.
+            flow_link::CHANGES.bump();
+            done
         }
         "/api/review" => review(&project, Value::Object(args)),
         "/api/press" => press(&project, &slug, &Value::Object(args)),
@@ -3512,6 +3523,7 @@ mod tests {
             tab: None,
             look: shell::Look::default(),
             client: String::new(),
+            mobile: false,
         };
         assert_eq!(shell_events(&get("/p/my-app/events")), Some((at("my-app", None), vec![])));
         let screen = shell_events(&get("/p/my-app/g1/agent/x/events?view=screen&datastar=%7B%7D")).unwrap();
@@ -3523,6 +3535,8 @@ mod tests {
         let open = vec![shell::Tab::Console("c1".into()), shell::Tab::Agent("c/2".into())];
         assert_eq!(shell_events(&tabs), Some((at("a", Some("g1")), open)));
         assert_eq!(shell_events(&get("/p/a/g1/events")), Some((at("a", Some("g1")), vec![])));
+        let phone = shell::Place { mobile: true, ..at("a", Some("g1")) };
+        assert_eq!(shell_events(&get("/m/a/g1/events")), Some((phone, vec![])));
         assert_eq!(shell_events(&get("/p/a/b/c/events")), None);
         assert_eq!(shell_events(&get("/p/my-app")), None);
         assert_eq!(shell_events(&get("/api/events")), None);

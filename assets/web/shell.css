@@ -217,3 +217,13 @@ body.home-page .buttons .new-link { display: inline-block; }
 .git-identity label { display: flex; flex-direction: column; gap: .25rem; }
 .git-identity .scope { display: flex; gap: 1rem; }
 .git-identity .scope label { flex-direction: row; align-items: center; gap: .35rem; }
+
+/* The phone's shell (/m): one page at a time, the tabs a row that scrolls. */
+body.mobile { grid-template-columns: 1fr; grid-template-areas: "head" "tabs" "body"; }
+body.mobile #side { grid-area: 2 / 1 / 4 / 2; border: 0; }
+body.mobile #tabs { overflow-x: auto; flex-wrap: nowrap; white-space: nowrap; }
+body.mobile #body { padding: 0.5rem; }
+.repos-light .repo { margin-bottom: 0.75rem; }
+.repos-light .repo > summary { cursor: pointer; }
+.repos-light .commit textarea { width: 100%; box-sizing: border-box; }
+.repos-light table.diff { font-size: 0.8rem; }

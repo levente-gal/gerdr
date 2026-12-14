@@ -53,6 +53,9 @@ pub(super) struct Place {
     pub(super) look: Look,
     /// The page's own id (its `gc` signal): what its git tab is kept by.
     pub(super) client: String,
+    /// The phone's shell (`/m/…`): one page at a time, its workspaces
+    /// listed on a page of their own, and a lighter git tab.
+    pub(super) mobile: bool,
 }
 
 /// How an agent tab shows: its chat, or its screen (`?view=screen`), and
@@ -175,7 +178,8 @@ impl Tab {
 impl Place {
     /// The path of this place's page.
     pub(super) fn path(&self) -> String {
-        let mut path = format!("/p/{}", encode(&self.project));
+        let shell = if self.mobile { "m" } else { "p" };
+        let mut path = format!("/{shell}/{}", encode(&self.project));
         if let Some(w) = &self.workspace {
             path.push_str(&format!("/{}", encode(w)));
             if let Some(tab) = &self.tab {
@@ -209,6 +213,7 @@ pub(super) fn place(path: &str) -> Option<Place> {
         tab,
         look: Look::default(),
         client: String::new(),
+        mobile: false,
     })
 }
 
@@ -220,7 +225,8 @@ pub(super) fn get(place: &Place) -> Reply {
         return Reply::error(404, "No such project");
     };
     let mut place = place.clone();
-    if place.workspace.is_none() {
+    // The phone lists the workspaces on a page of their own.
+    if place.workspace.is_none() && !place.mobile {
         let first = flow_link::with_view(|view| {
             (view.mirror.workspaces.get(&place.project)).and_then(|s| s.first().map(|s| s.id.clone()))
         });
@@ -343,8 +349,13 @@ fn page(place: &Place, name: &str, regions: Vec<Region>) -> Markup {
         Some(tab) => format!("$tabs = $tabs.includes('{0}') ? $tabs : [...$tabs, '{0}']; ", tab.key()),
         None => String::new(),
     };
+    // A narrow screen gets the phone's shell, from any link to the wide one.
+    let narrow = match place.mobile {
+        true => "",
+        false => "matchMedia('(max-width: 640px)').matches && location.replace('/m' + location.pathname.slice(2) + location.search); ",
+    };
     let init = format!(
-        "$gc = Math.random().toString(36).slice(2) + Date.now().toString(36); \
+        "{narrow}$gc = Math.random().toString(36).slice(2) + Date.now().toString(36); \
          $tabs = JSON.parse(localStorage.getItem('{key}') || '[]'); {own}\
          localStorage.setItem('{key}', JSON.stringify($tabs)); @get('{}/events{}')",
         place.path(),
@@ -368,9 +379,12 @@ fn page(place: &Place, name: &str, regions: Vec<Region>) -> Markup {
                 script type="module" src="/settings.js" {}
                 script type="module" src="/new.js" {}
             }
-            body data-signals:tabs="[]" data-signals:gc="''" data-init=(init) {
+            body.mobile[place.mobile] data-signals:tabs="[]" data-signals:gc="''" data-init=(init) {
                 header {
-                    a.quiet-chip href="/" { "‹ gerdr" }
+                    @match (place.mobile, &place.workspace) {
+                        (true, Some(_)) => a.quiet-chip href=(Place { workspace: None, tab: None, ..place.clone() }.path()) { "‹ Workspaces" },
+                        _ => a.quiet-chip href="/" { "‹ gerdr" },
+                    }
                     h1 { (name) }
                     (said_html("", "info"))
                 }
@@ -414,16 +428,20 @@ pub(super) fn regions(place: &Place, tabs: &[Tab]) -> Vec<Region> {
         ),
         (Some(_), Some(Tab::Agent(pane))) => super::shell_agent::tab(place, pane),
         (Some(_), Some(Tab::Feature(slug))) => super::shell_feature::tab(place, slug),
+        (Some(_), Some(Tab::Git)) if place.mobile => super::shell_repos::tab(id),
         (Some(_), Some(Tab::Git)) => super::git_tab::tab(id, id, &place.client),
         (Some(_), Some(Tab::Settings)) => super::shell_settings::tab(place),
         (Some(_), Some(Tab::New)) => super::shell_new::tab(place),
         (Some((space, standing)), None) => body_run(place, space, standing),
     };
-    vec![
-        side(place, open.map(|s| s.id.as_str()), &spaces, &features),
-        tabs_region(place, tabs, &commands, open, &features),
-        Region { id: "body", html: html! { main #body { (body) } } },
-    ]
+    let side = side(place, open.map(|s| s.id.as_str()), &spaces, &features);
+    let tabs = tabs_region(place, tabs, &commands, open, &features);
+    let body = Region { id: "body", html: html! { main #body { (body) } } };
+    match (place.mobile, &place.workspace) {
+        (false, _) => vec![side, tabs, body],
+        (true, None) => vec![side],
+        (true, Some(_)) => vec![tabs, body],
+    }
 }
 
 /// An open feature of the project, as the shell lists it.
@@ -446,6 +464,7 @@ fn side(place: &Place, open: Option<&str>, spaces: &Result<Vec<Space>, String>, 
             tab: Some(Tab::Feature(f.slug.clone())),
             look: Look::default(),
             client: String::new(),
+            mobile: place.mobile,
         }
     };
     let html = html! {
@@ -465,7 +484,7 @@ fn side(place: &Place, open: Option<&str>, spaces: &Result<Vec<Space>, String>, 
                 Ok(spaces) => ul {
                     @for space in spaces {
                         li.space.on[Some(space.id.as_str()) == open].closed[!space.open] {
-                            a href=(format!("/p/{}/{}", encode(id), encode(&space.id)))
+                            a href=(Place { workspace: Some(space.id.clone()), tab: None, ..place.clone() }.path())
                                 aria-current=[(Some(space.id.as_str()) == open).then_some("page")] {
                                 (space.label)
                             }
@@ -484,6 +503,7 @@ fn side(place: &Place, open: Option<&str>, spaces: &Result<Vec<Space>, String>, 
                                             tab: Some(Tab::Agent(agent.pane.clone())),
                                             look: Look::default(),
                                             client: String::new(),
+                                            mobile: place.mobile,
                                         };
                                         li {
                                             span class=(format!("dot {}", status_word(agent.status))) title=(status_word(agent.status)) {}
@@ -875,6 +895,7 @@ mod tests {
             tab,
             look: Look::default(),
             client: String::new(),
+            mobile: false,
         };
         assert_eq!(place("my%20app"), Some(at("my app", None, None)));
         assert_eq!(place("a/g1"), Some(at("a", Some("g1"), None)));
@@ -1051,6 +1072,13 @@ mod tests {
         assert!(html.contains("src=\"/datastar.js\""), "{html}");
         let first = page(&Place { project: "my-app".into(), ..Place::default() }, "x", Vec::new()).into_string();
         assert!(first.contains("@get('/p/my-app/events')") && !first.contains("[...$tabs"), "{first}");
+        // A narrow screen goes to the phone's shell, which stays.
+        assert!(first.contains("matchMedia('(max-width: 640px)')"), "{first}");
+        let phone = Place { mobile: true, ..at.clone() };
+        assert_eq!(phone.path(), "/m/my-app/g%201/console/c1");
+        let html = page(&phone, "x", Vec::new()).into_string();
+        assert!(html.contains("@get('/m/my-app/g%201/console/c1/events')") && !html.contains("matchMedia"), "{html}");
+        assert!(html.contains("<body class=\"mobile\"") && html.contains("href=\"/m/my-app\">‹ Workspaces"), "{html}");
     }
 
 }

@@ -533,6 +533,7 @@ mod tests {
             tab: Some(Tab::Agent(pane.into())),
             look,
             client: String::new(),
+            mobile: false,
         }
     }
 
