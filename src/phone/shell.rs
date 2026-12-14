@@ -341,6 +341,19 @@ pub(super) fn act(target: &str, body: &[u8]) -> Reply {
     Reply::ok("text/event-stream", out)
 }
 
+/// A desktop key as its table writes it ("Ctrl+Enter"), for a button:
+/// `data-chord`, which keys.js presses, and its tooltip, `why` first
+/// when it has one (checklist K7: on hover, never on the button).
+pub(super) fn keyed(hint: &str, why: Option<&str>) -> (Option<String>, Option<String>) {
+    let key = crate::keys::web_chord(hint);
+    let label = key.as_ref().and_then(|k| k["label"].as_str());
+    let tip = match (why, label) {
+        (Some(why), Some(k)) => Some(format!("{why} ({k})")),
+        (why, k) => why.or(k).map(str::to_owned),
+    };
+    (key.map(|k| k.to_string()), tip)
+}
+
 pub(super) fn text(value: &Value) -> &str {
     value.as_str().unwrap_or_default()
 }

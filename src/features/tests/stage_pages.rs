@@ -3436,6 +3436,25 @@ fn the_phones_page_and_card_come_from_the_flow_view() {
     );
     assert!(offer["buttons"].is_array() && offer["menu"].is_array());
     assert_eq!(offer["elsewhere"], Value::Null);
+    // Each button carries the feature tab's key pressing it, as the `⋯`
+    // menu shows a row's.
+    fn keyed(v: &Value, out: &mut Vec<(String, String)>) {
+        match v {
+            Value::Object(m) if m.contains_key("id") && m.contains_key("key") => {
+                if let Some(k) = m["key"]["label"].as_str() {
+                    out.push((m["label"].as_str().unwrap_or("").to_owned(), k.to_owned()));
+                }
+            }
+            Value::Object(m) => m.values().for_each(|v| keyed(v, out)),
+            Value::Array(a) => a.iter().for_each(|v| keyed(v, out)),
+            _ => {}
+        }
+    }
+    let mut keys = Vec::new();
+    keyed(&offer, &mut keys);
+    assert!(keys.contains(&("Restart".into(), "Ctrl+R".into())), "{keys:?}");
+    // Ctrl+Shift+T is the browser's: no key a page never gets.
+    assert!(keys.iter().all(|(_, k)| k != "Ctrl+Shift+T"), "{keys:?}");
     // Another page is asked by its place, and a feature none has, refused.
     let plan = web.phone_offer(&projects, "acme", "b", Some(1), ClientPage::default());
     assert_eq!(plan["page"]["label"], "Plan");

@@ -8,7 +8,8 @@
 use maud::{Markup, PreEscaped, html};
 use serde_json::Value;
 
-use super::shell::text;
+use super::shell::{keyed, text};
+use crate::git::worktrees::diff;
 
 /// A run of unchanged lines this long folds, but its first and last few.
 const FOLD_RUN: usize = 8;
@@ -62,13 +63,21 @@ pub(super) fn page(project: &str, slug: &str, open: Option<&str>, back: &str, to
         div.buttons.review-acts data-clear-ask=(text(&w["clearAsk"])) data-field=(text(&w["field"]))
             data-add=(text(&w["add"])) data-general-field=(text(&w["generalField"]))
             data-delete-ask=(text(&w["deleteAsk"])) data-delete=(text(&w["delete"])) {
-            button.primary[d["approve"] == true].held[d["approve"] != true] data-rc="approve" title=[d["refusal"].as_str()] { "Approve" }
+            // The keys of the desktop's code review.
+            @let (key, tip) = keyed(diff::APPROVE_KEY, d["refusal"].as_str());
+            button.primary[d["approve"] == true].held[d["approve"] != true] data-rc="approve" data-chord=[key] title=[tip] { "Approve" }
             @if fixes {
-                button data-rc="plan" { "Plan fixes" }
-                button data-rc="make" { "Make fixes" }
+                @let (key, tip) = keyed(diff::SEND_BACK_KEY, None);
+                button data-rc="plan" data-chord=[key] title=[tip] { "Plan fixes" }
+                @let (key, tip) = keyed(diff::MAKE_COMMENT_FIXES_KEY, None);
+                button data-rc="make" data-chord=[key] title=[tip] { "Make fixes" }
             }
-            button data-rc="general" { (text(&w["general"])) "…" }
-            @if comments > 0 { button data-rc="clear" { (text(&w["clear"])) "…" } }
+            @let (key, tip) = keyed(crate::git::diff_view::button_chord(crate::chrome::ReposButton::CommentFile), None);
+            button data-rc="general" data-chord=[key] title=[tip] { (text(&w["general"])) "…" }
+            @if comments > 0 {
+                @let (key, tip) = keyed(crate::git::repos::CLEAR_REVIEW_KEY, None);
+                button data-rc="clear" data-chord=[key] title=[tip] { (text(&w["clear"])) "…" }
+            }
         }
         @if fixes {
             div.small.quiet { "Fixes go to" }

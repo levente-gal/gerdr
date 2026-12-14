@@ -91,3 +91,21 @@ function help(keys) {
   box.addEventListener("keydown", (e) => { if (e.key === "Escape") ask.replaceChildren(); });
   close.focus();
 }
+
+// A tab's own keys: the button its desktop panel's key presses (data-chord,
+// from the panel's key table). Not while a question is open; on a field,
+// button or link only a chord with Ctrl or Alt: the rest is typing, or
+// that one's own Enter or Space.
+window.addEventListener("keydown", (e) => {
+  if (e.defaultPrevented || armed || e.isComposing || MODS.has(e.key) || e.metaKey) return;
+  if (document.getElementById("ask")?.childElementCount) return;
+  const own = e.target.closest?.("input, textarea, select, [contenteditable], button, a, summary");
+  if (own && !e.ctrlKey && !e.altKey) return;
+  const hit = [...document.querySelectorAll("[data-chord]")].find((b) => {
+    if (b.disabled || !b.offsetParent) return false;
+    try { return is(JSON.parse(b.dataset.chord), e); } catch { return false; }
+  });
+  if (!hit) return;
+  e.preventDefault();
+  hit.click();
+});

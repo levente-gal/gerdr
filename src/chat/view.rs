@@ -677,7 +677,7 @@ fn effort_typed(kind: AgentKind, line: &str) -> bool {
 
 /// The file picker's key, from the list and the reply box alike: its
 /// files are attached to the reply (also the Attach button).
-const ATTACH_KEYS: &[Binding<(), ()>] = &[Binding {
+pub(crate) const ATTACH_KEYS: &[Binding<(), ()>] = &[Binding {
     chord: "Ctrl+O",
     does: |_| Some(()),
     footer: true,

@@ -1088,16 +1088,7 @@ impl Keymap {
 // headless web reads them; a desktop gerdr on another layout may name some
 // keys a web page doesn't press. Read the page's layout if that bites.
 pub fn web_keys(keymap: &Keymap, names: &[&str]) -> serde_json::Value {
-    let press = |chord: Chord| {
-        let code = (!chord.mods.logo).then(|| web_code(chord.sym)).flatten()?;
-        Some(serde_json::json!({
-            "code": code,
-            "ctrl": chord.mods.ctrl,
-            "alt": chord.mods.alt,
-            "shift": chord.mods.shift,
-            "label": chord.label(),
-        }))
-    };
+    let press = web_press;
     let keys: Vec<_> = (names.iter())
         .filter_map(|name| ACTIONS.iter().find(|(n, ..)| n == name))
         .flat_map(|(name, action, label, _)| {
@@ -1114,10 +1105,36 @@ pub fn web_keys(keymap: &Keymap, names: &[&str]) -> serde_json::Value {
     serde_json::json!({ "prefix": press(keymap.prefix), "keys": keys })
 }
 
+/// `chord` as a web page matches it (see `web_keys`): none for a chord the
+/// browser keeps for itself, which a page never gets (Ctrl+T, Ctrl+W,
+/// Ctrl+N, with Shift too, Ctrl+Tab, Ctrl+PgUp / PgDn).
+fn web_press(chord: Chord) -> Option<serde_json::Value> {
+    let code = (!chord.mods.logo).then(|| web_code(chord.sym)).flatten()?;
+    let kept = ["KeyT", "KeyW", "KeyN", "Tab", "PageUp", "PageDown"];
+    if chord.mods.ctrl && !chord.mods.alt && kept.contains(&code.as_str()) {
+        return None;
+    }
+    Some(serde_json::json!({
+        "code": code,
+        "ctrl": chord.mods.ctrl,
+        "alt": chord.mods.alt,
+        "shift": chord.mods.shift,
+        "label": chord.label(),
+    }))
+}
+
+/// A panel's key as its table writes it ("Ctrl+Enter"; of "A / B" the
+/// first), as a web page matches it (see `web_keys`).
+pub fn web_chord(hint: &str) -> Option<serde_json::Value> {
+    let first = hint.split(" / ").next().unwrap_or(hint);
+    let (mods, sym) = hint_key(first)?;
+    web_press(Chord::pressed(&mods, sym))
+}
+
 /// The `KeyboardEvent.code` of the key `sym` is on, on a US keyboard.
 fn web_code(sym: Keysym) -> Option<String> {
     let raw = sym.raw();
-    if (0x61..=0x7a).contains(&raw) {
+    if (0x61..=0x7a).contains(&raw) || (0x41..=0x5a).contains(&raw) {
         return Some(format!("Key{}", (raw as u8 as char).to_ascii_uppercase()));
     }
     if (0x30..=0x39).contains(&raw) {
@@ -1330,6 +1347,24 @@ mod tests {
             ("close-tab", "KeyX", false, true, "Shift+X"),
         ]);
         assert_eq!(web["keys"][0]["what"], "Go to the next tab");
+    }
+
+    #[test]
+    fn a_panel_key_as_its_table_writes_it_goes_to_the_web_by_its_place() {
+        let at = |hint| {
+            let k = super::web_chord(hint).expect(hint);
+            (k["code"].as_str().unwrap().to_owned(), k["ctrl"] == true, k["alt"] == true, k["shift"] == true)
+        };
+        assert_eq!(at("Ctrl+Enter"), ("Enter".into(), true, false, false));
+        assert_eq!(at("Ctrl+Shift+Enter"), ("Enter".into(), true, false, true));
+        assert_eq!(at("Alt+Shift+A"), ("KeyA".into(), false, true, true));
+        assert_eq!(at("Ctrl+R / F5"), ("KeyR".into(), true, false, false));
+        assert_eq!(at("Del"), ("Delete".into(), false, false, false));
+        assert_eq!(at("]"), ("BracketRight".into(), false, false, false));
+        for kept in ["Ctrl+Shift+T", "Ctrl+N", "Ctrl+W", "Ctrl+Tab", "Ctrl+PgDn"] {
+            assert_eq!(super::web_chord(kept), None, "{kept}");
+        }
+        assert!(super::web_chord("Alt+N").is_some());
     }
     use crate::{
         Action, config,
