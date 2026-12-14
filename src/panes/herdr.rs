@@ -11,12 +11,13 @@ use std::{
     collections::{BTreeMap, HashMap},
     ffi::OsStr,
     io::{BufRead, BufReader, ErrorKind, Read, Write},
-    os::fd::{AsFd, BorrowedFd},
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::mpsc,
     time::{Duration, Instant},
 };
+#[cfg(unix)]
+use std::os::fd::{AsFd, BorrowedFd};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -1327,6 +1328,7 @@ pub struct OutputWatch {
     buf: Vec<u8>,
 }
 
+#[cfg(unix)]
 impl AsFd for OutputWatch {
     fn as_fd(&self) -> BorrowedFd<'_> {
         self.stream.as_fd()
@@ -1453,6 +1455,7 @@ pub struct Subscription {
     buf: Vec<u8>,
 }
 
+#[cfg(unix)]
 impl AsFd for Subscription {
     fn as_fd(&self) -> BorrowedFd<'_> {
         self.stream.as_fd()
