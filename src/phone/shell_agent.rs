@@ -59,7 +59,7 @@ fn body(place: &Place, pane: &str, page: &Value) -> Markup {
             @if let Some(title) = page["title"].as_str() { span.quiet { " · " (title) } }
             @if has_chat {
                 @if as_chat {
-                    a.quiet-chip href=(look(Look { screen: true, depth: 0, stage: None })) { "Show screen" }
+                    a.quiet-chip href=(look(Look { screen: true, depth: 0, ..Look::default() })) { "Show screen" }
                 } @else {
                     a.quiet-chip href=(here) { "Show chat" }
                 }
@@ -566,14 +566,14 @@ mod tests {
     #[test]
     fn its_screen_shows_on_asking_and_reads_deeper() {
         let page = json!({ "label": "c", "chat": [{ "kind": "user", "text": "hi" }], "text": "screen <s>", "more": true });
-        let html = body(&at("p", "x", Look { screen: true, depth: 0, stage: None }), "x", &page).into_string();
+        let html = body(&at("p", "x", Look { screen: true, depth: 0, ..Look::default() }), "x", &page).into_string();
         assert!(html.contains("screen &lt;s&gt;") && !html.contains(">hi<"), "{html}");
         assert!(html.contains("href=\"/p/p/w/agent/x\"") && html.contains("Show chat"), "{html}");
         assert!(html.contains("href=\"/p/p/w/agent/x?view=screen&amp;depth=1\""), "{html}");
-        let html = body(&at("p", "x", Look { screen: true, depth: 2, stage: None }), "x", &page).into_string();
+        let html = body(&at("p", "x", Look { screen: true, depth: 2, ..Look::default() }), "x", &page).into_string();
         assert!(!html.contains("Show earlier output"), "{html}");
         let query = |pairs: &[(&str, &str)]| pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
-        assert_eq!(Look::of(&query(&[("view", "screen"), ("depth", "9")])), Look { screen: true, depth: 2, stage: None });
+        assert_eq!(Look::of(&query(&[("view", "screen"), ("depth", "9")])), Look { screen: true, depth: 2, ..Look::default() });
         assert_eq!(Look::of(&query(&[])).query(), "");
     }
 

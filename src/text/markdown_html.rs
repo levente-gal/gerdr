@@ -25,16 +25,95 @@ pub fn render_doc<F>(text: &str, image: F) -> String
 where
     F: Fn(&str) -> String + Send + Sync + std::panic::RefUnwindSafe,
 {
+    render_boxed(text, image, &[])
+}
+
+/// A box of HTML put among a doc's blocks: a line comment.
+pub struct Boxed {
+    /// The blocks it goes under (`blocks_at`), innermost first: the first
+    /// the doc has.
+    pub under: Vec<String>,
+    /// Its last line: with none of `under` there, it goes under the last
+    /// top block that starts by it; with none, on top.
+    pub last: Option<usize>,
+    /// Its HTML, gerdr's own.
+    pub html: String,
+}
+
+/// `render_doc` with `boxes` put among its blocks, in order: each under
+/// its block, after the boxes already there; in a list item, under its own
+/// words, before a list nested in it.
+pub fn render_boxed<F>(text: &str, image: F, boxes: &[Boxed]) -> String
+where
+    F: Fn(&str) -> String + Send + Sync + std::panic::RefUnwindSafe,
+{
+    use comrak::nodes::{AstNode, NodeValue};
     let mut options = options();
     options.extension.image_url_rewriter = Some(std::sync::Arc::new(image));
     let arena = comrak::Arena::new();
     let root = comrak::parse_document(&arena, text, &options);
     crate::text::markdown::hard_item_breaks(root);
+    let mark = |i: usize| format!("\u{E000}gerdr-box-{i}\u{E000}");
+    let by_pos: std::collections::HashMap<String, &AstNode> = (root.descendants())
+        .filter(|n| !matches!(n.data.borrow().value, NodeValue::Document))
+        .map(|n| (n.data.borrow().sourcepos.to_string(), n))
+        .collect();
+    let mut after: Vec<(*const AstNode, &AstNode)> = Vec::new();
+    let mut top: Option<&AstNode> = None;
+    for (i, b) in boxes.iter().enumerate() {
+        let node = arena.alloc(NodeValue::Paragraph.into());
+        node.append(arena.alloc(NodeValue::Text(mark(i).into()).into()));
+        let at = (b.under.iter().find_map(|p| by_pos.get(p).copied())).or_else(|| {
+            let last = b.last?;
+            (root.children())
+                .filter(|n| n.data.borrow().sourcepos.start.line <= last)
+                .last()
+        });
+        let Some(at) = at else {
+            match top {
+                Some(t) => t.insert_after(node),
+                None => root.prepend(node),
+            }
+            top = Some(node);
+            continue;
+        };
+        let key: *const AstNode = at;
+        if let Some(slot) = after.iter_mut().find(|(k, _)| *k == key) {
+            slot.1.insert_after(node);
+            slot.1 = node;
+            continue;
+        }
+        if matches!(at.data.borrow().value, NodeValue::Item(_) | NodeValue::TaskItem(_)) {
+            let nested = at.children().find(|c| {
+                matches!(
+                    c.data.borrow().value,
+                    NodeValue::List(_)
+                        | NodeValue::CodeBlock(_)
+                        | NodeValue::BlockQuote
+                        | NodeValue::Table(_)
+                )
+            });
+            match nested {
+                Some(n) => n.insert_before(node),
+                None => at.append(node),
+            }
+        } else {
+            at.insert_after(node);
+        }
+        after.push((key, node));
+    }
     let mut html = String::new();
     let mut plugins = comrak::options::Plugins::default();
     plugins.render.codefence_syntax_highlighter = Some(&Coloured);
     // Writing to a String can't fail.
     let _ = comrak::format_html_with_plugins(root, &options, &mut html, &plugins);
+    for (i, b) in boxes.iter().enumerate() {
+        let m = mark(i);
+        // Its paragraph, or bare in a tight list's item.
+        let whole = format!("<p>{m}</p>\n");
+        let at = if html.contains(&whole) { whole } else { m };
+        html = html.replacen(&at, &b.html, 1);
+    }
     html
 }
 
@@ -229,6 +308,36 @@ fn write_tag(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn boxes_go_under_their_blocks_in_order() {
+        let text = "# T\n\nOne para.\n\n- item a\n  - nested\n- item b\n\nLast.\n";
+        let b = |under: &[&str], last: Option<usize>, html: &str| Boxed {
+            under: under.iter().map(|s| (*s).to_owned()).collect(),
+            last,
+            html: html.to_owned(),
+        };
+        let a_item = blocks_at(text, 5)[0].clone();
+        let boxes = [
+            b(&["3:1-3:9"], Some(3), "<div>P1</div>"),
+            b(&["3:1-3:9"], Some(3), "<div>P2</div>"),
+            b(&[&a_item], Some(5), "<div>A</div>"),
+            b(&["99:1-99:2"], Some(9), "<div>L</div>"),
+            b(&[], None, "<div>TOP</div>"),
+        ];
+        let html = render_boxed(text, |_| String::new(), &boxes);
+        let at = |s: &str| html.find(s).unwrap_or_else(|| panic!("{s} not in {html}"));
+        assert!(at("<div>TOP</div>") < at("<h1"), "{html}");
+        assert!(at("One para.") < at("<div>P1</div>"), "{html}");
+        assert!(at("<div>P1</div>") < at("<div>P2</div>"), "{html}");
+        assert!(at("<div>P2</div>") < at("<ul"), "{html}");
+        assert!(at("item a") < at("<div>A</div>"), "{html}");
+        assert!(at("<div>A</div>") < at("nested"), "{html}");
+        assert!(at("Last.") < at("<div>L</div>"), "{html}");
+        assert!(!html.contains('\u{E000}'), "{html}");
+        assert!(!html.contains("<p><div"), "{html}");
+        assert_eq!(render_boxed(text, |_| String::new(), &[]), render(text));
+    }
 
     #[test]
     fn raw_html_and_script_links_are_left_out() {

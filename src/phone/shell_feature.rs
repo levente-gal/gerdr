@@ -15,6 +15,16 @@ const NODE_W: i64 = 82;
 /// The most history lines drawn: hundreds would be drawn again each push.
 const HISTORY_SHOWN: usize = 50;
 
+/// Where a feature tab's links go: an agent's tab, a file of its folder.
+pub(super) struct Links<'a> {
+    pub(super) agent: &'a dyn Fn(&str) -> String,
+    pub(super) doc: &'a dyn Fn(&str) -> String,
+    pub(super) project: &'a str,
+    pub(super) slug: &'a str,
+    /// Its Code review's path.
+    pub(super) review: String,
+}
+
 /// The body of feature `slug`'s tab at `place`.
 pub(super) fn tab(place: &Place, slug: &str) -> Markup {
     let reply = super::feature_page(&place.project, slug, place.look.stage);
@@ -22,15 +32,36 @@ pub(super) fn tab(place: &Place, slug: &str) -> Markup {
     if reply.status != 200 {
         return html! { p.error { "Couldn't read the feature: " (text(&f["error"])) } };
     }
-    let at = |stage: Option<usize>| {
-        let look = Look { stage, ..Look::default() };
+    let to = |look: Look| {
         let mut p = place.with(Some(Tab::Feature(slug.to_owned())));
         p.look = look;
         format!("{}{}", p.path(), p.look.query())
     };
+    let at = |stage: Option<usize>| to(Look { stage, ..Look::default() });
+    let agent = |pane: &str| place.with(Some(Tab::Agent(pane.to_owned()))).path();
+    let doc = |name: &str| to(Look { stage: place.look.stage, doc: Some(name.to_owned()), ..Look::default() });
+    let code = |file: Option<&str>| {
+        to(Look { stage: place.look.stage, code: true, file: file.map(str::to_owned), ..Look::default() })
+    };
+    let links = Links { agent: &agent, doc: &doc, project: &place.project, slug, review: code(None) };
+    if place.look.code {
+        let back = at(place.look.stage);
+        return html! {
+            div.feature data-project=(place.project) data-slug=(slug) {
+                (super::shell_review::page(&place.project, slug, place.look.file.as_deref(), &back, &code))
+            }
+        };
+    }
+    if let Some(name) = &place.look.doc {
+        return html! {
+            div.feature data-project=(place.project) data-slug=(slug) {
+                (doc_page(&f, name, &at(place.look.stage), &links))
+            }
+        };
+    }
     let body = match f.get("starting").filter(|s| s.is_object()) {
         Some(st) => starting(st),
-        None => page(place, &f, &at),
+        None => page(&f, &at, &links),
     };
     html! {
         div.feature data-project=(place.project) data-slug=(slug)
@@ -81,7 +112,7 @@ fn list(v: &Value) -> &[Value] {
 
 /// The feature's page: its rail, what it waits for, the stage's page, its
 /// other agents and its history.
-fn page(place: &Place, f: &Value, at: &dyn Fn(Option<usize>) -> String) -> Markup {
+fn page(f: &Value, at: &dyn Fn(Option<usize>) -> String, links: &Links) -> Markup {
     let pg = &f["page"];
     let offer = &f["offer"];
     let elsewhere = offer["elsewhere"].as_str();
@@ -91,18 +122,14 @@ fn page(place: &Place, f: &Value, at: &dyn Fn(Option<usize>) -> String) -> Marku
         .collect();
     let agents = list(&f["agents"]);
     let others: Vec<&Value> = agents.iter().filter(|a| !on_page.contains(&text(&a["pane"]))).collect();
-    let agent_path = |pane: &str| {
-        let mut p = place.with(Some(Tab::Agent(pane.to_owned())));
-        p.look = Look::default();
-        p.path()
-    };
+    let agent_path = links.agent;
     html! {
         div.page-top {
             (rail(f, at))
             @if elsewhere.is_none() { (stage_menu(f)) }
         }
         (waits(f, at))
-        (stage_page(f, at, &agent_path))
+        (stage_page(f, at, links))
         @if !others.is_empty() {
             h2 { (if on_page.is_empty() { "Agents" } else { "Other agents" }) " " span.count { (others.len()) } }
             div.group {
@@ -346,16 +373,87 @@ fn plain(t: &str) -> String {
     out
 }
 
-/// A doc as gerdr renders it (its HTML is gerdr's own).
-fn doc(d: &Value, cls: &str) -> Markup {
-    match d["html"].as_str() {
-        Some(h) => html! { article class=(cls) { (PreEscaped(h)) } },
-        None => html! { p.error.small { (text(&d["error"])) } },
+/// A doc as gerdr renders it (its HTML is gerdr's own); one that takes
+/// line comments with them among its blocks, each with Edit and Delete.
+fn doc(d: &Value, cls: &str, links: &Links) -> Markup {
+    let Some(h) = d["html"].as_str() else {
+        return html! { p.error.small { (text(&d["error"])) } };
+    };
+    let r = &d["review"];
+    if !r.is_object() {
+        return html! { article class=(cls) { (PreEscaped(h)) } };
+    }
+    let w = &r["words"];
+    let name = text(&d["name"]);
+    let boxes: Vec<_> = (list(&r["comments"]).iter())
+        .map(|c| crate::text::markdown_html::Boxed {
+            under: list(&c["under"]).iter().map(|u| text(u).to_owned()).collect(),
+            last: c["last"].as_u64().map(|n| n as usize),
+            html: line_comment(c, w).into_string(),
+        })
+        .collect();
+    let placed = super::doc_boxed(links.project, links.slug, name, &boxes);
+    html! {
+        article class=(format!("{cls} takes")) data-doc=(name) data-add=(text(&w["add"]))
+            data-field=(text(&w["field"])) data-delete-ask=(text(&w["deleteAsk"])) data-delete=(text(&w["delete"])) {
+            (PreEscaped(placed.as_deref().unwrap_or(h)))
+        }
+    }
+}
+
+/// A line comment on a doc: where it is, what it says, Edit and Delete.
+fn line_comment(c: &Value, w: &Value) -> Markup {
+    let lines = match (c["first"].as_u64(), c["last"].as_u64()) {
+        (Some(a), Some(b)) if a == b => format!("line {a}"),
+        (Some(a), Some(b)) => format!("lines {a}–{b}"),
+        _ => "on the file".to_owned(),
+    };
+    html! {
+        div.line-comment data-was=(text(&c["text"])) {
+            div.where { (lines) @if let Some(q) = c["quote"].as_str().filter(|q| !q.is_empty()) { " · " (q) } }
+            div { (text(&c["text"])) }
+            div.buttons {
+                button data-comment-edit=(c["at"]) { (text(&w["edit"])) "…" }
+                button data-comment-delete=(c["at"]) { (text(&w["delete"])) }
+            }
+        }
+    }
+}
+
+/// File `name` of the feature's folder, as its own page: when it waits for
+/// review, its review's buttons over it.
+fn doc_page(f: &Value, name: &str, back: &str, links: &Links) -> Markup {
+    let reply = super::doc(links.project, links.slug, name);
+    let mut d: Value = serde_json::from_slice(&reply.body).unwrap_or_default();
+    d["name"] = name.into();
+    let w = &d["review"]["words"];
+    html! {
+        div.page-head {
+            a.back-link href=(back) { "‹ " (f["page"]["label"].as_str().unwrap_or("Back")) }
+            h2 { (name) }
+        }
+        @if reply.status != 200 {
+            p.error { (text(&d["error"])) }
+        } @else {
+            @if let Some(why) = d["reviewError"].as_str() { p.error.small { (why) } }
+            @if w.is_object() {
+                div.buttons.doc-acts data-doc=(name) {
+                    button.primary data-docact="approve" { (text(&w["approve"])) }
+                    button data-docact="back" data-field=(text(&w["sendBackField"])) { (text(&w["sendBack"])) "…" }
+                    button data-docact="file" data-field=(text(&w["field"])) { (text(&w["file"])) "…" }
+                    @if d["review"]["own"] == true {
+                        button data-docact="clear" data-ask=(text(&w["clearAsk"])) { (text(&w["clear"])) "…" }
+                    }
+                }
+            }
+            (doc(&d, "doc", links))
+        }
     }
 }
 
 /// A section of a stage's page, as the desktop has it.
-fn section(x: &Value, agent_path: &dyn Fn(&str) -> String) -> Markup {
+fn section(x: &Value, links: &Links) -> Markup {
+    let agent_path = links.agent;
     match text(&x["kind"]) {
         "agent" => {
             let pane = x["pane"].as_str().filter(|p| !p.is_empty());
@@ -382,9 +480,10 @@ fn section(x: &Value, agent_path: &dyn Fn(&str) -> String) -> Markup {
             };
             html! {
                 div class=(format!("card agent{tone}")) {
-                    @match pane {
-                        Some(p) => a.open href=(agent_path(p)) { (head) },
-                        None => (head),
+                    @match (pane, x["answer"].as_str()) {
+                        (Some(p), _) => a.open href=(agent_path(p)) { (head) },
+                        (None, Some(doc)) => a.open href=((links.doc)(doc)) { (head) },
+                        (None, None) => (head),
                     }
                     (row(&x["buttons"]))
                     @let picks = list(&x["picks"]);
@@ -405,7 +504,7 @@ fn section(x: &Value, agent_path: &dyn Fn(&str) -> String) -> Markup {
         "doc" => html! {
             details.fold.doc-fold open data-preserve-attr="open" {
                 summary { h2 { (text(&x["name"])) } }
-                (doc(x, "doc card"))
+                (doc(x, "doc card", links))
             }
         },
         "lines" => html! {
@@ -700,7 +799,7 @@ fn fold(label: &str, n: usize, inner: Markup) -> Markup {
 /// A stage's page: what it is for, how it stands, its agents, its buttons,
 /// its sections as the desktop's page has them (settled findings and
 /// earlier rounds folded), its sandbox's pages and its latest files.
-fn stage_page(f: &Value, at: &dyn Fn(Option<usize>) -> String, agent_path: &dyn Fn(&str) -> String) -> Markup {
+fn stage_page(f: &Value, at: &dyn Fn(Option<usize>) -> String, links: &Links) -> Markup {
     let pg = &f["page"];
     let offer = &f["offer"];
     let sections = list(&pg["sections"]);
@@ -732,20 +831,20 @@ fn stage_page(f: &Value, at: &dyn Fn(Option<usize>) -> String, agent_path: &dyn 
         } else if kind == "round" && i > 0 && rest[i - 1]["kind"] == "round" {
             rounds.push(x);
         } else {
-            body.push(section(x, agent_path));
+            body.push(section(x, links));
         }
         if Some(i) == last {
             add_now = true;
         }
         if rest.get(i + 1).is_none_or(|n| n["kind"] != x["kind"]) {
             if !settled.is_empty() {
-                let inner = html! { @for s in &settled { (section(s, agent_path)) } };
+                let inner = html! { @for s in &settled { (section(s, links)) } };
                 body.push(fold(&settled_word(&settled), settled.len(), inner));
             }
             if !rounds.is_empty() {
                 // Named for what they are: "Fix round 17" folds under Earlier fix rounds.
                 let label = text(&rounds[0]["label"]).trim_end_matches(|c: char| c.is_ascii_digit()).trim_end().to_lowercase();
-                let inner = html! { @for r in &rounds { (section(r, agent_path)) } };
+                let inner = html! { @for r in &rounds { (section(r, links)) } };
                 body.push(fold(&format!("Earlier {label}s"), rounds.len(), inner));
             }
             if add_now {
@@ -764,16 +863,19 @@ fn stage_page(f: &Value, at: &dyn Fn(Option<usize>) -> String, agent_path: &dyn 
             @if let Some(about) = pg["about"].as_str() { div.quiet.small { (about) } }
             @if pg["status"].is_object() { div.pstatus { (toned(&pg["status"])) } }
         }
-        @for x in &agents { (section(x, agent_path)) }
+        @for x in &agents { (section(x, links)) }
         (actions(offer, &Value::Array(buttons)))
         @if pg["review_code"] == true {
-            div.buttons { a.button.primary href=(format!("/#/review/{}/{}", encode(text(&f["project"])), encode(text(&f["slug"])))) { "Review code" } }
+            div.buttons { a.button.primary href=(links.review) { "Review code" } }
         }
         @for b in body { (b) }
-        @if !list(&sb["pages"]).is_empty() || sb["log"].is_string() || sb["log"] == true {
+        @if !list(&sb["pages"]).is_empty() || sb["log"] == true {
             div.buttons {
                 @for x in list(&sb["pages"]) {
                     a.button href=(text(&x["url"])) target="_blank" rel="noopener" { (text(&x["name"])) }
+                }
+                @if let Some(log) = sb["logName"].as_str().filter(|_| sb["log"] == true) {
+                    a.button href=((links.doc)(log)) { "Show log" }
                 }
             }
             @if !list(&sb["pages"]).is_empty() {
@@ -787,10 +889,10 @@ fn stage_page(f: &Value, at: &dyn Fn(Option<usize>) -> String, agent_path: &dyn 
                     @if d["html"].is_string() || d["error"].is_string() {
                         details.file-row id=(format!("file-{}", encode(text(&d["name"])))) open[d["open"] == true] data-preserve-attr="open" {
                             summary.row { span { (text(&d["name"])) } span.mark {} }
-                            (doc(d, "doc"))
+                            (doc(d, "doc", links))
                         }
                     } @else {
-                        div.row { span { (text(&d["name"])) } }
+                        a.row href=((links.doc)(text(&d["name"]))) { span { (text(&d["name"])) } span.chev { "›" } }
                     }
                 }
             }
@@ -858,7 +960,8 @@ fn history(list_: &[Value], now: u64) -> Markup {
 /// back, remove, restore or toast button, its JSON body with the feature's
 /// `s`, passed to the old page's handler with the project.
 pub(super) fn act(project: &str, query: &str, body: &[u8]) -> super::Reply {
-    const DOES: [&str; 6] = ["press", "ship", "send-back", "remove", "restore", "button"];
+    const DOES: [&str; 9] =
+        ["press", "ship", "send-back", "remove", "restore", "button", "doc-comment", "doc-approve", "code-review"];
     let what = parse_query(query).remove("do").unwrap_or_default();
     if !DOES.contains(&what.as_str()) {
         return super::Reply::error(400, "Bad request");
@@ -868,7 +971,10 @@ pub(super) fn act(project: &str, query: &str, body: &[u8]) -> super::Reply {
     };
     args.insert("p".into(), project.into());
     let body = Value::Object(args).to_string();
-    super::act(&format!("/api/{what}"), body.as_bytes(), "", "")
+    let reply = super::act(&format!("/api/{what}"), body.as_bytes(), "", "");
+    // A comment or a tick is no news of the flow's: its pages are drawn again now.
+    super::flow_link::CHANGES.bump();
+    reply
 }
 
 #[cfg(test)]
@@ -878,6 +984,14 @@ mod tests {
 
     fn agent_path(p: &str) -> String {
         format!("/agent/{p}")
+    }
+
+    fn doc_path(d: &str) -> String {
+        format!("/doc/{d}")
+    }
+
+    fn links() -> Links<'static> {
+        Links { agent: &agent_path, doc: &doc_path, project: "p", slug: "s", review: "/review".into() }
     }
 
     #[test]
@@ -925,7 +1039,7 @@ mod tests {
             ] },
             "offer": { "buttons": [] },
         });
-        let html = stage_page(&f, &|_| String::new(), &agent_path).into_string();
+        let html = stage_page(&f, &|_| String::new(), &links()).into_string();
         let open = html.find("Open one").unwrap();
         let fold = html.find("Passed <span class=\"count\">1</span>").expect(&html);
         assert!(open < fold && fold < html.find("Passed one").unwrap(), "{html}");
@@ -935,10 +1049,28 @@ mod tests {
     fn an_agent_card_opens_its_agent_tab_and_shows_its_tail_plain() {
         let x = json!({ "kind": "agent", "name": "Builder", "pane": "w1:p2", "status": "working",
             "dot": "working", "tail": ["a", "\u{1b}[31mred\u{1b}[0m <b>"] });
-        let html = section(&x, &agent_path).into_string();
+        let html = section(&x, &links()).into_string();
         assert!(html.contains(r#"<a class="open" href="/agent/w1:p2">"#), "{html}");
         assert!(html.contains("red &lt;b&gt;"), "{html}");
         assert!(html.contains("card agent tone-working"), "{html}");
+    }
+
+    #[test]
+    fn a_doc_waiting_for_review_takes_comments_and_an_answer_links_its_doc() {
+        let d = json!({ "name": "plan.md", "html": "<p data-sourcepos=\"1:1-1:3\">Hi</p>",
+            "review": { "words": { "add": "Add", "field": "Comment", "edit": "Edit", "delete": "Delete",
+                "deleteAsk": "Delete it?" },
+                "comments": [{ "at": 2, "first": 1, "last": 1, "quote": "Hi", "text": "why <so>?", "under": ["1:1-1:3"] }] } });
+        // No file to read in a test: its HTML as sent, marked to take comments.
+        let html = doc(&d, "doc", &links()).into_string();
+        assert!(html.contains(r#"<article class="doc takes" data-doc="plan.md" data-add="Add""#), "{html}");
+        let c = line_comment(&d["review"]["comments"][0], &d["review"]["words"]).into_string();
+        assert!(c.contains(r#"data-was="why &lt;so&gt;?""#), "{c}");
+        assert!(c.contains("line 1 · Hi"), "{c}");
+        assert!(c.contains(r#"<button data-comment-edit="2">Edit…</button>"#), "{c}");
+        let x = json!({ "kind": "agent", "name": "Planner", "answer": "plan.md", "status": "done" });
+        let card = section(&x, &links()).into_string();
+        assert!(card.contains(r#"<a class="open" href="/doc/plan.md">"#), "{card}");
     }
 
     #[test]

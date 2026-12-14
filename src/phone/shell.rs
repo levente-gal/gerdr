@@ -57,6 +57,13 @@ pub(super) struct Look {
     pub(super) depth: usize,
     /// The stage page a feature tab shows (`?stage=N`); none, its current.
     pub(super) stage: Option<usize>,
+    /// The file of its folder a feature tab shows (`?doc=plan.md`), in place
+    /// of its stage's page.
+    pub(super) doc: Option<String>,
+    /// Its code review shows (`?code=1`), with this file's diff open
+    /// (`&file=<key>`).
+    pub(super) code: bool,
+    pub(super) file: Option<String>,
 }
 
 /// How many lines of its screen an agent tab reads, deeper each time
@@ -71,6 +78,9 @@ impl Look {
                 .unwrap_or(0usize)
                 .min(DEPTHS.len() - 1),
             stage: query.get("stage").and_then(|s| s.parse().ok()),
+            doc: query.get("doc").filter(|d| !d.is_empty()).cloned(),
+            code: query.get("code").is_some_and(|c| c == "1"),
+            file: query.get("file").filter(|f| !f.is_empty()).cloned(),
         }
     }
 
@@ -85,6 +95,15 @@ impl Look {
         }
         if let Some(stage) = self.stage {
             parts.push(format!("stage={stage}"));
+        }
+        if let Some(doc) = &self.doc {
+            parts.push(format!("doc={}", encode(doc)));
+        }
+        if self.code {
+            parts.push("code=1".to_string());
+        }
+        if let Some(file) = &self.file {
+            parts.push(format!("file={}", encode(file)));
         }
         if parts.is_empty() { String::new() } else { format!("?{}", parts.join("&")) }
     }

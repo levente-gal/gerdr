@@ -28,6 +28,7 @@ mod shell;
 mod shell_agent;
 mod shell_console;
 mod shell_feature;
+mod shell_review;
 mod shell_git;
 pub(crate) mod web_push;
 
@@ -2531,14 +2532,27 @@ fn log_block(text: &str) -> String {
 /// Markdown `text` of feature `slug`'s folder as HTML: its images from the
 /// folder, through `/api/image`, and none from elsewhere.
 fn doc_html(project: &str, slug: &str, text: &str) -> String {
+    doc_html_boxed(project, slug, text, &[])
+}
+
+/// File `name` of feature `slug`'s folder as `doc_html`, `boxes` among its
+/// blocks: none when it can't be read.
+fn doc_boxed(project: &str, slug: &str, name: &str, boxes: &[markdown_html::Boxed]) -> Option<String> {
+    let path = inside(&store::dir(None, project, slug), name)?;
+    let text = std::fs::read_to_string(path).ok()?;
+    Some(doc_html_boxed(project, slug, &text, boxes))
+}
+
+/// `doc_html` with `boxes` among its blocks.
+fn doc_html_boxed(project: &str, slug: &str, text: &str, boxes: &[markdown_html::Boxed]) -> String {
     let (p, s) = (encode(project), encode(slug));
-    markdown_html::render_doc(text, move |url: &str| {
+    markdown_html::render_boxed(text, move |url: &str| {
         let local = !url.contains(':') && !url.starts_with('/') && !url.starts_with('\\');
         match local {
             true => format!("/api/image?p={p}&s={s}&f={}", encode(&decode(url))),
             false => String::new(),
         }
-    })
+    }, boxes)
 }
 
 /// The kind of image file `path` is by its name, if one served: no SVG, as
@@ -3447,7 +3461,7 @@ mod tests {
         };
         assert_eq!(shell_events(&get("/p/my-app/events")), Some((at("my-app", None), vec![])));
         let screen = shell_events(&get("/p/my-app/g1/agent/x/events?view=screen&datastar=%7B%7D")).unwrap();
-        assert_eq!(screen.0.look, shell::Look { screen: true, depth: 0, stage: None });
+        assert_eq!(screen.0.look, shell::Look { screen: true, ..shell::Look::default() });
         let signals = get("/p/my-app/events?datastar=%7B%7D");
         assert_eq!(shell_events(&signals), Some((at("my-app", None), vec![])));
         // {"tabs":["console/c1","agent/c%2F2","old"]}

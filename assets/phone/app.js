@@ -1904,7 +1904,8 @@ main.addEventListener("click", async (e) => {
     ? [rowOf(sel.anchorNode), rowOf(sel.focusNode)] : [rowOf(t)];
   if (!ends[0] || !ends.every(Boolean)) return;
   const rows = [...file.querySelectorAll("tr.dl")];
-  const [i, j] = ends.map((r) => rows.indexOf(r)).sort((a, b) => a - b);
+  const at = ends.map((r) => rows.indexOf(r));
+  const i = Math.min(...at), j = Math.max(...at);
   const picked = rows.slice(i, j + 1);
   const KIND = { a: "added", r: "removed", c: "context" };
   const lines = picked.map((r) => ({ kind: KIND[r.dataset.k], number: Number(r.dataset.number), text: r.dataset.t }));

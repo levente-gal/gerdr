@@ -137,3 +137,10 @@ gerdr-composer .slash button { display: block; width: 100%; text-align: left; }
 #side details.features { margin-bottom: .5rem; }
 .feature .page-top { display: flex; align-items: flex-start; gap: .5rem; }
 .feature .page-top .rail-wrap { flex: 1; min-width: 0; }
+
+/* A feature tab's doc or Code review: back to its stage page over it. */
+.feature a.back-link { display: inline-block; margin-bottom: 4px; color: var(--accent); text-decoration: none; font-size: 14px; }
+/* Code review's file rows: its tick, its path (a link that opens its diff), its counts. */
+.feature .rfile > .row { flex-wrap: wrap; justify-content: flex-start; gap: 8px; }
+.feature .rfile .path { color: inherit; text-decoration: none; }
+.feature .rfile.open > .row { border-bottom: 1px solid var(--line-soft); }
