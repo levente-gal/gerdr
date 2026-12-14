@@ -73,7 +73,19 @@ gerdr sends the notifications itself, through `curl` to the push service of the 
 
 ## Keys
 
-The Git tab takes the desktop git panel's keys while it is open, except the chords the browser keeps (Ctrl+L, Ctrl+P, Ctrl+R, Ctrl+W, Ctrl+T). Elsewhere `Esc` closes a sheet or a question; the rest of the page has no keys yet.
+The wide page takes the desktop's prefix (Ctrl+B, or the config file's `[keys] prefix`), then the desktop's key for the action, as the config file sets it. That works in fields too; a small note says the prefix is waiting, and `Esc` cancels it. What the web runs:
+
+- `N` / `P`: the next / previous tab; `1`…`9`: that tab (Run is the first)
+- `Shift+X`: close the tab (Run stays open)
+- `Down` / `Up`: the next / previous workspace
+- `Left` / `Right`: back / forward
+- `G`: the Git tab; `.`: Settings; `Alt+N`: New feature
+- `Shift+F`: the sidebar's Features list
+- `?`: the keys, as a sheet
+
+The sidebar's links take the browser's own `Tab` and `Enter`. Git, Settings and New feature say their keys in their tooltips. The phone's shell (`/m`) has no keys.
+
+The Git tab takes the desktop git panel's keys while it is open, except the chords the browser keeps for itself (Ctrl+W, Ctrl+T, Ctrl+N, Ctrl+Tab, Ctrl+PgUp/PgDn). Ctrl+N's new branch is also Ctrl+S, typing its name, then Ctrl+Enter. Elsewhere `Esc` closes a sheet or a question; keys inside the other tabs come in a later round.
 
 Buttons have no keys: they show their labels.
 

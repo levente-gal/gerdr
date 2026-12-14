@@ -331,6 +331,8 @@ pub enum Action {
     /// Open the feature panel on the project's features, or the new
     /// feature dialog when it has none; close the panel again.
     Features,
+    /// The new feature dialog, to start one in the project.
+    NewFeature,
     /// Open the scrollback viewer over the focused terminal, to select
     /// and copy more of its output than a screen.
     Scrollback,

@@ -227,3 +227,5 @@ body.mobile #body { padding: 0.5rem; }
 .repos-light .repo > summary { cursor: pointer; }
 .repos-light .commit textarea { width: 100%; box-sizing: border-box; }
 .repos-light table.diff { font-size: 0.8rem; }
+body[data-armed]::after { content: attr(data-armed); position: fixed; bottom: .75rem; right: .75rem; background: var(--popup); border-radius: var(--popup-radius); padding: .35rem .7rem; font-size: .85rem; box-shadow: 0 2px 8px rgb(0 0 0 / .25); }
+#ask .keys-help td { padding: .15rem .75rem .15rem 0; }

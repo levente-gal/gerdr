@@ -376,6 +376,12 @@ const ACTIONS: &[(&str, Action, &str, &str)] = &[
     ("tasks", Action::Tasks, "Open background tasks", "b"),
     ("machines", Action::Machines, "Open machines", "o"),
     ("features", Action::Features, "Open features", "Shift+F"),
+    (
+        "new-feature",
+        Action::NewFeature,
+        "Start a feature…",
+        "Alt+N",
+    ),
     ("ai-stats", Action::AiStats, "Open the AI work stats", "u"),
     (
         "project-settings",
@@ -517,6 +523,7 @@ const HELP_LINES: &[(&str, &[&str])] = &[
     ("Open background tasks", &["tasks"]),
     ("Open machines", &["machines"]),
     ("Open features, or start one", &["features"]),
+    ("Start a feature…", &["new-feature"]),
     ("Open the AI work stats", &["ai-stats"]),
     ("Try the criteria over the sandbox's app", &["criteria"]),
     ("Select and copy the scrollback", &["scrollback"]),
@@ -1072,6 +1079,84 @@ impl Keymap {
     }
 }
 
+/// The keymap as a web page matches it: the prefix, then each action
+/// named in `names` that has a key, in that order, with its label and its
+/// key as the help panel shows it. A key is `KeyboardEvent.code` (its place
+/// on a US keyboard) and its modifiers; one with Super or no such place is
+/// left out.
+// shortcut: keys are matched by their place on a US keyboard, as the
+// headless web reads them; a desktop gerdr on another layout may name some
+// keys a web page doesn't press. Read the page's layout if that bites.
+pub fn web_keys(keymap: &Keymap, names: &[&str]) -> serde_json::Value {
+    let press = |chord: Chord| {
+        let code = (!chord.mods.logo).then(|| web_code(chord.sym)).flatten()?;
+        Some(serde_json::json!({
+            "code": code,
+            "ctrl": chord.mods.ctrl,
+            "alt": chord.mods.alt,
+            "shift": chord.mods.shift,
+            "label": chord.label(),
+        }))
+    };
+    let keys: Vec<_> = (names.iter())
+        .filter_map(|name| ACTIONS.iter().find(|(n, ..)| n == name))
+        .flat_map(|(name, action, label, _)| {
+            (keymap.bindings.iter())
+                .filter(move |(_, a)| a == action)
+                .filter_map(move |(chord, _)| {
+                    let mut key = press(*chord)?;
+                    key["action"] = (*name).into();
+                    key["what"] = (*label).into();
+                    Some(key)
+                })
+        })
+        .collect();
+    serde_json::json!({ "prefix": press(keymap.prefix), "keys": keys })
+}
+
+/// The `KeyboardEvent.code` of the key `sym` is on, on a US keyboard.
+fn web_code(sym: Keysym) -> Option<String> {
+    let raw = sym.raw();
+    if (0x61..=0x7a).contains(&raw) {
+        return Some(format!("Key{}", (raw as u8 as char).to_ascii_uppercase()));
+    }
+    if (0x30..=0x39).contains(&raw) {
+        return Some(format!("Digit{}", raw as u8 as char));
+    }
+    if (Keysym::F1.raw()..=Keysym::F12.raw()).contains(&raw) {
+        return Some(format!("F{}", raw - Keysym::F1.raw() + 1));
+    }
+    let code = match sym {
+        Keysym::Up => "ArrowUp",
+        Keysym::Down => "ArrowDown",
+        Keysym::Left => "ArrowLeft",
+        Keysym::Right => "ArrowRight",
+        Keysym::Return => "Enter",
+        Keysym::Tab => "Tab",
+        Keysym::Escape => "Escape",
+        Keysym::BackSpace => "Backspace",
+        Keysym::Delete => "Delete",
+        Keysym::Home => "Home",
+        Keysym::End => "End",
+        Keysym::Page_Up => "PageUp",
+        Keysym::Page_Down => "PageDown",
+        Keysym::space => "Space",
+        Keysym::comma => "Comma",
+        Keysym::period => "Period",
+        Keysym::slash => "Slash",
+        Keysym::semicolon => "Semicolon",
+        Keysym::apostrophe => "Quote",
+        Keysym::bracketleft => "BracketLeft",
+        Keysym::bracketright => "BracketRight",
+        Keysym::backslash => "Backslash",
+        Keysym::minus => "Minus",
+        Keysym::equal => "Equal",
+        Keysym::grave => "Backquote",
+        _ => return None,
+    };
+    Some(code.to_owned())
+}
+
 /// How the help panel names the key pressed with `mods` held, like
 /// "Shift+Q" or "?" (Shift and the slash key).
 pub fn chord_label(mods: &ModifiersState, sym: Keysym) -> String {
@@ -1226,6 +1311,26 @@ mod tests {
     use xkeysym::Keysym;
 
     use super::{ACTIONS, Chord, Keymap};
+
+    #[test]
+    fn a_web_page_gets_the_prefix_and_each_named_key_by_its_place() {
+        let names = ["next-tab", "shortcuts", "project-settings", "new-feature", "next-workspace", "close-tab", "nope"];
+        let web = super::web_keys(&Keymap::default(), &names);
+        let p = &web["prefix"];
+        assert_eq!((p["code"].as_str(), p["ctrl"].as_bool(), p["label"].as_str()), (Some("KeyB"), Some(true), Some("Ctrl+B")));
+        let got: Vec<_> = (web["keys"].as_array().unwrap().iter())
+            .map(|k| (k["action"].as_str().unwrap(), k["code"].as_str().unwrap(), k["alt"].as_bool().unwrap(), k["shift"].as_bool().unwrap(), k["label"].as_str().unwrap()))
+            .collect();
+        assert_eq!(got, [
+            ("next-tab", "KeyN", false, false, "N"),
+            ("shortcuts", "Slash", false, true, "?"),
+            ("project-settings", "Period", false, false, "."),
+            ("new-feature", "KeyN", true, false, "Alt+N"),
+            ("next-workspace", "ArrowDown", false, false, "Down"),
+            ("close-tab", "KeyX", false, true, "Shift+X"),
+        ]);
+        assert_eq!(web["keys"][0]["what"], "Go to the next tab");
+    }
     use crate::{
         Action, config,
         panes::layout::{Dir, Side},
@@ -1299,6 +1404,7 @@ mod tests {
                 "B: Open background tasks",
                 "O: Open machines",
                 "Shift+F: Open features, or start one",
+            "Alt+N: Start a feature…",
                 "U: Open the AI work stats",
                 "Shift+C: Try the criteria over the sandbox's app",
                 "[: Select and copy the scrollback",

@@ -7,7 +7,7 @@ tells you when a stage needs you.
 
 Prefix `Shift+F` opens the feature you last looked at. With none open, it
 lists the shipped or abandoned ones you can bring back, or else starts a
-new one. Each open feature has a card in the sidebar, with a dot per
+new one; Prefix `Alt+N` always starts a new one. Each open feature has a card in the sidebar, with a dot per
 stage, and its own workspace whose first tab is the **feature tab**. That
 tab is pinned: it closes only with the workspace, at Ship or on Abandon.
 

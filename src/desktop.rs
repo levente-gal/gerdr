@@ -4234,6 +4234,7 @@ impl Gerdr {
             Action::Machines if self.is_open(Overlay::Machines) => self.close_machines(),
             Action::Machines => self.open_machines(None),
             Action::Features => self.open_features(),
+            Action::NewFeature => self.open_new_feature(None),
             Action::Scrollback if self.is_open(Overlay::Scrollback) => self.close_scrollback(),
             Action::Scrollback => self.open_focused_scrollback(),
             Action::ToggleChat => self.toggle_chat(),
