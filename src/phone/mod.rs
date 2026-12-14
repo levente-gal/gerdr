@@ -183,6 +183,32 @@ enum Watch {
     Setup(String),
 }
 
+/// When this web server started: event ids carry it, so a page's id from
+/// an earlier one isn't taken for a change of this one.
+static BOOT: LazyLock<u64> = LazyLock::new(|| {
+    (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)).map_or(0, |since| since.as_secs())
+});
+
+/// Where `request`'s page last heard the flow: its stream's last event id
+/// when Datastar opens it again, else the `heard` its browser kept.
+fn heard(request: &Request) -> shell::Heard {
+    let kept = || {
+        let query = parse_query(request.target.split_once('?').map_or("", |(_, q)| q));
+        let signals: Value = serde_json::from_str(query.get("datastar")?).ok()?;
+        signals["heard"].as_str().map(str::to_owned)
+    };
+    let id = (!request.last_event.is_empty()).then(|| request.last_event.clone()).or_else(kept);
+    shell::Heard { boot: *BOOT, after: id.and_then(|id| said_since(&id, *BOOT)) }
+}
+
+/// The change after which a page with event id `id` hasn't heard what was
+/// said: its own if `boot` is this server's, else all of them.
+fn said_since(id: &str, boot: u64) -> Option<u64> {
+    let (was, n) = id.split_once('.')?;
+    let (was, n) = (was.parse::<u64>().ok()?, n.parse::<u64>().ok()?);
+    Some(if was == boot { n } else { 0 })
+}
+
 fn events(mut stream: TcpStream, request: &Request, watch: Watch) {
     let Some(_slot) = Slot::take(&OPEN, STREAMS) else {
         tracing::warn!("Refused an event stream: {STREAMS} are open");
@@ -200,6 +226,7 @@ fn events(mut stream: TcpStream, request: &Request, watch: Watch) {
         }
         refuse(request).is_none()
     };
+    let heard = heard(request);
     let ended = match watch {
         Watch::Shell(place, tabs) => {
             let _git = shell_git::watch(&place.project);
@@ -212,13 +239,13 @@ fn events(mut stream: TcpStream, request: &Request, watch: Watch) {
                 Some(shell::Tab::Agent(_)) => AGENT_BEAT,
                 Some(shell::Tab::Feature(_) | shell::Tab::Git | shell::Tab::Settings | shell::Tab::New) | None => BEAT,
             };
-            shell::stream(&mut stream, &flow_link::CHANGES, beat, still, || {
+            shell::stream(&mut stream, &flow_link::CHANGES, beat, heard, still, || {
                 shell::regions(&place, &tabs)
             })
         }
-        Watch::Home => shell::stream(&mut stream, &flow_link::CHANGES, BEAT, still, home_page::regions),
+        Watch::Home => shell::stream(&mut stream, &flow_link::CHANGES, BEAT, heard, still, home_page::regions),
         // The setup's steps come with no news: read again each beat.
-        Watch::Setup(id) => shell::stream(&mut stream, &flow_link::CHANGES, SETUP_BEAT, still, || {
+        Watch::Setup(id) => shell::stream(&mut stream, &flow_link::CHANGES, SETUP_BEAT, heard, still, || {
             setup_page::regions(&id)
         }),
     };
@@ -391,6 +418,8 @@ struct Request {
     datastar: bool,
     /// The page it says it comes from (`Origin`).
     origin: String,
+    /// The last event id its page's stream heard (`Last-Event-ID`).
+    last_event: String,
     /// The tailnet address it comes from, as `tailscale serve` passes it:
     /// empty for one from this machine itself.
     from: String,
@@ -436,6 +465,8 @@ fn read_request(stream: impl Read) -> Option<Request> {
             request.datastar = value == "true";
         } else if name.eq_ignore_ascii_case("origin") {
             value.clone_into(&mut request.origin);
+        } else if name.eq_ignore_ascii_case("last-event-id") {
+            value.clone_into(&mut request.last_event);
         } else if name.eq_ignore_ascii_case("x-forwarded-for") {
             // The last is the one `tailscale serve` added: what came before
             // is the sender's own say.
@@ -3385,6 +3416,21 @@ mod tests {
         assert_eq!(shell_events(&get("/p/a/b/c/events")), None);
         assert_eq!(shell_events(&get("/p/my-app")), None);
         assert_eq!(shell_events(&get("/api/events")), None);
+    }
+
+    #[test]
+    fn a_page_is_heard_from_its_last_event_else_what_its_browser_kept() {
+        assert_eq!(said_since("7.3", 7), Some(3));
+        // An id of an earlier server: all that this one kept.
+        assert_eq!(said_since("6.9", 7), Some(0));
+        assert_eq!(said_since("junk", 7), None);
+        assert_eq!(said_since("", 7), None);
+        let boot = *BOOT;
+        let kept = Request { target: format!("/events?datastar=%7B%22heard%22%3A%22{boot}.4%22%7D"), ..Request::default() };
+        assert_eq!(heard(&kept).after, Some(4));
+        let back = Request { last_event: format!("{boot}.9"), ..kept };
+        assert_eq!(heard(&back).after, Some(9));
+        assert_eq!(heard(&Request::default()).after, None);
     }
 
     #[test]

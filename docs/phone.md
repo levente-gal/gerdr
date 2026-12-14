@@ -100,7 +100,7 @@ Buttons have no keys on them: they show their labels, and their keys in their to
 
 ## Live
 
-Each page keeps an event stream open (a server-sent event stream). The server draws the page's parts again when the flow changes, and at least every 10 s, and sends only those that changed. An open console is read again every second and an agent's tab every 2 s, as herdr says nothing of a change. What the flow says with no gerdr window open (a review posted, a feature shipped) comes as a message under the header, with its button. The server holds at most 16 streams. While a page listens, the server stays linked to the flow daemon; a minute after the last one closes, it lets go.
+Each page keeps an event stream open (a server-sent event stream). The server draws the page's parts again when the flow changes, and at least every 10 s, and sends only those that changed. An open console is read again every second and an agent's tab every 2 s, as herdr says nothing of a change. What the flow says with no gerdr window open (a review posted, a feature shipped) comes as a message under the header, with its button. A page that was away (hidden, asleep, its stream cut) or opened later in the same browser shows what was said meanwhile, the last five. The server holds at most 16 streams. While a page listens, the server stays linked to the flow daemon; a minute after the last one closes, it lets go.
 
 ## Phone connections in gerdr
 
@@ -189,4 +189,5 @@ Anyone on your tailnet can press buttons and type to your agents, and an agent c
 - A feature at Manual test doesn't show what it waits for.
 - A sandbox on another machine shows no page links: open them on the desktop, which relays its ports.
 - The Ship sheet doesn't say what would stop in the feature's workspace: a desktop reads its tabs.
+- The web view keeps the flow's last 20 messages, and forgets them when it stops. A browser that never had a gerdr page open shows none said before it opened one. A page whose web view restarted stops listening until it is opened again.
 - Notifications need a running gerdr, and only come while you're away. What happened in the 2 minutes after you left comes up to 2 minutes late.
