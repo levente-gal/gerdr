@@ -467,6 +467,9 @@ pub struct Mirror {
     /// as the flow last saw it (`Engine::set_facts`).
     #[serde(default)]
     pub(crate) panes: BTreeMap<String, Panes>,
+    /// Each polled project's workspaces, by project (`flow::spaces::of`).
+    #[serde(default)]
+    pub(crate) workspaces: BTreeMap<String, Vec<crate::flow::spaces::Space>>,
     /// The machines reached, by id: the panes each listed last (bare, with
     /// its agent's status), if it listed any.
     #[serde(default)]

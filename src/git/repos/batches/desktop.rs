@@ -1,9 +1,8 @@
 //! What a gerdr with a window adds to `batches`.
 
 use super::*;
-use crate::git::diff_read::Ticket;
+use super::host;
 use crate::git::repos::steps::{Env, RepoEffect};
-use crate::git::repos::{DetailKey, DiffWanted};
 use crate::git::worktrees::diff::Shown;
 use crate::ui::pointer::Grab;
 use crate::ui::tooltip::Tooltip;
@@ -391,46 +390,6 @@ impl Gerdr {
         false
     }
 
-    /// The link to the flow daemon went away: what it was doing won't be
-    /// told, so nothing waits on it any more; a batch's repositories not
-    /// done fail.
-    fn git_lost(&mut self) {
-        self.repo_jobs.link = None;
-        self.repo_jobs.turns.clear();
-        self.repo_jobs.fetches = 0;
-        self.repo_jobs.checking = None;
-        self.git.pending = false;
-        self.ci.pending = false;
-        self.repos.reading = None;
-        self.repos.diff_reads = Default::default();
-        self.repos.wd_reads = Default::default();
-        self.repos
-            .mark_commits
-            .retain(|_, read| read.commits.is_some());
-        if let Some(dialog) = self.repos.identity.as_mut().filter(|d| d.saving) {
-            dialog.saving = false;
-            dialog.error = Some("The flow daemon stopped; try again.".into());
-        }
-        let left: Vec<(u64, PathBuf)> = (self.repos.batch.iter())
-            .chain(&self.repos.background)
-            .flat_map(|b| {
-                (b.runs.iter())
-                    .filter(|r| !r.state.over())
-                    .map(|r| (b.id, r.root.clone()))
-            })
-            .collect();
-        for (batch, root) in left {
-            self.repos_event(RepoEvent::Finished {
-                batch,
-                root,
-                result: Err(blocked("the flow daemon stopped")),
-                before: None,
-                after: None,
-                staged_apart: Vec::new(),
-            });
-        }
-    }
-
     /// The panel's state brought in line with the last Git status read,
     /// and the detail it wants read.
     fn repos_refresh(&mut self) {
@@ -461,51 +420,7 @@ impl Gerdr {
     /// Run what a step of the panel asked for, in order; what the panel
     /// asked to be done last is handed back.
     fn run_repo_effects(&mut self, effects: Vec<RepoEffect>) -> Option<Outcome> {
-        let mut outcome = None;
-        for effect in effects {
-            match effect {
-                RepoEffect::ReadDiffs(wanted) => self.repos_read_diffs(wanted),
-                RepoEffect::ReadDetail(key) => self.repos_read_detail(key),
-                RepoEffect::SaveReview => self.repos_save_review(),
-                RepoEffect::SaveFolds => self.repos_save_folds(),
-                RepoEffect::Drags { rows, editor } => self.ui.mouse.hold_diff(rows, editor),
-                RepoEffect::Do(asked) => outcome = Some(asked),
-                RepoEffect::Replay(keys) => {
-                    for (mods, sym, typed) in keys {
-                        if let Some(outcome) = self.repos_key(&mods, sym, typed) {
-                            self.apply_repos(outcome);
-                        }
-                    }
-                }
-            }
-        }
-        outcome
-    }
-
-    /// Read the diffs, log or stashes the panel wants, off the event loop,
-    /// unless they are being read.
-    fn repos_detail(&mut self) {
-        let env = self.repos_step_env();
-        let effects = self.repos.reads(&env);
-        self.run_repo_effects(effects);
-    }
-
-    /// Read `wanted`, each repository's diff on its own thread.
-    fn repos_read_diffs(&mut self, wanted: Vec<(DiffWanted, Ticket)>) {
-        for ((root, changes, head, last), ticket) in wanted {
-            self.git_work(Work::Diffs {
-                root,
-                changes,
-                head,
-                last,
-                ticket,
-            });
-        }
-    }
-
-    /// Read the log or stashes `key` is for, on its own thread.
-    fn repos_read_detail(&mut self, key: DetailKey) {
-        self.git_work(Work::Detail { key });
+        host::run_effects(self, effects)
     }
 
     /// A key while the panel has the keyboard; what to do once the
@@ -1066,6 +981,9 @@ impl Gerdr {
 
     /// Do what the panel asked.
     pub fn apply_repos(&mut self, outcome: Outcome) {
+        let Some(outcome) = host::apply(self, outcome) else {
+            return;
+        };
         match outcome {
             Outcome::Close => self.close_repos(),
             Outcome::Grouping(grouping) => {
@@ -1077,11 +995,6 @@ impl Gerdr {
             Outcome::Cut(edit) => self.repos_cut(edit),
             Outcome::Yank(edit) => self.repos_yank(edit),
             Outcome::Paste(put) => self.repos_paste(put),
-            Outcome::Stop => {
-                for id in self.repos.stop_batches() {
-                    self.git_work(Work::Stop { id });
-                }
-            }
             Outcome::OpenCommit { root, oid, line } => self.open_commit_diff(root, oid, line),
             Outcome::Refresh => {
                 self.refresh_git();
@@ -1089,25 +1002,6 @@ impl Gerdr {
             }
             Outcome::UndoCut(file) => self.repos_undo_cut(false, file),
             Outcome::RedoCut(file) => self.repos_undo_cut(true, file),
-            Outcome::Batch { .. }
-            | Outcome::Confirmed { .. }
-            | Outcome::CreateBranch { .. }
-            | Outcome::RetryFailed
-                if self.repo_jobs.checking.is_some() =>
-            {
-                self.repos
-                    .refuse(&mut ui!(self), "Wait for the check to finish")
-            }
-            Outcome::CreateBranch { name, jobs } => self.repos_look_for(name, jobs),
-            Outcome::Batch { kind, jobs } if kind.checked_first() => self.repos_check(kind, jobs),
-            Outcome::Batch { kind, jobs } | Outcome::Confirmed { kind, jobs } => {
-                self.start_batch(kind, jobs)
-            }
-            Outcome::SetIdentity => self.open_identity(),
-            // git can't commit without a name and email: asked first, the
-            // dialog runs it again once saved.
-            Outcome::RetryFailed if self.repos.identity_failed() => self.open_identity(),
-            Outcome::RetryFailed => self.retry_failed(),
             Outcome::OpenInZed { root, paths, at } => self.repos_open_in_zed(&root, &paths, at),
             Outcome::Copy { text, count } => {
                 self.copy_text(text);
@@ -1154,6 +1048,13 @@ impl Gerdr {
                     ),
                 }
             }
+            // Done by `host::apply`.
+            Outcome::Stop
+            | Outcome::Batch { .. }
+            | Outcome::Confirmed { .. }
+            | Outcome::CreateBranch { .. }
+            | Outcome::RetryFailed
+            | Outcome::SetIdentity => {}
         }
     }
 
@@ -1281,346 +1182,21 @@ impl Gerdr {
         }
     }
 
-    /// Check before `kind` over `jobs`, off the event loop: run it straight
-    /// away when all is clean, else ask about what was found.
-    fn repos_check(&mut self, kind: BatchKind, jobs: Vec<Job>) {
-        let switching = matches!(kind, BatchKind::Branch(_) | BatchKind::Switch(_));
-        // A branch can be out in only one worktree of a repository.
-        let mut found = Vec::new();
-        let mut probes = Vec::new();
-        let mut seen: Vec<(PathBuf, String)> = Vec::new();
-        for job in &jobs {
-            let Some(item) = self.repos.items.iter().find(|i| i.root == job.root) else {
-                continue;
-            };
-            if let Some(common) = item.status.common_dir.as_ref().filter(|_| switching) {
-                if let Some((_, label)) = seen.iter().find(|(c, _)| c == common) {
-                    let why = format!("the same repository as {label}, where it will be out");
-                    found.push((job.root.clone(), Verdict::Blocked(why)));
-                    continue;
-                }
-                seen.push((common.clone(), item.label.clone()));
-            }
-            probes.push((job.root.clone(), item.status.clone()));
-        }
-        // Judged against what the batch will bring in, fetched once per
-        // repository.
-        let fetches = if fetches_first(&kind) {
-            one_per_repository(
-                probes
-                    .iter()
-                    .filter(|(_, s)| s.remote.is_some())
-                    .map(|(root, s)| (root.clone(), s.common_dir.clone()))
-                    .collect(),
-            )
-        } else {
-            Vec::new()
-        };
-        // Switching clean checkouts needs no look.
-        let clean = probes
-            .iter()
-            .all(|(_, s)| s.changes.is_empty() && s.op.is_none());
-        if switching && found.is_empty() && clean {
-            return self.start_batch(kind, jobs);
-        }
-        let id = self.repo_jobs.next_id;
-        let label = kind.label().to_lowercase();
-        let fetching = !fetches.is_empty();
-        let asked = Work::Check {
-            id,
-            kind,
-            jobs,
-            found,
-            probes,
-            fetches,
-        };
-        if !self.git_work(asked) {
-            return;
-        }
-        self.repo_jobs.next_id += 1;
-        self.repo_jobs.checking = Some(id);
-        if fetching {
-            self.repo_jobs.fetches += 1;
-        }
-        if let Some(panel) = self.repos.panel.as_mut() {
-            panel.error = Some(format!("Checking {label}…"));
-        }
-    }
-
-    /// Before creating branch `name` in `jobs`, off the event loop: fetch
-    /// (once per repository), then look for a branch by that name in each,
-    /// local or on its remote. None has it: it is created; else the panel
-    /// asks what to do.
-    fn repos_look_for(&mut self, name: String, jobs: Vec<Job>) {
-        let probes: Vec<(PathBuf, Option<String>, Option<String>)> = jobs
-            .iter()
-            .filter_map(|job| {
-                let item = self.repos.items.iter().find(|i| i.root == job.root)?;
-                let status = &item.status;
-                Some((
-                    job.root.clone(),
-                    status.remote.clone(),
-                    status.branch.clone(),
-                ))
-            })
-            .collect();
-        let fetches = one_per_repository(
-            jobs.iter()
-                .filter_map(|job| self.repos.items.iter().find(|i| i.root == job.root))
-                .filter(|i| i.status.remote.is_some())
-                .map(|i| (i.root.clone(), i.status.common_dir.clone()))
-                .collect(),
-        );
-        let id = self.repo_jobs.next_id;
-        let said = format!("Fetching to look for {name}…");
-        let fetching = !fetches.is_empty();
-        let asked = Work::LookFor {
-            id,
-            name,
-            jobs,
-            probes,
-            fetches,
-        };
-        if !self.git_work(asked) {
-            return;
-        }
-        self.repo_jobs.next_id += 1;
-        self.repo_jobs.checking = Some(id);
-        if fetching {
-            self.repo_jobs.fetches += 1;
-        }
-        if let Some(panel) = self.repos.panel.as_mut() {
-            panel.error = Some(said);
-        }
-    }
-
-    /// Run `kind` over `jobs`, a few repositories at a time, off the event
-    /// loop; each one's progress and result come back as `RepoEvent`s.
-    fn start_batch(&mut self, kind: BatchKind, jobs: Vec<Job>) {
-        if jobs.is_empty() {
-            return;
-        }
-        // Only those repositories wait that a batch still runs in; the
-        // others go ahead, that batch going on in the background.
-        let running = (self.repos.batch.iter())
-            .chain(&self.repos.background)
-            .find(|b| jobs.iter().any(|j| b.runs_in(&j.root)));
-        if let Some(batch) = running {
-            let what = batch.kind.label().to_lowercase();
-            return self.repos.refuse(
-                &mut ui!(self),
-                &format!(
-                    "Wait for the {what} running there ({} stops it)",
-                    super::super::key_name(crate::chrome::ReposButton::Stop)
-                ),
-            );
-        }
-        let id = self.repo_jobs.next_id;
-        self.repo_jobs.next_id += 1;
-        let previous = self.repos.batch.take();
-        let mut tasks = Vec::new();
-        let mut runs = Vec::new();
-        for job in jobs {
-            let Some(item) = self.repos.items.iter().find(|i| i.root == job.root) else {
-                continue;
-            };
-            let undo = match (&kind, &previous) {
-                (BatchKind::Undo, Some(undone)) => {
-                    let soft = matches!(
-                        undone.kind,
-                        BatchKind::Commit { .. } | BatchKind::Amend { .. }
-                    );
-                    undone
-                        .run(&job.root)
-                        .and_then(|r| Some((r.before.clone()?, r.after.clone()?, soft)))
-                }
-                _ => None,
-            };
-            let status = &item.status;
-            tasks.push(Task::new(id, kind.clone(), job.clone(), status, undo));
-            runs.push(RepoRun {
-                root: job.root.clone(),
-                job,
-                before: None,
-                after: None,
-                state: RunState::Queued,
-                log: Vec::new(),
-                since: None,
-            });
-        }
-        if tasks.is_empty() {
-            self.repos.batch = previous;
-            return;
-        }
-        if !self.git_work(Work::Batch { id, tasks }) {
-            self.repos.batch = previous;
-            return;
-        }
-        if let Some(previous) = previous.filter(|b| !b.finished()) {
-            self.repos.background.push(previous);
-        }
-        self.repos.batch = Some(Batch {
-            id,
-            kind,
-            runs,
-            started: SystemTime::now(),
-            stopping: false,
-        });
-        if let Some(panel) = self.repos.panel.as_mut() {
-            panel.error = None;
-        }
-    }
-
     /// A thread's news.
     fn repos_event(&mut self, event: RepoEvent) {
+        if matches!(event, RepoEvent::Lost) {
+            self.git.pending = false;
+            self.ci.pending = false;
+        }
+        let Some(event) = host::event(self, event) else {
+            return;
+        };
         match event {
             RepoEvent::Status { asked, git } => self.git_read(asked, git),
-            RepoEvent::Lost => self.git_lost(),
-            RepoEvent::Turns(turns) => self.repo_jobs.turns = turns,
             RepoEvent::Ci(read) => self.ci_done(read),
             RepoEvent::Worktree(done) => self.worktree_work_done(*done),
             RepoEvent::IdentityGuess { serial, guess } => self.repos.identity_guess(serial, guess),
             RepoEvent::IdentitySaved { serial, result } => self.identity_saved(serial, result),
-            RepoEvent::Step { batch, root, what } => {
-                if let Some(run) = self.repos.batch_run_mut(batch, &root) {
-                    run.state = RunState::Running(what);
-                    run.since.get_or_insert_with(SystemTime::now);
-                }
-            }
-            RepoEvent::Finished {
-                batch,
-                root,
-                result,
-                before,
-                after,
-                staged_apart,
-            } => {
-                if !staged_apart.is_empty() {
-                    let n = staged_apart.len();
-                    tracing::warn!(
-                        "{}: committed, but the staged copy differs for {}",
-                        root.display(),
-                        staged_apart.join(", ")
-                    );
-                    let name = root.file_name().unwrap_or_default().to_string_lossy();
-                    let unstage = (
-                        "Unstage".to_owned(),
-                        MenuAction::Unstage(root.clone(), staged_apart),
-                    );
-                    self.toast_with(
-                        format!(
-                            "{name}: committed, but {} still staged differently: a commit hook changed them",
-                            chrome::files_text(n)
-                        ),
-                        Level::Warning,
-                        Some(unstage),
-                    );
-                }
-                if let Some(run) = self.repos.batch_run_mut(batch, &root) {
-                    run.before = before;
-                    run.after = after;
-                    match result {
-                        Ok(log) => {
-                            run.log = log;
-                            run.state = RunState::Done;
-                        }
-                        Err(failed) => {
-                            run.log = failed.log;
-                            run.state = match failed.failure {
-                                Failure::Blocked(why) => RunState::Skipped(why),
-                                failure => RunState::Failed {
-                                    failure,
-                                    why: failed.why,
-                                },
-                            };
-                        }
-                    }
-                }
-                if self
-                    .repos
-                    .batch
-                    .as_ref()
-                    .is_some_and(|b| b.id == batch && b.finished())
-                {
-                    self.batch_finished();
-                }
-                self.repos.background_finished(&mut ui!(self), batch);
-                self.refresh_git();
-            }
-            RepoEvent::Checked {
-                id,
-                kind,
-                jobs,
-                verdicts,
-            } => {
-                if self.repo_jobs.checking != Some(id) {
-                    return;
-                }
-                self.repo_jobs.checking = None;
-                if let Some(panel) = self.repos.panel.as_mut() {
-                    panel.error = None;
-                }
-                if verdicts.iter().all(|(_, v)| *v == Verdict::Clean) {
-                    self.start_batch(kind, jobs);
-                } else if let Some(panel) = self.repos.panel.as_mut() {
-                    panel.ask_preflight(kind, jobs, verdicts);
-                }
-            }
-            RepoEvent::Found {
-                id,
-                name,
-                jobs,
-                have,
-            } => {
-                if self.repo_jobs.checking != Some(id) {
-                    return;
-                }
-                self.repo_jobs.checking = None;
-                if let Some(panel) = self.repos.panel.as_mut() {
-                    panel.error = None;
-                }
-                // The fetch may have brought branches the panel lists.
-                self.refresh_git();
-                if have.is_empty() {
-                    let kind = BatchKind::Branch(name);
-                    self.apply_repos(Outcome::Batch { kind, jobs });
-                } else if let Some(panel) = self.repos.panel.as_mut() {
-                    panel.ask_exists(name, jobs, have);
-                }
-            }
-            RepoEvent::Detail { key, text, oids } => {
-                if self.repos.reading.as_ref() == Some(&key) {
-                    self.repos.reading = None;
-                }
-                if let Some(panel) = self.repos.panel.as_mut() {
-                    panel.set_detail(key, text, oids);
-                }
-                // The selection may have moved on while it was read.
-                self.repos_detail();
-            }
-            RepoEvent::Diffs { root, ticket, got } => {
-                let env = self.repos_step_env();
-                let effects = self.repos.diffs_read(&env, root, ticket, got);
-                self.run_repo_effects(effects);
-            }
-            RepoEvent::Unstaged { root, n, result } => {
-                let name = root.file_name().unwrap_or_default().to_string_lossy();
-                match result {
-                    Ok(_) => self.toast(
-                        format!("{name}: unstaged {}", chrome::files_text(n)),
-                        Level::Success,
-                    ),
-                    Err(failed) => {
-                        tracing::warn!("unstaging in {}: {failed}", root.display());
-                        self.toast(format!("{name}: couldn't unstage: {failed}"), Level::Error);
-                    }
-                }
-                self.refresh_git();
-            }
-            RepoEvent::Fetched => {
-                self.repo_jobs.fetches = self.repo_jobs.fetches.saturating_sub(1);
-                self.refresh_git();
-            }
             RepoEvent::WorktreeDiff {
                 target,
                 ticket,
@@ -1645,72 +1221,8 @@ impl Gerdr {
                     self.ui.hover.tooltip.refresh(tip);
                 }
             }
-        }
-    }
-
-    /// Run the panel's batch again where it failed but in conflict: what
-    /// committed only pushed again.
-    pub(crate) fn retry_failed(&mut self) {
-        if let Some((kind, jobs)) = self.repos.retry_jobs() {
-            self.start_batch(kind, jobs);
-        }
-    }
-
-    /// The batch is done in every repository: empty the field it used, ask
-    /// which way to pull those
-    /// that diverged; told in a toast when the panel is closed.
-    fn batch_finished(&mut self) {
-        let Some(batch) = &self.repos.batch else {
-            return;
-        };
-        let done = batch.runs.iter().any(|r| r.state == RunState::Done);
-        let diverged: Vec<PathBuf> = batch
-            .runs
-            .iter()
-            .filter(|r| {
-                matches!(
-                    r.state,
-                    RunState::Failed {
-                        failure: Failure::Diverged,
-                        ..
-                    }
-                )
-            })
-            .map(|r| r.root.clone())
-            .collect();
-        let (summary, tone) = batch.summary();
-        let batch_started = batch.started;
-        match batch.kind {
-            BatchKind::Commit { .. } | BatchKind::Amend { .. } if done => {
-                if let Some(panel) = self.repos.panel.as_mut() {
-                    panel.clear_field();
-                }
-            }
-            BatchKind::Pull(Pull::FastForward) if !diverged.is_empty() => {
-                if let Some(panel) = self.repos.panel.as_mut() {
-                    panel.ask_diverged(diverged);
-                }
-            }
+            // Taken by `host::event`.
             _ => {}
-        }
-        // Told when the panel is closed, or took long enough that the
-        // result bar may not be looked at.
-        let long = SystemTime::now()
-            .duration_since(batch_started)
-            .is_ok_and(|d| d >= SAY_DONE_AFTER);
-        let identity = self.repos.identity_failed();
-        if identity && self.repos.panel.is_some() {
-            // git wants a name and email to commit: asked at once, the
-            // batch run again once they are saved.
-            self.open_identity();
-        } else if identity {
-            let set = (
-                "Set name and email\u{2026}".to_owned(),
-                MenuAction::SetGitIdentity,
-            );
-            self.toast_with(summary, level(tone), Some(set));
-        } else if self.repos.panel.is_none() || long {
-            self.toast(summary, level(tone));
         }
     }
 
@@ -2029,28 +1541,6 @@ impl crate::state::GitWatch {
     }
 }
 
-impl crate::git::repos::Repos {
-    /// Say under the field why the panel's last ask wasn't done; in a toast
-    /// when the panel is closed.
-    fn refuse(&mut self, ui: &mut crate::ui::toast::Ui, why: &str) {
-        match self.panel.as_mut() {
-            Some(panel) => panel.error = Some(why.to_owned()),
-            None => ui.toast(why.to_owned(), Level::Warning),
-        }
-    }
-
-    /// A batch running in the background is done: told in a toast, as
-    /// the result bar shows another.
-    fn background_finished(&mut self, ui: &mut crate::ui::toast::Ui, id: u64) {
-        let Some(at) = (self.background.iter()).position(|b| b.id == id && b.finished()) else {
-            return;
-        };
-        let batch = self.background.remove(at);
-        let (summary, tone) = batch.summary();
-        ui.toast(summary, level(tone));
-    }
-}
-
 /// The tooltip of the tree's toolbar button `tool`.
 fn tool_tip(layout: &chrome::ReposLayout, tool: TreeTool) -> Option<Tooltip> {
     let (_, rect) = layout.tree_tools.iter().find(|(t, _)| *t == tool)?;
@@ -2125,6 +1615,53 @@ pub(crate) fn button_tip(
         return Some(Tooltip::new(why, rect));
     }
     (!hint.key.is_empty()).then(|| Tooltip::new(&sentence(&hint.label), rect).key(&hint.key))
+}
+
+impl host::Host for Gerdr {
+    fn repos(&mut self) -> &mut crate::git::repos::Repos {
+        &mut self.repos
+    }
+
+    fn jobs(&mut self) -> &mut crate::git::repos::RepoJobs {
+        &mut self.repo_jobs
+    }
+
+    fn ask_git(&mut self, work: Work) -> bool {
+        self.git_work(work)
+    }
+
+    fn tell(&mut self, text: String, level: Level, action: Option<(String, MenuAction)>) {
+        self.toast_with(text, level, action);
+    }
+
+    fn reread_git(&mut self) {
+        self.refresh_git();
+    }
+
+    fn ask_identity(&mut self) {
+        self.open_identity();
+    }
+
+    fn env(&mut self) -> Env {
+        self.repos_step_env()
+    }
+
+    fn effect(&mut self, effect: RepoEffect) {
+        match effect {
+            RepoEffect::SaveReview => self.repos_save_review(),
+            RepoEffect::SaveFolds => self.repos_save_folds(),
+            RepoEffect::Drags { rows, editor } => self.ui.mouse.hold_diff(rows, editor),
+            RepoEffect::Replay(keys) => {
+                for (mods, sym, typed) in keys {
+                    if let Some(outcome) = self.repos_key(&mods, sym, typed) {
+                        self.apply_repos(outcome);
+                    }
+                }
+            }
+            // Run by `host::run_effects`.
+            RepoEffect::ReadDiffs(_) | RepoEffect::ReadDetail(_) | RepoEffect::Do(_) => {}
+        }
+    }
 }
 
 #[cfg(test)]

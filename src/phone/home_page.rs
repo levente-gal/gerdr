@@ -1,0 +1,569 @@
+//! The web's home page and Add a project (ADR 0027), drawn on the server.
+//! Home stays as simple as the old page's: gerdr's hooks card, the
+//! projects (each opens its shell at `/p/<id>`), the open features, those
+//! waiting for you first, the agents in workspaces of no feature, and the
+//! notifications card. home.js asks what a press asks and posts it to
+//! `/home?do=…`.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+
+use maud::{DOCTYPE, Markup, html};
+use serde_json::Value;
+
+use super::shell::{Region, said_html, text};
+use super::{Reply, encode, flow_link, parse_query};
+
+/// Where the shell opens each workspace's features and agents: a
+/// feature's folder, an agent's pane, to its workspace's id.
+#[derive(Default)]
+struct Spaces {
+    by_dir: HashMap<(String, PathBuf), String>,
+    by_pane: HashMap<(String, String), String>,
+    /// Each feature's folder, by project and slug.
+    dirs: HashMap<(String, String), PathBuf>,
+    /// Each project's first workspace.
+    first: HashMap<String, String>,
+}
+
+impl Spaces {
+    fn read() -> Self {
+        let read = flow_link::with_view(|view| {
+            let mut s = Spaces::default();
+            for (project, spaces) in &view.mirror.workspaces {
+                if let Some(space) = spaces.first() {
+                    s.first.insert(project.clone(), space.id.clone());
+                }
+                for space in spaces {
+                    s.by_dir.insert((project.clone(), space.dir.clone()), space.id.clone());
+                    for a in &space.agents {
+                        s.by_pane.insert((project.clone(), a.pane.clone()), space.id.clone());
+                    }
+                }
+            }
+            for (project, all) in &view.features.all {
+                for f in all {
+                    s.dirs.insert((project.clone(), f.slug.clone()), f.dir.clone());
+                }
+            }
+            s
+        });
+        read.unwrap_or_default()
+    }
+
+    /// A feature's tab: in its own workspace, else the project's first.
+    fn feature(&self, project: &str, slug: &str) -> String {
+        let space = (self.dirs.get(&(project.to_owned(), slug.to_owned())))
+            .and_then(|dir| self.by_dir.get(&(project.to_owned(), dir.clone())));
+        match space {
+            Some(ws) => format!("/p/{}/{}/feature/{}", encode(project), encode(ws), encode(slug)),
+            None => format!("/p/{}", encode(project)),
+        }
+    }
+
+    /// An agent's tab, in its workspace.
+    fn agent(&self, project: &str, pane: &str) -> String {
+        match self.by_pane.get(&(project.to_owned(), pane.to_owned())) {
+            Some(ws) => format!("/p/{}/{}/agent/{}", encode(project), encode(ws), encode(pane)),
+            None => format!("/p/{}", encode(project)),
+        }
+    }
+}
+
+impl Spaces {
+    /// Where `/go?{query}` opens: `pane`, that agent's tab; `p` and `s`,
+    /// that feature's tab (at its `doc`); `p` and `run`, that command's
+    /// console; `p` alone, the project's settings.
+    fn go(&self, query: &str) -> String {
+        let q = parse_query(query);
+        let arg = |k: &str| q.get(k).cloned().unwrap_or_default();
+        let (pane, p, s) = (arg("pane"), arg("p"), arg("s"));
+        if !pane.is_empty() {
+            let owner = self.by_pane.keys().find(|(_, at)| *at == pane);
+            return owner.map_or_else(|| "/".to_owned(), |(project, _)| self.agent(project, &pane));
+        }
+        if p.is_empty() {
+            return "/".to_owned();
+        }
+        if s.is_empty() {
+            let tab = match arg("run") {
+                run if run.is_empty() => "settings/project".to_owned(),
+                run => format!("console/{}", encode(&run)),
+            };
+            return match self.first.get(&p) {
+                Some(ws) => format!("/p/{}/{}/{tab}", encode(&p), encode(ws)),
+                None => format!("/p/{}", encode(&p)),
+            };
+        }
+        let at = self.feature(&p, &s);
+        match arg("doc") {
+            doc if !doc.is_empty() && at.contains("/feature/") => format!("{at}?doc={}", encode(&doc)),
+            _ => at,
+        }
+    }
+}
+
+/// `GET /go?…`: a notification's or a toast's link, sent on to its tab,
+/// whose workspace is found now.
+pub(super) fn go(query: &str) -> Reply {
+    let to = Spaces::read().go(query);
+    let html = html! {
+        (DOCTYPE)
+        html { head { meta charset="utf-8"; meta http-equiv="refresh" content=(format!("0;url={to}")); }
+            body { a href=(to) { "Open" } } }
+    };
+    Reply::ok("text/html; charset=utf-8", html.into_string())
+}
+
+/// A reply's JSON, or why there is none.
+pub(super) fn read(reply: Reply) -> Result<Value, String> {
+    let v: Value = serde_json::from_slice(&reply.body).unwrap_or_default();
+    match reply.status {
+        200 => Ok(v),
+        _ => Err(text(&v["error"]).to_owned()),
+    }
+}
+
+/// `GET /`: the home page, with its list as it is now.
+pub(super) fn get() -> Reply {
+    let regions = regions();
+    let html = page("gerdr", Some("@get('/events')"), None, html! { @for r in regions { (r.html) } });
+    let mut reply = Reply::ok("text/html; charset=utf-8", html.into_string());
+    reply.eval = true;
+    reply
+}
+
+/// The home page's one region, read now.
+pub(super) fn regions() -> Vec<Region> {
+    let html = list(
+        &read(super::all_features()),
+        &read(super::manage::list()),
+        &read(super::hooks("look")).unwrap_or_default(),
+        &Spaces::read(),
+    );
+    vec![Region { id: "home", html: html! { main #home .home { (html) } } }]
+}
+
+/// A page of the home's: `init`, its Datastar start; `back`, where its
+/// back link goes and what it says.
+pub(super) fn page(title: &str, init: Option<&str>, back: Option<(&str, &str)>, body: Markup) -> Markup {
+    html! {
+        (DOCTYPE)
+        html lang="en" {
+            head {
+                meta charset="utf-8";
+                meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover";
+                title { (title) }
+                link rel="manifest" href="/manifest.webmanifest";
+                link rel="icon" href="/icon.svg" type="image/svg+xml";
+                link rel="apple-touch-icon" href="/icon-180.png";
+                link rel="stylesheet" href="/theme.css";
+                link rel="stylesheet" href="/shell.css";
+                link rel="stylesheet" href="/feature.css";
+                script type="module" src="/datastar.js" {}
+                script type="module" src="/home.js" {}
+            }
+            body.home-page data-init=[init] {
+                header {
+                    @if let Some((href, label)) = back { a.quiet-chip href=(href) { "‹ " (label) } }
+                    h1 { (title) }
+                    (said_html("", "info"))
+                }
+                (body)
+                div #ask {}
+            }
+        }
+    }
+}
+
+/// The home list from the features, projects and hooks read.
+fn list(features: &Result<Value, String>, projects: &Result<Value, String>, hooks: &Value, spaces: &Spaces) -> Markup {
+    let empty = Vec::new();
+    let all = features.as_ref().ok().and_then(|d| d["features"].as_array()).unwrap_or(&empty);
+    let agents = features.as_ref().ok().and_then(|d| d["agents"].as_array()).unwrap_or(&empty);
+    let now = features.as_ref().ok().and_then(|d| d["now"].as_u64()).unwrap_or_default();
+    let (waiting, rest): (Vec<&Value>, Vec<&Value>) = all.iter().partition(|f| !f["waits"].is_null());
+    let projects_listed = projects.as_ref().ok().and_then(|d| d["projects"].as_array()).unwrap_or(&empty);
+    html! {
+        @if let Err(why) = features { p.error { "Couldn't read the features: " (why) } }
+        (hooks_card(hooks))
+        h2 { "Projects " span.count { (projects_listed.len()) } }
+        @match projects {
+            Err(why) => p.error { (why) },
+            Ok(d) => {
+                @if let Some(why) = d["error"].as_str() { p.error { (why) } }
+                @if projects_listed.is_empty() { p.quiet { "No projects yet." } }
+                div.group {
+                    @for x in projects_listed {
+                        @let id = text(&x["id"]);
+                        @let mine = all.iter().filter(|f| f["project"] == id).count();
+                        a.row href=(format!("/p/{}", encode(id))) {
+                            span.two {
+                                span { b { (text(&x["name"])) } }
+                                span.quiet.small { (project_line(x["running"] == true, mine)) }
+                            }
+                            span.chev { "›" }
+                        }
+                    }
+                }
+            }
+        }
+        div.buttons {
+            a.new-link href="/add" { "Add a project" }
+            a.new-link href="/home-new" { "New project with a home repository" }
+        }
+        @if all.is_empty() && features.is_ok() { p.quiet { "No open features." } }
+        (group("Waiting for you", &waiting, now, spaces))
+        (group("In progress", &rest, now, spaces))
+        @for w in agents { (workspace_agents(w, spaces)) }
+        div #push-card data-ignore-morph {}
+    }
+}
+
+fn project_line(running: bool, features: usize) -> String {
+    let state = if running { "running" } else { "stopped" };
+    match features {
+        0 => state.to_owned(),
+        1 => format!("{state}, 1 feature"),
+        n => format!("{state}, {n} features"),
+    }
+}
+
+/// gerdr's live hooks, with no window to add them: asked once, then Undo.
+fn hooks_card(h: &Value) -> Markup {
+    let names = |k: &str| -> String {
+        let all: Vec<&str> = (h[k].as_array().into_iter().flatten()).filter_map(Value::as_str).collect();
+        all.join(", ")
+    };
+    html! {
+        @if h["ask"] == true {
+            div.card {
+                div.small {
+                    "Agent chats can hear their agents at once, and show their questions here. gerdr adds its hooks to "
+                    (names("missing")) " for that."
+                }
+                div.buttons {
+                    button.primary data-hooks="add" { "Add hooks" }
+                    button data-hooks="decline" { "No" }
+                }
+            }
+        } @else if h["added"].as_array().is_some_and(|a| !a.is_empty()) {
+            div.card {
+                div.quiet.small { "gerdr added its hooks to " (names("added")) "." }
+                div.buttons { button data-hooks="undo" { "Undo" } }
+            }
+        }
+    }
+}
+
+/// A group of feature cards, with its count; none, nothing.
+fn group(name: &str, fs: &[&Value], now: u64, spaces: &Spaces) -> Markup {
+    html! {
+        @if !fs.is_empty() {
+            h2 { (name) " " span.count { (fs.len()) } }
+            @for f in fs { (card(f, now, spaces)) }
+        }
+    }
+}
+
+/// A feature's card, as the old list drew it: its line says what it waits
+/// for; only agents at work or waiting show.
+fn card(f: &Value, now: u64, spaces: &Spaces) -> Markup {
+    let c = &f["card"];
+    let stages = f["stages"].as_array().cloned().unwrap_or_default();
+    let tone = c["tone"].as_str().map(str::to_owned).unwrap_or_else(|| {
+        let working = (f["agents"].as_array().into_iter().flatten()).any(|a| a["status"] == "working");
+        (if !f["waits"].is_null() { "waits" } else if working { "working" } else { "idle" }).to_owned()
+    });
+    let marks: Vec<String> = match c["marks"].as_array() {
+        Some(m) => m.iter().map(|m| text(m).to_owned()).collect(),
+        None => (stages.iter())
+            .map(|s| (if s["done"] == true { "done" } else if s["now"] == true { "current" } else { "later" }).to_owned())
+            .collect(),
+    };
+    let big = c["big"].as_u64().map(|b| b as usize).or_else(|| stages.iter().position(|s| s["now"] == true));
+    let running = if c.is_null() { tone == "working" } else { c["running"] == true };
+    let line = c["line"].as_str().unwrap_or(text(&f["stage"]));
+    let busy: Vec<&Value> = (f["agents"].as_array().into_iter().flatten())
+        .filter(|a| !matches!(text(&a["status"]), "idle" | "unknown"))
+        .collect();
+    let href = spaces.feature(text(&f["project"]), text(&f["slug"]));
+    html! {
+        a class=(format!("card tone-{tone}")) href=(href) {
+            div.top {
+                span.name { (text(&f["title"])) }
+                span.ago { (crate::sys::clock::ago(now, f["updated"].as_u64().unwrap_or(now))) }
+            }
+            div.meta { (text(&f["projectName"])) }
+            div.status {
+                span.dots {
+                    @for (i, m) in marks.iter().enumerate() {
+                        @let at = Some(i) == big;
+                        span class=(format!("dot {m}{}{}", if at { " big" } else { "" }, if at && running { " blink" } else { "" }))
+                            title=(text(&stages.get(i).map_or(Value::Null, |s| s["label"].clone()))) {}
+                    }
+                }
+                span.line { (line) }
+            }
+            @if !busy.is_empty() {
+                div.chips {
+                    @for a in &busy { (chip(a, &format!("{}: {}", text(&a["label"]), text(&a["status"])))) }
+                }
+            }
+        }
+    }
+}
+
+/// An agent: a dot that blinks while it works.
+fn chip(a: &Value, label: &str) -> Markup {
+    let status = text(&a["status"]);
+    let cls = match status {
+        "waiting for you" => "waiting",
+        s => s,
+    };
+    html! {
+        span class=(format!("chip {cls}")) {
+            span class=(if cls == "working" { "sdot blink" } else { "sdot" }) {}
+            (label)
+        }
+    }
+}
+
+/// A project's agents in workspaces of no feature, one group per
+/// workspace: those with an agent waiting first, and in each, those
+/// waiting, then done, then at work.
+fn workspace_agents(w: &Value, spaces: &Spaces) -> Markup {
+    let rank = |a: &Value| match text(&a["status"]) {
+        "waiting for you" => 0,
+        "done" => 1,
+        "working" => 2,
+        _ => 3,
+    };
+    let project = text(&w["project"]);
+    let all: Vec<&Value> = w["agents"].as_array().into_iter().flatten().collect();
+    let mut groups: Vec<(&str, Vec<&Value>)> = Vec::new();
+    for a in &all {
+        let ws = text(&a["workspace"]);
+        match groups.iter_mut().find(|(k, _)| *k == ws) {
+            Some((_, v)) => v.push(a),
+            None => groups.push((ws, vec![a])),
+        }
+    }
+    for (_, v) in &mut groups {
+        v.sort_by_key(|a| rank(a));
+    }
+    groups.sort_by_key(|(_, v)| rank(v[0]));
+    html! {
+        h2 { "Agents in " (text(&w["projectName"])) " " span.count { (all.len()) } }
+        @for (ws, agents) in &groups {
+            h3 { (if ws.is_empty() { "No workspace" } else { ws }) " " span.count { (agents.len()) } }
+            div.group {
+                @for a in agents {
+                    a.row href=(spaces.agent(project, text(&a["pane"]))) {
+                        span.two {
+                            span { (text(&a["name"])) }
+                            @if let Some(t) = a["title"].as_str().filter(|t| !t.is_empty()) { span.quiet.small { (t) } }
+                        }
+                        (chip(a, text(&a["status"])))
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// `GET /add?d=<folder>`: Add a project, from the folder `d` (the home
+/// folder, if none): picked from the folders in it, or typed; or a
+/// repository cloned into it.
+pub(super) fn add(query: &str) -> Reply {
+    let d = parse_query(query).remove("d").unwrap_or_default();
+    let html = page("Add a project", None, Some(("/", "gerdr")), add_body(&read(super::manage::folders(&d))));
+    Reply::ok("text/html; charset=utf-8", html.into_string())
+}
+
+fn add_body(d: &Result<Value, String>) -> Markup {
+    let row = |path: &str, name: &str, hint: &str| {
+        html! {
+            a.row href=(format!("/add?d={}", encode(path))) {
+                span { (name) }
+                span.quiet.small { (hint) " " span.chev { "›" } }
+            }
+        }
+    };
+    html! {
+        main.home {
+            @match d {
+                Err(why) => {
+                    p.error { (why) }
+                    p { a href="/add" { "The home folder" } }
+                }
+                Ok(d) => {
+                    form #addf .form.card {
+                        label { "Folder"
+                            input name="folder" autocomplete="off" autocapitalize="off" spellcheck="false" value=(text(&d["shown"]));
+                        }
+                        label { "Name " span.quiet { "(optional)" }
+                            input name="name" autocomplete="off" placeholder=(text(&d["name"]));
+                        }
+                        div.buttons {
+                            button.primary { "Add project" }
+                            button type="button" data-look { "Show folders" }
+                        }
+                    }
+                    form #clonef .form.card {
+                        label { "Clone a repository into " (text(&d["shown"]))
+                            input name="url" autocomplete="off" autocapitalize="off" spellcheck="false"
+                                placeholder="git@github.com:owner/repo.git, or owner/repo";
+                        }
+                        label { "Name " span.quiet { "(optional)" }
+                            input name="name" autocomplete="off";
+                        }
+                        input type="hidden" name="into" value=(text(&d["path"]));
+                        div.buttons { button.primary { "Clone" } }
+                    }
+                    h2 { "Folders in " (text(&d["shown"])) }
+                    @let folders = d["folders"].as_array().cloned().unwrap_or_default();
+                    div.group {
+                        @if let Some(up) = d["up"].as_str() { (row(up, "‹ Up", "")) }
+                        @for f in &folders {
+                            (row(text(&f["path"]), text(&f["name"]), if f["repo"] == true { "repository" } else { "" }))
+                        }
+                    }
+                    @if folders.is_empty() { p.quiet { "No folders in it." } }
+                }
+            }
+        }
+    }
+}
+
+/// `POST /home?do=…` from home.js: only its own presses are passed on.
+/// `push-look` and `push-key` read; the rest act.
+pub(super) fn act(query: &str, body: &[u8], host: &str, from: &str) -> Reply {
+    let what = parse_query(query).remove("do").unwrap_or_default();
+    let args: Value = serde_json::from_slice(body).unwrap_or_default();
+    match what.as_str() {
+        "push-look" => match super::web_push::public_key() {
+            Ok(key) => Reply::json(&serde_json::json!({ "key": key, "on": super::web_push::claim(text(&args["e"]), from) })),
+            Err(why) => Reply::error(500, &why),
+        },
+        "folders" => super::manage::folders(text(&args["d"])),
+        "push" | "push-test" | "button" | "hooks" | "project-add" | "project-clone" | "home-look" | "home-start" | "home" => {
+            let reply = super::act(&format!("/api/{what}"), body, host, from);
+            flow_link::CHANGES.bump();
+            reply
+        }
+        _ => Reply::error(400, "Bad request"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn features() -> Value {
+        json!({ "now": 7200, "problems": [], "features": [
+            { "project": "p", "projectName": "P", "slug": "a", "title": "Waits <a>", "updated": 3600,
+              "waits": { "since": 3600, "next": "review" }, "stage": "Plan",
+              "stages": [{ "label": "Discover", "done": true }, { "label": "Plan", "now": true }],
+              "agents": [{ "label": "Claude", "status": "waiting for you" }, { "label": "Grok", "status": "idle" }],
+              "card": null },
+            { "project": "p", "projectName": "P", "slug": "b", "title": "Busy", "updated": 7100,
+              "waits": null, "stage": "Build", "stages": [], "agents": [],
+              "card": { "tone": "working", "marks": ["done", "current"], "big": 1, "running": true, "line": "building" } },
+          ],
+          "agents": [{ "project": "p", "projectName": "P", "agents": [
+            { "pane": "w:1", "workspace": "g1", "name": "claude", "title": "", "status": "working" },
+            { "pane": "w:2", "workspace": "g1", "name": "grok", "title": "t<x>", "status": "waiting for you" },
+          ]}]
+        })
+    }
+
+    fn projects() -> Value {
+        json!({ "error": null, "projects": [
+            { "id": "p", "name": "P<1>", "running": true },
+            { "id": "q", "name": "Q", "running": false },
+        ]})
+    }
+
+    fn spaces() -> Spaces {
+        let mut s = Spaces::default();
+        s.dirs.insert(("p".into(), "a".into()), PathBuf::from("/r/.features/a"));
+        s.by_dir.insert(("p".into(), PathBuf::from("/r/.features/a")), "ws a".into());
+        s.by_pane.insert(("p".into(), "w:2".into()), "g1".into());
+        s
+    }
+
+    #[test]
+    fn home_lists_projects_features_waiting_first_and_agents() {
+        let html = list(&Ok(features()), &Ok(projects()), &Value::Null, &spaces()).into_string();
+        assert!(html.contains(r#"<a class="row" href="/p/p">"#), "{html}");
+        assert!(html.contains("<b>P&lt;1&gt;</b>"), "{html}");
+        assert!(html.contains("running, 2 features"), "{html}");
+        assert!(html.contains(">stopped<"), "{html}");
+        let waiting = html.find("Waiting for you").unwrap();
+        assert!(waiting < html.find("In progress").unwrap(), "{html}");
+        // A feature opens in its workspace; one with none, the project's page.
+        assert!(html.contains(r#"href="/p/p/ws%20a/feature/a""#), "{html}");
+        assert!(html.contains(r#"class="card tone-working" href="/p/p""#), "{html}");
+        assert!(html.contains("Waits &lt;a&gt;"), "{html}");
+        assert!(html.contains("1h ago"), "{html}");
+        // Only agents at work or waiting show on a card.
+        assert!(html.contains("Claude: waiting for you"), "{html}");
+        assert!(!html.contains("Grok: idle"), "{html}");
+        assert!(html.contains(r#"class="dot current big blink""#), "{html}");
+        // The agents of no feature: the one waiting first, each to its tab.
+        assert!(html.find("grok").unwrap() < html.find(">claude<").unwrap(), "{html}");
+        assert!(html.contains(r#"href="/p/p/g1/agent/w%3A2""#), "{html}");
+        assert!(html.contains("t&lt;x&gt;"), "{html}");
+    }
+
+    #[test]
+    fn go_finds_the_tab_of_a_pane_a_feature_a_doc_and_settings() {
+        let mut s = spaces();
+        s.first.insert("p".into(), "g1".into());
+        assert_eq!(s.go("pane=w%3A2"), "/p/p/g1/agent/w%3A2");
+        assert_eq!(s.go("pane=gone"), "/");
+        assert_eq!(s.go("p=p&s=a"), "/p/p/ws%20a/feature/a");
+        assert_eq!(s.go("p=p&s=a&doc=plan%20x.md"), "/p/p/ws%20a/feature/a?doc=plan%20x.md");
+        assert_eq!(s.go("p=p"), "/p/p/g1/settings/project");
+        assert_eq!(s.go("p=p&run=dev%201"), "/p/p/g1/console/dev%201");
+        assert_eq!(s.go("p=q&s=none&doc=x"), "/p/q");
+        assert_eq!(s.go(""), "/");
+    }
+
+    #[test]
+    fn nothing_read_says_so() {
+        let html = list(&Err("down".into()), &Ok(json!({ "projects": [] })), &Value::Null, &Spaces::default()).into_string();
+        assert!(html.contains("Couldn't read the features: down"), "{html}");
+        assert!(html.contains("No projects yet."), "{html}");
+        assert!(!html.contains("No open features."), "{html}");
+    }
+
+    #[test]
+    fn hooks_are_asked_once_then_undone() {
+        let html = hooks_card(&json!({ "ask": true, "missing": ["claude", "codex"], "added": [] })).into_string();
+        assert!(html.contains("adds its hooks to claude, codex for that"), "{html}");
+        assert!(html.contains(r#"data-hooks="decline""#), "{html}");
+        let html = hooks_card(&json!({ "ask": false, "added": ["claude"] })).into_string();
+        assert!(html.contains(r#"data-hooks="undo""#), "{html}");
+        assert!(hooks_card(&json!({ "ask": false, "added": [] })).into_string().is_empty());
+    }
+
+    #[test]
+    fn add_lists_the_folders_in_it() {
+        let d = json!({ "shown": "~/src", "path": "/h/src", "name": "src", "up": "/h",
+            "folders": [{ "path": "/h/src/a b", "name": "a b", "repo": true }] });
+        let html = add_body(&Ok(d)).into_string();
+        assert!(html.contains(r#"href="/add?d=%2Fh%2Fsrc%2Fa%20b""#), "{html}");
+        assert!(html.contains("repository"), "{html}");
+        assert!(html.contains(r#"href="/add?d=%2Fh""#), "{html}");
+        assert!(html.contains(r#"name="into" value="/h/src""#), "{html}");
+    }
+
+    #[test]
+    fn only_its_own_presses_are_passed_on() {
+        assert_eq!(act("do=settings", b"{}", "h", "").status, 400);
+        assert_eq!(act("", b"{}", "h", "").status, 400);
+    }
+}

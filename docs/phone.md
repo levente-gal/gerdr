@@ -1,6 +1,6 @@
 # Web view
 
-A web page of your features, for a phone or a browser on another computer. On a narrow screen (a phone) its pages stack: the list, then a feature's page. On a wide one (900 px and more) it has the desktop's look: the features down the left as the sidebar's cards, the open feature's rail across the top of the page, its stage page under it, and the toasts at the bottom right with their buttons. Its colours and sizes are gerdr's own theme, light or dark as the browser prefers.
+A web page of your features, for a phone or a browser on another computer. Its home (`/`) is a simple list: your projects, the open features (those waiting for you first) and the agents. A project opens at `/p/<project>` with the desktop's layout: its workspaces down the left, each with its agents, branches, worktrees and CI, and the open workspace's tabs (Run, which can't be closed, then a tab for each console, agent or feature you open, and Git, Settings and New feature). On a screen 640 px wide or less it moves to `/m/<project>`: the workspaces fill the screen, and a workspace shows its tabs as a row across the top, with a lighter Git tab. The server draws every page (ADR 0027). Its colours and sizes are gerdr's own theme, light or dark as the browser prefers.
 
 It shows:
 
@@ -73,20 +73,13 @@ gerdr sends the notifications itself, through `curl` to the push service of the 
 
 ## Keys
 
-On a computer, the page takes a few keys, never while you type in a field:
-
-- `j` or `↓`: the next feature (`↓` from a feature's card; elsewhere it scrolls)
-- `k` or `↑`: the previous feature
-- `Enter`: open the feature
-- `←` and `→`: the stage before or after, on a feature's rail; from a block that scrolls sideways (code, a diff, a table), last pressed or in focus, they scroll it instead
-- `Esc`: close the sheet or the ⋯ menu
-- `?`: list these keys (also the Keys button at the top, on a wide screen)
+The Git tab takes the desktop git panel's keys while it is open, except the chords the browser keeps (Ctrl+L, Ctrl+P, Ctrl+R, Ctrl+W, Ctrl+T). Elsewhere `Esc` closes a sheet or a question; the rest of the page has no keys yet.
 
 Buttons have no keys: they show their labels.
 
 ## Live
 
-The page hears from the server when the flow changes (`/api/events`, a server-sent event stream), and reads again then what it shows. While the stream is down it reads every 5 s, and every 30 s as a check while it is up. An agent's page is read every 2 s, as herdr says nothing of a change. The server holds at most 16 streams; a page past that polls. While a page listens, the server stays linked to the flow daemon; a minute after the last one closes, it lets go.
+Each page keeps an event stream open (a server-sent event stream). The server draws the page's parts again when the flow changes, and at least every 10 s, and sends only those that changed. An open console is read again every second and an agent's tab every 2 s, as herdr says nothing of a change. What the flow says with no gerdr window open (a review posted, a feature shipped) comes as a message under the header, with its button. The server holds at most 16 streams. While a page listens, the server stays linked to the flow daemon; a minute after the last one closes, it lets go.
 
 ## Phone connections in gerdr
 

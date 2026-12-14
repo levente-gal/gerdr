@@ -514,6 +514,10 @@ impl Theme {
         let mut out: String = (colours.iter())
             .map(|(name, rgb)| format!("--{name}: {}; ", css(*rgb)))
             .collect();
+        // A console's 16 colours, as the desktop's terminal draws them.
+        for (i, rgb) in page.ansi.iter().enumerate() {
+            out.push_str(&format!("--ansi-{i}: {}; ", css(*rgb)));
+        }
         // Code in a doc, coloured as the desktop's page colours it.
         let kinds = [
             Kind::Keyword,

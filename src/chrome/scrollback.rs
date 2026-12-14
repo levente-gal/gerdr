@@ -236,22 +236,9 @@ fn frame_view(view: &ScrollbackView) -> ScrollbackView {
     }
 }
 
-/// The colour `ink` names: the terminal's own for the first 16 of its
-/// 256, xterm's for the rest.
+/// The colour `ink` names in palette `p`.
 fn ink_color(ink: Ink, p: &Palette) -> super::Rgb {
-    let level = |v: u8| if v == 0 { 0 } else { 55 + v * 40 };
-    match ink {
-        Ink::Rgb(rgb) => rgb,
-        Ink::Index(i) if i < 16 => p.ansi[i as usize],
-        Ink::Index(i) if i < 232 => {
-            let i = i - 16;
-            [level(i / 36), level(i / 6 % 6), level(i % 6)]
-        }
-        Ink::Index(i) => {
-            let v = 8 + (i - 232) * 10;
-            [v, v, v]
-        }
-    }
+    ink.rgb(&p.ansi)
 }
 
 /// The ground under the selection, on the terminal's background.

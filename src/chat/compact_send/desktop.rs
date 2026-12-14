@@ -146,7 +146,7 @@ impl Gerdr {
                 title: "Your reply wasn't sent".into(),
                 body: held.words.chars().take(120).collect(),
                 tag: format!("given-back:{pane}"),
-                url: format!("/#/go/{pane}"),
+                url: format!("/go?pane={}", crate::phone::encode(pane)),
             };
             self.push_phone(note, false);
             return "your reply is back on the phone".into();

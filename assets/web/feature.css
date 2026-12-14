@@ -310,7 +310,6 @@ textarea.more-above.more-below { box-shadow: inset 0 12px 10px -10px rgba(0,0,0,
 #note > .success::before { background: var(--ok); }
 #note > .warning::before { background: var(--wait); }
 #note > .error::before { background: var(--bad); }
-body.with-bar #note { bottom: calc(var(--kb, 0px) + var(--bar-h, calc(104px + env(safe-area-inset-bottom))) + 16px); }
 #bar {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 2; background: var(--bg);
   border-top: 1px solid var(--line-soft); padding: 8px 12px calc(8px + env(safe-area-inset-bottom));
@@ -435,13 +434,11 @@ body.with-bar #note { bottom: calc(var(--kb, 0px) + var(--bar-h, calc(104px + en
 #bar #files[hidden], #bar.asking #files { display: none; }
 #bar #files .chip { min-height: 36px; border: 1px solid var(--line-soft); color: var(--text); }
 #bar #files .chip span { color: var(--quiet); }
-body.with-bar main { padding-bottom: calc(var(--bar-h, 110px) + 20px); }
 #end {
   position: fixed; z-index: 2; left: 50%; bottom: calc(16px + env(safe-area-inset-bottom)); transform: translateX(-50%);
   width: 44px; height: 44px; padding: 0; border-radius: 50%; font-size: 20px; line-height: 1;
   color: var(--text); background: var(--card); border: 1px solid var(--line); box-shadow: var(--shadow);
 }
-body.with-bar #end { bottom: calc(var(--kb, 0px) + var(--bar-h, 110px) + 12px); }
 /* On an agent's page scrolled up, the user's last words scrolled past stay
    under the head, three lines at most; a tap goes to them. Scrolling down
    slides them up under the head, scrolling up brings them back. */
@@ -665,7 +662,7 @@ button.failed { border-color: var(--bad); color: var(--bad); background: color-m
   }
   .set .seg button { border-radius: calc(var(--button-radius, 6px) - 2px); }
   .buttons.picks button { border-radius: 999px; }
-  button, .buttons a.button { font-size: 14px; min-height: 36px; padding: 7px 14px; }
+  button, .buttons a.button, .said a.button { font-size: 14px; min-height: 36px; padding: 7px 14px; }
   .buttons.picks button { min-height: 32px; padding: 4px 11px; }
   /* A criterion or issue: its name on the left, its presses on the right. */
   .card.finding:has(> details.in + .buttons:last-child) {
@@ -712,11 +709,10 @@ button.failed { border-color: var(--bad); color: var(--bad); background: color-m
   .rail-wrap { margin: 6px 0 0; border-bottom: 1px solid var(--line-soft); }
   #bar { left: var(--side-w); }
   #note { left: auto; right: var(--toast-margin); bottom: var(--toast-margin); width: var(--toast-w); }
-  body.with-bar #note { bottom: calc(var(--bar-h, 104px) + var(--toast-margin)); }
 }
 
 /* A link that does what a button does: Review code. */
-.buttons a.button {
+.buttons a.button, .said a.button {
   display: inline-flex; align-items: center; box-sizing: border-box; min-height: 42px; padding: 9px 16px;
   border-radius: 10px; font-size: 15px; font-weight: 650; text-decoration: none;
   background: var(--accent); color: var(--on-accent);

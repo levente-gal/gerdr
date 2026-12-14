@@ -48,7 +48,7 @@ pub struct SearchBar {
 /// A part of the search: the button opening it (while closed), its
 /// field, and its buttons going to the place before or the next, and
 /// closing it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum SearchPart {
     Open,
     Field,

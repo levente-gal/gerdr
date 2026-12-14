@@ -26,6 +26,6 @@ self.addEventListener("notificationclick", (e) => {
     const page = open[0];
     if (!page) return self.clients.openWindow(url.href);
     await page.focus();
-    page.postMessage({ go: url.hash || "#/" });
+    return page.navigate(url.href).catch(() => self.clients.openWindow(url.href));
   })());
 });

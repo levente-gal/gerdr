@@ -6,6 +6,7 @@
 
 #[cfg(feature = "desktop")]
 mod desktop;
+pub(crate) mod host;
 #[cfg(all(test, feature = "desktop"))]
 pub(crate) use desktop::button_tip;
 
@@ -52,7 +53,7 @@ const CUTS: usize = 100;
 const SAY_DONE_AFTER: Duration = Duration::from_secs(5);
 
 /// Opening the panel fetches the repositories last fetched longer ago.
-const FETCH_AGE: Duration = Duration::from_secs(5 * 60);
+pub(crate) const FETCH_AGE: Duration = Duration::from_secs(5 * 60);
 
 /// What a batch's thread needs for its part in one repository.
 #[derive(Debug, Serialize, Deserialize)]
@@ -468,7 +469,7 @@ fn fetches_first(kind: &BatchKind) -> bool {
 
 /// Of `roots` with their shared git folders, one per repository, with
 /// what its turn is taken by (`runner::Turn`).
-fn one_per_repository(roots: Vec<(PathBuf, Option<PathBuf>)>) -> Vec<(PathBuf, PathBuf)> {
+pub(crate) fn one_per_repository(roots: Vec<(PathBuf, Option<PathBuf>)>) -> Vec<(PathBuf, PathBuf)> {
     let mut seen = Vec::new();
     let mut out = Vec::new();
     for (root, common) in roots {

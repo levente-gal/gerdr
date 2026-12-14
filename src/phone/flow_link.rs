@@ -57,6 +57,7 @@ pub(crate) fn forwarded(request: &Request) -> bool {
             | Request::ForgetProject { .. }
             | Request::RunCommands { .. }
             | Request::LiveHooks { .. }
+            | Request::Review { .. }
             | Request::HomeSetup {
                 ask: Ask::Look { .. }
                     | Ask::Start { .. }
@@ -101,7 +102,7 @@ impl Drop for Link {
 static LINK: LazyLock<Mutex<Option<Arc<Link>>>> = LazyLock::new(Mutex::default);
 
 /// How many times the flow view changed: a page's event stream waits on it
-/// (`/api/events`), and tells the page to read again.
+/// (`/events`), and draws the page again.
 pub(crate) struct Changes {
     n: Mutex<u64>,
     rung: Condvar,
@@ -514,6 +515,16 @@ pub(crate) fn git(work: crate::git::work::Work) -> Result<crate::git::repos::Rep
     }
 }
 
+/// Do `ask` of the review comments the flow daemon keeps (ADR 0026): the
+/// review as it is now, or why not.
+pub(crate) fn review(ask: crate::git::repos::review::Ask) -> Result<crate::git::repos::review::Review, String> {
+    match asked(Request::Review { ask })? {
+        Reply::Done { value, .. } => serde_json::from_value(value).map_err(|e| e.to_string()),
+        Reply::Refused { why, .. } | Reply::Error { why } => Err(why),
+        other => Err(format!("The flow daemon answered {other:?}")),
+    }
+}
+
 /// Do `ask` of project `project`'s run commands: what it answers.
 pub(crate) fn run_commands(
     project: &str,
@@ -612,6 +623,9 @@ mod tests {
             project: "p".into(),
             settings: Box::default(),
             base: None,
+        }));
+        assert!(forwarded(&Request::Review {
+            ask: crate::git::repos::review::Ask::Project { project: "p".into() },
         }));
         let never = [
             Request::Quit,

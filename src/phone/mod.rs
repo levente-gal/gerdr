@@ -24,6 +24,18 @@ mod removal;
 mod repos;
 pub(crate) mod sandbox_lan;
 mod settings;
+mod shell;
+mod shell_agent;
+mod shell_console;
+mod shell_feature;
+mod git_tab;
+mod shell_review;
+mod home_page;
+mod setup_page;
+mod shell_repos;
+mod shell_new;
+mod shell_settings;
+mod shell_git;
 pub(crate) mod web_push;
 
 use std::{
@@ -81,11 +93,7 @@ const BODY_LIMIT: u64 = 64 * 1024;
 /// page scales a photo down before it sends it.
 const FILE_LIMIT: u64 = 20 * 1024 * 1024;
 
-const INDEX: &str = include_str!("../../assets/phone/index.html");
-const APP_JS: &str = include_str!("../../assets/phone/app.js");
 const SW_JS: &str = include_str!("../../assets/phone/sw.js");
-const APP_CSS: &str = include_str!("../../assets/phone/app.css");
-const ANSI_UP: &str = include_str!("../../assets/phone/ansi_up.js");
 const ICON: &str = include_str!("../../dist/gerdr.svg");
 const MANIFEST: &str = include_str!("../../assets/phone/manifest.webmanifest");
 
@@ -132,6 +140,12 @@ const STREAMS: usize = 16;
 /// How often an open stream says it is there: within `devices::CONNECTED`,
 /// so a page open keeps its phone connected.
 const BEAT: Duration = Duration::from_secs(10);
+/// How often a shell page with a console open reads it again.
+const CONSOLE_BEAT: Duration = Duration::from_secs(1);
+/// How often an agent tab reads its pane again, as the agent page did.
+const AGENT_BEAT: Duration = Duration::from_secs(2);
+/// A home setup page's, as the old page read it.
+const SETUP_BEAT: Duration = Duration::from_secs(2);
 /// The event streams open now.
 static OPEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
@@ -155,10 +169,21 @@ impl Drop for Slot<'_> {
     }
 }
 
-/// `GET /api/events`: an event each time the flow view changes, so the page
-/// reads again what it shows, and a beat when nothing does. The flow link
-/// stays up while it is open; a phone blocked meanwhile is cut off.
-fn events(mut stream: TcpStream, request: &Request) {
+/// What an event stream is of: a page's regions that changed, and what
+/// the flow said with no window there. The flow link stays up while it is
+/// open; a phone blocked meanwhile is cut off.
+// One per stream, moved once: its size doesn't matter.
+#[allow(clippy::large_enum_variant)]
+enum Watch {
+    /// A shell page's regions, with the tabs its browser has open.
+    Shell(shell::Place, Vec<shell::Tab>),
+    /// The home page's list.
+    Home,
+    /// A project's home setup, by id.
+    Setup(String),
+}
+
+fn events(mut stream: TcpStream, request: &Request, watch: Watch) {
     let Some(_slot) = Slot::take(&OPEN, STREAMS) else {
         tracing::warn!("Refused an event stream: {STREAMS} are open");
         return send(stream, &Reply::error(503, "Too many pages open"));
@@ -175,7 +200,29 @@ fn events(mut stream: TcpStream, request: &Request) {
         }
         refuse(request).is_none()
     };
-    if let Err(err) = stream_events(&mut stream, &flow_link::CHANGES, BEAT, still) {
+    let ended = match watch {
+        Watch::Shell(place, tabs) => {
+            let _git = shell_git::watch(&place.project);
+            let _tab = (place.tab == Some(shell::Tab::Git) && !place.client.is_empty())
+                .then(|| git_tab::show(&place.project, &place.client));
+            // A console's output, an agent's pane, change with no news:
+            // they are read again each beat.
+            let beat = match place.tab {
+                Some(shell::Tab::Console(_)) => CONSOLE_BEAT,
+                Some(shell::Tab::Agent(_)) => AGENT_BEAT,
+                Some(shell::Tab::Feature(_) | shell::Tab::Git | shell::Tab::Settings | shell::Tab::New) | None => BEAT,
+            };
+            shell::stream(&mut stream, &flow_link::CHANGES, beat, still, || {
+                shell::regions(&place, &tabs)
+            })
+        }
+        Watch::Home => shell::stream(&mut stream, &flow_link::CHANGES, BEAT, still, home_page::regions),
+        // The setup's steps come with no news: read again each beat.
+        Watch::Setup(id) => shell::stream(&mut stream, &flow_link::CHANGES, SETUP_BEAT, still, || {
+            setup_page::regions(&id)
+        }),
+    };
+    if let Err(err) = ended {
         tracing::debug!("An event stream ended: {err}");
     }
 }
@@ -183,39 +230,6 @@ fn events(mut stream: TcpStream, request: &Request) {
 const EVENTS_HEAD: &str = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\
     Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n\
     X-Accel-Buffering: no\r\nConnection: close\r\n\r\n";
-
-/// Write an event stream to `out`: its head and an event at once, then an
-/// event each time the flow view changes, and a beat after `beat` with
-/// none, while `still` says to go on and `out` takes it.
-fn stream_events(
-    out: &mut impl Write,
-    changes: &flow_link::Changes,
-    beat: Duration,
-    mut still: impl FnMut() -> bool,
-) -> std::io::Result<()> {
-    if !still() {
-        return Ok(());
-    }
-    let mut seen = changes.now();
-    write!(out, "{EVENTS_HEAD}retry: 3000\ndata: {seen}\n\n")?;
-    out.flush()?;
-    loop {
-        let n = changes.wait_past(seen, beat);
-        if !still() {
-            return Ok(());
-        }
-        if n > seen {
-            for line in changes.said_between(seen, n) {
-                write!(out, "event: said\ndata: {line}\n\n")?;
-            }
-            seen = n;
-            write!(out, "data: {n}\n\n")?;
-        } else {
-            out.write_all(b": beat\n\n")?;
-        }
-        out.flush()?;
-    }
-}
 
 /// The app's icon drawn for the home screens that want a picture.
 #[derive(Clone, Default)]
@@ -259,6 +273,8 @@ struct Reply {
     status: u16,
     kind: &'static str,
     body: Vec<u8>,
+    /// Its page runs Datastar, whose expressions need `'unsafe-eval'`.
+    eval: bool,
 }
 
 impl Reply {
@@ -267,6 +283,7 @@ impl Reply {
             status: 200,
             kind,
             body: body.into(),
+            eval: false,
         }
     }
 
@@ -279,6 +296,7 @@ impl Reply {
             status,
             kind: "application/json",
             body: json!({ "error": why }).to_string().into_bytes(),
+            eval: false,
         }
     }
 }
@@ -294,10 +312,26 @@ fn serve(stream: TcpStream, icons: &Icons) {
                 Reply::error(421, "This host isn't served")
             } else if let Some(refused) = refuse(&request) {
                 refused
-            } else if request.method == "GET" && request.target == "/api/events" {
-                return events(stream, &request);
+            } else if request.method == "GET" && request.target.split('?').next() == Some("/events") {
+                let query = parse_query(request.target.split_once('?').map_or("", |(_, q)| q));
+                let watch = query.get("setup").map_or(Watch::Home, |id| Watch::Setup(id.clone()));
+                return events(stream, &request, watch);
+            } else if let Some((place, tabs)) = shell_events(&request) {
+                return events(stream, &request, Watch::Shell(place, tabs));
             } else if request.method == "GET" {
-                answer(&request.target, icons, &request.from)
+                answer(&request.target, icons)
+            } else if request.method == "POST" && request.target.starts_with("/home?") {
+                if from_datastar(&request) {
+                    home_page::act(&request.target[6..], &request.body, &request.host, &request.from)
+                } else {
+                    Reply::error(403, "Not from the web view")
+                }
+            } else if request.method == "POST" && request.target.starts_with("/p/") {
+                if from_datastar(&request) {
+                    shell::act(&request.target, &request.body)
+                } else {
+                    Reply::error(403, "Not from the web view")
+                }
             } else if request.method == "POST" && request.from_page {
                 act(&request.target, &request.body, &request.host, &request.from)
             } else if request.method == "POST" {
@@ -324,11 +358,12 @@ fn send(stream: TcpStream, reply: &Reply) {
         421 => "Misdirected Request",
         _ => "Error",
     };
+    let eval = if reply.eval { " 'unsafe-eval'" } else { "" };
     let head = format!(
         "HTTP/1.1 {} {reason}\r\nContent-Type: {}\r\nContent-Length: {}\r\n\
          Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n\
          Referrer-Policy: no-referrer\r\n\
-         Content-Security-Policy: default-src 'self'; script-src 'self'; \
+         Content-Security-Policy: default-src 'self'; script-src 'self'{eval}; \
          style-src 'self' 'unsafe-inline'; img-src 'self' data:\r\n\
          Connection: close\r\n\r\n",
         reply.status,
@@ -352,6 +387,10 @@ struct Request {
     host: String,
     /// It says it comes from the phone view's page (`X-Gerdr: phone`).
     from_page: bool,
+    /// Datastar sent it (`Datastar-Request: true`).
+    datastar: bool,
+    /// The page it says it comes from (`Origin`).
+    origin: String,
     /// The tailnet address it comes from, as `tailscale serve` passes it:
     /// empty for one from this machine itself.
     from: String,
@@ -393,6 +432,10 @@ fn read_request(stream: impl Read) -> Option<Request> {
             length = value.parse().ok()?;
         } else if name.eq_ignore_ascii_case("x-gerdr") {
             request.from_page = value == "phone";
+        } else if name.eq_ignore_ascii_case("datastar-request") {
+            request.datastar = value == "true";
+        } else if name.eq_ignore_ascii_case("origin") {
+            value.clone_into(&mut request.origin);
         } else if name.eq_ignore_ascii_case("x-forwarded-for") {
             // The last is the one `tailscale serve` added: what came before
             // is the sender's own say.
@@ -404,7 +447,8 @@ fn read_request(stream: impl Read) -> Option<Request> {
             value.clone_into(&mut request.agent);
         }
     }
-    let most = if request.target.split('?').next() == Some("/api/file") {
+    let path = request.target.split('?').next().unwrap_or_default();
+    let most = if path == "/api/file" || (path.starts_with("/p/") && path.ends_with("/file")) {
         FILE_LIMIT
     } else {
         BODY_LIMIT
@@ -428,6 +472,38 @@ fn host_ok(host: &str) -> bool {
     };
     let name = name.to_ascii_lowercase();
     name == "localhost" || name == "127.0.0.1" || name.ends_with(".ts.net")
+}
+
+/// Whether a POST comes from a shell page of this server: Datastar sent
+/// it, which another site's form can't, and its page is on our own host.
+fn from_datastar(request: &Request) -> bool {
+    let host = request.host.to_ascii_lowercase();
+    let origin = request.origin.to_ascii_lowercase();
+    let page = (origin.strip_prefix("https://")).or_else(|| origin.strip_prefix("http://"));
+    request.datastar && page == Some(host.as_str())
+}
+
+/// The place of a shell page's event stream, `GET <place>/events`, and
+/// the console tabs its page has open: Datastar adds its signals as
+/// `?datastar={"tabs":[...]}`.
+fn shell_events(request: &Request) -> Option<(shell::Place, Vec<shell::Tab>)> {
+    let (path, query) = request.target.split_once('?').unwrap_or((&request.target, ""));
+    let (mobile, place) = match path.strip_prefix("/m/") {
+        Some(rest) => (true, rest),
+        None => (false, path.strip_prefix("/p/")?),
+    };
+    let place = place.strip_suffix("/events")?;
+    let place = (request.method == "GET").then(|| shell::place(place)).flatten()?;
+    let mut place = place;
+    place.mobile = mobile;
+    let mut query = parse_query(query);
+    place.look = shell::Look::of(&query);
+    let signals = query.remove("datastar").unwrap_or_default();
+    let signals: Value = serde_json::from_str(&signals).unwrap_or_default();
+    let tabs: Vec<String> = serde_json::from_value(signals["tabs"].clone()).unwrap_or_default();
+    place.client = signals["gc"].as_str().unwrap_or_default().to_owned();
+    // The page keeps them as its paths name them.
+    Some((place, tabs.iter().filter_map(|t| shell::Tab::parse(t)).collect()))
 }
 
 /// A phone's request, written down (see `phone_devices`): refused while
@@ -468,44 +544,43 @@ fn hooks(what: &str) -> Reply {
     }
 }
 
-fn answer(target: &str, icons: &Icons, from: &str) -> Reply {
+fn answer(target: &str, icons: &Icons) -> Reply {
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
     let query = parse_query(query);
     let arg = |name: &str| query.get(name).map(String::as_str).unwrap_or_default();
     match path {
-        "/" => Reply::ok("text/html; charset=utf-8", INDEX),
-        "/app.js" => Reply::ok("text/javascript; charset=utf-8", APP_JS),
-        "/app.css" => Reply::ok("text/css; charset=utf-8", APP_CSS),
+        "/" => home_page::get(),
+        "/add" => home_page::add(target.split_once('?').map_or("", |(_, q)| q)),
+        "/home-new" => setup_page::new_form(),
+        path if path.starts_with("/setup/") => setup_page::get(&decode(&path[7..])),
+        "/home.js" => Reply::ok("text/javascript; charset=utf-8", shell::HOME_JS),
+        "/datastar.js" => Reply::ok("text/javascript; charset=utf-8", shell::DATASTAR),
+        "/shell.css" => Reply::ok("text/css; charset=utf-8", shell::SHELL_CSS),
+        "/composer.js" => Reply::ok("text/javascript; charset=utf-8", shell::COMPOSER),
+        "/feature.js" => Reply::ok("text/javascript; charset=utf-8", shell::FEATURE_JS),
+        "/git.js" => Reply::ok("text/javascript; charset=utf-8", shell::GIT_JS),
+        "/settings.js" => Reply::ok("text/javascript; charset=utf-8", shell::SETTINGS_JS),
+        "/new.js" => Reply::ok("text/javascript; charset=utf-8", shell::NEW_JS),
+        "/feature.css" => Reply::ok("text/css; charset=utf-8", shell::FEATURE_CSS),
+        "/m" => home_page::get(),
+        "/go" => home_page::go(target.split_once('?').map_or("", |(_, q)| q)),
+        path if path.starts_with("/p/") || path.starts_with("/m/") => match shell::place(&path[3..]) {
+            Some(mut place) => {
+                place.mobile = path.starts_with("/m/");
+                place.look = shell::Look::of(&query);
+                shell::get(&place)
+            }
+            None => Reply::error(404, "Not found"),
+        },
         "/theme.css" => Reply::ok("text/css; charset=utf-8", crate::chrome::web_css()),
-        "/ansi_up.js" => Reply::ok("text/javascript; charset=utf-8", ANSI_UP),
         "/icon.svg" => Reply::ok("image/svg+xml", ICON),
         "/icon-180.png" => Reply::ok("image/png", icons.touch.clone()),
         "/icon-192.png" => Reply::ok("image/png", icons.small.clone()),
         "/icon-512.png" => Reply::ok("image/png", icons.big.clone()),
         "/manifest.webmanifest" => Reply::ok("application/manifest+json", MANIFEST),
-        "/api/features" => all_features(),
-        "/api/projects" => manage::list(),
-        "/api/project" => manage::page(arg("p")),
-        "/api/console" => manage::console(arg("p"), arg("c")),
-        "/api/repo" => repos::page(arg("p"), arg("r"), arg("f")),
-        "/api/home" => home::page(arg("p")),
-        "/api/hooks" => hooks("look"),
-        "/api/folders" => manage::folders(arg("d")),
-        "/api/new" => new_offer(),
-        "/api/settings" => settings::page(arg("p")),
-        "/api/issues" => issues(arg("p")),
-        "/api/pulls" => pulls(arg("p")),
-        "/api/feature" => feature_page(arg("p"), arg("s"), arg("stage").parse().ok()),
-        "/api/doc" => doc(arg("p"), arg("s"), arg("f")),
-        "/api/diff" => diff(arg("p"), arg("s"), arg("repo"), arg("file")),
         "/api/image" => image(arg("p"), arg("s"), arg("f")),
-        "/api/pane" => pane(arg("p"), arg("s"), arg("pane"), arg("lines")),
         "/api/commands" => commands(arg("p"), arg("s"), arg("pane")),
         "/sw.js" => Reply::ok("text/javascript; charset=utf-8", SW_JS),
-        "/api/push" => match web_push::public_key() {
-            Ok(key) => Reply::json(&json!({ "key": key, "on": web_push::claim(arg("e"), from) })),
-            Err(why) => Reply::error(500, &why),
-        },
         _ => Reply::error(404, "Nothing here"),
     }
 }
@@ -673,9 +748,12 @@ fn act(target: &str, body: &[u8], host: &str, from: &str) -> Reply {
             manage::run(&project, &what, &command, confirm, &seen)
         }
         "/api/repo" => {
-            let (repo, what, branch) = (text("r"), text("what"), text("branch"));
+            let (repo, what, branch, msg) = (text("r"), text("what"), text("branch"), text("msg"));
             let confirm = args.get("confirm").and_then(Value::as_bool) == Some(true);
-            repos::act(&project, &repo, &what, branch.trim(), confirm)
+            let done = repos::act(&project, &repo, &what, branch.trim(), msg.trim(), confirm);
+            // The phone's git tab shows it at once.
+            flow_link::CHANGES.bump();
+            done
         }
         "/api/review" => review(&project, Value::Object(args)),
         "/api/press" => press(&project, &slug, &Value::Object(args)),
@@ -824,9 +902,10 @@ pub(crate) fn said_json(effect: crate::flow::engine::Effect) -> Option<Value> {
 /// shortcut: Pause agents has no command yet: left off the page.
 fn button_json(label: &str, button: &crate::flow::button::Button) -> Option<Value> {
     use crate::flow::button::{Button, Target};
-    let link = |parts: &[&str]| {
-        let parts: Vec<String> = parts.iter().map(|p| encode(p)).collect();
-        format!("#/{}", parts.join("/"))
+    // Opened through `/go`, which finds the tab's workspace when pressed.
+    let link = |pairs: &[(&str, &str)]| {
+        let pairs: Vec<String> = pairs.iter().map(|(k, v)| format!("{k}={}", encode(v))).collect();
+        format!("/go?{}", pairs.join("&"))
     };
     Some(match button {
         Button::Act { .. } | Button::FixAgent { .. } => {
@@ -837,21 +916,21 @@ fn button_json(label: &str, button: &crate::flow::button::Button) -> Option<Valu
             slug,
             file,
         }) => match file.name() {
-            Some(name) => json!({ "label": label, "href": link(&["doc", project, slug, name]) }),
-            None => json!({ "label": label, "href": link(&["f", project, slug]) }),
+            Some(name) => json!({ "label": label, "href": link(&[("p", project), ("s", slug), ("doc", name)]) }),
+            None => json!({ "label": label, "href": link(&[("p", project), ("s", slug)]) }),
         },
         Button::Open(Target::SetupLog { project, slug }) => {
-            json!({ "label": label, "href": link(&["doc", project, slug, setup::LOG]) })
+            json!({ "label": label, "href": link(&[("p", project), ("s", slug), ("doc", setup::LOG)]) })
         }
         Button::Open(Target::SandboxLog { project, slug }) => {
             let name = crate::features::SANDBOX_LOG;
-            json!({ "label": label, "href": link(&["doc", project, slug, name]) })
+            json!({ "label": label, "href": link(&[("p", project), ("s", slug), ("doc", name)]) })
         }
         Button::Open(Target::Feature { project, slug }) => {
-            json!({ "label": label, "href": link(&["f", project, slug]) })
+            json!({ "label": label, "href": link(&[("p", project), ("s", slug)]) })
         }
         Button::Open(Target::Checks { project, .. }) => {
-            json!({ "label": label, "href": link(&["settings", project]) })
+            json!({ "label": label, "href": link(&[("p", project)]) })
         }
         Button::PauseAgents => return None,
     })
@@ -901,7 +980,7 @@ fn handed_back(id: u64) -> Option<Handed> {
 }
 
 /// `text` with what a link's part can't hold escaped.
-fn encode(text: &str) -> String {
+pub(crate) fn encode(text: &str) -> String {
     text.bytes()
         .map(|b| match b {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
@@ -1689,10 +1768,9 @@ fn pane_menu(kind: Option<AgentKind>, facts: &ScreenFacts) -> Value {
     menu.unwrap_or(Value::Null)
 }
 
-/// What a new feature can be started on: each project with a workspace
-/// folder, its repositories as the new feature dialog finds them, and the
-/// agents gerdr may run its Discover on.
-fn new_offer() -> Reply {
+/// What a new feature can be started on: each project's repositories,
+/// bases, agents, or why it can't take one.
+fn new_offer_value() -> Value {
     let store = projects::Store::load().0;
     let ids: Vec<String> = store.projects.iter().map(|p| p.id.clone()).collect();
     let (mut agents, error) = match flow_link::with_view(|v| v.phone_new_offer(&store, &ids)) {
@@ -1731,7 +1809,7 @@ fn new_offer() -> Reply {
             entry
         })
         .collect();
-    Reply::json(&json!({ "projects": projects, "error": error }))
+    json!({ "projects": projects, "error": error })
 }
 
 /// The open pull requests of each repository of `project` on GitHub, as
@@ -2447,14 +2525,27 @@ fn log_block(text: &str) -> String {
 /// Markdown `text` of feature `slug`'s folder as HTML: its images from the
 /// folder, through `/api/image`, and none from elsewhere.
 fn doc_html(project: &str, slug: &str, text: &str) -> String {
+    doc_html_boxed(project, slug, text, &[])
+}
+
+/// File `name` of feature `slug`'s folder as `doc_html`, `boxes` among its
+/// blocks: none when it can't be read.
+fn doc_boxed(project: &str, slug: &str, name: &str, boxes: &[markdown_html::Boxed]) -> Option<String> {
+    let path = inside(&store::dir(None, project, slug), name)?;
+    let text = std::fs::read_to_string(path).ok()?;
+    Some(doc_html_boxed(project, slug, &text, boxes))
+}
+
+/// `doc_html` with `boxes` among its blocks.
+fn doc_html_boxed(project: &str, slug: &str, text: &str, boxes: &[markdown_html::Boxed]) -> String {
     let (p, s) = (encode(project), encode(slug));
-    markdown_html::render_doc(text, move |url: &str| {
+    markdown_html::render_boxed(text, move |url: &str| {
         let local = !url.contains(':') && !url.starts_with('/') && !url.starts_with('\\');
         match local {
             true => format!("/api/image?p={p}&s={s}&f={}", encode(&decode(url))),
             false => String::new(),
         }
-    })
+    }, boxes)
 }
 
 /// The kind of image file `path` is by its name, if one served: no SVG, as
@@ -2814,7 +2905,6 @@ fn pane(project: &str, slug: &str, pane: &str, lines: &str) -> Reply {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Instant;
 
     #[test]
     fn no_press_or_chat_goes_to_a_desktop_any_more() {
@@ -2899,6 +2989,10 @@ mod tests {
             BODY_LIMIT + 1
         );
         assert_eq!(read_request(image(FILE_LIMIT + 1).as_bytes()), None);
+        // And on the shell's, `/p/<project>/file`.
+        let shell = format!("POST /p/a/file?name=a HTTP/1.1\r\nContent-Length: {}\r\n\r\n", BODY_LIMIT + 1);
+        let fits = format!("{shell}{}", "x".repeat(BODY_LIMIT as usize + 1));
+        assert!(read_request(fits.as_bytes()).is_some());
     }
 
     #[test]
@@ -3226,8 +3320,8 @@ mod tests {
 
     #[test]
     fn unknown_paths_are_not_found() {
-        assert_eq!(answer("/nope", &Icons::default(), "").status, 404);
-        assert_eq!(answer("/", &Icons::default(), "").status, 200);
+        assert_eq!(answer("/nope", &Icons::default()).status, 404);
+        assert_eq!(answer("/", &Icons::default()).status, 200);
     }
 
     #[test]
@@ -3236,90 +3330,68 @@ mod tests {
     }
 
     #[test]
-    fn an_event_stream_says_so_at_once_then_beats() {
-        let changes = flow_link::Changes::new();
-        let mut out = Vec::new();
-        let mut wakes = 0;
-        let started = Instant::now();
-        let still = || {
-            wakes += 1;
-            wakes <= 3
+    fn a_shell_post_needs_datastar_from_our_own_host() {
+        let post = |datastar: bool, origin: &str, host: &str| Request {
+            method: "POST".into(),
+            target: "/p/a/x".into(),
+            host: host.into(),
+            datastar,
+            origin: origin.into(),
+            ..Request::default()
         };
-        stream_events(&mut out, &changes, Duration::from_millis(10), still).unwrap();
-        assert!(started.elapsed() < Duration::from_secs(2));
-        let out = String::from_utf8(out).unwrap();
-        assert!(out.starts_with("HTTP/1.1 200 OK\r\n"), "{out}");
-        assert!(out.contains("Content-Type: text/event-stream\r\n"));
-        assert!(out.contains("Cache-Control: no-store\r\n"));
-        // The first event at once, then a beat at each wake with no change.
-        let body = out.split("\r\n\r\n").nth(1).unwrap();
-        assert_eq!(body, "retry: 3000\ndata: 0\n\n: beat\n\n: beat\n\n");
+        assert!(from_datastar(&post(true, "http://localhost:8080", "localhost:8080")));
+        assert!(from_datastar(&post(true, "https://Me.ts.net", "me.ts.net")));
+        assert!(!from_datastar(&post(false, "http://localhost:8080", "localhost:8080")));
+        assert!(!from_datastar(&post(true, "https://evil.com", "localhost:8080")));
+        assert!(!from_datastar(&post(true, "", "localhost:8080")));
+        assert!(!from_datastar(&post(true, "http://localhost:9999", "localhost:8080")));
+        let head = "POST /p/a HTTP/1.1\r\nHost: a\r\nDatastar-Request: true\r\n\
+                    Origin: http://a\r\nContent-Length: 0\r\n\r\n";
+        let read = read_request(head.as_bytes()).unwrap();
+        assert!(read.datastar && read.origin == "http://a" && from_datastar(&read));
     }
 
     #[test]
-    fn an_event_stream_tells_a_change_without_waiting_for_the_beat() {
-        let changes = std::sync::Arc::new(flow_link::Changes::new());
-        let bumps = changes.clone();
-        let bumper = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(20));
-            bumps.bump();
-        });
-        let mut out = Vec::new();
-        let mut wakes = 0;
-        let started = Instant::now();
-        let still = || {
-            wakes += 1;
-            wakes <= 2
+    fn a_shell_event_stream_names_its_project() {
+        let get = |target: &str| Request {
+            method: "GET".into(),
+            target: target.into(),
+            ..Request::default()
         };
-        stream_events(&mut out, &changes, Duration::from_millis(300), still).unwrap();
-        bumper.join().unwrap();
-        assert!(started.elapsed() < Duration::from_secs(5));
-        let out = String::from_utf8(out).unwrap();
-        assert!(out.ends_with("data: 0\n\ndata: 1\n\n"), "{out}");
+        let at = |p: &str, w: Option<&str>| shell::Place {
+            project: p.into(),
+            workspace: w.map(Into::into),
+            tab: None,
+            look: shell::Look::default(),
+            client: String::new(),
+            mobile: false,
+        };
+        assert_eq!(shell_events(&get("/p/my-app/events")), Some((at("my-app", None), vec![])));
+        let screen = shell_events(&get("/p/my-app/g1/agent/x/events?view=screen&datastar=%7B%7D")).unwrap();
+        assert_eq!(screen.0.look, shell::Look { screen: true, ..shell::Look::default() });
+        let signals = get("/p/my-app/events?datastar=%7B%7D");
+        assert_eq!(shell_events(&signals), Some((at("my-app", None), vec![])));
+        // {"tabs":["console/c1","agent/c%2F2","old"]}
+        let tabs = get("/p/a/g1/events?datastar=%7B%22tabs%22%3A%5B%22console%2Fc1%22%2C%22agent%2Fc%252F2%22%2C%22old%22%5D%7D");
+        let open = vec![shell::Tab::Console("c1".into()), shell::Tab::Agent("c/2".into())];
+        assert_eq!(shell_events(&tabs), Some((at("a", Some("g1")), open)));
+        assert_eq!(shell_events(&get("/p/a/g1/events")), Some((at("a", Some("g1")), vec![])));
+        let phone = shell::Place { mobile: true, ..at("a", Some("g1")) };
+        assert_eq!(shell_events(&get("/m/a/g1/events")), Some((phone, vec![])));
+        assert_eq!(shell_events(&get("/p/a/b/c/events")), None);
+        assert_eq!(shell_events(&get("/p/my-app")), None);
+        assert_eq!(shell_events(&get("/api/events")), None);
     }
 
     #[test]
-    fn an_event_stream_says_what_the_flow_said_once() {
-        let changes = std::sync::Arc::new(flow_link::Changes::new());
-        changes.say(json!({ "text": "before" }));
-        let says = changes.clone();
-        let sayer = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(20));
-            says.say(json!({ "text": "Review posted", "level": "success" }));
-        });
-        let mut out = Vec::new();
-        let mut wakes = 0;
-        let still = || {
-            wakes += 1;
-            wakes <= 2
-        };
-        stream_events(&mut out, &changes, Duration::from_millis(300), still).unwrap();
-        sayer.join().unwrap();
-        let out = String::from_utf8(out).unwrap();
-        // What was said before the page listened isn't said again.
-        assert!(!out.contains("before"), "{out}");
-        assert!(
-            out.ends_with("data: 1\n\nevent: said\ndata: {\"level\":\"success\",\"text\":\"Review posted\"}\n\ndata: 2\n\n"),
-            "{out}"
-        );
-    }
-
-    #[test]
-    fn a_stream_refused_says_nothing_and_one_failing_ends() {
-        let changes = flow_link::Changes::new();
-        let mut out = Vec::new();
-        stream_events(&mut out, &changes, Duration::from_millis(1), || false).unwrap();
-        assert!(out.is_empty());
-        struct Gone;
-        impl Write for Gone {
-            fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
-                Err(std::io::ErrorKind::BrokenPipe.into())
-            }
-            fn flush(&mut self) -> std::io::Result<()> {
-                Ok(())
-            }
-        }
-        assert!(stream_events(&mut Gone, &changes, Duration::from_millis(1), || true).is_err());
+    fn the_shell_files_are_served_and_only_its_pages_allow_eval() {
+        assert!(!Reply::ok("text/html; charset=utf-8", "x").eval);
+        assert!(!Reply::error(404, "x").eval);
+        assert_eq!(answer("/datastar.js", &Icons::default()).body, shell::DATASTAR.as_bytes());
+        assert_eq!(answer("/composer.js", &Icons::default()).body, shell::COMPOSER.as_bytes());
+        assert_eq!(answer("/feature.js", &Icons::default()).body, shell::FEATURE_JS.as_bytes());
+        assert!(String::from_utf8_lossy(&answer("/feature.css", &Icons::default()).body).starts_with(":is(.feature, .settings, .new-feature, .home) {"));
+        assert_eq!(answer("/p/a/b/c", &Icons::default()).status, 404);
     }
 
     #[test]
@@ -3337,13 +3409,15 @@ mod tests {
     #[test]
     fn the_theme_gives_every_colour_the_page_uses() {
         let theme = crate::chrome::web_css();
+        let css = format!("{}{}", shell::FEATURE_CSS, shell::SHELL_CSS);
+        let js = [shell::COMPOSER, shell::FEATURE_JS, shell::GIT_JS, shell::SETTINGS_JS, shell::NEW_JS, shell::HOME_JS].concat();
         // Those the page sets itself, as it measures.
-        let set: Vec<&str> = APP_JS
+        let set: Vec<&str> = js
             .split("setProperty(\"--")
             .skip(1)
             .filter_map(|s| s.split('"').next())
             .collect();
-        let used: std::collections::BTreeSet<&str> = APP_CSS
+        let used: std::collections::BTreeSet<&str> = css
             .split("var(--")
             .skip(1)
             .filter_map(|s| s.split([')', ',']).next())
@@ -3352,14 +3426,17 @@ mod tests {
         for name in used {
             let given = theme.contains(&format!("--{name}:"))
                 || set.contains(&name)
-                || APP_CSS.contains(&format!("--{name}:"));
+                || css.contains(&format!("--{name}:"))
+                // One with a fallback where it is used needs no setting.
+                || css.contains(&format!("var(--{name}, "));
             assert!(given, "--{name} isn't in /theme.css");
         }
         // Dark too, where the browser prefers it; the page's own palette
         // is gone, so it can't drift.
         assert!(theme.contains("@media (prefers-color-scheme: dark)"));
-        assert!(!APP_CSS.contains("--bg:") && !APP_CSS.contains("--accent:"));
-        assert!(INDEX.contains("/theme.css"));
-        assert_eq!(answer("/theme.css", &Icons::default(), "").status, 200);
+        assert!(!css.contains("--bg:") && !css.contains("--accent:"));
+        let home = String::from_utf8(answer("/", &Icons::default()).body).unwrap();
+        assert!(home.contains("/theme.css"), "{home}");
+        assert_eq!(answer("/theme.css", &Icons::default()).status, 200);
     }
 }

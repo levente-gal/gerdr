@@ -29,6 +29,10 @@ pub struct Seen {
     pub terminals: BTreeMap<String, String>,
     /// What herdr says each pane's agent does, by pane.
     pub agents: BTreeMap<String, AgentStatus>,
+    /// Its workspaces, in herdr's order.
+    pub workspaces: Vec<super::spaces::SeenSpace>,
+    /// What each agent is called, by pane.
+    pub names: BTreeMap<String, String>,
 }
 
 /// Where a new pane goes: the workspace on feature folder `dir` of herdr
@@ -547,6 +551,7 @@ impl Engine {
                 .map(|(source, texts)| (source.clone(), texts.iter().cloned().collect()))
                 .collect(),
             panes: was.panes.clone(),
+            workspaces: was.workspaces.clone(),
             machine_panes: was.machine_panes.clone(),
             places: self.places(),
             criteria: (self.view.features.criteria.iter())
@@ -1278,10 +1283,10 @@ impl Engine {
         Value::Null
     }
 
-    /// Ask the session of every project of `features` what runs there.
-    pub fn poll<'a>(&mut self, features: impl IntoIterator<Item = &'a Feature>) {
-        let projects: BTreeSet<String> =
-            (features.into_iter()).map(|f| f.project.clone()).collect();
+    /// Ask the session of every project of `projects` what runs there,
+    /// and publish their workspaces.
+    pub fn poll<'a>(&mut self, projects: impl IntoIterator<Item = &'a str>) {
+        let projects: BTreeSet<String> = projects.into_iter().map(str::to_owned).collect();
         let sessions: BTreeSet<String> =
             (projects.iter()).filter_map(|p| self.session(p)).collect();
         self.seen.retain(|s, _| sessions.contains(s));
@@ -1304,6 +1309,26 @@ impl Engine {
                 Err(err) => tracing::debug!("flow: polling {session}: {err}"),
             }
         }
+        let mut workspaces = BTreeMap::new();
+        for project in projects {
+            let Some(p) = self.projects.project(&project) else {
+                continue;
+            };
+            let seen = self.seen.get(&p.session);
+            let (live, names) = match seen {
+                Some(seen) => (seen.workspaces.as_slice(), &seen.names),
+                None => (&[][..], &BTreeMap::new()),
+            };
+            let agents = (seen.into_iter().flat_map(|s| &s.agents))
+                .map(|(pane, status)| {
+                    let label = names.get(pane).cloned().unwrap_or_default();
+                    (pane.clone(), (label, *status))
+                })
+                .collect();
+            let spaces = super::spaces::of(&p.workspaces, live, &agents);
+            workspaces.insert(project, spaces);
+        }
+        self.view.mirror.workspaces = workspaces;
     }
 
     /// What herdr says of `pane` of project `project`'s session: its
@@ -1513,14 +1538,24 @@ impl Herdr for Sessions {
         let polled = (|| {
             let mut seen = Seen::default();
             for agent in herdr.agent_list()? {
+                seen.names.insert(agent.pane_id.clone(), agent.label().to_owned());
                 seen.agents.insert(agent.pane_id, agent.agent_status);
             }
             for w in herdr.workspace_list()? {
+                let mut space = super::spaces::SeenSpace {
+                    dir: w.dir(),
+                    gerdr: w.is_gerdr(),
+                    ..Default::default()
+                };
                 for pane in herdr.pane_list(&w.workspace_id)? {
                     seen.terminals
                         .insert(pane.pane_id.clone(), pane.terminal_id);
+                    space.panes.push(pane.pane_id.clone());
                     seen.panes.insert(pane.pane_id);
                 }
+                space.id = w.workspace_id;
+                space.label = w.label;
+                seen.workspaces.push(space);
             }
             Ok(seen)
         })();
@@ -1928,20 +1963,32 @@ mod tests {
         };
         engine.view.features.all.insert("p".into(), vec![f.clone()]);
         // Its session not running, as once stopped: the flow waits.
-        engine.poll([&f]);
+        engine.poll([f.project.as_str()]);
         assert_eq!(engine.pane_state("p", "p1"), (None, false));
         assert!(engine.own_facts("p").is_none());
         let seen = Seen {
             panes: ["p1".into()].into(),
             agents: [("p1".into(), AgentStatus::Working)].into(),
+            workspaces: vec![super::super::spaces::SeenSpace {
+                id: "w1".into(),
+                label: "api".into(),
+                gerdr: true,
+                panes: vec!["p1".into()],
+                ..Default::default()
+            }],
+            names: [("p1".into(), "claude".into())].into(),
             ..Default::default()
         };
         fake.sessions.lock().unwrap().insert("gerdr-p".into(), seen);
-        engine.poll([&f]);
+        engine.poll([f.project.as_str()]);
         assert_eq!(
             engine.pane_state("p", "p1"),
             (Some(AgentStatus::Working), true)
         );
+        // Its workspaces are published, and kept as the mirror is made anew.
+        let spaces = &engine.view.mirror.workspaces["p"];
+        assert_eq!((spaces[0].id.as_str(), spaces[0].agents[0].label.as_str()), ("w1", "claude"));
+        assert_eq!(&engine.mirror(&engine.view.mirror).workspaces["p"], spaces);
         assert_eq!(engine.pane_state("p", "p2"), (None, false));
         // With no desktop on it, the flow goes by what the poll saw.
         let facts = engine.own_facts("p").unwrap();
@@ -1951,7 +1998,7 @@ mod tests {
         assert!(facts.machines.is_empty());
         // Its session gone from sight, an agent's pane isn't called gone.
         fake.sessions.lock().unwrap().clear();
-        engine.poll([&f]);
+        engine.poll([f.project.as_str()]);
         assert!(engine.own_facts("p").is_none());
         let _ = std::fs::remove_dir_all(&root);
     }

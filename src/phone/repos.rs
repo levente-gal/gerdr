@@ -1,8 +1,8 @@
 //! A project's repositories on the web: where each stands, switching its
 //! main worktree to another branch or a new one, pull (fast-forward only),
-//! push (never forced, asked first), and its uncommitted changes as a
-//! read-only diff. Nothing here commits, stashes or discards: that stays
-//! in a gerdr window's repositories panel. The flow daemon does the git
+//! push (never forced, asked first), its uncommitted changes as a
+//! read-only diff, and committing all of them. Nothing here stashes or
+//! discards: that stays in a gerdr window's repositories panel. The flow daemon does the git
 //! work (ADR 0026), its checks the same as a window's.
 
 use std::path::Path;
@@ -61,9 +61,14 @@ fn status(dir: &Path) -> Option<GitStatus> {
 /// Run `kind` in the checkout at `dir`, standing as `status`: done, or how
 /// it failed.
 fn run(dir: &Path, status: &GitStatus, kind: BatchKind) -> Result<(), Failed> {
+    run_on(dir, status, kind, Vec::new())
+}
+
+/// `run`, for a batch on `files` (a commit's).
+fn run_on(dir: &Path, status: &GitStatus, kind: BatchKind, files: Vec<String>) -> Result<(), Failed> {
     let job = Job {
         root: dir.to_owned(),
-        files: Vec::new(),
+        files,
     };
     let tasks = vec![Task::new(0, kind, job, status, None)];
     let stopped = |why: String| Failed {
@@ -145,15 +150,19 @@ fn branches(status: &GitStatus) -> Vec<Value> {
         .collect()
 }
 
-/// Repository `name`'s page: where it stands, its branches and its
-/// changed files; of file `file`, its hunks too.
-pub(super) fn page(id: &str, name: &str, file: &str) -> Reply {
-    let repo = match repo_of(id, name) {
-        Ok(repo) => repo,
-        Err(reply) => return reply,
-    };
+/// The names of project `id`'s repositories.
+pub(super) fn names(id: &str) -> Result<Vec<String>, String> {
+    let project = project_of(id).map_err(|_| "No such project".to_owned())?;
+    let root = crate::features::project_root(&project)?;
+    Ok(root.repos.into_iter().map(|r| r.name).collect())
+}
+
+/// What `page` answers: of file `file` its hunks; with none, of every
+/// file not too big to show.
+pub(super) fn read(id: &str, name: &str, file: Option<&str>) -> Result<Value, Reply> {
+    let repo = repo_of(id, name)?;
     let Some(status) = status(&repo.main) else {
-        return Reply::error(404, "Not a git repository");
+        return Err(Reply::error(404, "Not a git repository"));
     };
     let read = Work::Diffs {
         root: repo.main.clone(),
@@ -168,7 +177,7 @@ pub(super) fn page(id: &str, name: &str, file: &str) -> Reply {
             ..
         }) => files,
         Ok(_) => Vec::new(),
-        Err(why) => return refused(why),
+        Err(why) => return Err(refused(why)),
     };
     let files: Vec<Value> = (diffs.iter())
         .map(|d| {
@@ -184,7 +193,7 @@ pub(super) fn page(id: &str, name: &str, file: &str) -> Reply {
             let lines: usize = d.hunks.iter().map(|h| h.lines.len()).sum();
             out["lines"] = lines.into();
             out["too_big"] = (lines > FILE_LINES).into();
-            if d.path == file && !binary(d) && lines <= FILE_LINES {
+            if file.is_none_or(|f| d.path == f) && !binary(d) && lines <= FILE_LINES {
                 out["hunks"] = hunks_json(d);
             }
             out
@@ -193,7 +202,25 @@ pub(super) fn page(id: &str, name: &str, file: &str) -> Reply {
     let mut out = line(&repo, &super::manage::shown(&repo.main));
     out["branches"] = json!(branches(&status));
     out["files"] = json!(files);
-    Reply::json(&out)
+    Ok(out)
+}
+
+/// Why repository `name` can't commit all its changes as `msg` now, if
+/// it can't.
+fn commit_refusal(name: &str, status: &GitStatus, msg: &str) -> Option<String> {
+    if msg.is_empty() {
+        return Some("Write the commit's message".into());
+    }
+    if status.changes.is_empty() {
+        return Some(format!("{name} has nothing to commit"));
+    }
+    if let Some(op) = status.op {
+        return Some(format!("{name} has {} stopped half-way: finish it in a gerdr window", op_name(op)));
+    }
+    if status.changes.iter().any(|c| c.code == 'U') {
+        return Some(format!("{name} has conflicts: resolve them in a gerdr window"));
+    }
+    None
 }
 
 /// Why repository `name` can't switch to `branch` now, if it can't: as
@@ -269,7 +296,7 @@ fn running_in(id: &str, name: &str) -> Vec<Value> {
 
 /// Do `what` (switch, create, pull, push) to project `id`'s repository
 /// `name`; `branch` for a switch or a new one. A push asks first.
-pub(super) fn act(id: &str, name: &str, what: &str, branch: &str, confirm: bool) -> Reply {
+pub(super) fn act(id: &str, name: &str, what: &str, branch: &str, msg: &str, confirm: bool) -> Reply {
     let repo = match repo_of(id, name) {
         Ok(repo) => repo,
         Err(reply) => return reply,
@@ -303,6 +330,17 @@ pub(super) fn act(id: &str, name: &str, what: &str, branch: &str, confirm: bool)
             run(dir, &status, BatchKind::Pull(Pull::FastForward)),
             format!("Pulled {on}"),
         ),
+        "commit" => {
+            if let Some(why) = commit_refusal(name, &status, msg) {
+                return refused(why);
+            }
+            // Both paths of a rename, as a window's checked files.
+            let files = (status.changes.iter())
+                .flat_map(|c| std::iter::once(c.path.clone()).chain(c.orig.clone()))
+                .collect();
+            let commit = BatchKind::Commit { msg: msg.to_owned(), push: false };
+            (run_on(dir, &status, commit, files), format!("Committed to {on}"))
+        }
         "push" => {
             if status.upstream.is_some() && status.ahead == 0 {
                 return refused(format!("{on} has no commits to push"));
@@ -325,9 +363,9 @@ pub(super) fn act(id: &str, name: &str, what: &str, branch: &str, confirm: bool)
     if let Err(why) = ran {
         return refused(failed(why));
     }
-    // A push changes nothing the commands run.
+    // A push or a commit changes nothing the commands run.
     let restart = match what {
-        "push" => Vec::new(),
+        "push" | "commit" => Vec::new(),
         _ => running_in(id, name),
     };
     Reply::json(&json!({
@@ -387,5 +425,13 @@ mod tests {
         assert!(create_refusal("api", &status(), "other").is_some());
         assert!(create_refusal("api", &status(), "a b").is_some());
         assert_eq!(create_refusal("api", &status(), "feat/x"), None);
+        // Commit all: a message, and something to commit.
+        assert_eq!(commit_refusal("api", &status(), "x").as_deref(), Some("api has nothing to commit"));
+        std::fs::write(dir.join("b"), "new").unwrap();
+        assert_eq!(commit_refusal("api", &status(), "").as_deref(), Some("Write the commit's message"));
+        assert_eq!(commit_refusal("api", &status(), "add b"), None);
+        let commit = BatchKind::Commit { msg: "add b".into(), push: false };
+        assert_eq!(run_on(dir, &status(), commit, vec!["b".into()]), Ok(()));
+        assert!(status().changes.is_empty());
     }
 }
