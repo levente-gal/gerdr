@@ -961,6 +961,22 @@ pub fn port(
     Ok((path, name, undo.done(project)))
 }
 
+/// The moves (from, to) that put the ranked items in rank order; the
+/// unranked ones stay among them.
+pub fn order_moves(mut ranks: Vec<Option<usize>>) -> Vec<(usize, usize)> {
+    let mut moves = Vec::new();
+    loop {
+        let slots: Vec<usize> = (0..ranks.len()).filter(|&i| ranks[i].is_some()).collect();
+        let Some(k) = slots.windows(2).position(|p| ranks[p[0]] > ranks[p[1]]) else {
+            return moves;
+        };
+        let (to, from) = (slots[k], slots[k + 1]);
+        let rank = ranks.remove(from);
+        ranks.insert(to, rank);
+        moves.push((from, to));
+    }
+}
+
 /// Whether one of `project`'s sides holds workspace item `key`: sides
 /// aren't shared, so such an item is neither taken nor marked.
 fn side_holds(project: &Project, home: &Path, key: &str) -> bool {
@@ -1011,6 +1027,17 @@ fn take_item(project: &mut Project, now: &Now, key: &str) -> Result<Option<Effec
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn order_moves_put_the_files_tabs_in_its_order_and_leave_the_rest() {
+        let mut tabs = vec![Some(1), None, Some(0), Some(2)];
+        for (from, to) in order_moves(tabs.clone()) {
+            let t = tabs.remove(from);
+            tabs.insert(to, t);
+        }
+        assert_eq!(tabs, [Some(0), Some(1), None, Some(2)]);
+        assert!(order_moves(vec![Some(0), None, Some(1)]).is_empty());
+    }
 
     #[test]
     fn an_item_kept_by_repository_says_which_of_them_differ() {
@@ -1330,7 +1357,10 @@ mod tests {
         let undo = Undo::before(&p);
         sync.take(&mut p, &n, Some("before_start".into()));
         let undo = undo.done(&p);
-        assert_eq!(undo.clone().put_back(&mut p).unwrap(), "Your settings are back as they were");
+        assert_eq!(
+            undo.clone().put_back(&mut p).unwrap(),
+            "Your settings are back as they were"
+        );
         assert_eq!(ProjectSettings::of(&p), was);
         // A port, undone: the file too.
         let file = std::fs::read_to_string(tmp.0.join(FILE)).unwrap();
@@ -1339,7 +1369,10 @@ mod tests {
         assert_ne!(std::fs::read_to_string(tmp.0.join(FILE)).unwrap(), file);
         let mut q = p.clone();
         q.after_stop = "make down".into();
-        assert!(undo.clone().put_back(&mut q).is_err(), "settings changed since");
+        assert!(
+            undo.clone().put_back(&mut q).is_err(),
+            "settings changed since"
+        );
         undo.put_back(&mut p).unwrap();
         assert_eq!(std::fs::read_to_string(tmp.0.join(FILE)).unwrap(), file);
         assert_eq!(ProjectSettings::of(&p), was);

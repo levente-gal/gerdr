@@ -283,7 +283,15 @@ pub fn export(project: &Project, home: &Path, look: &Look) -> Export {
     out.shared.workflow = SharedWorkflow::of(&project.workflow);
     for (repo, lines) in &mut out.shared.workflow.run {
         let dir = home.join(repo);
+        // A line with no path of this machine is kept as the user wrote it,
+        // so it reads the same as the file's.
+        let local = |line: &str| {
+            split_command(line)
+                .iter()
+                .any(|w| Path::new(w).is_absolute())
+        };
         lines.retain_mut(|line| match typed(line, &dir, home, look) {
+            _ if !local(line) => true,
             Ok(typed) => {
                 *line = typed;
                 true
@@ -1001,6 +1009,7 @@ mod tests {
                     vec![
                         "/bin/bash ./runlocal.sh".into(),
                         "/w/app/api/.venv/bin/python /w/app/api/.venv/bin/celery beat".into(),
+                        "sh scripts/serve.sh local".into(),
                     ],
                 )]),
                 ..Default::default()
@@ -1018,7 +1027,10 @@ mod tests {
         assert_eq!(s.name, "App");
         assert_eq!(s.before_start, "docker compose up -d");
         assert_eq!(s.workflow.verify["api"], vec!["make test"]);
-        assert_eq!(s.workflow.run["api"], vec!["./runlocal.sh", "celery beat"]);
+        assert_eq!(
+            s.workflow.run["api"],
+            vec!["./runlocal.sh", "celery beat", "sh scripts/serve.sh local"]
+        );
         assert_eq!(
             s.workspaces
                 .iter()

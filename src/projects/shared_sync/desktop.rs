@@ -177,8 +177,50 @@ impl crate::Gerdr {
         if zed {
             self.launch_next_zed();
         }
+        if take {
+            self.order_shared_tabs(w, &record, home, &shared);
+        }
         self.prune();
         self.projects.save();
+    }
+
+    /// Put workspace `w`'s tabs that are one of `shared`'s in the file's
+    /// order; the user's own keep their places.
+    fn order_shared_tabs(
+        &mut self,
+        w: usize,
+        record: &crate::projects::WorkspaceRecord,
+        home: &Path,
+        shared: &SharedWorkspace,
+    ) {
+        let agents = self.settings.agent_config.clone();
+        let ranks: Vec<Option<usize>> = shared::with_look(&agents, false, |look| {
+            (self.workspaces[w].tabs.iter())
+                .map(|t| {
+                    let form = shared::shared_tab(&t.save()?, record, home, look, &mut Vec::new())?;
+                    shared.tabs.iter().position(|f| *f == form)
+                })
+                .collect()
+        });
+        for (from, to) in order_moves(ranks) {
+            let ws = &mut self.workspaces[w];
+            let tab = ws.tabs.remove(from);
+            ws.tabs.insert(to, tab);
+            let a = ws.active_tab;
+            ws.active_tab = match a {
+                _ if a == from => to,
+                _ if to <= a && a < from => a + 1,
+                _ => a,
+            };
+            let ws = &self.workspaces[w];
+            let ids = ws.herdr_id().zip(ws.tabs[to].herdr_tab_id());
+            let before = ws.tabs[to + 1..].iter().find_map(|t| t.herdr_tab_id());
+            if let (Some((ws_id, id)), Some(herdr)) = (ids, self.session.herdr.as_mut())
+                && let Err(err) = herdr.tab_move(ws_id, id, before)
+            {
+                tracing::warn!("herdr: {err}");
+            }
+        }
     }
 
     /// Take item `key` of the shown project's shared file, or each one
