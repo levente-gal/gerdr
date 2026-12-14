@@ -1457,6 +1457,8 @@ mod tests {
         assert!(!is_broker("postgres:15"));
     }
 
+    // The sandbox runs on Linux only: its paths are Linux paths.
+    #[cfg(unix)]
     #[test]
     fn only_writable_data_binds_copy() {
         let out = generated(&config(), &[]).unwrap();
@@ -1718,6 +1720,8 @@ volumes:
   pgdata: null
 ";
 
+    // The sandbox runs on Linux only: its paths are Linux paths.
+    #[cfg(unix)]
     #[test]
     fn podman_compose_config_reads_as_dockers() {
         let home = Path::new("/home/me");

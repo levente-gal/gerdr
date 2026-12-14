@@ -4710,6 +4710,11 @@ mod tests {
         );
     }
 
+    /// `rel` in the data folder the prompt tests give, as this system writes it.
+    fn data(rel: &str) -> String {
+        Path::new("/data/a").join(rel).display().to_string()
+    }
+
     #[test]
     fn the_review_prompt_gets_its_file_and_the_diffs() {
         let f = feature("a", vec![repo("api", true)], 5);
@@ -4719,11 +4724,11 @@ mod tests {
             Path::new("/data/a"),
             Stage::AiReview,
         );
-        assert_eq!(v["artifact.path"], "/data/a/review.json");
+        assert_eq!(v["artifact.path"], data("review.json"));
         v.extend(crate::features::stages::review::review_vars(&f, None));
         let text = prompts::render_builtin("ai-review", &v).unwrap();
         assert!(text.contains("`git diff abc123...HEAD`"));
-        assert!(text.contains("/data/a/brief.md") && text.contains("/data/a/plan.md"));
+        assert!(text.contains(&data("brief.md")) && text.contains(&data("plan.md")));
     }
 
     fn watch() -> Watch {
@@ -4991,8 +4996,8 @@ mod tests {
             Path::new("/data/a"),
             Stage::Plan,
         );
-        assert_eq!(v["artifact.path"], "/data/a/plan.md");
-        assert_eq!(v["brief.path"], "/data/a/brief.md");
+        assert_eq!(v["artifact.path"], data("plan.md"));
+        assert_eq!(v["brief.path"], data("brief.md"));
         assert_eq!(v["multi_repo"], "yes");
         assert!(v["repos"].contains("- web: /work/.features/bulk/web (context only)"));
         let text = prompts::render_builtin("plan", &v).unwrap();
@@ -5006,7 +5011,7 @@ mod tests {
             text.contains("\u{201c}Feature a\u{201d} in project\nAcme"),
             "{text}"
         );
-        assert!(text.contains("it is at\nPlan now") && text.contains("/data/a/brief.md"));
+        assert!(text.contains("it is at\nPlan now") && text.contains(&data("brief.md")));
         assert!(text.contains("wait for the user") && !text.contains("{{"));
         assert_eq!(
             own_tab_label("Claude Code", 2, None),
@@ -5519,14 +5524,14 @@ mod tests {
             Path::new("/data/a"),
             Stage::Build,
         );
-        assert_eq!(v["artifact.path"], "/data/a/build.md");
-        assert_eq!(v["plan.path"], "/data/a/plan.md");
-        assert_eq!(v["evidence.path"], "/data/a/evidence.md");
+        assert_eq!(v["artifact.path"], data("build.md"));
+        assert_eq!(v["plan.path"], data("plan.md"));
+        assert_eq!(v["evidence.path"], data("evidence.md"));
         assert_eq!(v["branch"], "feature/a");
         let text = prompts::render_builtin("build", &v).unwrap();
         assert!(text.contains("Feature a") && !text.contains("npm test"));
         let line = prompts::render_builtin("continue", &v).unwrap();
-        assert!(line.contains("/data/a/build.md") && !line.trim().contains('\n'));
+        assert!(line.contains(&data("build.md")) && !line.trim().contains('\n'));
     }
 
     fn claude_and_cursor() -> [CliAgent; 2] {

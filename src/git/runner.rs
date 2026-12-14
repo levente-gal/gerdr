@@ -3081,11 +3081,7 @@ pub(crate) mod tests {
                     dirs.push(path);
                     continue;
                 }
-                let rel = path
-                    .strip_prefix(root)
-                    .unwrap()
-                    .to_string_lossy()
-                    .into_owned();
+                let rel = crate::sys::fs::slashed(path.strip_prefix(root).unwrap());
                 let runner = ["src/git/mod.rs", "src/git/runner.rs"];
                 if path.extension().is_none_or(|e| e != "rs")
                     || runner.contains(&rel.as_str())

@@ -529,11 +529,7 @@ mod tests {
                     dirs.push(path);
                     continue;
                 }
-                let rel = path
-                    .strip_prefix(root)
-                    .unwrap()
-                    .to_string_lossy()
-                    .into_owned();
+                let rel = crate::sys::fs::slashed(path.strip_prefix(root).unwrap());
                 // Each a phase of something else.
                 const OTHERS: [&str; 1] = ["src/panes/control.rs"];
                 if path.extension().is_none_or(|e| e != "rs")

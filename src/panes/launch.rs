@@ -1211,13 +1211,8 @@ mod tests {
     #[test]
     fn launch_logs_are_named_after_the_program() {
         let state = crate::state_dir();
-        let under = |app: &str| {
-            log_path(app)
-                .strip_prefix(&state)
-                .unwrap()
-                .to_string_lossy()
-                .into_owned()
-        };
+        let under =
+            |app: &str| crate::sys::fs::slashed(log_path(app).strip_prefix(&state).unwrap());
         assert_eq!(under("zed"), "launch/zed.log");
         assert_eq!(under("firefox-esr"), "launch/firefox-esr.log");
         assert_eq!(under("a b/c"), "launch/a_b_c.log");

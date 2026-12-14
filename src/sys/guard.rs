@@ -80,11 +80,7 @@ fn found(root: &Path) -> BTreeMap<String, Vec<(usize, String)>> {
                 dirs.push(path);
                 continue;
             }
-            let rel = path
-                .strip_prefix(root)
-                .unwrap()
-                .to_string_lossy()
-                .into_owned();
+            let rel = crate::sys::fs::slashed(path.strip_prefix(root).unwrap());
             let tests = rel.contains("/tests/") || rel.ends_with("tests.rs");
             if path.extension().is_none_or(|e| e != "rs") || rel.starts_with("src/sys/") || tests {
                 continue;

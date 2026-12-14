@@ -647,7 +647,7 @@ fn small_files(main: &Path, folder: &Path) -> Vec<String> {
             }
             continue;
         }
-        let text = path.to_string_lossy().into_owned();
+        let text = crate::sys::fs::slashed(&path);
         let junk = text.ends_with(".log") || text.ends_with(".pyc");
         if !junk && (!meta.is_file() || meta.len() <= MAX_FILE) {
             files.push(text);
