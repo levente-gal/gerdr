@@ -9,7 +9,7 @@ use maud::{Markup, html};
 use serde_json::Value;
 
 use super::home_page::{page, read};
-use super::shell::{Region, text};
+use super::shell::{Region, listen, text};
 use super::{Reply, encode};
 
 /// `GET /home-new`: what the new project is called, where it goes, and
@@ -43,7 +43,7 @@ pub(super) fn new_form() -> Reply {
 pub(super) fn get(id: &str) -> Reply {
     let d = read(super::home::page(id)).unwrap_or_default();
     let back = if d["project"].as_bool() == Some(true) { format!("/p/{}", encode(id)) } else { "/".into() };
-    let init = format!("@get('/events?setup={}')", encode(id));
+    let init = listen(&format!("/events?setup={}", encode(id)));
     let body = html! { (setup(id, &d)) };
     let html = page("Home repository", Some(&init), Some((&back, "Back")), body);
     let mut reply = Reply::ok("text/html; charset=utf-8", html.into_string());
