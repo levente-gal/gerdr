@@ -9,7 +9,7 @@ use crate::agents::integrations::common::install::{self, Changed};
 /// What Codex keys its trust of `cwd` by: the repository's root, the main
 /// checkout's for a worktree, else `cwd` itself (as Codex 0.171 resolves it).
 pub fn root(cwd: &Path) -> PathBuf {
-    let real = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_owned());
+    let real = |p: &Path| crate::sys::fs::canonical(p).unwrap_or_else(|_| p.to_owned());
     let Some(repo) = cwd.ancestors().find(|dir| dir.join(".git").exists()) else {
         return real(cwd);
     };
@@ -88,7 +88,7 @@ mod tests {
         std::fs::create_dir_all(tree.join("sub")).unwrap();
         let pointer = format!("gitdir: {}\n", main.join(".git/worktrees/f").display());
         std::fs::write(tree.join(".git"), pointer).unwrap();
-        let real = |p: &Path| p.canonicalize().unwrap();
+        let real = |p: &Path| crate::sys::fs::canonical(p).unwrap();
         assert_eq!(root(&tree.join("sub")), real(&main));
         assert_eq!(root(&main), real(&main));
         let plain = dir.join("plain");

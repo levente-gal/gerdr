@@ -1933,6 +1933,8 @@ mod tests {
         assert_eq!(marker_of(dir, 0), "GERDR_CHECK=/data/checks/3/0");
     }
 
+    // Needs a Unix program or process group.
+    #[cfg(unix)]
     #[test]
     fn a_checks_command_runs_niced() {
         let dir = run_folder();

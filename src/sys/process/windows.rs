@@ -117,10 +117,41 @@ pub(crate) fn exit_signal(_status: &ExitStatus) -> Option<i32> {
     None
 }
 
-/// shortcut: 0 while the process runs, so a reused pid reads as the same
-/// process; use the real creation time once a Windows API crate is in.
+/// When `pid` was made, in hundredths of a second (`host::clock_ticks`)
+/// since 1601, Windows' epoch; none once it has ended.
 pub(crate) fn start_time(pid: u32) -> Option<u64> {
-    exists(Pid(pid)).then_some(0)
+    use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, STILL_ACTIVE};
+    use windows_sys::Win32::System::Threading::{
+        GetExitCodeProcess, GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    // SAFETY: the handle is closed before return and used only in between;
+    // each call writes only to the locals it is given.
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if handle.is_null() {
+            return None;
+        }
+        let zero = FILETIME {
+            dwLowDateTime: 0,
+            dwHighDateTime: 0,
+        };
+        let (mut made, mut ended, mut kernel, mut user) = (zero, zero, zero, zero);
+        let mut code = 0;
+        let running = GetExitCodeProcess(handle, &mut code) != 0 && code == STILL_ACTIVE as u32;
+        let timed = GetProcessTimes(handle, &mut made, &mut ended, &mut kernel, &mut user) != 0;
+        CloseHandle(handle);
+        let made = (u64::from(made.dwHighDateTime) << 32) | u64::from(made.dwLowDateTime);
+        // Made counts in 100 ns.
+        (running && timed).then_some(made / 100_000)
+    }
+}
+
+/// When `pid` started, by the wall clock.
+pub(crate) fn started_at(pid: Pid) -> Option<std::time::SystemTime> {
+    // Hundredths of a second from 1601 to 1970.
+    const UNIX_EPOCH: u64 = 1_164_447_360_000;
+    let since = start_time(pid.0)?.checked_sub(UNIX_EPOCH)?;
+    Some(std::time::UNIX_EPOCH + std::time::Duration::from_millis(since * 10))
 }
 
 pub(crate) fn stat(_pid: Pid) -> Option<Stat> {

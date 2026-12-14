@@ -127,7 +127,10 @@ pub(crate) fn citation_place(
         });
     };
     let path = root.join(&citation.file);
-    let (Ok(top), Ok(real)) = (root.canonicalize(), path.canonicalize()) else {
+    let (Ok(top), Ok(real)) = (
+        crate::sys::fs::canonical(root),
+        crate::sys::fs::canonical(&path),
+    ) else {
         return Err(format!("{} isn't there", citation.file));
     };
     if !real.starts_with(&top) {

@@ -89,7 +89,7 @@ pub fn find_root(
         match main_top(&d) {
             Some(top) if child_repos(&top).is_empty() && !empty_home(&top) => tops.push(top),
             Some(home) => folders.push(home),
-            None => folders.push(d.canonicalize().unwrap_or(d)),
+            None => folders.push(crate::sys::fs::canonical(&d).unwrap_or(d)),
         }
     }
     tops.sort();
@@ -201,7 +201,7 @@ fn above_features(dir: &Path) -> PathBuf {
 
 /// The root `dir` holding several repositories.
 fn multi_root(dir: &Path, ignore: &[String], bases: &[(String, String)]) -> Result<Root, String> {
-    let path = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
+    let path = crate::sys::fs::canonical(dir).unwrap_or_else(|_| dir.to_path_buf());
     let repos = child_repos(&path);
     root_of(&path, repos, ignore, bases)
 }
@@ -329,7 +329,7 @@ pub fn main_top(dir: &Path) -> Option<PathBuf> {
                 .trim(),
         )
     };
-    Some(top.canonicalize().unwrap_or(top))
+    Some(crate::sys::fs::canonical(&top).unwrap_or(top))
 }
 
 /// The branch features of repository `name` at `main` start from.
@@ -2583,7 +2583,7 @@ fn clear_dir(dir: &Path, force: bool) -> Result<(), String> {
     if let Ok(entries) = std::fs::read_dir(dir) {
         for entry in entries.filter_map(Result::ok) {
             if entry.file_type().is_ok_and(|t| t.is_symlink()) {
-                let _ = std::fs::remove_file(entry.path());
+                let _ = crate::sys::fs::remove_link(&entry.path());
             }
         }
     }
@@ -2664,7 +2664,7 @@ mod tests {
             create_pr(&root, "app", &pull, "pr-7").map(|_| ()),
             Err(format!(
                 "{} already exists",
-                shown(&app.join(".features/pr-7"))
+                shown(&app.join(".features").join("pr-7"))
             ))
         );
         remove(&feature, true).unwrap();
@@ -3041,7 +3041,7 @@ mod tests {
         commit(&dir, "b", "second");
         let feature = feature_of(&root, created, "login");
         let with_link = crate::feature::patch::read(&feature).unwrap();
-        std::fs::remove_file(dir.join(DOCS_LINK)).unwrap();
+        crate::sys::fs::remove_link(&dir.join(DOCS_LINK)).unwrap();
         let without = crate::feature::patch::read(&feature).unwrap();
         // When it was read says nothing of the code.
         assert_eq!(
@@ -3340,7 +3340,7 @@ mod tests {
     fn a_home_repository_holding_the_others_is_their_root() {
         let t = Temp::new();
         let [api, web] = home_with(&t, &["api", "web"]).try_into().unwrap();
-        let home = t.0.canonicalize().unwrap();
+        let home = crate::sys::fs::canonical(&t.0).unwrap();
         let both = [api.clone(), web.clone()];
         // From the home, from a repository, or with the home as a workspace.
         for (dir, workspaces) in [

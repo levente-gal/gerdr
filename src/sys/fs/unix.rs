@@ -5,8 +5,9 @@ use std::io;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 
-pub(crate) fn id(meta: &Metadata) -> (u64, u64) {
-    (meta.dev(), meta.ino())
+pub(crate) fn id(file: &File) -> io::Result<(u64, u64)> {
+    let meta = file.metadata()?;
+    Ok((meta.dev(), meta.ino()))
 }
 
 pub(crate) fn link(target: &Path, link: &Path) -> io::Result<()> {
@@ -32,6 +33,18 @@ pub(crate) fn make_private(path: &Path) -> io::Result<()> {
 
 pub(crate) fn create_private_dir(path: &Path) -> io::Result<()> {
     DirBuilder::new().recursive(true).mode(0o700).create(path)
+}
+
+pub(crate) fn open_log(path: &Path) -> io::Result<File> {
+    OpenOptions::new().create(true).append(true).open(path)
+}
+
+pub(crate) fn remove_link(path: &Path) -> io::Result<()> {
+    std::fs::remove_file(path)
+}
+
+pub(crate) fn plain(path: std::path::PathBuf) -> std::path::PathBuf {
+    path
 }
 
 pub(crate) fn replace(from: &Path, to: &Path) -> io::Result<()> {

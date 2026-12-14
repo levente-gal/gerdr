@@ -2569,7 +2569,10 @@ fn inside(dir: &Path, path: &str) -> Option<PathBuf> {
     if path.is_empty() || !rel.components().all(|c| matches!(c, Component::Normal(_))) {
         return None;
     }
-    let (dir, file) = (dir.canonicalize().ok()?, dir.join(rel).canonicalize().ok()?);
+    let (dir, file) = (
+        crate::sys::fs::canonical(dir).ok()?,
+        crate::sys::fs::canonical(dir.join(rel)).ok()?,
+    );
     (file.starts_with(&dir) && file.is_file()).then_some(file)
 }
 
@@ -3262,7 +3265,7 @@ mod tests {
         std::fs::write(root.join("secret.png"), b"no").expect("file");
         assert_eq!(
             inside(&dir, "shots/a.png"),
-            dir.join("shots/a.png").canonicalize().ok()
+            crate::sys::fs::canonical(dir.join("shots/a.png")).ok()
         );
         assert_eq!(inside(&dir, "../secret.png"), None);
         assert_eq!(inside(&dir, "shots/../../secret.png"), None);

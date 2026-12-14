@@ -145,6 +145,8 @@ mod tests {
         assert_eq!(command_line(b""), None);
     }
 
+    // Windows has no way to tell this yet.
+    #[cfg(unix)]
     #[test]
     fn a_port_this_process_listens_on_is_held_by_it() {
         let held = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();

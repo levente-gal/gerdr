@@ -66,6 +66,8 @@ pub fn stdout_file() -> Option<std::fs::File> {
 mod tests {
     use super::*;
 
+    // Windows has no way to tell this yet.
+    #[cfg(unix)]
     #[test]
     fn a_wait_tells_which_has_something() {
         let (one, mut two) = crate::sys::ipc::Stream::pair().unwrap();

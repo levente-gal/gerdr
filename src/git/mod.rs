@@ -258,7 +258,7 @@ fn own_status(dir: &Path) -> Option<GitStatus> {
 /// `..` off by hand goes wrong when `dir` is reached through a symlink.
 fn absolute(dir: &Path, path: &str) -> PathBuf {
     let path = dir.join(path);
-    path.canonicalize().unwrap_or(path)
+    crate::sys::fs::canonical(&path).unwrap_or(path)
 }
 
 /// The operation stopped half-way in the worktree whose git folder is
@@ -1587,6 +1587,8 @@ mod tests {
         );
     }
 
+    // Windows refuses some of these file names.
+    #[cfg(unix)]
     #[test]
     fn real_changes_round_trip() {
         let repo = Repo::new();

@@ -57,7 +57,7 @@ pub(crate) fn same_dir(a: &Path, b: &Path) -> bool {
     if a.file_name() != b.file_name() {
         return false;
     }
-    matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
+    matches!((crate::sys::fs::canonical(a), crate::sys::fs::canonical(b)), (Ok(a), Ok(b)) if a == b)
 }
 
 /// The first of `dirs` (workspace folders, in order) that is `dir`.

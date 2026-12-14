@@ -159,7 +159,7 @@ impl Gerdr {
             return false;
         };
         let (dir, title) = (f.dir.clone(), f.title.clone());
-        let dir = dir.canonicalize().unwrap_or(dir);
+        let dir = crate::sys::fs::canonical(&dir).unwrap_or(dir);
         let kind = crate::WorkspaceKind::Terminal;
         let record = self.remember_workspace(&title, kind, &dir, None);
         let ws = &mut self.workspaces[w];

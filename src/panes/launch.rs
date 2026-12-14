@@ -1054,6 +1054,8 @@ mod tests {
     };
     use crate::home_dir;
 
+    // The desktop and its apps are Linux only.
+    #[cfg(unix)]
     #[test]
     fn links_go_to_the_running_profile() {
         let args = |line: &str| line.split(' ').map(str::to_owned).collect::<Vec<_>>();
@@ -1520,6 +1522,8 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
     }
 
+    // The desktop and its apps are Linux only.
+    #[cfg(unix)]
     #[test]
     fn browsers_get_their_own_profile() {
         let home = home_dir().unwrap();

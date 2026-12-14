@@ -1392,6 +1392,8 @@ mod tests {
         None
     }
 
+    // Its script runs on a Linux machine there.
+    #[cfg(unix)]
     #[test]
     fn the_script_there_ends_when_the_app_closes() {
         let server = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
@@ -1426,6 +1428,8 @@ mod tests {
         assert!(status.signal().is_some() || status.success(), "{status:?}");
     }
 
+    // Its script runs on a Linux machine there.
+    #[cfg(unix)]
     #[test]
     fn the_script_there_says_when_nothing_listens() {
         let mut child = script_child(free_port());

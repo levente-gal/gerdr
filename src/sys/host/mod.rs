@@ -45,11 +45,16 @@ mod tests {
 
     #[test]
     fn the_host_tells_of_itself() {
-        assert!(load().is_some_and(|load| load >= 0.0));
-        assert!(boot_time().is_some_and(|at| at > 0));
+        // Windows has no load average, and its boot time isn't read yet.
+        #[cfg(unix)]
+        assert!(load().is_some_and(|load| load >= 0.0) && boot_time().is_some_and(|at| at > 0));
         assert!(clock_ticks() > 0);
-        let (one, two) = (random_id(), random_id());
-        assert_eq!(one.len(), 36);
-        assert_ne!(one, two);
+        // Windows gives none: its caller makes one of its own.
+        #[cfg(unix)]
+        {
+            let (one, two) = (random_id(), random_id());
+            assert_eq!(one.len(), 36);
+            assert_ne!(one, two);
+        }
     }
 }

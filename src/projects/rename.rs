@@ -258,7 +258,7 @@ impl Moved {
 }
 
 fn relink(link: &Path, target: &Path) -> std::io::Result<()> {
-    fs::remove_file(link)?;
+    crate::sys::fs::remove_link(link)?;
     crate::sys::fs::link(target, link)
 }
 

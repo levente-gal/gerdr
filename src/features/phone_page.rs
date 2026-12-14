@@ -2188,7 +2188,7 @@ mod tests {
         std::fs::write(dir.join("a"), "a").unwrap();
         git(&["add", "a"]);
         git(&["commit", "-q", "-m", "a"]);
-        let dir = dir.canonicalize().unwrap();
+        let dir = crate::sys::fs::canonical(&dir).unwrap();
         let search = (vec![dir.clone()], Vec::new(), Vec::new());
         let named = vec!["tools".to_owned()];
         // The home project takes its one repository unnamed ...

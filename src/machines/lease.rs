@@ -1895,6 +1895,8 @@ mod tests {
         std::fs::remove_dir_all(&t).unwrap();
     }
 
+    // Its script runs on a Linux machine there.
+    #[cfg(unix)]
     #[test]
     fn taking_from_whats_kept_here_keeps_its_history() {
         let t = std::env::temp_dir().join(format!("gerdr-lease-take-{}", std::process::id()));

@@ -493,7 +493,7 @@ fn write_whole(full: &Path, text: &str) -> std::io::Result<()> {
     use crate::sys::fs;
     use std::io::Write as _;
     // Through a link, what it points to changes.
-    let full = std::fs::canonicalize(full)?;
+    let full = crate::sys::fs::canonical(full)?;
     let meta = std::fs::metadata(&full)?;
     // A rename would part this name from the file's other hard links.
     let linked = fs::links(&meta) > 1;

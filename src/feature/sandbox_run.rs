@@ -2479,6 +2479,8 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
     }
 
+    // Sandboxes are Linux namespaces.
+    #[cfg(unix)]
     #[test]
     fn inside_its_sandbox_the_script_runs_the_command_with_its_variables() {
         let me = Proc::of(std::process::id() as i32).unwrap();
@@ -2510,6 +2512,8 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
     }
 
+    // Sandboxes are Linux namespaces.
+    #[cfg(unix)]
     #[test]
     fn the_script_runs_only_compose_commands_that_leave_the_sandbox_as_it_is() {
         let me = Proc::of(std::process::id() as i32).unwrap();
@@ -2644,6 +2648,8 @@ mod tests {
         assert_eq!(start_in_stat("nonsense"), None);
     }
 
+    // Sandboxes are Linux namespaces.
+    #[cfg(unix)]
     #[test]
     fn this_process_is_alive_and_a_wrong_start_time_is_not() {
         let pid = std::process::id() as i32;
@@ -2658,6 +2664,8 @@ mod tests {
         );
     }
 
+    // Sandboxes are Linux namespaces.
+    #[cfg(unix)]
     #[test]
     fn a_run_is_alive_only_with_its_network() {
         let me = Proc::of(std::process::id() as i32).unwrap();
@@ -2729,6 +2737,8 @@ mod tests {
         assert!(line.contains("exec \"${SHELL:-sh}\""), "{line}");
     }
 
+    // Sandboxes are Linux namespaces.
+    #[cfg(unix)]
     #[test]
     fn pasta_gets_explicit_namespaces() {
         let forwards = [Forward {
@@ -2801,6 +2811,8 @@ mod tests {
         assert!(!stopped.may_run_there());
     }
 
+    // Sandboxes are Linux namespaces.
+    #[cfg(unix)]
     #[test]
     fn a_sandbox_elsewhere_stands_as_its_machine_says() {
         let run = SandboxRun {
@@ -2846,6 +2858,8 @@ mod tests {
         assert!(!read_there("", "x", &run).alive);
     }
 
+    // Sandboxes are Linux namespaces.
+    #[cfg(unix)]
     #[test]
     fn the_numbers_of_a_sandbox_elsewhere_say_nothing_here() {
         // This very process is alive, and it isn't what the record means.
@@ -3399,6 +3413,8 @@ To fix them run 'python manage.py makemigrations --merge'\n";
         Command::new("sh").args(["-c", script]).output().unwrap()
     }
 
+    // Sandboxes are Linux namespaces.
+    #[cfg(unix)]
     #[test]
     fn a_holder_in_this_machines_own_network_ends_nothing_else() {
         let (mut bystander, _) = sleeper();
@@ -3421,6 +3437,8 @@ To fix them run 'python manage.py makemigrations --merge'\n";
         bystander.wait().unwrap();
     }
 
+    // Sandboxes are Linux namespaces.
+    #[cfg(unix)]
     #[test]
     fn what_runs_inside_ends_with_the_network_and_nothing_else() {
         let out = sh(HOLDER_SCRIPT);
@@ -3465,6 +3483,8 @@ To fix them run 'python manage.py makemigrations --merge'\n";
         bystander.wait().unwrap();
     }
 
+    // Sandboxes are Linux namespaces.
+    #[cfg(unix)]
     #[test]
     fn a_pid_that_came_to_another_process_is_left_alone() {
         let (mut other, proc) = sleeper();
@@ -3486,6 +3506,8 @@ To fix them run 'python manage.py makemigrations --merge'\n";
         other.wait().unwrap();
     }
 
+    // Sandboxes are Linux namespaces.
+    #[cfg(unix)]
     #[test]
     fn a_network_gone_already_ends_without_complaint() {
         let (mut gone, proc) = sleeper();
@@ -3499,6 +3521,8 @@ To fix them run 'python manage.py makemigrations --merge'\n";
         assert!(sh(&network_end_script(&run)).status.success());
     }
 
+    // Sandboxes are Linux namespaces.
+    #[cfg(unix)]
     #[test]
     fn a_holder_started_there_says_who_it_is_and_has_a_namespace_of_its_own() {
         let out = sh(HOLDER_SCRIPT);
@@ -3558,6 +3582,8 @@ To fix them run 'python manage.py makemigrations --merge'\n";
         assert_eq!(free_among(&all, &taken, 0), None);
     }
 
+    // Sandboxes are Linux namespaces.
+    #[cfg(unix)]
     #[test]
     fn a_sandbox_placed_on_a_machine_is_never_looked_up_here() {
         // This pid is alive: that means nothing for one on another machine.

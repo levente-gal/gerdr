@@ -320,7 +320,7 @@ impl Gerdr {
     /// Add a Terminal workspace on feature folder `dir` called `title`,
     /// last, with only its panel tab and a record of it: the record's id.
     fn open_feature_workspace(&mut self, dir: PathBuf, title: &str) -> String {
-        let dir = dir.canonicalize().unwrap_or(dir);
+        let dir = crate::sys::fs::canonical(&dir).unwrap_or(dir);
         let kind = WorkspaceKind::Terminal;
         let mut ws = Workspace::new(dir, kind);
         ws.name = title.to_owned();

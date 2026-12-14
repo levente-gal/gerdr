@@ -1090,6 +1090,8 @@ mod tests {
         );
     }
 
+    // Its script runs on a Linux machine there.
+    #[cfg(unix)]
     #[test]
     fn a_lock_held_tells_a_gerdr_is_open() {
         let t = Temp::new();
@@ -1207,6 +1209,8 @@ mod tests {
         assert_eq!(git(&main, &["rev-parse", "feature/x-aside-9"]), other);
     }
 
+    // Its script runs on a Linux machine there.
+    #[cfg(unix)]
     #[test]
     fn a_lock_left_in_the_worktree_is_said_as_one() {
         let t = Temp::new();

@@ -828,7 +828,8 @@ pub fn log_path() -> Option<PathBuf> {
 /// Where project `project`'s feature files' problems are kept from:
 /// `problems::report_at`'s place prefix.
 pub fn files_under(root: Option<&Path>, project: &str) -> String {
-    format!("{}/", store::project_dir(root, project).display())
+    let dir = store::project_dir(root, project);
+    format!("{}{}", dir.display(), std::path::MAIN_SEPARATOR)
 }
 
 /// The last time anything under `dir` changed, `depth` folders down: in
@@ -3086,7 +3087,7 @@ mod tests {
         use crate::projects::home_setup::{Ask, RepoFrom, RepoPlan};
         let tmp = root();
         std::fs::create_dir_all(&tmp).unwrap();
-        let tmp = tmp.canonicalize().unwrap();
+        let tmp = crate::sys::fs::canonical(&tmp).unwrap();
         let (home, api) = (tmp.join("home"), tmp.join("home/api"));
         let (mut daemon, _said) = at_build_with_no_repository(&tmp);
         let (tx, done) = calloop::channel::channel();

@@ -38,7 +38,7 @@ pub fn runs_as(name: &str, command: &str) -> bool {
 /// Whether the first word of `command` is a link into it.
 fn leads_to_cursor(command: &str) -> bool {
     (crate::projects::split_command(command).first())
-        .and_then(|program| std::fs::canonicalize(program).ok())
+        .and_then(|program| crate::sys::fs::canonical(program).ok())
         .is_some_and(|path| path.to_string_lossy().contains("/cursor-agent/"))
 }
 
@@ -49,7 +49,7 @@ pub fn switched_to_grok() -> bool {
     let path = std::env::var_os("PATH").unwrap_or_default();
     (std::env::split_paths(&path).map(|dir| dir.join("cursor-agent")))
         .find(|program| program.is_file())
-        .and_then(|program| std::fs::canonicalize(program).ok())
+        .and_then(|program| crate::sys::fs::canonical(&program).ok())
         .is_some_and(|real| leads_to_grok(&real))
 }
 
@@ -57,7 +57,7 @@ pub fn switched_to_grok() -> bool {
 /// it leads, a bare name as `cursor-agent` on `PATH` does.
 pub fn starts_grok(program: &str) -> bool {
     match program.contains('/') {
-        true => std::fs::canonicalize(program).is_ok_and(|real| leads_to_grok(&real)),
+        true => crate::sys::fs::canonical(program).is_ok_and(|real| leads_to_grok(&real)),
         false => switched_to_grok(),
     }
 }

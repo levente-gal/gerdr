@@ -643,7 +643,8 @@ fn relative_to(path: &Path, dir: &Path, home: &Path) -> Option<String> {
 }
 
 fn same_file(a: &Path, b: &Path) -> bool {
-    a == b || matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
+    a == b
+        || matches!((crate::sys::fs::canonical(a), crate::sys::fs::canonical(b)), (Ok(a), Ok(b)) if a == b)
 }
 
 /// Whether workspace `ws` is a side: as the user moved it, else whether
@@ -846,6 +847,8 @@ mod tests {
         assert!(!pin(&mut web, &shared, home, &l));
     }
 
+    // Written with Unix paths.
+    #[cfg(unix)]
     #[test]
     fn commands_come_back_as_typed() {
         let on_path = |name: &str| (name == "eb").then(|| PathBuf::from("/u/.local/bin/eb"));
@@ -1018,6 +1021,8 @@ mod tests {
         }
     }
 
+    // Written with Unix paths.
+    #[cfg(unix)]
     #[test]
     fn a_project_exports_only_what_holds_for_the_team() {
         let agent = |c: &str| c.starts_with("claude");

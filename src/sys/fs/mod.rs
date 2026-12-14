@@ -24,10 +24,10 @@ pub struct FileId {
 }
 
 impl FileId {
-    /// The file `meta` is of.
-    pub fn of(meta: &Metadata) -> Self {
-        let (device, inode) = imp::id(meta);
-        Self { device, inode }
+    /// The file `file` is.
+    pub fn of(file: &File) -> io::Result<Self> {
+        let (device, inode) = imp::id(file)?;
+        Ok(Self { device, inode })
     }
 
     /// Its number on its file system, which another file there may get
@@ -93,6 +93,28 @@ pub fn copy_attrs(from: &Path, to: &File) {
     imp::copy_attrs(from, to)
 }
 
+/// `path` with no `.`, `..` or symbolic link on the way, absolute. On
+/// Windows in the plain `C:\x` form where that holds the same path, not
+/// `\\?\C:\x`, which git and many programs can't take.
+pub fn canonical(path: impl AsRef<Path>) -> io::Result<std::path::PathBuf> {
+    #[allow(clippy::disallowed_methods, reason = "the one call")]
+    let path = std::fs::canonicalize(path)?;
+    Ok(imp::plain(path))
+}
+
+/// Open log `path` to add to its end, made if missing, for child processes
+/// to write to as well. Git Bash's programs can't write to a Windows file
+/// opened only to append, so there it is opened to write at its end.
+pub fn open_log(path: &Path) -> io::Result<File> {
+    imp::open_log(path)
+}
+
+/// Remove symbolic link `path`, not what it leads to. On Windows a link
+/// to a folder is a folder of its own kind, which only `remove_dir` takes.
+pub fn remove_link(path: &Path) -> io::Result<()> {
+    imp::remove_link(path)
+}
+
 /// Rename `from` over `to`, replacing it whole. Windows refuses a moment
 /// while another rename replaces the same file; this waits that out.
 pub fn replace(from: &Path, to: &Path) -> io::Result<()> {
@@ -143,15 +165,31 @@ mod tests {
         private(OpenOptions::new().write(true).create(true))
             .open(&file)
             .unwrap();
+        // Windows has no executable bit: every file counts as one.
+        #[cfg(unix)]
         assert!(!is_executable(&file.metadata().unwrap()));
         make_executable(&file).unwrap();
         let meta = file.metadata().unwrap();
         assert!(is_executable(&meta) && owner_can_run(&meta));
         make_private(&file).unwrap();
+        #[cfg(unix)]
         assert!(!is_executable(&file.metadata().unwrap()));
         link(&file, &dir.join("l")).unwrap();
-        let through = std::fs::metadata(dir.join("l")).unwrap();
-        assert_eq!(FileId::of(&through), FileId::of(&meta));
+        let id = |path: &Path| FileId::of(&File::open(path).unwrap()).unwrap();
+        let before = id(&file);
+        assert_eq!(id(&dir.join("l")), before);
+        // A file put in place of another is another file.
+        std::fs::rename(&file, dir.join("a/old")).unwrap();
+        std::fs::write(&file, "").unwrap();
+        assert_ne!(id(&file), before);
+        // A log is added to at its end.
+        std::fs::write(dir.join("log"), "a").unwrap();
+        std::io::Write::write_all(&mut open_log(&dir.join("log")).unwrap(), b"b").unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("log")).unwrap(), "ab");
+        // A link to a folder goes, and the folder stays.
+        link(&dir.join("a/b"), &dir.join("lb")).unwrap();
+        remove_link(&dir.join("lb")).unwrap();
+        assert!(dir.join("lb").symlink_metadata().is_err() && dir.join("a/b").is_dir());
         assert_eq!(links(&meta), 1);
         let _ = std::fs::remove_dir_all(dir);
     }

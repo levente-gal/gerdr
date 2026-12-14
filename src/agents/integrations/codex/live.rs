@@ -79,7 +79,7 @@ pub fn install(home: &Path) -> Vec<Result<Option<Changed>, String>> {
         // (probed): trust both.
         .and_then(|text| {
             let mut all = trusts(&hooks_path, &text, &command)?;
-            if let Ok(real) = hooks_path.canonicalize()
+            if let Ok(real) = crate::sys::fs::canonical(&hooks_path)
                 && real != hooks_path
             {
                 all.extend(trusts(&real, &text, &command)?);
@@ -387,7 +387,9 @@ mod tests {
         let done = install(&dir.join("link"));
         assert!(done.iter().all(Result::is_ok), "{done:?}");
         let config = std::fs::read_to_string(dir.join("real/.codex/config.toml")).unwrap();
-        let real = dir.canonicalize().unwrap().join("real/.codex/hooks.json");
+        let real = crate::sys::fs::canonical(&dir)
+            .unwrap()
+            .join("real/.codex/hooks.json");
         for hooks in [dir.join("link/.codex/hooks.json"), real] {
             let key = format!("{}:permission_request:0:0", hooks.display());
             assert!(config.contains(&key), "{key} in {config}");

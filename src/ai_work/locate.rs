@@ -514,6 +514,8 @@ pub(crate) mod tests {
         assert!(script(&chat(AgentKind::OpenCode, None, 0, &[])).is_none());
     }
 
+    // Its script runs on a Linux machine there.
+    #[cfg(unix)]
     #[test]
     fn the_scripts_run_in_sh() {
         let home = scratch("locate-script");

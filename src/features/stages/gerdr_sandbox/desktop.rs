@@ -24,7 +24,9 @@ impl Gerdr {
         if !is_local_page(command) {
             return None;
         }
-        let same = |a: &Path, b: &Path| a == b || a.canonicalize().ok() == b.canonicalize().ok();
+        let same = |a: &Path, b: &Path| {
+            a == b || crate::sys::fs::canonical(a).ok() == crate::sys::fs::canonical(b).ok()
+        };
         // Seen from a machine that runs it for another's feature, it is here too.
         let feature = (self.view.features.all.values().flatten())
             .chain(self.view.features.viewed.values().flatten())

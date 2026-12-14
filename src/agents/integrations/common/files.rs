@@ -17,8 +17,9 @@ use crate::{chat::parse::Reader, sys::fs::FileId};
 pub type Stamp = (FileId, Option<SystemTime>, u64);
 
 pub fn stamp(path: &Path) -> std::io::Result<Stamp> {
-    let meta = std::fs::metadata(path)?;
-    Ok((FileId::of(&meta), meta.modified().ok(), meta.len()))
+    let file = std::fs::File::open(path)?;
+    let meta = file.metadata()?;
+    Ok((FileId::of(&file)?, meta.modified().ok(), meta.len()))
 }
 
 /// How database `path` and its WAL are now; an error when the database

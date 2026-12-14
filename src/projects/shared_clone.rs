@@ -188,7 +188,7 @@ impl Gerdr {
             return;
         };
         let parent = c.folder.parent().map(Path::to_path_buf).unwrap_or_default();
-        let canon = parent.canonicalize().unwrap_or(parent.clone());
+        let canon = crate::sys::fs::canonical(&parent).unwrap_or(parent.clone());
         let Some(w) = (self.workspaces.iter()).position(|ws| ws.dir == parent || ws.dir == canon)
         else {
             return;

@@ -983,8 +983,8 @@ fn citation_holds(evidence: &Evidence, repos: &[(String, PathBuf)]) -> bool {
         return false;
     };
     let (Ok(root), Ok(path)) = (
-        worktree.canonicalize(),
-        worktree.join(&evidence.file).canonicalize(),
+        crate::sys::fs::canonical(worktree),
+        crate::sys::fs::canonical(worktree.join(&evidence.file)),
     ) else {
         return false;
     };

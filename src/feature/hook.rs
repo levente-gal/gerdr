@@ -194,10 +194,8 @@ fn hooks_dir(worktree: &Path) -> Result<PathBuf, String> {
 
 /// Whether git tracks `path` in `worktree`; a path outside it isn't.
 fn tracked(worktree: &Path, path: &Path) -> bool {
-    let top = worktree
-        .canonicalize()
-        .unwrap_or_else(|_| worktree.to_path_buf());
-    let full = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let top = crate::sys::fs::canonical(worktree).unwrap_or_else(|_| worktree.to_path_buf());
+    let full = crate::sys::fs::canonical(path).unwrap_or_else(|_| path.to_path_buf());
     let Ok(rel) = full.strip_prefix(&top) else {
         return false;
     };
