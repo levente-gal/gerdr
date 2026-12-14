@@ -36,6 +36,8 @@ struct PhoneButton {
     tone: Option<&'static str>,
     asks: Option<&'static str>,
     value: String,
+    /// The feature tab's key pressing it now, as its table writes it.
+    key: Option<&'static str>,
 }
 
 impl PhoneButton {
@@ -49,6 +51,7 @@ impl PhoneButton {
             why: None,
             tone: None,
             value: String::new(),
+            key: None,
         }
     }
 
@@ -69,6 +72,7 @@ impl PhoneButton {
             "quick": self.outcome.facts().phone.quick(),
             "asks": self.asks,
             "value": self.value,
+            "key": self.key.and_then(crate::keys::web_chord),
         })
     }
 }
@@ -1053,6 +1057,21 @@ impl crate::flow::view::View {
             let has = |b: &Option<PhoneButton>| b.as_ref().is_some_and(|b| b.outcome == approve);
             if !buttons.iter().any(has) {
                 extra.push((None, PhoneButton::new("Approve", approve, true)));
+            }
+        }
+        // Each button's key, as the desktop's `⋯` menu finds a row's.
+        let mut buttons = buttons;
+        {
+            let slugs = self.listed_slugs(project);
+            let plan = super::page_state::planned_checks(projects, feature);
+            let notes = super::rows::notes_of(probe);
+            let tab = super::keys::TabCtx::new(
+                &panel, feature, shown, &slugs, ctx, &plan, &ship_rows, notes, None,
+            )
+            .on_rail();
+            let all = (buttons.iter_mut().flatten()).chain(extra.iter_mut().map(|(_, b)| b));
+            for b in all {
+                b.key = tab.chord_of(&b.outcome);
             }
         }
         Some(PhonePage {

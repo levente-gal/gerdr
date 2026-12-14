@@ -561,6 +561,7 @@ fn answer(target: &str, icons: &Icons) -> Reply {
         "/git.js" => Reply::ok("text/javascript; charset=utf-8", shell::GIT_JS),
         "/settings.js" => Reply::ok("text/javascript; charset=utf-8", shell::SETTINGS_JS),
         "/new.js" => Reply::ok("text/javascript; charset=utf-8", shell::NEW_JS),
+        "/keys.js" => Reply::ok("text/javascript; charset=utf-8", shell::KEYS_JS),
         "/feature.css" => Reply::ok("text/css; charset=utf-8", shell::FEATURE_CSS),
         "/m" => home_page::get(),
         "/go" => home_page::go(target.split_once('?').map_or("", |(_, q)| q)),

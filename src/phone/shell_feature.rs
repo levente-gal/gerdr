@@ -7,6 +7,7 @@ use maud::{Markup, PreEscaped, html};
 use serde_json::Value;
 
 use super::shell::{Look, Place, Tab, text};
+use crate::git::worktrees::diff;
 use super::{encode, parse_query};
 use crate::sys::clock::ago;
 
@@ -286,10 +287,17 @@ fn button(b: &Value, cls: &str) -> Markup {
         (!cls.is_empty()).then_some(cls),
     ];
     let classes: Vec<&str> = classes.into_iter().flatten().collect();
+    // Its key on hover only, never on it (checklist K7).
+    let key = b["key"]["label"].as_str();
+    let tip = match (held.then(|| text(&b["why"])), key) {
+        (Some(why), Some(k)) => Some(format!("{why} ({k})")),
+        (why, k) => why.or(k).map(str::to_owned),
+    };
     html! {
         button class=(classes.join(" ")) data-press=(text(&b["id"]))
             data-asks=[asks] data-value=[asks.map(|_| text(&b["value"]))]
-            title=[held.then(|| text(&b["why"]))] aria-disabled=[held.then_some("true")]
+            data-chord=[key.map(|_| b["key"].to_string())]
+            title=[tip] aria-disabled=[held.then_some("true")]
             disabled[b["off"] == true && !held] {
             (label) (dots)
         }
@@ -437,12 +445,18 @@ fn doc_page(f: &Value, name: &str, back: &str, links: &Links) -> Markup {
         } @else {
             @if let Some(why) = d["reviewError"].as_str() { p.error.small { (why) } }
             @if w.is_object() {
+                // The keys of the desktop's review of a file.
+                @let k = |hint| super::shell::keyed(hint, None);
                 div.buttons.doc-acts data-doc=(name) {
-                    button.primary data-docact="approve" { (text(&w["approve"])) }
-                    button data-docact="back" data-field=(text(&w["sendBackField"])) { (text(&w["sendBack"])) "…" }
-                    button data-docact="file" data-field=(text(&w["field"])) { (text(&w["file"])) "…" }
+                    @let (key, tip) = k(diff::APPROVE_KEY);
+                    button.primary data-docact="approve" data-chord=[key] title=[tip] { (text(&w["approve"])) }
+                    @let (key, tip) = k(diff::SEND_BACK_KEY);
+                    button data-docact="back" data-field=(text(&w["sendBackField"])) data-chord=[key] title=[tip] { (text(&w["sendBack"])) "…" }
+                    @let (key, tip) = k(crate::git::diff_view::button_chord(crate::chrome::ReposButton::CommentFile));
+                    button data-docact="file" data-field=(text(&w["field"])) data-chord=[key] title=[tip] { (text(&w["file"])) "…" }
                     @if d["review"]["own"] == true {
-                        button data-docact="clear" data-ask=(text(&w["clearAsk"])) { (text(&w["clear"])) "…" }
+                        @let (key, tip) = k(crate::git::repos::CLEAR_REVIEW_KEY);
+                        button data-docact="clear" data-ask=(text(&w["clearAsk"])) data-chord=[key] title=[tip] { (text(&w["clear"])) "…" }
                     }
                 }
             }
@@ -1026,6 +1040,13 @@ mod tests {
         assert!(!held.contains("disabled>"), "{held}");
         let off = button(&json!({ "id": "X", "label": "X", "off": true }), "").into_string();
         assert!(off.contains(" disabled"), "{off}");
+        // Its key in its tooltip and for keys.js, never in its label.
+        let key = json!({ "code": "Enter", "ctrl": true, "alt": false, "shift": false, "label": "Ctrl+Enter" });
+        let keyed = button(&json!({ "id": "Go", "label": "Approve", "key": key }), "").into_string();
+        assert!(keyed.contains(r#"title="Ctrl+Enter""#) && keyed.contains("data-chord=\"{&quot;"), "{keyed}");
+        assert!(keyed.contains(">Approve</button>"), "{keyed}");
+        let held = json!({ "id": "P", "label": "Mark passed", "off": true, "why": "2 left", "key": key });
+        assert!(button(&held, "").into_string().contains(r#"title="2 left (Ctrl+Enter)""#));
     }
 
     #[test]

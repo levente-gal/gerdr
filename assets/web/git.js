@@ -50,8 +50,9 @@ document.addEventListener('input', (e) => {
   typed = setTimeout(() => post({}), 300);
 });
 
-// The browser's own: never the panel's.
-const BROWSER = new Set(['l', 't', 'w', 'n', 'Tab', 'PageUp', 'PageDown']);
+// The browser's own, which a page can't take (Ctrl+N: Ctrl+S, then a
+// name, creates the branch too).
+const BROWSER = new Set(['t', 'w', 'n', 'Tab', 'PageUp', 'PageDown']);
 const MODS = new Set(['Shift', 'Control', 'Alt', 'Meta', 'AltGraph', 'CapsLock']);
 
 document.addEventListener('keydown', (e) => {

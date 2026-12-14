@@ -73,9 +73,30 @@ gerdr sends the notifications itself, through `curl` to the push service of the 
 
 ## Keys
 
-The Git tab takes the desktop git panel's keys while it is open, except the chords the browser keeps (Ctrl+L, Ctrl+P, Ctrl+R, Ctrl+W, Ctrl+T). Elsewhere `Esc` closes a sheet or a question; the rest of the page has no keys yet.
+The wide page takes the desktop's prefix (Ctrl+B, or the config file's `[keys] prefix`), then the desktop's key for the action, as the config file sets it. That works in fields too; a small note says the prefix is waiting, and `Esc` cancels it. What the web runs:
 
-Buttons have no keys: they show their labels.
+- `N` / `P`: the next / previous tab; `1`…`9`: that tab (Run is the first)
+- `Shift+X`: close the tab (Run stays open)
+- `Down` / `Up`: the next / previous workspace
+- `Left` / `Right`: back / forward
+- `G`: the Git tab; `.`: Settings; `Alt+N`: New feature
+- `Shift+F`: the sidebar's Features list
+- `?`: the keys, as a sheet
+
+The sidebar's links take the browser's own `Tab` and `Enter`. Git, Settings and New feature say their keys in their tooltips. The phone's shell (`/m`) has no keys.
+
+The Git tab takes the desktop git panel's keys while it is open, except the chords the browser keeps for itself (Ctrl+W, Ctrl+T, Ctrl+N, Ctrl+Tab, Ctrl+PgUp/PgDn). Ctrl+N's new branch is also Ctrl+S, typing its name, then Ctrl+Enter. Elsewhere `Esc` closes a sheet or a question.
+
+Inside a tab, a button takes the key the desktop gives what it does, read from the same key table:
+
+- The feature tab: each of its buttons the key gerdr's feature tab presses it with (Ctrl+Enter approves, Ctrl+R restarts the agent, Ctrl+Shift+U sets up, …), as its `⋯` menu shows a row's.
+- A file under review and Code review, as gerdr's diff has them: Approve `Ctrl+Enter`, Send back or Plan fixes `Ctrl+Shift+Enter`, Make fixes `Ctrl+Alt+Enter`, a comment on the whole file `Shift+C`, Clear review `Ctrl+Del`.
+- An agent's tab: Compact `Alt+Shift+C`, the model `Alt+Shift+A`, the effort `Alt+Shift+E`, Auto-approve `Alt+Shift+Y`, attaching files `Ctrl+O`.
+- Settings: Compare with the shared file `Ctrl+Alt+S`.
+
+On a field, a button or a link only a key with Ctrl or Alt presses a button: the rest is typing, or that one's own Enter or Space. Nothing is pressed while a question is open. A key the browser keeps is left off. The desktop's row keys (Up / Down, Enter on the selected row, Del twice) have no web page to move on: Settings, Run and the consoles take the browser's `Tab` and `Enter`, and an agent's `Shift+Tab` stays the browser's, so its mode is a press.
+
+Buttons have no keys on them: they show their labels, and their keys in their tooltips.
 
 ## Live
 

@@ -255,6 +255,7 @@ impl Facts {
                     | Action::Tasks
                     | Action::Machines
                     | Action::Features
+                    | Action::NewFeature
                     | Action::Repos
                     | Action::Worktrees
             ),

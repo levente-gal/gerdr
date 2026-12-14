@@ -29,6 +29,45 @@ pub(super) const FEATURE_JS: &str = include_str!("../../assets/web/feature.js");
 pub(super) const GIT_JS: &str = include_str!("../../assets/web/git.js");
 pub(super) const SETTINGS_JS: &str = include_str!("../../assets/web/settings.js");
 pub(super) const NEW_JS: &str = include_str!("../../assets/web/new.js");
+pub(super) const KEYS_JS: &str = include_str!("../../assets/web/keys.js");
+
+/// The desktop's actions a wide page runs after the prefix (keys.js), in
+/// its help's order: the rest mean nothing on the web.
+const WEB_ACTIONS: &[&str] = &[
+    "next-tab",
+    "previous-tab",
+    "go-to-tab-1",
+    "go-to-tab-2",
+    "go-to-tab-3",
+    "go-to-tab-4",
+    "go-to-tab-5",
+    "go-to-tab-6",
+    "go-to-tab-7",
+    "go-to-tab-8",
+    "go-to-tab-9",
+    "close-tab",
+    "next-workspace",
+    "previous-workspace",
+    "go-back",
+    "go-forward",
+    "repos",
+    "project-settings",
+    "features",
+    "new-feature",
+    "shortcuts",
+];
+
+/// The keys a wide page runs, as the config file has them now.
+fn web_keys() -> Value {
+    crate::keys::web_keys(&crate::config::load().keymap, WEB_ACTIONS)
+}
+
+/// The keys running `action` in `keys`, like "Ctrl+B G", for a tooltip.
+fn key_tip(keys: &Value, action: &str) -> Option<String> {
+    let prefix = keys["prefix"]["label"].as_str()?;
+    let key = (keys["keys"].as_array()?.iter()).find(|k| k["action"] == action)?;
+    Some(format!("{prefix} {}", key["label"].as_str()?))
+}
 pub(super) const HOME_JS: &str = include_str!("../../assets/web/home.js");
 /// The old page's look, for a feature or Settings tab's parts: nested under
 /// them, its rules reach nothing else of the shell.
@@ -302,6 +341,19 @@ pub(super) fn act(target: &str, body: &[u8]) -> Reply {
     Reply::ok("text/event-stream", out)
 }
 
+/// A desktop key as its table writes it ("Ctrl+Enter"), for a button:
+/// `data-chord`, which keys.js presses, and its tooltip, `why` first
+/// when it has one (checklist K7: on hover, never on the button).
+pub(super) fn keyed(hint: &str, why: Option<&str>) -> (Option<String>, Option<String>) {
+    let key = crate::keys::web_chord(hint);
+    let label = key.as_ref().and_then(|k| k["label"].as_str());
+    let tip = match (why, label) {
+        (Some(why), Some(k)) => Some(format!("{why} ({k})")),
+        (why, k) => why.or(k).map(str::to_owned),
+    };
+    (key.map(|k| k.to_string()), tip)
+}
+
 pub(super) fn text(value: &Value) -> &str {
     value.as_str().unwrap_or_default()
 }
@@ -381,6 +433,17 @@ fn page(place: &Place, name: &str, regions: Vec<Region>) -> Markup {
         place.path(),
         place.look.query(),
     );
+    // The phone's shell is touched, not typed: it gets no keys.
+    let keys = (!place.mobile).then(|| web_keys().to_string());
+    let go = (!place.mobile && place.workspace.is_some()).then(|| {
+        let at = |tab| place.with(Some(tab)).path();
+        serde_json::json!({
+            "repos": at(Tab::Git),
+            "project-settings": at(Tab::Settings),
+            "new-feature": at(Tab::New),
+        })
+        .to_string()
+    });
     html! {
         (DOCTYPE)
         html lang="en" {
@@ -398,8 +461,10 @@ fn page(place: &Place, name: &str, regions: Vec<Region>) -> Markup {
                 script type="module" src="/git.js" {}
                 script type="module" src="/settings.js" {}
                 script type="module" src="/new.js" {}
+                @if !place.mobile { script type="module" src="/keys.js" {} }
             }
-            body.mobile[place.mobile] data-signals:tabs="[]" data-signals:gc="''" data-init=(init) {
+            body.mobile[place.mobile] data-signals:tabs="[]" data-signals:gc="''" data-init=(init)
+                data-keys=[keys] data-go=[go] {
                 header {
                     @match (place.mobile, &place.workspace) {
                         (true, Some(_)) => a.quiet-chip href=(Place { workspace: None, tab: None, ..place.clone() }.path()) { "‹ Workspaces" },
@@ -657,17 +722,23 @@ fn tabs_region(place: &Place, tabs: &[Tab], commands: &[Value], space: Option<&S
         Tab::New => Some("New feature".to_owned()),
     };
     let on = |tab: Option<&Tab>| (place.tab.as_ref() == tab).then_some("page");
+    // What a tab's tooltip says, with the keys opening it on a wide page.
+    let keys = (!place.mobile).then(web_keys).unwrap_or_default();
+    let tip = |what: &str, action: &str| match key_tip(&keys, action) {
+        Some(key) => format!("{what} ({key})"),
+        None => what.to_owned(),
+    };
     let html = html! {
         nav #tabs aria-label="Tabs" {
             a.tab.on[place.tab.is_none()] href=(place.with(None).path()) aria-current=[on(None)] { "Run" }
             @if !open.contains(&&Tab::Git) && space.is_some() {
-                a.tab.add href=(place.with(Some(Tab::Git)).path()) title="The project's repositories" { "Git" }
+                a.tab.add href=(place.with(Some(Tab::Git)).path()) title=(tip("The project's repositories", "repos")) { "Git" }
             }
             @if !open.contains(&&Tab::Settings) && space.is_some() {
-                a.tab.add href=(place.with(Some(Tab::Settings)).path()) title="The project's settings" { "Settings" }
+                a.tab.add href=(place.with(Some(Tab::Settings)).path()) title=(tip("The project's settings", "project-settings")) { "Settings" }
             }
             @if !open.contains(&&Tab::New) && space.is_some() {
-                a.tab.add href=(place.with(Some(Tab::New)).path()) title="Start a new feature" { "New feature" }
+                a.tab.add href=(place.with(Some(Tab::New)).path()) title=(tip("Start a new feature", "new-feature")) { "New feature" }
             }
             @for tab in open {
                 @if let Some(full) = name(tab) {
@@ -1127,6 +1198,22 @@ mod tests {
         let html = page(&phone, "x", Vec::new()).into_string();
         assert!(html.contains("@get('/m/my-app/g%201/console/c1/events')") && !html.contains("matchMedia"), "{html}");
         assert!(html.contains("<body class=\"mobile\"") && html.contains("href=\"/m/my-app\">‹ Workspaces"), "{html}");
+    }
+
+    #[test]
+    fn a_wide_page_gets_the_prefix_keys_and_where_they_go_and_the_phone_none() {
+        let at = Place { project: "my-app".into(), workspace: Some("g 1".into()), ..Place::default() };
+        let html = page(&at, "x", Vec::new()).into_string();
+        assert!(html.contains("src=\"/keys.js\"") && html.contains("data-keys=\"{&quot;keys&quot;:["), "{html}");
+        assert!(html.contains("&quot;repos&quot;:&quot;/p/my-app/g%201/git/repos&quot;"), "{html}");
+        // No workspace: nothing for Git, Settings or New feature to open in.
+        let bare = page(&Place { project: "my-app".into(), ..Place::default() }, "x", Vec::new()).into_string();
+        assert!(bare.contains("data-keys") && !bare.contains("data-go"), "{bare}");
+        let phone = page(&Place { mobile: true, ..at }, "x", Vec::new()).into_string();
+        assert!(!phone.contains("keys.js") && !phone.contains("data-keys") && !phone.contains("data-go"), "{phone}");
+        let keys = serde_json::json!({ "prefix": { "label": "Ctrl+B" }, "keys": [{ "action": "repos", "label": "G" }] });
+        assert_eq!(key_tip(&keys, "repos").as_deref(), Some("Ctrl+B G"));
+        assert_eq!(key_tip(&keys, "features"), None);
     }
 
 }

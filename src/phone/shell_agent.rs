@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use maud::{Markup, PreEscaped, html};
 use serde_json::{Value, json};
 
+use crate::chat::view;
 use super::{
     Reply, encode,
     shell::{DEPTHS, Look, Place, patch, said_html, text},
@@ -101,7 +102,9 @@ fn body(place: &Place, pane: &str, page: &Value) -> Markup {
             div.files hidden {}
             ul.slash hidden {}
             form.say {
-                button.attach.quiet-chip type="button" aria-label="Attach files" { "+" }
+                @let (key, tip) = chord(view::ATTACH_KEYS);
+                button.attach.quiet-chip type="button" aria-label="Attach files" data-chord=[key]
+                    title=[tip.map(|k| format!("Attach files ({k})"))] { "+" }
                 input.attach-file type="file" multiple hidden;
                 textarea rows="2" aria-label="Reply to the agent" placeholder="Reply to the agent" {}
                 button.go type="submit" { "Send" }
@@ -129,6 +132,9 @@ fn controls(go: &dyn Fn(&str, &str) -> String, page: &Value, held: bool) -> Mark
     let efforts: Vec<(&str, &str)> =
         (page["efforts"].as_array().into_iter().flatten()).map(|e| (text(e), text(e))).collect();
     let compact = page["compact"] == true && !held;
+    let (compact_key, compact_tip) = chord(view::COMPACT_KEYS);
+    let (model_key, model_tip) = chord(view::MODEL_KEYS);
+    let (auto_key, auto_tip) = chord(view::AUTO_KEYS);
     let auto = page["auto_approve"].as_str();
     html! {
         div.modes-row {
@@ -147,7 +153,8 @@ fn controls(go: &dyn Fn(&str, &str) -> String, page: &Value, held: bool) -> Mark
                 span.context.over[page["context_over"] == true] { (context) }
             }
             @if compact {
-                button.quiet-chip type="button" data-on:click=(go("compact", "1")) { "Compact" }
+                button.quiet-chip type="button" data-chord=[compact_key] title=[compact_tip]
+                    data-on:click=(go("compact", "1")) { "Compact" }
                 details.menu data-preserve-attr="open" {
                     summary.quiet-chip aria-label="Send how" {
                         (if page["compact_first"] == true { "Compact and send" } else { "Send" }) " ▾"
@@ -161,14 +168,15 @@ fn controls(go: &dyn Fn(&str, &str) -> String, page: &Value, held: bool) -> Mark
             @if !models.is_empty() {
                 (list(go, "model", page["model"].as_str().unwrap_or("Model"), &models, text(&page["model_id"])))
             } @else if page["menu"] == true {
-                button.quiet-chip type="button" data-on:click=(go("menu", "1")) { (page["model"].as_str().unwrap_or("Model")) " ▾" }
+                button.quiet-chip type="button" data-chord=[model_key] title=[model_tip]
+                    data-on:click=(go("menu", "1")) { (page["model"].as_str().unwrap_or("Model")) " ▾" }
             }
             @if !efforts.is_empty() {
                 (list(go, "effort", page["effort"].as_str().unwrap_or("Effort"), &efforts, text(&page["effort"])))
             }
             @if let Some(auto) = auto {
                 // A press turns it on from off, else off.
-                button.quiet-chip.over[auto == "on"] type="button"
+                button.quiet-chip.over[auto == "on"] type="button" data-chord=[auto_key] title=[auto_tip]
                     data-on:click=(go("auto_approve", if auto == "off" { "on" } else { "off" })) {
                     "Auto-approve " (if auto == "unknown" { "?" } else { auto })
                 }
@@ -177,12 +185,20 @@ fn controls(go: &dyn Fn(&str, &str) -> String, page: &Value, held: bool) -> Mark
     }
 }
 
+/// The key of a chat key table's one row (`chat::view`), as keys.js
+/// presses it, and its label for the tooltip (checklist K7).
+fn chord(table: &[crate::ui::key_table::Binding<(), ()>]) -> (Option<String>, Option<String>) {
+    super::shell::keyed(table.first().map_or("", |b| b.chord), None)
+}
+
 /// gerdr's list of an agent's models or efforts, typed to it as its own
 /// `/model` or `/effort` when one is picked.
 fn list(go: &dyn Fn(&str, &str) -> String, what: &str, label: &str, rows: &[(&str, &str)], now: &str) -> Markup {
     html! {
         details.menu data-list=(what) data-preserve-attr="open" {
-            summary.quiet-chip aria-label=(if what == "model" { "Model" } else { "Effort" }) { (label) " ▾" }
+            @let (key, tip) = chord(if what == "model" { view::MODEL_KEYS } else { view::EFFORT_KEYS });
+            summary.quiet-chip aria-label=(if what == "model" { "Model" } else { "Effort" })
+                data-chord=[key] title=[tip] { (label) " ▾" }
             // shortcut: kept as first drawn so the search holds; a list
             // that changes meanwhile shows on the next page load.
             div.menu-list data-ignore-morph {
@@ -559,6 +575,11 @@ mod tests {
         assert!(html.contains("data-text=\"run &lt;tests&gt;\"") && html.contains("Typed &lt;x&gt;"), "{html}");
         assert!(html.contains("id=\"side-2\"") && html.contains("why &lt;y&gt;") && html.contains("1 earlier side question<"), "{html}");
         assert!(html.contains("answering on the side") && html.contains("do=key&amp;v=esc"), "{html}");
+        // The chat's keys, as gerdr's chat has them: in tooltips, for keys.js.
+        for tip in ["title=\"Alt+Shift+C\"", "title=\"Alt+Shift+A\"", "title=\"Alt+Shift+E\"", "title=\"Alt+Shift+Y\"", "Attach files (Ctrl+O)"] {
+            assert!(html.contains(tip), "{tip} {html}");
+        }
+        assert_eq!(html.matches("data-chord=").count(), 5, "{html}");
         let held = json!({ "label": "c", "chat": [], "compact": true, "held": true });
         let html = body(&at("p", "x", Look::default()), "x", &held).into_string();
         assert!(html.contains("Sends after compacting") && html.contains("data-take-back"), "{html}");

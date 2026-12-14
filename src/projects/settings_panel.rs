@@ -104,6 +104,14 @@ struct KeyCtx {
     removable: bool,
 }
 
+/// The key comparing with the shared file (also its button on the web).
+pub(crate) fn compare_chord() -> &'static str {
+    let ctx = KeyCtx { searching: false, on_list: true, removable: false };
+    (KEYS.iter())
+        .find(|b| (b.does)(&ctx) == Some(Key::Compare))
+        .map_or("", |b| b.chord)
+}
+
 /// The panel's keys: the handler, the footer and F1 read them.
 const KEYS: &[Binding<KeyCtx, Key>] = &[
     Binding {

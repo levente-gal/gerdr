@@ -808,6 +808,13 @@ const DIFF_KEYS: &[Binding<(), DiffKey>] = &[
 /// there (`detail_press`): checking a file in the repositories panel marks
 /// it viewed in a code review; a finding is a feature's
 /// (`FeatureOf::keys`), a page a file under review's.
+/// The diff's key pressing `button` (`HOST_KEYS`), as a web page shows it.
+pub(crate) fn button_chord(button: ReposButton) -> &'static str {
+    (HOST_KEYS.iter())
+        .find(|b| (b.does)(&()) == Some(DiffKey::Button(button)))
+        .map_or("", |b| b.chord)
+}
+
 const HOST_KEYS: &[Binding<(), DiffKey>] = &[
     key!(
         "Space",

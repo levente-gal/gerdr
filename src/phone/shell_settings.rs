@@ -168,7 +168,8 @@ fn pages(d: &Value, page: &str, to: &dyn Fn(&[Value]) -> String) -> Markup {
                         @if let Some(tag) = x["tag"].as_str() { " " span.quiet.small { (tag) } }
                     }
                 }
-                button.compare type="button" data-compare { "Compare with the shared file" }
+                @let (key, tip) = super::shell::keyed(crate::projects::settings_panel::compare_chord(), None);
+                button.compare type="button" data-compare data-chord=[key] title=[tip] { "Compare with the shared file" }
             }
             section {
                 h2 { (text(&shown["title"])) }
@@ -339,6 +340,8 @@ mod tests {
         assert!(html.contains(r#"class="field" type="button" data-setting="0.1" data-how="edit" aria-label="Model: opus""#), "{html}");
         assert!(html.contains(r#"class="more""#), "{html}");
         assert!(html.contains(r#"<script id="set-data" type="application/json" data-at="0">"#), "{html}");
+        // Compare's key, as the desktop settings have it, on hover only.
+        assert!(html.contains(r#"title="Ctrl+Alt+S">Compare with the shared file"#), "{html}");
     }
 
     #[test]
