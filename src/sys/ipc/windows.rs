@@ -14,7 +14,7 @@ use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::Path;
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, Mutex, RwLock, mpsc};
 use std::time::Duration;
 use windows_sys::Win32::Foundation::{
     ERROR_ACCESS_DENIED, ERROR_BROKEN_PIPE, ERROR_FILE_NOT_FOUND, ERROR_IO_PENDING,
@@ -35,7 +35,7 @@ use windows_sys::Win32::Storage::FileSystem::{
 };
 use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 use windows_sys::Win32::System::Pipes::{
-    ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_BYTE,
+    ConnectNamedPipe, CreateNamedPipeW, PIPE_READMODE_BYTE,
     PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
     WaitNamedPipeW,
 };
@@ -230,7 +230,9 @@ fn timeout_ms(timeout: Option<Duration>) -> io::Result<u64> {
 
 #[derive(Debug)]
 struct Pipe {
-    handle: OwnedHandle,
+    /// Closed by a shutdown that ends writing, so the other end reads the end.
+    /// Each call holds it shared while it runs.
+    handle: RwLock<Option<OwnedHandle>>,
     read_ms: AtomicU64,
     write_ms: AtomicU64,
     nonblocking: AtomicBool,
@@ -248,6 +250,17 @@ impl Pipe {
             ms => ms as u32,
         }
     }
+
+    /// Runs `call` on the handle, or gives `None` once `shut` is set or the
+    /// handle is closed.
+    fn with<T>(&self, shut: &AtomicBool, call: impl FnOnce(HANDLE) -> T) -> Option<T> {
+        let handle = self.handle.read().unwrap_or_else(|e| e.into_inner());
+        let handle = handle.as_ref()?;
+        if shut.load(Ordering::Relaxed) {
+            return None;
+        }
+        Some(call(handle.as_raw_handle()))
+    }
 }
 
 /// One end of a connected pipe. Its clones share the pipe, its timeouts and
@@ -258,7 +271,7 @@ pub(crate) struct Stream(Arc<Pipe>);
 impl Stream {
     fn of(handle: OwnedHandle) -> Self {
         Self(Arc::new(Pipe {
-            handle,
+            handle: RwLock::new(Some(handle)),
             read_ms: AtomicU64::new(NO_TIMEOUT),
             write_ms: AtomicU64::new(NO_TIMEOUT),
             nonblocking: AtomicBool::new(false),
@@ -350,31 +363,55 @@ impl Stream {
         Ok(())
     }
 
-    /// Ends reading or writing here, waking a clone blocked on it. The other
-    /// end sees the pipe end only once every clone of this one is dropped.
+    /// Ends reading or writing here, waking a clone blocked on it. Ending
+    /// writing closes the pipe, so the other end reads the end as on Linux.
+    /// shortcut: a pipe can't be half closed, so `Write` alone also ends
+    /// reading here; no caller shuts only writing yet.
     pub(crate) fn shutdown(&self, how: Shutdown) -> io::Result<()> {
+        let pipe = &self.0;
         if matches!(how, Shutdown::Read | Shutdown::Both) {
-            self.0.shut_read.store(true, Ordering::Relaxed);
+            pipe.shut_read.store(true, Ordering::Relaxed);
         }
         if matches!(how, Shutdown::Write | Shutdown::Both) {
-            self.0.shut_write.store(true, Ordering::Relaxed);
+            pipe.shut_write.store(true, Ordering::Relaxed);
         }
-        // SAFETY: cancels the calls of every clone; each then sees the flags.
-        unsafe { CancelIoEx(self.0.handle.as_raw_handle(), null()) };
-        Ok(())
+        let cancel = || {
+            let handle = pipe.handle.read().unwrap_or_else(|e| e.into_inner());
+            if let Some(handle) = handle.as_ref() {
+                // SAFETY: cancels the calls of every clone; each then sees the flags.
+                unsafe { CancelIoEx(handle.as_raw_handle(), null()) };
+            }
+        };
+        if !pipe.shut_write.load(Ordering::Relaxed) {
+            cancel();
+            return Ok(());
+        }
+        // A call that checked the flags just before they were set may start
+        // after a cancel: cancel again until every call has let go.
+        loop {
+            cancel();
+            if let Ok(mut handle) = pipe.handle.try_write() {
+                handle.take();
+                return Ok(());
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
     }
 
     fn read_into(&self, buf: &mut [u8]) -> io::Result<usize> {
         let pipe = &self.0;
-        if buf.is_empty() || pipe.shut_read.load(Ordering::Relaxed) {
+        if buf.is_empty() {
             return Ok(0);
         }
-        let handle = pipe.handle.as_raw_handle();
         let len = buf.len().min(u32::MAX as usize) as u32;
-        // SAFETY: `overlapped` waits for the read to end before `buf` goes.
-        let read = overlapped(handle, pipe.wait_ms(&pipe.read_ms), |call| unsafe {
-            ReadFile(handle, buf.as_mut_ptr(), len, null_mut(), call)
+        let wait = pipe.wait_ms(&pipe.read_ms);
+        let read = pipe.with(&pipe.shut_read, |handle| {
+            // SAFETY: `overlapped` waits for the read to end before `buf` goes.
+            overlapped(handle, wait, |call| unsafe {
+                ReadFile(handle, buf.as_mut_ptr(), len, null_mut(), call)
+            })
         });
+        let Some(read) = read else { return Ok(0) };
         match read {
             Ok(done) => Ok(done as usize),
             Err(_) if pipe.shut_read.load(Ordering::Relaxed) => Ok(0),
@@ -388,18 +425,20 @@ impl Stream {
 
     fn write_from(&self, buf: &[u8]) -> io::Result<usize> {
         let pipe = &self.0;
-        if pipe.shut_write.load(Ordering::Relaxed) {
-            return Err(io::ErrorKind::BrokenPipe.into());
-        }
-        if buf.is_empty() {
-            return Ok(0);
-        }
-        let handle = pipe.handle.as_raw_handle();
         let len = buf.len().min(u32::MAX as usize) as u32;
-        // SAFETY: `overlapped` waits for the write to end before `buf` goes.
-        let wrote = overlapped(handle, pipe.wait_ms(&pipe.write_ms), |call| unsafe {
-            WriteFile(handle, buf.as_ptr(), len, null_mut(), call)
+        let wait = pipe.wait_ms(&pipe.write_ms);
+        let wrote = pipe.with(&pipe.shut_write, |handle| {
+            if buf.is_empty() {
+                return Ok(0);
+            }
+            // SAFETY: `overlapped` waits for the write to end before `buf` goes.
+            overlapped(handle, wait, |call| unsafe {
+                WriteFile(handle, buf.as_ptr(), len, null_mut(), call)
+            })
         });
+        let Some(wrote) = wrote else {
+            return Err(io::ErrorKind::BrokenPipe.into());
+        };
         match wrote {
             Err(_) if pipe.shut_write.load(Ordering::Relaxed) => {
                 Err(io::ErrorKind::BrokenPipe.into())
@@ -456,8 +495,14 @@ pub(crate) struct Listener(Arc<Listening>);
 impl Listener {
     pub(crate) fn bind(path: &Path) -> io::Result<Self> {
         let name = pipe_name(path);
-        let first = instance(&name, true)?;
-        std::fs::File::create(path)?;
+        // A socket file already there is refused, as Linux refuses it.
+        std::fs::File::create_new(path).map_err(|err| match err.kind() {
+            io::ErrorKind::AlreadyExists => io::ErrorKind::AddrInUse.into(),
+            _ => err,
+        })?;
+        let first = instance(&name, true).inspect_err(|_| {
+            let _ = std::fs::remove_file(path);
+        })?;
         Ok(Self(Arc::new(Listening {
             name,
             next: Mutex::new(Some(first)),
@@ -468,38 +513,31 @@ impl Listener {
     pub(crate) fn accept(&self) -> io::Result<(Stream, ())> {
         let listening = &self.0;
         let mut next = listening.next.lock().unwrap_or_else(|e| e.into_inner());
-        loop {
-            let pipe = match next.take() {
-                Some(pipe) => pipe,
-                None => instance(&listening.name, false)?,
-            };
-            let handle = pipe.as_raw_handle();
-            let wait = if listening.nonblocking.load(Ordering::Relaxed) {
-                0
-            } else {
-                INFINITE
-            };
-            // SAFETY: the call's OVERLAPPED lives through `overlapped`.
-            let joined = overlapped(handle, wait, |call| unsafe { ConnectNamedPipe(handle, call) });
-            match joined {
-                Ok(_) => {}
-                Err(err) if is(&err, ERROR_PIPE_CONNECTED) => {}
-                // A client came and went before the call: free the end, again.
-                Err(err) if is(&err, ERROR_NO_DATA) => {
-                    // SAFETY: a server end of ours.
-                    unsafe { DisconnectNamedPipe(handle) };
-                    *next = Some(pipe);
-                    continue;
-                }
-                Err(err) => {
-                    *next = Some(pipe);
-                    return Err(err);
-                }
+        let pipe = match next.take() {
+            Some(pipe) => pipe,
+            None => instance(&listening.name, false)?,
+        };
+        let handle = pipe.as_raw_handle();
+        let wait = if listening.nonblocking.load(Ordering::Relaxed) {
+            0
+        } else {
+            INFINITE
+        };
+        // SAFETY: the call's OVERLAPPED lives through `overlapped`.
+        let joined = overlapped(handle, wait, |call| unsafe { ConnectNamedPipe(handle, call) });
+        match joined {
+            Ok(_) => {}
+            // ERROR_NO_DATA: the client came, wrote and hung up before the
+            // call. What it wrote is still there to read, then the end.
+            Err(err) if is(&err, ERROR_PIPE_CONNECTED) || is(&err, ERROR_NO_DATA) => {}
+            Err(err) => {
+                *next = Some(pipe);
+                return Err(err);
             }
-            // Failing here only leaves the next client to `accept` making one.
-            *next = instance(&listening.name, false).ok();
-            return Ok((Stream::of(pipe), ()));
         }
+        // Failing here only leaves the next client to `accept` making one.
+        *next = instance(&listening.name, false).ok();
+        Ok((Stream::of(pipe), ()))
     }
 
     pub(crate) fn set_nonblocking(&self, nonblocking: bool) -> io::Result<()> {
@@ -647,7 +685,7 @@ mod tests {
 
     #[test]
     fn a_read_times_out_and_shutdown_wakes_a_waiting_clone() {
-        let (a, _b) = Stream::pair().unwrap();
+        let (a, b) = Stream::pair().unwrap();
         a.set_read_timeout(Some(Duration::from_millis(50))).unwrap();
         let err = (&a).read(&mut [0; 4]).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::WouldBlock);
@@ -657,6 +695,7 @@ mod tests {
         std::thread::sleep(Duration::from_millis(50));
         a.shutdown(Shutdown::Both).unwrap();
         assert_eq!(waiting.join().unwrap(), 0, "the end of the stream");
+        assert_eq!((&b).read(&mut [0; 4]).unwrap(), 0, "the other end too");
     }
 
     #[test]
@@ -684,6 +723,17 @@ mod tests {
             (&server).read_to_string(&mut got).unwrap();
             assert_eq!(got, word);
         }
+        // A client that writes and hangs up before the accept is still heard.
+        let mut client = Stream::connect(&path).unwrap();
+        client.write_all(b"early").unwrap();
+        drop(client);
+        let (server, ()) = listener.accept().unwrap();
+        let mut got = String::new();
+        (&server).read_to_string(&mut got).unwrap();
+        assert_eq!(got, "early");
+        // An open server end keeps the pipe name, so the client below would
+        // find it busy, not refused.
+        drop(server);
         drop(listener);
         assert_eq!(
             Stream::connect(&path).unwrap_err().kind(),
