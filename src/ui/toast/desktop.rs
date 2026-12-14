@@ -98,7 +98,7 @@ impl Gerdr {
     pub fn toast_hover(&mut self, pos: Option<Point<f64, Logical>>) {
         let now = Instant::now();
         let over = pos
-            .and_then(|pos| self.toast_drawn_at(pos, now))
+            .and_then(|pos| self.toast_drawn_at(pos))
             .map(|(i, _)| i);
         let mut longest = None;
         for (i, toast) in self.ui.toasts.iter_mut().enumerate() {
@@ -176,16 +176,12 @@ impl Gerdr {
         drawn.filter(|_| !self.ui.toasts.is_empty())
     }
 
-    /// The toast staying at `pos` at `now`, as drawn: where it is in the
+    /// The toast at `pos`, as drawn, going ones too: where it is in the
     /// queue, and its layout.
-    fn toast_drawn_at(
-        &self,
-        pos: Point<f64, Logical>,
-        now: Instant,
-    ) -> Option<(usize, chrome::ToastLayout)> {
+    fn toast_drawn_at(&self, pos: Point<f64, Logical>) -> Option<(usize, chrome::ToastLayout)> {
         let drawn = self.toasts_drawn()?;
         let (id, layout) = drawn.iter().find(|(_, l)| l.panel.to_f64().contains(pos))?;
-        let i = (self.ui.toasts.iter()).position(|toast| toast.id == *id && !toast.leaving(now))?;
+        let i = (self.ui.toasts.iter()).position(|toast| toast.id == *id)?;
         Some((i, layout.clone()))
     }
 
@@ -201,7 +197,12 @@ impl Gerdr {
     pub fn toast_press(&mut self, pos: Point<f64, Logical>) -> Option<ToastHit> {
         let now = Instant::now();
         self.expire_toasts(now);
-        let (i, layout) = self.toast_drawn_at(pos, now)?;
+        let (i, layout) = self.toast_drawn_at(pos)?;
+        // A toast fading out still takes the click, so a fast second click
+        // on it doesn't fall through to what is under it.
+        if self.ui.toasts[i].leaving(now) {
+            return Some(ToastHit::Dismiss);
+        }
         let on_button = layout
             .button
             .is_some_and(|button| button.to_f64().contains(pos));
@@ -216,9 +217,9 @@ impl Gerdr {
 }
 
 impl Gerdr {
-    /// Whether a toast staying is at `pos`.
+    /// Whether a toast, going ones too, is at `pos`.
     pub fn toast_at(&self, pos: Point<f64, Logical>) -> bool {
-        self.toast_drawn_at(pos, Instant::now()).is_some()
+        self.toast_drawn_at(pos).is_some()
     }
 }
 
@@ -228,9 +229,8 @@ impl crate::overlay::Popup for ToastsPopup {
     }
 
     fn open_in(&self, ui: &crate::ui::Ui) -> Option<bool> {
-        // A toast waiting under the pointer is open past its time.
-        let now = Instant::now();
-        Some(ui.toasts.iter().any(|toast| !toast.leaving(now)))
+        // Open while any toast shows, fading ones too, so they take clicks.
+        Some(!ui.toasts.is_empty())
     }
 
     fn covers(&self, g: &Gerdr, pos: Point<f64, Logical>) -> bool {
