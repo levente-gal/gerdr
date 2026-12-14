@@ -14,8 +14,8 @@ use std::process::{Command, Stdio};
 
 /// The master connection to `target`, its socket at `control`, giving up
 /// after `secs` to connect: ssh in batch mode (no prompts), its errors on
-/// a pipe. It ends with the thread that starts it, gerdr crashing or not:
-/// an `ssh` left behind would hold a connection nothing uses.
+/// a pipe. Start it with `sys::process::spawn_tied`: an `ssh` left behind
+/// would hold a connection nothing uses.
 pub fn master_command(target: &str, control: &Path, secs: u32) -> Command {
     let mut ssh = Command::new("ssh");
     ssh.args(["-N", "-M", "-S"])
@@ -38,7 +38,6 @@ pub fn master_command(target: &str, control: &Path, secs: u32) -> Command {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
-    crate::sys::process::die_with_parent(&mut ssh);
     ssh
 }
 

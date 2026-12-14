@@ -107,10 +107,58 @@ pub(crate) fn detach(cmd: &mut Command) -> &mut Command {
     cmd.creation_flags(CREATE_NEW_PROCESS_GROUP | DETACHED_PROCESS)
 }
 
-/// shortcut: a child outlives gerdr on Windows; put it in a job object that
-/// kills on close when that matters.
-pub(crate) fn die_with_parent(cmd: &mut Command) -> &mut Command {
-    cmd
+/// Start `cmd` and put it in gerdr's job (`job`): Windows kills what is in
+/// it when gerdr's process ends and the job's handle closes.
+/// shortcut: what it starts before it joins stays out of the job; a child
+/// made suspended and resumed would close that gap, if one ever needs it.
+pub(crate) fn spawn_tied(cmd: &mut Command) -> std::io::Result<std::process::Child> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::System::JobObjects::AssignProcessToJobObject;
+    let child = cmd.spawn()?;
+    let joined = job().is_some_and(|job| {
+        // SAFETY: both handles are open: the job's for gerdr's life, the
+        // child's while `child` is.
+        unsafe { AssignProcessToJobObject(job as _, child.as_raw_handle() as _) != 0 }
+    });
+    if !joined {
+        tracing::warn!(
+            "process {} won't end with gerdr: {}",
+            child.id(),
+            std::io::Error::last_os_error()
+        );
+    }
+    Ok(child)
+}
+
+/// gerdr's job, made once: it kills what is in it when its last handle
+/// closes, which is when gerdr's process ends. None if Windows refused it.
+fn job() -> Option<usize> {
+    use std::sync::OnceLock;
+    use windows_sys::Win32::System::JobObjects::{
+        CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JobObjectExtendedLimitInformation, SetInformationJobObject,
+    };
+    static JOB: OnceLock<Option<usize>> = OnceLock::new();
+    *JOB.get_or_init(|| {
+        // SAFETY: no security attributes or name go in, so the handle isn't
+        // inherited; `info` is of the type the class names, and lives
+        // through the call. The handle is kept open, never closed.
+        unsafe {
+            let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+            if job.is_null() {
+                return None;
+            }
+            let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            let set = SetInformationJobObject(
+                job,
+                JobObjectExtendedLimitInformation,
+                (&raw const info).cast(),
+                std::mem::size_of_val(&info) as u32,
+            );
+            (set != 0).then_some(job as usize)
+        }
+    })
 }
 
 pub(crate) fn exit_signal(_status: &ExitStatus) -> Option<i32> {
@@ -207,5 +255,22 @@ mod tests {
         assert_eq!(task_name(csv, Pid(41)).as_deref(), Some("gerdr.exe"));
         assert_eq!(task_name(csv, Pid(4)), None);
         assert_eq!(task_name("INFO: No tasks are running.", Pid(41)), None);
+    }
+
+    #[test]
+    fn a_tied_child_is_in_the_job_that_kills_on_close() {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::System::JobObjects::IsProcessInJob;
+        // `cmd` waits on its input until it closes.
+        let mut cmd = Command::new("cmd");
+        cmd.stdin(Stdio::piped()).stdout(Stdio::null());
+        let mut child = spawn_tied(&mut cmd).unwrap();
+        let job = job().expect("a job");
+        let mut inside = 0;
+        // SAFETY: both handles are open, and `inside` outlives the call.
+        let asked = unsafe { IsProcessInJob(child.as_raw_handle() as _, job as _, &mut inside) };
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert!(asked != 0 && inside != 0, "the child is in gerdr's job");
     }
 }

@@ -98,7 +98,7 @@ pub(crate) fn open_files(pid: Pid) -> Vec<PathBuf> {
     .collect()
 }
 
-pub(crate) fn die_with_parent(cmd: &mut Command) -> &mut Command {
+pub(crate) fn spawn_tied(cmd: &mut Command) -> std::io::Result<std::process::Child> {
     // SAFETY: prctl only sets a flag of the child; it may run between fork
     // and exec.
     unsafe {
@@ -107,6 +107,7 @@ pub(crate) fn die_with_parent(cmd: &mut Command) -> &mut Command {
             Ok(())
         })
     }
+    .spawn()
 }
 
 #[cfg(test)]

@@ -255,9 +255,7 @@ impl Host {
             .stderr(Stdio::piped());
         // The server ends with the host, however it ends (herdr closing
         // the pane, a kill).
-        crate::sys::process::die_with_parent(&mut command);
-        let mut child = command
-            .spawn()
+        let mut child = crate::sys::process::spawn_tied(&mut command)
             .map_err(|err| format!("couldn't run `{program}`: {err}"))?;
         let (tx, rx) = mpsc::channel();
         let to_agent = child.stdin.take().ok_or("no input to it")?;
