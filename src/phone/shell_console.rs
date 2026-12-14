@@ -146,7 +146,7 @@ mod tests {
 
     #[test]
     fn a_console_tab_shows_its_command_its_actions_and_why_there_is_no_output() {
-        let place = Place { project: "p".into(), workspace: Some("w".into()), tab: None };
+        let place = Place { project: "p".into(), workspace: Some("w".into()), tab: None, ..Place::default() };
         let page = serde_json::json!({ "id": "c1", "repo": "api", "command": "make <up>", "state": "running", "text": "hi\n" });
         let html = tab(&place, Ok(page)).into_string();
         assert!(html.contains("make &lt;up&gt;"), "{html}");

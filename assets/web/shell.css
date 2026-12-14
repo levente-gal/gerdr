@@ -97,3 +97,32 @@ gerdr-composer { display: block; margin-top: .5rem; }
 gerdr-composer .say { display: flex; gap: .5rem; align-items: flex-end; }
 gerdr-composer textarea { flex: 1; font: inherit; color: inherit; background: var(--raised); border: 1px solid var(--line); border-radius: var(--button-radius); padding: .375rem .5rem; resize: vertical; }
 gerdr-composer .error { margin: .25rem 0 0; }
+.agent-head { display: flex; gap: .5rem; align-items: baseline; }
+.agent-head .quiet-chip { margin-left: auto; }
+.agent-out .above { display: block; padding: .25rem 0; }
+.modes-row { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin-top: .375rem; }
+.modes { display: flex; gap: .25rem; }
+.modes button[aria-pressed="true"] { background: var(--selected); }
+.context { color: var(--quiet); }
+.context.over, .quiet-chip.over { color: var(--wait); }
+.menu { position: relative; }
+.menu > summary { cursor: pointer; list-style: none; }
+.menu-list { position: absolute; bottom: 100%; z-index: 2; display: flex; flex-direction: column; min-width: 14rem; max-height: 20rem; overflow: auto; padding: .25rem; background: var(--popup); border-radius: var(--popup-radius); }
+.menu-list button { text-align: left; }
+.menu-list button[aria-current="true"] { background: var(--selected); }
+.picker .opts { display: flex; flex-direction: column; gap: .125rem; max-height: 16rem; overflow: auto; }
+.picker .opt { text-align: left; }
+.picker .opt.at { background: var(--selected); }
+.keys { margin-top: .375rem; }
+.keys > summary { cursor: pointer; }
+.keys[open] button { margin: .25rem .25rem 0 0; min-width: 2.5rem; }
+.side > summary { cursor: pointer; }
+.quiz fieldset { border: 0; margin: 0 0 .5rem; padding: 0; }
+.quiz legend { padding: 0; margin-bottom: .25rem; }
+.quiz .opt { display: flex; gap: .5rem; align-items: baseline; padding: .125rem 0; }
+.quiz input.other { font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: var(--button-radius); padding: .125rem .375rem; }
+.suggest { display: block; margin-top: .5rem; text-align: left; }
+main:has(gerdr-composer textarea:not(:placeholder-shown)) .suggest { display: none; }
+gerdr-composer .files { display: flex; flex-wrap: wrap; gap: .25rem; margin-bottom: .25rem; }
+gerdr-composer .slash { list-style: none; margin: 0 0 .25rem; padding: .25rem; background: var(--popup); border-radius: var(--popup-radius); }
+gerdr-composer .slash button { display: block; width: 100%; text-align: left; }

@@ -450,7 +450,8 @@ fn read_request(stream: impl Read) -> Option<Request> {
             value.clone_into(&mut request.agent);
         }
     }
-    let most = if request.target.split('?').next() == Some("/api/file") {
+    let path = request.target.split('?').next().unwrap_or_default();
+    let most = if path == "/api/file" || (path.starts_with("/p/") && path.ends_with("/file")) {
         FILE_LIMIT
     } else {
         BODY_LIMIT
@@ -492,7 +493,10 @@ fn shell_events(request: &Request) -> Option<(shell::Place, Vec<shell::Tab>)> {
     let (path, query) = request.target.split_once('?').unwrap_or((&request.target, ""));
     let place = path.strip_prefix("/p/")?.strip_suffix("/events")?;
     let place = (request.method == "GET").then(|| shell::place(place)).flatten()?;
-    let signals = parse_query(query).remove("datastar").unwrap_or_default();
+    let mut place = place;
+    let mut query = parse_query(query);
+    place.look = shell::Look::of(&query);
+    let signals = query.remove("datastar").unwrap_or_default();
     let tabs: Vec<String> = (serde_json::from_str::<Value>(&signals).ok())
         .and_then(|s| serde_json::from_value(s["tabs"].clone()).ok())
         .unwrap_or_default();
@@ -550,7 +554,10 @@ fn answer(target: &str, icons: &Icons, from: &str) -> Reply {
         "/shell.css" => Reply::ok("text/css; charset=utf-8", shell::SHELL_CSS),
         "/composer.js" => Reply::ok("text/javascript; charset=utf-8", shell::COMPOSER),
         path if path.starts_with("/p/") => match shell::place(&path[3..]) {
-            Some(place) => shell::get(&place),
+            Some(mut place) => {
+                place.look = shell::Look::of(&query);
+                shell::get(&place)
+            }
             None => Reply::error(404, "Not found"),
         },
         "/theme.css" => Reply::ok("text/css; charset=utf-8", crate::chrome::web_css()),
@@ -2973,6 +2980,10 @@ mod tests {
             BODY_LIMIT + 1
         );
         assert_eq!(read_request(image(FILE_LIMIT + 1).as_bytes()), None);
+        // And on the shell's, `/p/<project>/file`.
+        let shell = format!("POST /p/a/file?name=a HTTP/1.1\r\nContent-Length: {}\r\n\r\n", BODY_LIMIT + 1);
+        let fits = format!("{shell}{}", "x".repeat(BODY_LIMIT as usize + 1));
+        assert!(read_request(fits.as_bytes()).is_some());
     }
 
     #[test]
@@ -3429,8 +3440,11 @@ mod tests {
             project: p.into(),
             workspace: w.map(Into::into),
             tab: None,
+            look: shell::Look::default(),
         };
         assert_eq!(shell_events(&get("/p/my-app/events")), Some((at("my-app", None), vec![])));
+        let screen = shell_events(&get("/p/my-app/g1/agent/x/events?view=screen&datastar=%7B%7D")).unwrap();
+        assert_eq!(screen.0.look, shell::Look { screen: true, depth: 0 });
         let signals = get("/p/my-app/events?datastar=%7B%7D");
         assert_eq!(shell_events(&signals), Some((at("my-app", None), vec![])));
         // {"tabs":["console/c1","agent/c%2F2","old"]}

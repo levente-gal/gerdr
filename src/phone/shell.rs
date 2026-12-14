@@ -41,6 +41,43 @@ pub(super) struct Place {
     pub(super) workspace: Option<String>,
     /// The tab open past Run. None, the Run tab.
     pub(super) tab: Option<Tab>,
+    /// How an agent tab shows, from the page's query.
+    pub(super) look: Look,
+}
+
+/// How an agent tab shows: its chat, or its screen (`?view=screen`), and
+/// how far back its screen is read (`depth`, an index of `DEPTHS`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct Look {
+    pub(super) screen: bool,
+    pub(super) depth: usize,
+}
+
+/// How many lines of its screen an agent tab reads, deeper each time
+/// more is asked for, as the agent page did.
+pub(super) const DEPTHS: [&str; 3] = ["400", "1000", "all"];
+
+impl Look {
+    pub(super) fn of(query: &HashMap<String, String>) -> Look {
+        Look {
+            screen: query.get("view").is_some_and(|v| v == "screen"),
+            depth: (query.get("depth").and_then(|d| d.parse().ok()))
+                .unwrap_or(0usize)
+                .min(DEPTHS.len() - 1),
+        }
+    }
+
+    /// Its query, to follow a page's path: empty for the chat.
+    pub(super) fn query(&self) -> String {
+        let mut parts = Vec::new();
+        if self.screen {
+            parts.push("view=screen".to_string());
+        }
+        if self.depth > 0 {
+            parts.push(format!("depth={}", self.depth));
+        }
+        if parts.is_empty() { String::new() } else { format!("?{}", parts.join("&")) }
+    }
 }
 
 /// A tab past Run: a run command's console, or an agent's pane.
@@ -113,6 +150,7 @@ pub(super) fn place(path: &str) -> Option<Place> {
         project: decode(parts[0]),
         workspace: workspace.map(decode),
         tab,
+        look: Look::default(),
     })
 }
 
@@ -143,6 +181,11 @@ pub(super) fn act(target: &str, body: &[u8]) -> Reply {
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
     if let Some(id) = path.strip_prefix("/p/").and_then(|p| p.strip_suffix("/agent")) {
         return super::shell_agent::act(&decode(id), &parse_query(query), body);
+    }
+    // A file for an agent, attached to a reply: saved as the agent page's are.
+    if path.strip_prefix("/p/").is_some_and(|p| p.ends_with("/file")) {
+        let name = parse_query(query).remove("name").unwrap_or_default();
+        return super::act(&format!("/api/file?name={}", encode(&name)), body, "", "");
     }
     let Some(id) = path.strip_prefix("/p/").and_then(|p| p.strip_suffix("/run")) else {
         return Reply::error(404, "Not found");
@@ -232,8 +275,9 @@ fn page(place: &Place, name: &str, regions: Vec<Region>) -> Markup {
     };
     let init = format!(
         "$tabs = JSON.parse(localStorage.getItem('{key}') || '[]'); {own}\
-         localStorage.setItem('{key}', JSON.stringify($tabs)); @get('{}/events')",
+         localStorage.setItem('{key}', JSON.stringify($tabs)); @get('{}/events{}')",
         place.path(),
+        place.look.query(),
     );
     html! {
         (DOCTYPE)
@@ -315,6 +359,7 @@ fn side(id: &str, open: Option<&str>, spaces: &Result<Vec<Space>, String>) -> Re
                                             project: id.to_owned(),
                                             workspace: Some(space.id.clone()),
                                             tab: Some(Tab::Agent(agent.pane.clone())),
+                                            look: Look::default(),
                                         };
                                         li {
                                             span class=(format!("dot {}", status_word(agent.status))) title=(status_word(agent.status)) {}
@@ -691,6 +736,7 @@ mod tests {
             project: p.into(),
             workspace: w.map(Into::into),
             tab,
+            look: Look::default(),
         };
         assert_eq!(place("my%20app"), Some(at("my app", None, None)));
         assert_eq!(place("a/g1"), Some(at("a", Some("g1"), None)));
@@ -712,7 +758,7 @@ mod tests {
 
     #[test]
     fn the_tab_bar_keeps_run_and_each_tab_open_that_is_still_there() {
-        let place = Place { project: "p".into(), workspace: Some("w".into()), tab: Some(Tab::Console("c2".into())) };
+        let place = Place { project: "p".into(), workspace: Some("w".into()), tab: Some(Tab::Console("c2".into())), ..Place::default() };
         let commands = [
             serde_json::json!({ "id": "c1", "command": "make <up>" }),
             serde_json::json!({ "id": "c2", "command": "worker" }),
@@ -823,7 +869,7 @@ mod tests {
             { "id": "c2", "repo": "api", "command": "worker", "on": false, "state": "ended", "code": 2 },
             { "id": "c3", "repo": "other", "command": "x", "on": true, "state": "idle" },
         ]});
-        let place = Place { project: "p".into(), workspace: Some("g1".into()), tab: None };
+        let place = Place { project: "p".into(), workspace: Some("g1".into()), tab: None, ..Place::default() };
         let html = run_tab(&place, &home, &standing).into_string();
         assert!(html.contains("make &lt;run&gt;"), "{html}");
         assert!(html.contains("href=\"/p/p/g1/console/c1\""), "{html}");
@@ -848,7 +894,7 @@ mod tests {
 
     #[test]
     fn the_page_keeps_its_tabs_and_listens_on_its_own_place() {
-        let at = Place { project: "my-app".into(), workspace: Some("g 1".into()), tab: Some(Tab::Console("c1".into())) };
+        let at = Place { project: "my-app".into(), workspace: Some("g 1".into()), tab: Some(Tab::Console("c1".into())), ..Place::default() };
         let html = page(&at, "My <app>", vec![region("side", "s")]).into_string();
         assert!(html.contains("@get('/p/my-app/g%201/console/c1/events')"), "{html}");
         assert!(html.contains("localStorage.getItem('gerdr.tabs.my-app/g%201')"), "{html}");
