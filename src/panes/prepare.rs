@@ -255,9 +255,17 @@ fn ask_venv(program: &Path, args: &[&str], dir: &Path) -> Option<PathBuf> {
 
 /// Whether `dir` is a venv that can be activated.
 pub fn is_venv(dir: &Path) -> bool {
-    // shortcut: a Windows venv keeps activate in Scripts, so none is found
-    // there; look in Scripts once terminals run on Windows.
-    dir.join("bin/activate").is_file()
+    scripts(dir).join("activate").is_file()
+}
+
+/// The folder of `venv`'s activate scripts: `bin`, or `Scripts` where a
+/// Windows Python made the venv.
+fn scripts(venv: &Path) -> PathBuf {
+    let windows = venv.join("Scripts");
+    match windows.join("activate").is_file() {
+        true => windows,
+        false => venv.join("bin"),
+    }
 }
 
 /// Whether `name` can be assigned to in `sh`.
@@ -524,7 +532,7 @@ impl Plan {
         let path = |path: &Path| shell.quote(&path.to_string_lossy());
         let mut parts = Vec::new();
         if let (Some(venv), Some((source, script))) = (&self.venv, shell.activate()) {
-            let script = venv.join("bin").join(script);
+            let script = scripts(venv).join(script);
             if script.is_file() {
                 parts.push(format!("{source} {}", path(&script)));
             } else {
@@ -595,7 +603,7 @@ pub fn background_command(
         first.push(hook(mise, "env -s bash"));
     }
     let venv = (plan.venv.as_ref())
-        .map(|venv| venv.join("bin/activate"))
+        .map(|venv| scripts(venv).join("activate"))
         .filter(|script| script.is_file());
     if first.is_empty() && venv.is_none() {
         return command.to_owned();
@@ -874,7 +882,7 @@ mod tests {
         assert!(line_there(&unknown, "/a", "c").starts_with(" cd "));
     }
 
-    // Venvs as Linux and macOS lay them out (see is_venv).
+    // Venvs as Linux and macOS lay them out; the Scripts one is tested below.
     #[cfg(unix)]
     #[test]
     fn a_new_pane_gets_the_venv_of_the_folder_it_moves_to() {
@@ -1044,6 +1052,18 @@ mod tests {
         let venv = tmp.venv("ws/.venv");
         let line = posix_line(&prep(&tmp)).unwrap();
         assert_eq!(line, format!(" . {}/bin/activate", venv.display()));
+    }
+
+    #[test]
+    fn a_venv_made_by_windows_python_activates_from_scripts() {
+        let tmp = TempDir::new();
+        let scripts = tmp.dir("ws").join(".venv").join("Scripts");
+        std::fs::create_dir_all(&scripts).unwrap();
+        let script = scripts.join("activate");
+        std::fs::write(&script, "").unwrap();
+        let line = posix_line(&prep(&tmp)).unwrap();
+        let quoted = Shell::Posix.quote(&script.to_string_lossy());
+        assert_eq!(line, format!(" . {quoted}"));
     }
 
     #[test]
