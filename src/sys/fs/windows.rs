@@ -45,6 +45,20 @@ pub(crate) fn create_private_dir(path: &Path) -> io::Result<()> {
     std::fs::create_dir_all(path)
 }
 
+pub(crate) fn replace(from: &Path, to: &Path) -> io::Result<()> {
+    // Access denied while another rename holds `to` open: it lets go soon.
+    let mut tries = 0;
+    loop {
+        match std::fs::rename(from, to) {
+            Err(error) if error.kind() == io::ErrorKind::PermissionDenied && tries < 200 => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            done => return done,
+        }
+    }
+}
+
 pub(crate) fn private(options: &mut OpenOptions) -> &mut OpenOptions {
     options
 }

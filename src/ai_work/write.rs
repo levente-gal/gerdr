@@ -92,7 +92,8 @@ pub fn atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
         if let Ok(old) = std::fs::metadata(path) {
             file.set_permissions(old.permissions())?;
         }
-        std::fs::rename(&tmp, path)
+        drop(file);
+        crate::sys::fs::replace(&tmp, path)
     })();
     if written.is_err() {
         // What is left of it is of no use; the error said is the write's.

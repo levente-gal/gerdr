@@ -1,5 +1,7 @@
 //! Locks on Windows: the standard library's `LockFileEx`, which a second
-//! handle in the same process respects too, as `flock` does.
+//! handle in the same process respects too, as `flock` does. Wine takes a
+//! shared lock only on a file open to read, and a lock for one process only
+//! on a file open to write: open lock files to both.
 
 use std::{
     fs::{File, TryLockError},

@@ -93,6 +93,12 @@ pub fn copy_attrs(from: &Path, to: &File) {
     imp::copy_attrs(from, to)
 }
 
+/// Rename `from` over `to`, replacing it whole. Windows refuses a moment
+/// while another rename replaces the same file; this waits that out.
+pub fn replace(from: &Path, to: &Path) -> io::Result<()> {
+    imp::replace(from, to)
+}
+
 /// The path whose name is `bytes`, as the system gave them (a line of a
 /// program's output, say). Bytes that are no name here are read lossily.
 pub fn path_from_bytes(bytes: &[u8]) -> std::path::PathBuf {
