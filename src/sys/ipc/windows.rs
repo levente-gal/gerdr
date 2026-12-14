@@ -52,11 +52,11 @@ fn wide(text: &str) -> Vec<u16> {
     OsStr::new(text).encode_wide().chain(Some(0)).collect()
 }
 
-/// The pipe a socket path stands for. Windows paths ignore case, and a pipe
-/// name may not hold `\`.
+/// The pipe a socket path stands for: the path as written after the pipe
+/// prefix, as herdr names its pipes (`interprocess`'s namespaced names), so
+/// gerdr reaches a herdr server by its socket path. Pipe names ignore case.
 fn pipe_name(path: &Path) -> Vec<u16> {
-    let path = path.to_string_lossy().to_lowercase().replace('\\', "/");
-    wide(&format!(r"\\.\pipe\gerdr{path}"))
+    wide(&format!(r"\\.\pipe\{}", path.to_string_lossy()))
 }
 
 fn is(err: &io::Error, code: u32) -> bool {

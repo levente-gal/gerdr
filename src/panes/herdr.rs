@@ -81,7 +81,8 @@ pub(crate) use crate::sys::dirs::runtime as runtime_dir;
 /// it another `XDG_CONFIG_HOME`).
 fn socket_under(config: &Path, session: &str) -> PathBuf {
     config
-        .join("herdr/sessions")
+        .join("herdr")
+        .join("sessions")
         .join(session)
         .join("herdr.sock")
 }
@@ -156,7 +157,8 @@ fn link_config(link: &Path, config: &Path) -> std::io::Result<()> {
 pub fn session_dir(session: &str) -> PathBuf {
     config_home_for(session)
         .0
-        .join("herdr/sessions")
+        .join("herdr")
+        .join("sessions")
         .join(session)
 }
 
