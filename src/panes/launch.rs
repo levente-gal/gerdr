@@ -1131,6 +1131,7 @@ mod tests {
         assert_eq!(super::shown_name("tool.sh"), "tool.sh");
     }
 
+    #[cfg(unix)]
     #[test]
     fn lineage_goes_up() {
         let chain = lineage(std::process::id());
@@ -1210,13 +1211,8 @@ mod tests {
     #[test]
     fn launch_logs_are_named_after_the_program() {
         let state = crate::state_dir();
-        let under = |app: &str| {
-            log_path(app)
-                .strip_prefix(&state)
-                .unwrap()
-                .to_string_lossy()
-                .into_owned()
-        };
+        let under =
+            |app: &str| crate::sys::fs::slashed(log_path(app).strip_prefix(&state).unwrap());
         assert_eq!(under("zed"), "launch/zed.log");
         assert_eq!(under("firefox-esr"), "launch/firefox-esr.log");
         assert_eq!(under("a b/c"), "launch/a_b_c.log");
@@ -1276,7 +1272,7 @@ mod tests {
         std::fs::write(feature.join("web/.git"), "gitdir: /nowhere\n").unwrap();
         std::fs::create_dir_all(feature.join("docs")).unwrap();
         // A repository opens as itself.
-        assert_eq!(super::zed_roots(&home), [home.clone()]);
+        assert_eq!(super::zed_roots(&home), std::slice::from_ref(&home));
         assert_eq!(super::zed_roots(&feature), [feature.join("web")]);
         // In a repository with no repository in it: the folder alone.
         assert_eq!(
@@ -1285,7 +1281,7 @@ mod tests {
         );
         // Outside a repository: the folder alone.
         std::fs::remove_dir_all(home.join(".git")).unwrap();
-        assert_eq!(super::zed_roots(&feature), [feature.clone()]);
+        assert_eq!(super::zed_roots(&feature), std::slice::from_ref(&feature));
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1406,6 +1402,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    #[cfg(unix)]
     #[test]
     fn browser_profiles_start_as_a_copy_without_caches_locks_or_sessions() {
         let root = std::env::temp_dir().join(format!("gerdr-browser-{}", std::process::id()));

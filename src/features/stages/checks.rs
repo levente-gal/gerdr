@@ -864,10 +864,9 @@ impl crate::flow::engine::Engine {
 
 #[cfg(test)]
 mod tests {
-    use std::{
-        io::{BufRead, BufReader, Write},
-        os::unix::net::UnixListener,
-    };
+    #[cfg(unix)]
+    use std::os::unix::net::UnixListener;
+    use std::io::{BufRead, BufReader, Write};
 
     use super::*;
 
@@ -939,6 +938,7 @@ mod tests {
     }
     use crate::feature::verify::Panes;
 
+    #[cfg(unix)]
     /// A server that gives each of `replies` to one request. `pane_lost` only
     /// connects, and gets none.
     fn server(name: &str, replies: Vec<&'static str>) -> PathBuf {
@@ -974,6 +974,7 @@ mod tests {
     const NOT_FOUND: &str =
         "{\"error\":{\"code\":\"pane_not_found\",\"message\":\"pane not found\"}}\n";
 
+    #[cfg(unix)]
     #[test]
     fn only_the_servers_word_makes_a_terminal_closed() {
         let socket = server("gone", vec![NOT_FOUND, NOT_FOUND, NOT_FOUND]);
@@ -984,6 +985,7 @@ mod tests {
         let _ = std::fs::remove_file(&socket);
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_server_with_trouble_answering_closes_no_terminal() {
         let not_json = "not json\n";

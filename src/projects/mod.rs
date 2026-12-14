@@ -3322,7 +3322,9 @@ mod tests {
         names
     }
 
+    #[cfg(unix)]
     fn inode(path: &Path) -> u64 {
+        #[cfg(unix)]
         use std::os::unix::fs::MetadataExt;
         std::fs::metadata(path).unwrap().ino()
     }
@@ -3434,6 +3436,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn migrates_the_old_single_file() {
         let root = scratch("migrate");
@@ -3563,11 +3566,13 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_store_that_cant_be_set_aside_is_never_saved_over() {
         // Root moves it anyway.
         let root_user = unsafe { libc::geteuid() } == 0;
         let mode = |dir: &Path, mode| {
+            #[cfg(unix)]
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode)).unwrap();
         };
@@ -3748,8 +3753,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_state_file_that_cant_be_read_is_kept_and_merged_later() {
+        #[cfg(unix)]
         use std::os::unix::fs::PermissionsExt;
         let root = scratch("state-unreadable");
         let mut first = at(&root, two());
@@ -3801,6 +3808,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    #[cfg(unix)]
     #[test]
     fn an_unchanged_project_file_isnt_rewritten() {
         let root = scratch("unchanged");

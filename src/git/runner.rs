@@ -2475,10 +2475,9 @@ mod hook_tests {
 pub(crate) mod tests {
     use super::*;
     use crate::git::diff::LineKind;
-    use std::{
-        os::unix::fs::PermissionsExt,
-        sync::atomic::{AtomicUsize, Ordering},
-    };
+    #[cfg(unix)]
+    use std::os::unix::fs::PermissionsExt;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     #[test]
     fn output_left_unread_is_told_apart() {
@@ -2619,6 +2618,7 @@ pub(crate) mod tests {
             self.root.join(name)
         }
 
+        #[cfg(unix)]
         /// An executable script `name` under the root, with `body`.
         fn script(&self, name: &str, body: &str) -> PathBuf {
             let path = self.root.join(name);
@@ -2863,6 +2863,7 @@ pub(crate) mod tests {
         assert_eq!(files.trim(), "c");
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_squash_commits_files_of_its_own_and_takes_them_back_when_it_stops() {
         let fx = Fx::local();
@@ -2911,6 +2912,7 @@ pub(crate) mod tests {
         assert_eq!(failed.why, "it has staged changes");
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_squash_it_cant_undo_says_so() {
         let fx = Fx::local();
@@ -3079,11 +3081,7 @@ pub(crate) mod tests {
                     dirs.push(path);
                     continue;
                 }
-                let rel = path
-                    .strip_prefix(root)
-                    .unwrap()
-                    .to_string_lossy()
-                    .into_owned();
+                let rel = crate::sys::fs::slashed(path.strip_prefix(root).unwrap());
                 let runner = ["src/git/mod.rs", "src/git/runner.rs"];
                 if path.extension().is_none_or(|e| e != "rs")
                     || runner.contains(&rel.as_str())
@@ -4221,6 +4219,7 @@ pub(crate) mod tests {
         assert_eq!(status.trim(), "M kept");
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_hung_hook_is_killed() {
         let fx = Fx::local();
@@ -4240,6 +4239,7 @@ pub(crate) mod tests {
         assert_eq!(run(&fx.repo, &["log", "-1", "--format=%s"]).trim(), "first");
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_stopped_command_is_killed_and_what_is_left_not_run() {
         let fx = Fx::local();
@@ -4275,6 +4275,7 @@ pub(crate) mod tests {
         assert!(said.lock().unwrap().is_empty());
     }
 
+    #[cfg(unix)]
     #[test]
     fn ssh_never_prompts() {
         let fx = Fx::local();

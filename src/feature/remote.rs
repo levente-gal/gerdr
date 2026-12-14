@@ -121,7 +121,13 @@ impl Paths {
             if let Ok(rest) = path.strip_prefix(from) {
                 return match rest.as_os_str().is_empty() {
                     true => PathBuf::from(to),
-                    false => Path::new(to).join(rest),
+                    // `to` is on the other machine, which writes `/`.
+                    false => format!(
+                        "{}/{}",
+                        to.trim_end_matches('/'),
+                        crate::sys::fs::slashed(rest)
+                    )
+                    .into(),
                 };
             }
         }
@@ -1389,9 +1395,11 @@ mod tests {
         assert_eq!(Look::parse("ssh: lost\n"), None);
     }
 
+    #[cfg(unix)]
     #[test]
     fn signals_there_reach_the_checks_group_and_nothing_else() {
         // A process group of its own, as a shell's job is.
+        #[cfg(unix)]
         use std::os::unix::process::CommandExt;
         let mut child = Command::new("sleep")
             .arg("30")
@@ -1423,6 +1431,7 @@ mod tests {
         assert!(!t.0.as_path().join("local.py").exists());
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_takeover_lists_the_small_ignored_files_a_setup_copies() {
         let t = crate::feature::tests::Temp::new();

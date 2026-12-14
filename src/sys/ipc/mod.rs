@@ -15,6 +15,7 @@ use std::path::Path;
 use std::time::Duration;
 
 #[cfg_attr(unix, path = "unix.rs")]
+#[cfg_attr(windows, path = "windows.rs")]
 mod imp;
 
 /// A connection on a local socket.

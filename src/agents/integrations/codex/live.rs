@@ -377,6 +377,7 @@ mod tests {
         assert!(trusted(Some("hooks = 1"), &trusts).is_err());
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_linked_home_trusts_both_paths() {
         let dir = std::env::temp_dir().join(format!("gerdr-codex-link-{}", std::process::id()));

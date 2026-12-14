@@ -480,7 +480,7 @@ pub(super) fn stage_page(
     });
     let label = |(b, o): &(PageButton, PanelOutcome)| match (other, o) {
         (Some(lit), o) if *o == PanelOutcome::StartAgent(stage, true) => PageButton {
-            label: format!("Restart with {lit}"),
+            label: format!("{} with {lit}", b.label),
             ..b.clone()
         },
         (_, PanelOutcome::FoldRound(n)) if state.rounds_open.contains(n) => PageButton {

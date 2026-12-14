@@ -194,6 +194,7 @@ fn stays_inside(to: &Path) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
     use std::os::unix::fs::{PermissionsExt, symlink};
 
     use super::*;
@@ -232,6 +233,7 @@ mod tests {
 
     const ORIGIN: &str = "git@github.com:o/api.git";
 
+    #[cfg(unix)]
     #[test]
     fn env_files_and_databases_are_offered_and_little_else() {
         let t = Temp::new();
@@ -308,6 +310,7 @@ mod tests {
         assert_eq!(offered(&t.0.join("home"), &[old]), []);
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_ticked_are_copied_as_they_are_and_nothing_is_overwritten() {
         let t = Temp::new();

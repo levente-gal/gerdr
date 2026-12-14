@@ -105,6 +105,7 @@ impl Gerdr {
             MenuAction::MoveToSides(w, side) => self.move_to_sides(w, side),
             MenuAction::SharedReview => self.open_shared_review(),
             MenuAction::TakeShared(key) => self.take_shared_item(key),
+            MenuAction::UndoShared(undo) => self.undo_shared(*undo),
             MenuAction::PortShared(key) => self.ask_port_shared(key),
             MenuAction::ShareProject(id) => self.share_project(&id),
             MenuAction::CloneMissing => self.clone_missing_repos(),

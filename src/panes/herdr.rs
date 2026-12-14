@@ -11,12 +11,13 @@ use std::{
     collections::{BTreeMap, HashMap},
     ffi::OsStr,
     io::{BufRead, BufReader, ErrorKind, Read, Write},
-    os::fd::{AsFd, BorrowedFd},
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::mpsc,
     time::{Duration, Instant},
 };
+#[cfg(unix)]
+use std::os::fd::{AsFd, BorrowedFd};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -1327,6 +1328,7 @@ pub struct OutputWatch {
     buf: Vec<u8>,
 }
 
+#[cfg(unix)]
 impl AsFd for OutputWatch {
     fn as_fd(&self) -> BorrowedFd<'_> {
         self.stream.as_fd()
@@ -1453,6 +1455,7 @@ pub struct Subscription {
     buf: Vec<u8>,
 }
 
+#[cfg(unix)]
 impl AsFd for Subscription {
     fn as_fd(&self) -> BorrowedFd<'_> {
         self.stream.as_fd()
@@ -1581,8 +1584,10 @@ mod tests {
         assert!(!new_enough("nonsense"));
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_server_that_doesnt_answer_says_nothing_of_a_pane() {
+        #[cfg(unix)]
         use std::os::unix::net::UnixListener;
         let socket = std::env::temp_dir().join(format!("gerdr-mute-{}", std::process::id()));
         let _ = std::fs::remove_file(&socket);
@@ -1598,8 +1603,10 @@ mod tests {
         assert!(herdr.pane_lost(&err), "no server: {err}");
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_shell_line_clears_the_input_line_first() {
+        #[cfg(unix)]
         use std::os::unix::net::UnixListener;
         let socket = std::env::temp_dir().join(format!("gerdr-clear-{}", std::process::id()));
         let _ = std::fs::remove_file(&socket);
@@ -1630,6 +1637,7 @@ mod tests {
         assert_eq!(asked[1]["params"]["keys"], json!(["Enter"]));
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_agent_driver_types_a_line_through_herdr_then_its_enter_apart() {
         use crate::chat::drive::{Act, Done, Driver, Facts};
@@ -1661,12 +1669,14 @@ mod tests {
         assert!(*enter_at - *typed_at >= Duration::from_millis(50));
     }
 
+    #[cfg(unix)]
     /// A herdr stand-in on `socket` giving `replies` in turn, one request
     /// per connection; the requests asked, and when.
     fn herdr_answering(
         socket: &Path,
         replies: Vec<Value>,
     ) -> std::thread::JoinHandle<Vec<(Value, Instant)>> {
+        #[cfg(unix)]
         use std::os::unix::net::UnixListener;
         let _ = std::fs::remove_file(socket);
         let listener = UnixListener::bind(socket).unwrap();
@@ -1714,8 +1724,10 @@ mod tests {
         assert_eq!(old.foreground_process_group_id, None);
     }
 
+    #[cfg(unix)]
     #[test]
     fn herdr_is_found_only_as_an_executable_file() {
+        #[cfg(unix)]
         use std::os::unix::fs::PermissionsExt;
         let tmp = std::env::temp_dir().join(format!("gerdr-herdr-path-{}", std::process::id()));
         let (plain, exec, folder) = (tmp.join("plain"), tmp.join("exec"), tmp.join("folder"));

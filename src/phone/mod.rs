@@ -761,6 +761,7 @@ fn act(target: &str, body: &[u8], host: &str, from: &str) -> Reply {
             Some(id) => match handed_back(id) {
                 Some(Handed::Flow(button)) => said_reply(do_button(button)),
                 Some(Handed::Setting(change)) => said_reply(settings::undo(change)),
+                Some(Handed::Shared(undo)) => said_reply(settings::undo_shared(*undo)),
                 None => Reply::json(&json!({ "error": "That button is gone: look again" })),
             },
             None => Reply::error(400, "Bad request"),
@@ -944,6 +945,8 @@ enum Handed {
     Flow(crate::flow::button::Button),
     /// A project's setting, put back as it was.
     Setting(crate::projects::settings_rows::Change),
+    /// What a Take or Port changed, put back.
+    Shared(Box<crate::projects::shared_sync::Undo>),
 }
 
 /// The buttons handed to pages, by the id the page sends back: a page

@@ -4583,8 +4583,10 @@ mod tests {
         take_down_left("x", &begun.borrow());
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_worktree_git_failed_to_finish_leaves_no_branch() {
+        #[cfg(unix)]
         use std::os::unix::fs::PermissionsExt;
         let t = Temp::new();
         let repo = t.repo("app", "main");

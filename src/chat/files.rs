@@ -90,7 +90,7 @@ fn walk(root: &Path) -> Vec<String> {
                 Ok(kind) if kind.is_dir() && !hidden => dirs.push(path),
                 Ok(kind) if kind.is_file() => {
                     if let Ok(rel) = path.strip_prefix(root) {
-                        found.push(rel.to_string_lossy().into_owned());
+                        found.push(crate::sys::fs::slashed(rel));
                     }
                     if found.len() >= MOST {
                         return found;

@@ -315,6 +315,7 @@ pub fn guard_if_missing(dir: &Path, branch: &str) -> Result<bool, String> {
 mod tests {
     use super::*;
     use crate::feature::tests::{Temp, commit, run};
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
 
     /// A repository `app` on main with a bare origin, and a worktree `wt`
@@ -385,6 +386,7 @@ mod tests {
         assert_eq!(std::fs::read_to_string(file).unwrap(), "");
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_guarded_branch_pushes_only_at_the_allowed_commit() {
         let t = Temp::new();
@@ -437,6 +439,7 @@ mod tests {
         assert!(guard(&app, "../x").is_err());
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_hook_that_was_there_runs_after_and_can_still_refuse() {
         let t = Temp::new();
@@ -480,6 +483,7 @@ mod tests {
         assert_eq!(std::fs::read_to_string(hooks.join(CHAINED)).unwrap(), old);
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_relative_hooks_path_is_the_worktrees_own_and_husky_still_finds_its_hook() {
         let t = Temp::new();

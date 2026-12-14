@@ -830,10 +830,12 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn only_a_check_of_this_boot_is_signalled_there() {
         // `echo` for the kill: this test signals nothing, and its process
         // ends when its input does.
+        #[cfg(unix)]
         use std::os::unix::process::CommandExt;
         let t = crate::feature::tests::Temp::new();
         let file = |i: usize| t.0.join(format!("{i}.pid"));

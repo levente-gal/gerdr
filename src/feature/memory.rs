@@ -526,7 +526,7 @@ mod tests {
         std::fs::write(root.join("0001-csv.md"), "# CSV\n\nSource: shop D1\n").unwrap();
         assert!(adr_lacks(log, "shop", std::slice::from_ref(&root)).is_empty());
         // Another feature's D1 isn't this one's.
-        assert_eq!(adr_lacks(log, "cart", &[root.clone()]).len(), 1);
+        assert_eq!(adr_lacks(log, "cart", std::slice::from_ref(&root)).len(), 1);
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

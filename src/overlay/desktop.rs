@@ -27,7 +27,7 @@ pub trait Popup: Sync {
     fn facts(&self) -> Facts;
 
     /// Whether it shows, as the UI model alone tells: a tooltip about to
-    /// show counts, a toast going out does not. `None`: its state is on
+    /// show counts, a toast fading out too. `None`: its state is on
     /// `Gerdr` (see `is_open`).
     fn open_in(&self, _ui: &Ui) -> Option<bool> {
         None

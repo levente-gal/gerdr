@@ -28,6 +28,7 @@ use serde_json::Value;
 
 use super::{
     Kind, Project, WorkspaceRecord,
+    settings::ProjectSettings,
     shared::{self, FILE, Shared, SharedWorkflow, SharedWorkspace},
 };
 
@@ -639,9 +640,9 @@ pub struct SharedSync {
     pub home: super::home::Shown,
     watch: Option<Watch>,
     marks: Vec<SharedMark>,
-    /// The items marked Shared changed when last told, so a toast tells
-    /// only new ones.
-    told: BTreeSet<String>,
+    /// The items marked Shared changed told so far, with the file's value
+    /// then, so a toast tells only new ones.
+    told: BTreeMap<String, Option<Value>>,
     /// Whether the marks are of a shared file: without one, none are.
     file: bool,
 }
@@ -722,17 +723,17 @@ impl SharedSync {
     }
 
     /// The items marked Shared changed not told yet, by label; told from
-    /// here. Told is only what is marked so now: an item of yours the team
-    /// changes too, or one settled and changed again, is news.
+    /// here. News is a file value not told before: an item of yours the
+    /// team changes too, or one settled and changed again, is; one an Undo
+    /// puts back as it was told isn't.
     pub fn news(&mut self) -> Vec<String> {
-        let shared: Vec<&SharedMark> = (self.marks.iter())
-            .filter(|m| m.mark == Mark::SharedChanged)
-            .collect();
-        let new = (shared.iter())
-            .filter(|m| !self.told.contains(&m.key))
-            .map(|m| m.label.clone())
-            .collect();
-        self.told = shared.into_iter().map(|m| m.key.clone()).collect();
+        let mut new = Vec::new();
+        for m in (self.marks.iter()).filter(|m| m.mark == Mark::SharedChanged) {
+            if self.told.get(&m.key) != Some(&m.shared) {
+                self.told.insert(m.key.clone(), m.shared.clone());
+                new.push(m.label.clone());
+            }
+        }
         new
     }
 
@@ -789,7 +790,7 @@ impl SharedSync {
         };
         let shared = items(&now.shared);
         let mut base = now.base.clone().unwrap_or_else(|| now.shared.clone());
-        let (mut effects, mut taken) = (Vec::new(), Vec::new());
+        let (mut effects, mut taken, mut removed) = (Vec::new(), Vec::new(), Vec::new());
         for key in &keys {
             match take_item(project, now, key) {
                 Ok(effect) => effects.extend(effect),
@@ -804,11 +805,25 @@ impl SharedSync {
             if let Err(err) = put(&mut base, key, shared.get(key).cloned()) {
                 tracing::warn!("{err}");
             }
-            taken.push(label(key, &[shared.get(key)]));
+            // Taking what the file doesn't have removes the user's own.
+            let into = if shared.contains_key(key) {
+                &mut taken
+            } else {
+                &mut removed
+            };
+            into.push(label(key, &[shared.get(key)]));
         }
         project.shared_base = Some(Box::new(base));
         if !taken.is_empty() {
             let text = format!("Took {} from {}'s shared file", taken.join(", "), now.name);
+            effects.push(Effect::Notice(text));
+        }
+        if !removed.is_empty() {
+            let text = format!(
+                "Removed your {}: {}'s shared file has none",
+                removed.join(", "),
+                now.name
+            );
             effects.push(Effect::Notice(text));
         }
         effects
@@ -854,25 +869,112 @@ pub fn beside(
     }))
 }
 
+/// What a Take or Port changed, for its toast's Undo to put back.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Undo {
+    pub project: String,
+    /// The project's settings before, its base among them.
+    pub was: ProjectSettings,
+    /// Its settings after, base aside: Undo puts back only over these.
+    pub after: ProjectSettings,
+    /// A Port's file: where, its text before, and the text the Port wrote.
+    pub file: Option<(PathBuf, String, String)>,
+}
+
+impl Undo {
+    /// What `project` was before the action, as it is now: `after` is
+    /// filled in once it is done.
+    pub fn before(project: &Project) -> Self {
+        Self {
+            project: project.id.clone(),
+            was: ProjectSettings::of(project),
+            after: ProjectSettings::default(),
+            file: None,
+        }
+    }
+
+    /// Mark the action done in `project`.
+    pub fn done(mut self, project: &Project) -> Self {
+        self.after = bare(ProjectSettings::of(project));
+        self
+    }
+
+    /// Put `project`'s settings back as they were, and a Port's file;
+    /// refused when either changed since. What to say then.
+    pub fn put_back(self, project: &mut Project) -> Result<&'static str, String> {
+        if bare(ProjectSettings::of(project)) != self.after {
+            return Err("Your settings changed since: nothing undone".into());
+        }
+        if let Some((path, before, wrote)) = &self.file {
+            let file = crate::sys::paths::tilde(path, crate::home_dir().as_deref());
+            let now = std::fs::read_to_string(path)
+                .map_err(|err| format!("Couldn't read {file}: {err}"))?;
+            if now != *wrote {
+                return Err(format!("{file} changed since: nothing undone"));
+            }
+            std::fs::write(path, before).map_err(|err| format!("Couldn't write {file}: {err}"))?;
+        }
+        let base = self.was.shared_base.clone();
+        self.was.apply(project);
+        // `apply` keeps a base it is given none of; there was none.
+        project.shared_base = base;
+        Ok(match self.file {
+            Some(_) => "The shared file and your settings are back as they were",
+            None => "Your settings are back as they were",
+        })
+    }
+}
+
+/// Settings `s` without the base, which a sync may move on its own.
+fn bare(s: ProjectSettings) -> ProjectSettings {
+    ProjectSettings {
+        shared_base: None,
+        ..s
+    }
+}
+
 /// Write the user's item `key` of `project` into its shared file (`now`),
-/// and make it the base. Gives the file and what the item is called.
-pub fn port(project: &mut Project, now: &Now, key: &str) -> Result<(PathBuf, String), String> {
+/// and make it the base. Gives the file, what the item is called, and
+/// how to undo it.
+pub fn port(
+    project: &mut Project,
+    now: &Now,
+    key: &str,
+) -> Result<(PathBuf, String, Undo), String> {
+    let mut undo = Undo::before(project);
     let mine = items(&now.mine).remove(key);
     let name = label(key, &[mine.as_ref()]);
     let path = now.home.join(FILE);
     let text = std::fs::read_to_string(&path)
         .map_err(|err| format!("Couldn't read {}: {err}", path.display()))?;
-    let text = ported(&text, key, mine.as_ref())?;
+    let wrote = ported(&text, key, mine.as_ref())?;
     // What gerdr reads back has to be a shared file still.
-    shared::parse(&text).map_err(|err| format!("{}: {err}", path.display()))?;
-    std::fs::write(&path, text)
+    shared::parse(&wrote).map_err(|err| format!("{}: {err}", path.display()))?;
+    std::fs::write(&path, &wrote)
         .map_err(|err| format!("Couldn't write {}: {err}", path.display()))?;
+    undo.file = Some((path.clone(), text, wrote));
     let mut base = now.base.clone().unwrap_or_else(|| now.shared.clone());
     if let Err(err) = put(&mut base, key, mine) {
         tracing::warn!("{err}");
     }
     project.shared_base = Some(Box::new(base));
-    Ok((path, name))
+    Ok((path, name, undo.done(project)))
+}
+
+/// The moves (from, to) that put the ranked items in rank order; the
+/// unranked ones stay among them.
+pub fn order_moves(mut ranks: Vec<Option<usize>>) -> Vec<(usize, usize)> {
+    let mut moves = Vec::new();
+    loop {
+        let slots: Vec<usize> = (0..ranks.len()).filter(|&i| ranks[i].is_some()).collect();
+        let Some(k) = slots.windows(2).position(|p| ranks[p[0]] > ranks[p[1]]) else {
+            return moves;
+        };
+        let (to, from) = (slots[k], slots[k + 1]);
+        let rank = ranks.remove(from);
+        ranks.insert(to, rank);
+        moves.push((from, to));
+    }
 }
 
 /// Whether one of `project`'s sides holds workspace item `key`: sides
@@ -925,6 +1027,17 @@ fn take_item(project: &mut Project, now: &Now, key: &str) -> Result<Option<Effec
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn order_moves_put_the_files_tabs_in_its_order_and_leave_the_rest() {
+        let mut tabs = vec![Some(1), None, Some(0), Some(2)];
+        for (from, to) in order_moves(tabs.clone()) {
+            let t = tabs.remove(from);
+            tabs.insert(to, t);
+        }
+        assert_eq!(tabs, [Some(0), Some(1), None, Some(2)]);
+        assert!(order_moves(vec![Some(0), None, Some(1)]).is_empty());
+    }
 
     #[test]
     fn an_item_kept_by_repository_says_which_of_them_differ() {
@@ -1215,6 +1328,57 @@ mod tests {
     }
 
     #[test]
+    fn taking_what_the_file_lacks_says_yours_went() {
+        let tmp = home("name = \"app\"\n");
+        let mut p = project(&[]);
+        let mut sync = SharedSync::default();
+        let n = now(&mut p, &tmp.0);
+        assert_eq!(sync.sync(&mut p, &n), []);
+        p.before_start = "make up".into();
+        let n = now(&mut p, &tmp.0);
+        let effects = sync.take(&mut p, &n, Some("before_start".into()));
+        let name = label("before_start", &[None]);
+        let said = format!("Removed your {name}: A's shared file has none");
+        assert_eq!(effects, [Effect::Notice(said)]);
+        assert_eq!(p.before_start, "");
+    }
+
+    #[test]
+    fn undo_puts_back_a_take_and_a_port_unless_changed_since() {
+        let tmp = home("name = \"app\"\n");
+        let mut p = project(&[]);
+        let mut sync = SharedSync::default();
+        let n = now(&mut p, &tmp.0);
+        assert_eq!(sync.sync(&mut p, &n), []);
+        p.before_start = "make up".into();
+        let was = ProjectSettings::of(&p);
+        // Remove yours, undone.
+        let n = now(&mut p, &tmp.0);
+        let undo = Undo::before(&p);
+        sync.take(&mut p, &n, Some("before_start".into()));
+        let undo = undo.done(&p);
+        assert_eq!(
+            undo.clone().put_back(&mut p).unwrap(),
+            "Your settings are back as they were"
+        );
+        assert_eq!(ProjectSettings::of(&p), was);
+        // A port, undone: the file too.
+        let file = std::fs::read_to_string(tmp.0.join(FILE)).unwrap();
+        let n = now(&mut p, &tmp.0);
+        let (_, _, undo) = port(&mut p, &n, "before_start").unwrap();
+        assert_ne!(std::fs::read_to_string(tmp.0.join(FILE)).unwrap(), file);
+        let mut q = p.clone();
+        q.after_stop = "make down".into();
+        assert!(
+            undo.clone().put_back(&mut q).is_err(),
+            "settings changed since"
+        );
+        undo.put_back(&mut p).unwrap();
+        assert_eq!(std::fs::read_to_string(tmp.0.join(FILE)).unwrap(), file);
+        assert_eq!(ProjectSettings::of(&p), was);
+    }
+
+    #[test]
     fn a_ported_change_stays_when_the_team_changes_something_else() {
         let tmp =
             home("name = \"app\"\nbefore_start = \"make db\"\n\n[workflow]\nignore = [\"dist\"]\n");
@@ -1336,10 +1500,16 @@ mod tests {
         sync.marks = vec![mark(Mark::SharedChanged)];
         assert_eq!(sync.news(), ["start commands"]);
         assert!(sync.news().is_empty());
-        // Settled, then changed by the team again: news again.
+        // Settled, then put back as it was told (an Undo): no news.
         sync.marks = vec![];
         assert!(sync.news().is_empty());
         sync.marks = vec![mark(Mark::SharedChanged)];
+        assert!(sync.news().is_empty());
+        // Changed by the team again: news again.
+        sync.marks = vec![SharedMark {
+            shared: Some(json!("make db")),
+            ..mark(Mark::SharedChanged)
+        }];
         assert_eq!(sync.news(), ["start commands"]);
     }
 

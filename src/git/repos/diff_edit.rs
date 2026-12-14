@@ -705,6 +705,7 @@ mod tests {
         assert_eq!(at, spot(1, 8));
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_file_is_cut_only_while_it_holds_what_was_shown() {
         let text = "a\n\tb\nc\n";
@@ -727,6 +728,7 @@ mod tests {
         assert_eq!(taken.text, "\tb\n");
         assert_eq!(std::fs::read_to_string(dir.join("f")).unwrap(), "a\nc\n");
         // Written whole: the file keeps its mode, nothing is left beside it.
+        #[cfg(unix)]
         use std::os::unix::fs::PermissionsExt as _;
         let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
         std::fs::set_permissions(dir.join("f"), std::fs::Permissions::from_mode(0o751)).unwrap();
@@ -745,6 +747,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_whole_write_keeps_hard_links_and_extended_attributes() {
         let dir = std::env::temp_dir().join(format!("gerdr-write-whole-{}", std::process::id()));

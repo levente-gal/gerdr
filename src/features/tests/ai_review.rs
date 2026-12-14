@@ -1328,3 +1328,44 @@ fn changes_not_committed_bring_back_the_build_agent() {
         Some(("Resume agent", resume))
     );
 }
+
+#[test]
+fn fixes_made_ask_for_a_review_of_them() {
+    use FindingState as S;
+    let row = PanelRow::Stage(Stage::AiReview);
+    let none = RowCtx::default();
+    let review = PanelOutcome::StartAgent(Stage::AiReview, true);
+    let mut f = reviewing(&[S::Sent, S::Sent], true);
+    let made = |f: &mut Feature, i: usize| f.review.as_mut().unwrap().findings[i].made = true;
+    // Still being made: its round's agent is what it waits for.
+    made(&mut f, 0);
+    f.fix_round = Some(manual_round(1, None, None));
+    assert_ne!(row_action(&f, row, none), Some(review.clone()));
+    assert_eq!(
+        review_line(&f, None).as_deref(),
+        Some("2 findings being fixed \u{b7} 1 made")
+    );
+    // The round over, a fresh reviewer checks what was made.
+    f.fix_round = None;
+    assert_eq!(row_action(&f, row, none), Some(review.clone()));
+    assert_eq!(
+        stage_button(&f, Stage::AiReview, none),
+        Some("Review fixes")
+    );
+    assert_eq!(
+        review_line(&f, None).as_deref(),
+        Some("1 fix made \u{b7} 1 not made: Review fixes checks them")
+    );
+    made(&mut f, 1);
+    assert_eq!(
+        review_line(&f, None).as_deref(),
+        Some("2 fixes made: Review fixes checks them")
+    );
+    // It is the page's primary, and Restart, doing the same, goes.
+    let actions = page_actions(&f, Stage::AiReview, none);
+    let same: Vec<_> = (actions.iter()).filter(|(_, o)| *o == review).collect();
+    assert_eq!(same.len(), 1, "{actions:?}");
+    assert_eq!(same[0].0.label, "Review fixes");
+    assert_eq!(same[0].0.style, ButtonStyle::Primary);
+    assert_eq!(page_enter(&f, Stage::AiReview, none), Some(review));
+}

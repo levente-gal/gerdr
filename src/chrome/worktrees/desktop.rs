@@ -536,6 +536,25 @@ fn row_parts(
     parts
 }
 
+/// `buttons` at the right end of a row in `rect`, vertically centred.
+fn button_rects(buttons: &[WorktreeButton], rect: Rect) -> Vec<(WorktreeButton, Rect)> {
+    let mut right = rect.loc.x + rect.size.w - ROW_BUTTON_INSET;
+    let top = rect.loc.y + (rect.size.h - row_button()) / 2;
+    let mut rects: Vec<_> = buttons
+        .iter()
+        .rev()
+        .map(|&button| {
+            let w = button.width();
+            right -= w;
+            let r = Rectangle::new((right, top).into(), (w, row_button()).into());
+            right -= WORKTREE_BUTTON_GAP;
+            (button, r)
+        })
+        .collect();
+    rects.reverse();
+    rects
+}
+
 #[cfg(test)]
 pub(in crate::chrome) mod tests {
     use super::*;
@@ -1001,23 +1020,4 @@ pub(in crate::chrome) mod tests {
         );
         assert_eq!(parts.len(), 1);
     }
-}
-
-/// `buttons` at the right end of a row in `rect`, vertically centred.
-fn button_rects(buttons: &[WorktreeButton], rect: Rect) -> Vec<(WorktreeButton, Rect)> {
-    let mut right = rect.loc.x + rect.size.w - ROW_BUTTON_INSET;
-    let top = rect.loc.y + (rect.size.h - row_button()) / 2;
-    let mut rects: Vec<_> = buttons
-        .iter()
-        .rev()
-        .map(|&button| {
-            let w = button.width();
-            right -= w;
-            let r = Rectangle::new((right, top).into(), (w, row_button()).into());
-            right -= WORKTREE_BUTTON_GAP;
-            (button, r)
-        })
-        .collect();
-    rects.reverse();
-    rects
 }

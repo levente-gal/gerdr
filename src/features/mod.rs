@@ -120,7 +120,8 @@ pub(crate) mod starting;
 mod status_lines;
 mod tab_model;
 mod tab_steps;
-#[cfg(all(test, feature = "desktop"))]
+#[cfg(test)]
+#[cfg(feature = "desktop")]
 pub(crate) mod tests;
 mod texts;
 

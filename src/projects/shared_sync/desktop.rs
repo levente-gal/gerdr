@@ -57,7 +57,7 @@ impl crate::Gerdr {
         };
         let effects = self.life.shared.sync(project, &now);
         self.projects.save();
-        self.run_shared(&now.home, effects);
+        self.run_shared(&now.home, effects, false);
         self.refresh_shared_marks();
         let new = self.life.shared.news();
         if !new.is_empty() {
@@ -72,12 +72,13 @@ impl crate::Gerdr {
         }
     }
 
-    /// Run what a sync step of the project whose home is `home` returned.
-    fn run_shared(&mut self, home: &Path, effects: Vec<Effect>) {
+    /// Run what a sync step of the project whose home is `home` returned;
+    /// `take`: the user took it, so a workspace loses their own tabs too.
+    fn run_shared(&mut self, home: &Path, effects: Vec<Effect>, take: bool) {
         for effect in effects {
             match effect {
                 Effect::Workspace { key, shared, base } => {
-                    self.take_workspace(home, &key, shared.map(|s| *s), base.map(|b| *b));
+                    self.take_workspace(home, &key, shared.map(|s| *s), base.map(|b| *b), take);
                 }
                 Effect::Notice(text) => {
                     tracing::info!("{text}");
@@ -109,13 +110,15 @@ impl crate::Gerdr {
     /// Make the shown project's workspace `key` as `shared` says (`base`:
     /// as it said before): opened, closed (asked first if something runs
     /// in it), or its tabs changed. Of its tabs, those the team dropped
-    /// close and those it added open; the user's own stay.
+    /// close and those it added open; the user's own stay, unless `take`.
+    /// A tab something runs in always stays.
     fn take_workspace(
         &mut self,
         home: &Path,
         key: &str,
         shared: Option<SharedWorkspace>,
         base: Option<SharedWorkspace>,
+        take: bool,
     ) {
         let find = |g: &Self| {
             g.workspaces.iter().position(|ws| {
@@ -153,7 +156,7 @@ impl crate::Gerdr {
         for (t, form) in forms.iter().enumerate().rev() {
             if form
                 .as_ref()
-                .is_some_and(|f| dropped.contains(f) && !shared.tabs.contains(f))
+                .is_some_and(|f| (take || dropped.contains(f)) && !shared.tabs.contains(f))
             {
                 let Some(w) = find(self) else { return };
                 // What runs in it stays: the tab is the user's then.
@@ -174,8 +177,50 @@ impl crate::Gerdr {
         if zed {
             self.launch_next_zed();
         }
+        if take {
+            self.order_shared_tabs(w, &record, home, &shared);
+        }
         self.prune();
         self.projects.save();
+    }
+
+    /// Put workspace `w`'s tabs that are one of `shared`'s in the file's
+    /// order; the user's own keep their places.
+    fn order_shared_tabs(
+        &mut self,
+        w: usize,
+        record: &crate::projects::WorkspaceRecord,
+        home: &Path,
+        shared: &SharedWorkspace,
+    ) {
+        let agents = self.settings.agent_config.clone();
+        let ranks: Vec<Option<usize>> = shared::with_look(&agents, false, |look| {
+            (self.workspaces[w].tabs.iter())
+                .map(|t| {
+                    let form = shared::shared_tab(&t.save()?, record, home, look, &mut Vec::new())?;
+                    shared.tabs.iter().position(|f| *f == form)
+                })
+                .collect()
+        });
+        for (from, to) in order_moves(ranks) {
+            let ws = &mut self.workspaces[w];
+            let tab = ws.tabs.remove(from);
+            ws.tabs.insert(to, tab);
+            let a = ws.active_tab;
+            ws.active_tab = match a {
+                _ if a == from => to,
+                _ if to <= a && a < from => a + 1,
+                _ => a,
+            };
+            let ws = &self.workspaces[w];
+            let ids = ws.herdr_id().zip(ws.tabs[to].herdr_tab_id());
+            let before = ws.tabs[to + 1..].iter().find_map(|t| t.herdr_tab_id());
+            if let (Some((ws_id, id)), Some(herdr)) = (ids, self.session.herdr.as_mut())
+                && let Err(err) = herdr.tab_move(ws_id, id, before)
+            {
+                tracing::warn!("herdr: {err}");
+            }
+        }
     }
 
     /// Take item `key` of the shown project's shared file, or each one
@@ -192,10 +237,45 @@ impl crate::Gerdr {
         let Some(project) = self.projects.project_mut(&now.id) else {
             return;
         };
+        let undo = Undo::before(project);
         let effects = self.life.shared.take(project, &now, key);
+        let undo = undo.done(project);
         self.projects.save();
-        self.run_shared(&now.home, effects);
+        // Panes opened or closed don't come back: no Undo then.
+        let plain = (effects.iter()).all(|e| matches!(e, Effect::Notice(_)));
+        if !plain {
+            self.run_shared(&now.home, effects, true);
+            return self.refresh_shared_marks();
+        }
+        let said: Vec<String> = (effects.into_iter())
+            .filter_map(|e| match e {
+                Effect::Notice(text) => Some(text),
+                _ => None,
+            })
+            .collect();
         self.refresh_shared_marks();
+        if !said.is_empty() {
+            let undo = ("Undo".to_owned(), MenuAction::UndoShared(Box::new(undo)));
+            self.toast_with(said.join("; "), Level::Success, Some(undo));
+        }
+    }
+
+    /// Put back what a Take or Port changed.
+    pub(crate) fn undo_shared(&mut self, undo: Undo) {
+        let Some(project) = self.projects.project_mut(&undo.project) else {
+            return self.show_error(format!("There is no project {}", undo.project));
+        };
+        match undo.put_back(project) {
+            Ok(text) => {
+                self.projects.save();
+                self.refresh_shared_marks();
+                self.show_success(text.into());
+            }
+            Err(err) => {
+                tracing::warn!("{err}");
+                self.show_error(err);
+            }
+        }
     }
 
     /// Ask to write the user's item `key` into the shown project's shared
@@ -239,7 +319,7 @@ impl crate::Gerdr {
         let Some(project) = self.projects.project_mut(&now.id) else {
             return;
         };
-        let (path, name) = match port(project, &now, key) {
+        let (path, name, undo) = match port(project, &now, key) {
             Ok(done) => done,
             Err(err) => {
                 tracing::warn!("{err}");
@@ -251,8 +331,8 @@ impl crate::Gerdr {
         let file = crate::sys::paths::tilde(&path, crate::home_dir().as_deref());
         let text = format!("Ported {name} to {file}: commit it for the team");
         tracing::info!("{text}");
-        let open = ("Open".to_owned(), MenuAction::OpenSharedFile(path));
-        self.toast_with(text, Level::Success, Some(open));
+        let undo = ("Undo".to_owned(), MenuAction::UndoShared(Box::new(undo)));
+        self.toast_with(text, Level::Success, Some(undo));
     }
 
     /// The menu of what of the shown project differs from its shared file:

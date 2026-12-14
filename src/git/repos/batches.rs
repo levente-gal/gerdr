@@ -984,6 +984,9 @@ fn above(button: chrome::Rect, spec: &MenuSpec) -> chrome::Rect {
     chrome::Rect::new((button.loc.x, y).into(), (button.size.w, 1).into())
 }
 
+/// Its glue to the popup router (see `crate::overlay::Popup`).
+pub(crate) struct ReposPopup;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1219,6 +1222,3 @@ mod tests {
         );
     }
 }
-
-/// Its glue to the popup router (see `crate::overlay::Popup`).
-pub(crate) struct ReposPopup;

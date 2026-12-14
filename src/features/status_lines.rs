@@ -543,6 +543,7 @@ pub(super) fn current_line(feature: &Feature, stage: Stage, state: &LineState, n
                     let wanted = words_in(ItemOf::Finding, r.posts).wanted;
                     format!("{} {wanted}", r.count(FindingState::Fix))
                 }
+                Some(_) if super::rows::fixes_to_review(feature) => "fixes to review".into(),
                 Some(_) => "findings read".into(),
                 None => agent(),
             }

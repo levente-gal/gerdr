@@ -130,6 +130,8 @@ pub enum MenuAction {
     TakeShared(Option<String>),
     /// Ask to write the user's item into the shown project's shared file.
     PortShared(String),
+    /// Put back what a Take or Port changed (a toast's Undo).
+    UndoShared(Box<crate::projects::shared_sync::Undo>),
     /// Write this project's shared file, which it has none of (see
     /// `Gerdr::share_project`).
     ShareProject(String),

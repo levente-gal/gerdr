@@ -113,6 +113,7 @@ mod tests {
             .collect()
     }
 
+    #[cfg(unix)]
     #[test]
     fn cursors_other_name_is_told_by_where_it_leads() {
         let dir = std::env::temp_dir().join(format!("gerdr-agent-link-{}", std::process::id()));

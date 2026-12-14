@@ -11,6 +11,7 @@ use std::io;
 use std::path::Path;
 
 #[cfg_attr(target_os = "linux", path = "linux.rs")]
+#[cfg_attr(windows, path = "windows.rs")]
 mod imp;
 #[cfg(unix)]
 mod unix;
@@ -90,6 +91,19 @@ pub fn keep_owner(file: &File, like: &Metadata) -> io::Result<()> {
 /// not ours to set) says nothing.
 pub fn copy_attrs(from: &Path, to: &File) {
     imp::copy_attrs(from, to)
+}
+
+/// Rename `from` over `to`, replacing it whole. Windows refuses a moment
+/// while another rename replaces the same file; this waits that out.
+pub fn replace(from: &Path, to: &Path) -> io::Result<()> {
+    imp::replace(from, to)
+}
+
+/// Relative `path` written with `/` between its parts, as git, scripts and
+/// other machines read it, whatever this system writes between them.
+pub fn slashed(path: &Path) -> String {
+    let parts: Vec<_> = path.iter().map(|part| part.to_string_lossy()).collect();
+    parts.join("/")
 }
 
 /// The path whose name is `bytes`, as the system gave them (a line of a

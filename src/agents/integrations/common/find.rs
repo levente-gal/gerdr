@@ -34,7 +34,9 @@ pub fn files_under(base: &Path, subs: &[&str]) -> Vec<(String, PathBuf)> {
     }
     let mut files: Vec<(String, PathBuf)> = (paths.into_iter())
         .filter_map(|path| {
-            let rel = path.strip_prefix(base).ok()?.to_str()?.to_owned();
+            let rel = path.strip_prefix(base).ok()?;
+            rel.to_str()?;
+            let rel = crate::sys::fs::slashed(rel);
             Some((rel, path))
         })
         .collect();

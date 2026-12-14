@@ -15,6 +15,7 @@ use std::path::Path;
 pub(crate) mod limit;
 
 #[cfg_attr(target_os = "linux", path = "linux.rs")]
+#[cfg_attr(windows, path = "windows.rs")]
 mod imp;
 
 /// A watch on a folder: readable when something in it changed.

@@ -891,7 +891,7 @@ pub(crate) fn rows(tab: usize, project: &Project, known: &Known) -> Vec<Row> {
             let mut rows = agent_rows(w, known);
             rows.extend([
                 heading,
-                row(Item::Ship, vec!["Features ship as".into(), ship]),
+                row(Item::Ship, vec!["How features ship".into(), ship]),
                 row(Item::Retro, vec!["Retro".into(), retro_word(w.retro)]),
                 row(Item::Timeout, vec!["A check runs at most".into(), timeout]),
                 row(
@@ -1582,6 +1582,19 @@ pub(crate) fn shared_text(value: Option<&Value>, item: &Item) -> String {
             }
             other => other.to_string(),
         }
+    }
+    // Ship and retro read as on the Features page, not as the file has them.
+    let key = match item {
+        Item::Shared(key) => key.as_str(),
+        _ => item.shared().first().copied().unwrap_or_default(),
+    };
+    let word = match (key, value.cloned()) {
+        ("workflow.ship", Some(v)) => serde_json::from_value(v).ok().map(|m| ship_word(m).into()),
+        ("workflow.retro", Some(v)) => serde_json::from_value(v).ok().map(retro_word),
+        _ => None,
+    };
+    if let Some(word) = word {
+        return word;
     }
     let value = match (value, item) {
         // A whole item kept by repository names them.
@@ -2640,6 +2653,11 @@ mod tests {
                 ["web: add\u{2026}".to_owned(), not],
             ]
         );
+        // Ship and retro read as on the Features page.
+        let ship = Item::Shared("workflow.ship".into());
+        assert_eq!(shared_text(Some(&"pr".into()), &ship), "Pull request");
+        let auto = Some(&"auto".into());
+        assert_eq!(shared_text(auto, &Item::Retro), "Once a feature ships");
         // Of what the team changed, the file's value.
         assert_eq!(
             shared_text(

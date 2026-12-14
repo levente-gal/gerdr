@@ -596,6 +596,7 @@ mod tests {
         assert_eq!(r.file(b"{\"project\":\"z\"}", false).unwrap(), None);
     }
 
+    #[cfg(unix)]
     /// A data folder with project `app`, a feature of it with its docs link,
     /// and another project linking it.
     fn data_folder(name: &str) -> PathBuf {
@@ -658,6 +659,7 @@ mod tests {
         serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
     }
 
+    #[cfg(unix)]
     #[test]
     fn moves_and_rewrites_everything_and_back() {
         let tmp = data_folder("all");
@@ -714,6 +716,7 @@ mod tests {
         assert_eq!(snapshot(&tmp), before);
     }
 
+    #[cfg(unix)]
     #[test]
     fn refuses_a_taken_id_and_leaves_everything() {
         let tmp = data_folder("taken");
@@ -725,6 +728,7 @@ mod tests {
         assert_eq!(snapshot(&tmp), before);
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_failed_step_puts_back_what_was_done() {
         let tmp = data_folder("failed");

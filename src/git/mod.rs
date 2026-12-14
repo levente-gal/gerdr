@@ -1300,6 +1300,7 @@ mod tests {
         assert!(checkout_check(&main, &topic).is_err());
     }
 
+    #[cfg(unix)]
     #[test]
     fn untracked_files_come_along_or_stay() {
         let repo = Repo::new();
@@ -1708,6 +1709,7 @@ mod tests {
         assert_eq!(status(&wt).unwrap().stashes, 2);
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_linked_worktree_shares_the_git_folder() {
         let repo = Repo::new();

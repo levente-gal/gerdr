@@ -177,6 +177,10 @@ pub enum ToastHit {
     Dismiss,
 }
 
+/// Its glue to the popup router (see `crate::overlay::Popup`): the toasts
+/// take only what lands on them.
+pub(crate) struct ToastsPopup;
+
 #[cfg(test)]
 mod tests {
     use super::{
@@ -271,7 +275,3 @@ mod tests {
         assert!(ids.windows(2).all(|w| w[0] < w[1]));
     }
 }
-
-/// Its glue to the popup router (see `crate::overlay::Popup`): the toasts
-/// take only what lands on them.
-pub(crate) struct ToastsPopup;

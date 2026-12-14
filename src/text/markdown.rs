@@ -927,6 +927,7 @@ mod tests {
         let md =
             "[a](b.md#L2) [w](https://x.y) [abs](/etc/x)\n\n![shot](img/s.png)\n\n> [c](c.md)\n";
         let got = blocks_in(md, Path::new("/d"));
+        let d = |rel: &str| Path::new("/d").join(rel).display().to_string();
         let DocBlock::Para(text) = &got[0] else {
             panic!("{got:?}")
         };
@@ -936,11 +937,14 @@ mod tests {
                 _ => "",
             })
             .collect();
-        assert_eq!(urls, ["/d/b.md#L2", "https://x.y", "/etc/x"]);
+        assert_eq!(
+            urls,
+            [&*format!("{}#L2", d("b.md")), "https://x.y", "/etc/x"]
+        );
         assert_eq!(
             got[1],
             DocBlock::Image {
-                url: "/d/img/s.png".into(),
+                url: d("img/s.png"),
                 alt: "shot".into()
             }
         );
@@ -949,7 +953,7 @@ mod tests {
         };
         assert_eq!(
             blocks[0],
-            DocBlock::Para(styled("c", &[("c", Inline::Link("/d/c.md".into()))]))
+            DocBlock::Para(styled("c", &[("c", Inline::Link(d("c.md")))]))
         );
     }
 

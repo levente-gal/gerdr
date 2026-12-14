@@ -1255,7 +1255,7 @@ mod tests {
         };
         // The desktop adds its comment, as written.
         let daemon = send(Review::default(), &[], std::slice::from_ref(&mine)).expect("added");
-        assert_eq!(daemon.comments, [mine.clone()]);
+        assert_eq!(daemon.comments, std::slice::from_ref(&mine));
         let saved = daemon.comments.clone();
         // A browser adds one before the desktop's next change.
         let theirs = DocCommentChange::Add {
