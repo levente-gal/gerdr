@@ -12,7 +12,7 @@ use crate::flow::Act;
 /// while it is open) while it has worktrees, Restore once they went and
 /// can come back.
 pub(super) fn offer(f: &Feature) -> Value {
-    let remove = (f.repos.iter().any(|r| r.worktree.is_dir())).then(|| match f.status {
+    let remove = (f.repos.iter().any(|r| r.worktree.is_dir())).then_some(match f.status {
         Status::Done => "Remove worktrees",
         _ => "Abandon",
     });
