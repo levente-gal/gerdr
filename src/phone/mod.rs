@@ -30,6 +30,7 @@ mod shell_console;
 mod shell_feature;
 mod git_tab;
 mod shell_review;
+mod home_page;
 mod shell_new;
 mod shell_settings;
 mod shell_git;
@@ -172,7 +173,19 @@ impl Drop for Slot<'_> {
 /// reads again what it shows, and a beat when nothing does; or, for a
 /// shell page of `project`, its regions that changed. The flow link stays
 /// up while it is open; a phone blocked meanwhile is cut off.
-fn events(mut stream: TcpStream, request: &Request, project: Option<(shell::Place, Vec<shell::Tab>)>) {
+/// What an event stream is of.
+// One per stream, moved once: its size doesn't matter.
+#[allow(clippy::large_enum_variant)]
+enum Watch {
+    /// The old page's: an event each time the flow changes.
+    Api,
+    /// A shell page's regions, with the tabs its browser has open.
+    Shell(shell::Place, Vec<shell::Tab>),
+    /// The home page's list.
+    Home,
+}
+
+fn events(mut stream: TcpStream, request: &Request, watch: Watch) {
     let Some(_slot) = Slot::take(&OPEN, STREAMS) else {
         tracing::warn!("Refused an event stream: {STREAMS} are open");
         return send(stream, &Reply::error(503, "Too many pages open"));
@@ -189,8 +202,8 @@ fn events(mut stream: TcpStream, request: &Request, project: Option<(shell::Plac
         }
         refuse(request).is_none()
     };
-    let ended = match project {
-        Some((place, tabs)) => {
+    let ended = match watch {
+        Watch::Shell(place, tabs) => {
             let _git = shell_git::watch(&place.project);
             let _tab = (place.tab == Some(shell::Tab::Git) && !place.client.is_empty())
                 .then(|| git_tab::show(&place.project, &place.client));
@@ -205,7 +218,8 @@ fn events(mut stream: TcpStream, request: &Request, project: Option<(shell::Plac
                 shell::regions(&place, &tabs)
             })
         }
-        None => stream_events(&mut stream, &flow_link::CHANGES, BEAT, still),
+        Watch::Home => shell::stream(&mut stream, &flow_link::CHANGES, BEAT, still, home_page::regions),
+        Watch::Api => stream_events(&mut stream, &flow_link::CHANGES, BEAT, still),
     };
     if let Err(err) = ended {
         tracing::debug!("An event stream ended: {err}");
@@ -331,11 +345,19 @@ fn serve(stream: TcpStream, icons: &Icons) {
             } else if let Some(refused) = refuse(&request) {
                 refused
             } else if request.method == "GET" && request.target == "/api/events" {
-                return events(stream, &request, None);
-            } else if let Some(place) = shell_events(&request) {
-                return events(stream, &request, Some(place));
+                return events(stream, &request, Watch::Api);
+            } else if request.method == "GET" && request.target.split('?').next() == Some("/events") {
+                return events(stream, &request, Watch::Home);
+            } else if let Some((place, tabs)) = shell_events(&request) {
+                return events(stream, &request, Watch::Shell(place, tabs));
             } else if request.method == "GET" {
                 answer(&request.target, icons, &request.from)
+            } else if request.method == "POST" && request.target.starts_with("/home?") {
+                if from_datastar(&request) {
+                    home_page::act(&request.target[6..], &request.body, &request.host, &request.from)
+                } else {
+                    Reply::error(403, "Not from the web view")
+                }
             } else if request.method == "POST" && request.target.starts_with("/p/") {
                 if from_datastar(&request) {
                     shell::act(&request.target, &request.body)
@@ -554,7 +576,11 @@ fn answer(target: &str, icons: &Icons, from: &str) -> Reply {
     let query = parse_query(query);
     let arg = |name: &str| query.get(name).map(String::as_str).unwrap_or_default();
     match path {
-        "/" => Reply::ok("text/html; charset=utf-8", INDEX),
+        "/" => home_page::get(),
+        "/add" => home_page::add(target.split_once('?').map_or("", |(_, q)| q)),
+        // shortcut: the old page, while what isn't drawn on the server yet is there; goes in W8.
+        "/old" => Reply::ok("text/html; charset=utf-8", INDEX),
+        "/home.js" => Reply::ok("text/javascript; charset=utf-8", shell::HOME_JS),
         "/app.js" => Reply::ok("text/javascript; charset=utf-8", APP_JS),
         "/app.css" => Reply::ok("text/css; charset=utf-8", APP_CSS),
         "/datastar.js" => Reply::ok("text/javascript; charset=utf-8", shell::DATASTAR),
@@ -3496,7 +3522,7 @@ mod tests {
         assert_eq!(answer("/datastar.js", &Icons::default(), "").body, shell::DATASTAR.as_bytes());
         assert_eq!(answer("/composer.js", &Icons::default(), "").body, shell::COMPOSER.as_bytes());
         assert_eq!(answer("/feature.js", &Icons::default(), "").body, shell::FEATURE_JS.as_bytes());
-        assert!(String::from_utf8_lossy(&answer("/feature.css", &Icons::default(), "").body).starts_with(":is(.feature, .settings, .new-feature) {"));
+        assert!(String::from_utf8_lossy(&answer("/feature.css", &Icons::default(), "").body).starts_with(":is(.feature, .settings, .new-feature, .home) {"));
         assert_eq!(answer("/p/a/b/c", &Icons::default(), "").status, 404);
     }
 

@@ -29,9 +29,10 @@ pub(super) const FEATURE_JS: &str = include_str!("../../assets/web/feature.js");
 pub(super) const GIT_JS: &str = include_str!("../../assets/web/git.js");
 pub(super) const SETTINGS_JS: &str = include_str!("../../assets/web/settings.js");
 pub(super) const NEW_JS: &str = include_str!("../../assets/web/new.js");
+pub(super) const HOME_JS: &str = include_str!("../../assets/web/home.js");
 /// The old page's look, for a feature or Settings tab's parts: nested under
 /// them, its rules reach nothing else of the shell.
-pub(super) const FEATURE_CSS: &str = concat!(":is(.feature, .settings, .new-feature) {\n", include_str!("../../assets/phone/app.css"), "\n}\n");
+pub(super) const FEATURE_CSS: &str = concat!(":is(.feature, .settings, .new-feature, .home) {\n", include_str!("../../assets/phone/app.css"), "\n}\n");
 
 /// A part of the page pushed on its own: the id of its outer element, and
 /// its HTML.
