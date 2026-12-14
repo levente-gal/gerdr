@@ -121,7 +121,13 @@ impl Paths {
             if let Ok(rest) = path.strip_prefix(from) {
                 return match rest.as_os_str().is_empty() {
                     true => PathBuf::from(to),
-                    false => Path::new(to).join(rest),
+                    // `to` is on the other machine, which writes `/`.
+                    false => format!(
+                        "{}/{}",
+                        to.trim_end_matches('/'),
+                        crate::sys::fs::slashed(rest)
+                    )
+                    .into(),
                 };
             }
         }

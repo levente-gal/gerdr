@@ -99,6 +99,13 @@ pub fn replace(from: &Path, to: &Path) -> io::Result<()> {
     imp::replace(from, to)
 }
 
+/// Relative `path` written with `/` between its parts, as git, scripts and
+/// other machines read it, whatever this system writes between them.
+pub fn slashed(path: &Path) -> String {
+    let parts: Vec<_> = path.iter().map(|part| part.to_string_lossy()).collect();
+    parts.join("/")
+}
+
 /// The path whose name is `bytes`, as the system gave them (a line of a
 /// program's output, say). Bytes that are no name here are read lossily.
 pub fn path_from_bytes(bytes: &[u8]) -> std::path::PathBuf {

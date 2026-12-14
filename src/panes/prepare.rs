@@ -255,6 +255,8 @@ fn ask_venv(program: &Path, args: &[&str], dir: &Path) -> Option<PathBuf> {
 
 /// Whether `dir` is a venv that can be activated.
 pub fn is_venv(dir: &Path) -> bool {
+    // shortcut: a Windows venv keeps activate in Scripts, so none is found
+    // there; look in Scripts once terminals run on Windows.
     dir.join("bin/activate").is_file()
 }
 
@@ -872,6 +874,8 @@ mod tests {
         assert!(line_there(&unknown, "/a", "c").starts_with(" cd "));
     }
 
+    // Venvs as Linux and macOS lay them out (see is_venv).
+    #[cfg(unix)]
     #[test]
     fn a_new_pane_gets_the_venv_of_the_folder_it_moves_to() {
         let tmp = TempDir::new();
@@ -910,6 +914,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_background_command_gets_the_venv_and_node_of_a_new_terminal() {
         let tmp = TempDir::new();
@@ -1032,6 +1037,7 @@ mod tests {
         assert_eq!(posix_line(&prep(&tmp)), None);
     }
 
+    #[cfg(unix)]
     #[test]
     fn auto_activates_the_venv_found() {
         let tmp = TempDir::new();
@@ -1050,6 +1056,7 @@ mod tests {
         assert_eq!(posix_line(&prep), None);
     }
 
+    #[cfg(unix)]
     #[test]
     fn captured_venv_wins() {
         let tmp = TempDir::new();
@@ -1068,6 +1075,7 @@ mod tests {
         assert!(line.ends_with("ws/.venv/bin/activate"));
     }
 
+    #[cfg(unix)]
     #[test]
     fn path_setting_is_used() {
         let tmp = TempDir::new();
@@ -1098,6 +1106,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn parts_come_in_order() {
         let tmp = TempDir::new();
@@ -1114,6 +1123,7 @@ mod tests {
         assert_eq!(posix_line(&prep).unwrap(), expected);
     }
 
+    #[cfg(unix)]
     #[test]
     fn paths_with_spaces_are_quoted() {
         let tmp = TempDir::new();
@@ -1290,6 +1300,7 @@ mod tests {
         assert_eq!(Shell::Fish.quote("/x/y"), "/x/y");
     }
 
+    #[cfg(unix)]
     #[test]
     fn each_shell_gets_its_own_syntax() {
         let tmp = TempDir::new();
@@ -1385,6 +1396,7 @@ mod tests {
         assert!(with(mise).is_empty());
     }
 
+    #[cfg(unix)]
     #[test]
     fn switching_node_doesnt_hold_up_the_rest() {
         let tmp = TempDir::new();

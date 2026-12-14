@@ -81,6 +81,11 @@ pub fn wanted(
 /// The folder gerdr keeps `source`'s skills in, under data folder `data`:
 /// `<data>/skills/mattpocock-skills`.
 pub fn home(data: &Path, source: &str) -> PathBuf {
+    data.join("skills").join(dir_name(source))
+}
+
+/// The name of `source`'s folder under `skills`.
+fn dir_name(source: &str) -> String {
     let name: String = (source.chars())
         .map(
             |c| match c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') {
@@ -91,7 +96,7 @@ pub fn home(data: &Path, source: &str) -> PathBuf {
         .collect();
     let name = name.trim_matches(|c| c == '-' || c == '.');
     let name = if name.is_empty() { "skills" } else { name };
-    data.join("skills").join(name)
+    name.to_owned()
 }
 
 /// What `git clone` takes for `source`: a GitHub `owner/repo` as its URL,
@@ -399,7 +404,13 @@ pub fn install_lines(data: &Path, source: &str, missing: &[Missing]) -> Vec<Stri
         .map(|on| match on {
             None => fetch_line(&home(data, source), source),
             Some(remote) => {
-                let line = fetch_line(&home(Path::new(&remote.data), source), source);
+                // The other machine writes `/`, whatever this one does.
+                let there = format!(
+                    "{}/skills/{}",
+                    remote.data.trim_end_matches('/'),
+                    dir_name(source)
+                );
+                let line = fetch_line(Path::new(&there), source);
                 format!(
                     "ssh -t -S {} -o ControlMaster=no {} {}",
                     quote(&remote.control.to_string_lossy()),
@@ -558,11 +569,12 @@ mod tests {
             ]
         );
         assert_eq!(
-            listed(&home, &found[1..]),
+            listed(&home, &found[1..]).replace('\\', "/"),
             format!(
                 "- `tdd`: {}/skills/engineering/tdd/SKILL.md",
                 home.display()
             )
+            .replace('\\', "/")
         );
         assert_eq!(
             method(&home, "tdd"),
@@ -654,11 +666,17 @@ mod tests {
             },
         ];
         let lines = install_lines(Path::new("/d"), SOURCE, &missing);
+        // Here as this system writes paths; there always with `/`.
+        let here = home(Path::new("/d"), SOURCE);
+        let q = |p: &Path| crate::panes::desktop::shell_quote(&p.to_string_lossy());
         assert_eq!(
             lines[0],
-            "if [ -d /d/skills/mattpocock-skills/.git ]; then git -C /d/skills/mattpocock-skills \
-             pull --ff-only; else mkdir -p /d/skills && git clone --depth 1 \
-             https://github.com/mattpocock/skills.git /d/skills/mattpocock-skills; fi"
+            format!(
+                "if [ -d {h}/.git ]; then git -C {h} pull --ff-only; else mkdir -p {p} && git \
+                 clone --depth 1 https://github.com/mattpocock/skills.git {h}; fi",
+                h = q(&here),
+                p = q(here.parent().unwrap()),
+            )
         );
         assert!(lines[1].starts_with("ssh -t -S /run/c/desk -o ControlMaster=no ana@desk "));
         assert!(lines[1].contains("/h/ana/.local/share/gerdr/skills/mattpocock-skills"));
