@@ -351,8 +351,9 @@ pub enum Action {
     Quit,
 }
 
+/// The user's home folder: `$HOME`, or on Windows `%USERPROFILE%`.
 pub fn home_dir() -> Option<PathBuf> {
-    std::env::var_os("HOME").map(PathBuf::from)
+    sys::dirs::home()
 }
 
 /// Log to stderr (warnings, or as `RUST_LOG` says) and to `log_path`

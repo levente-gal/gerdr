@@ -112,7 +112,7 @@ impl Holder {
     /// How a message names it: `python manage.py runserver (pid 4242,
     /// ~/app)`.
     pub fn named(&self) -> String {
-        let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+        let home = crate::sys::dirs::home();
         match &self.dir {
             Some(dir) => format!(
                 "{} (pid {}, {})",
