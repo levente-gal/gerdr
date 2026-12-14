@@ -1,10 +1,12 @@
 //! Terminals on Windows: the console of this process, through its modes
-//! and screen buffer. Another process's terminal isn't read, and waiting
-//! tells nothing ready, so callers look again after the timeout as they do
-//! when `poll` fails.
+//! and screen buffer. Another process's terminal isn't read. Waiting asks
+//! each source in turn whether it has something to read.
 
 use crate::sys::process::Pid;
-use std::time::Duration;
+use std::net::TcpListener;
+use std::os::windows::io::AsRawSocket;
+use std::time::{Duration, Instant};
+use windows_sys::Win32::Networking::WinSock::{POLLRDNORM, WSAPOLLFD, WSAPoll};
 use windows_sys::Win32::System::Console::{
     CONSOLE_MODE, CONSOLE_SCREEN_BUFFER_INFO, DISABLE_NEWLINE_AUTO_RETURN, ENABLE_ECHO_INPUT,
     ENABLE_LINE_INPUT, ENABLE_PROCESSED_INPUT, ENABLE_VIRTUAL_TERMINAL_INPUT,
@@ -12,9 +14,24 @@ use windows_sys::Win32::System::Console::{
     STD_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, SetConsoleMode,
 };
 
-pub trait Waitable {}
+pub trait Waitable {
+    /// Whether a read (or an accept) would not wait now: something came, or
+    /// the other end is gone and the read tells so.
+    fn has_input(&self) -> bool;
+}
 
-impl<T: ?Sized> Waitable for T {}
+impl Waitable for TcpListener {
+    fn has_input(&self) -> bool {
+        let mut fd = WSAPOLLFD {
+            fd: self.as_raw_socket() as usize,
+            events: POLLRDNORM,
+            revents: 0,
+        };
+        // SAFETY: `fd` is one live WSAPOLLFD; a zero timeout returns at once.
+        let ready = unsafe { WSAPoll(&mut fd, 1, 0) };
+        ready != 0 // an error: let the accept tell it
+    }
+}
 
 /// The input's mode before, and the output's when it is a console too.
 pub(crate) struct Saved {
@@ -75,8 +92,17 @@ pub(crate) fn is_raw(_pid: Pid) -> Option<bool> {
 }
 
 pub(crate) fn wait_readable(sources: &[&dyn Waitable], timeout: Duration) -> Vec<bool> {
-    std::thread::sleep(timeout);
-    vec![false; sources.len()]
+    let end = Instant::now() + timeout;
+    loop {
+        let ready: Vec<bool> = sources.iter().map(|s| s.has_input()).collect();
+        let now = Instant::now();
+        if ready.contains(&true) || now >= end {
+            return ready;
+        }
+        // shortcut: looks every 10 ms instead of waiting on the handles; wait
+        // on overlapped reads if this ever shows in CPU use or latency.
+        std::thread::sleep(Duration::from_millis(10).min(end - now));
+    }
 }
 
 pub(crate) fn stdout_file() -> Option<std::fs::File> {
