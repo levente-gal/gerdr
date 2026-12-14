@@ -13,7 +13,8 @@ icon_dir="${data_dir}/icons/hicolor/scalable/apps"
 cargo build --release
 
 mkdir -p "$bin_dir" "$apps_dir" "$icon_dir"
-install -m 755 target/release/gerdr "$bin_dir/gerdr"
+# -p keeps the build's file time: the flow daemon tells builds apart by size and time.
+install -p -m 755 target/release/gerdr "$bin_dir/gerdr"
 # Agents gerdr drives over ACP run its host by their own name (docs/adr/0002).
 ln -sf gerdr "$bin_dir/cursor-acp"
 install -m 644 dist/gerdr.svg "$icon_dir/gerdr.svg"
