@@ -41,8 +41,12 @@ pub(crate) fn cache() -> PathBuf {
     base("XDG_CACHE_HOME", "LOCALAPPDATA")
 }
 
+/// Windows has no runtime folder; the user's local app data stands in, as
+/// only its owner may write there.
+/// shortcut: it isn't emptied at logout, so a socket file can outlive its
+/// gerdr; fine while binding over a dead one works.
 pub(crate) fn runtime() -> Option<PathBuf> {
-    absolute(RUNTIME_VAR)
+    absolute(RUNTIME_VAR).or_else(|| absolute("LOCALAPPDATA"))
 }
 
 pub(crate) fn config_dirs() -> Vec<PathBuf> {
@@ -59,4 +63,13 @@ pub(crate) fn desktop_names() -> Vec<String> {
 
 pub(crate) fn x_display_dir() -> PathBuf {
     std::env::temp_dir()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_runtime_folder_without_xdg() {
+        // Windows sets LOCALAPPDATA for every user.
+        assert!(super::runtime().is_some_and(|dir| dir.is_absolute()));
+    }
 }
