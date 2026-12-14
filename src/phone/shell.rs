@@ -12,7 +12,7 @@ use std::{
 use maud::{DOCTYPE, Markup, html};
 use serde_json::Value;
 
-use super::{EVENTS_HEAD, Reply, decode, encode, flow_link, parse_query};
+use super::{EVENTS_HEAD, Reply, decode, encode, flow_link, icons, parse_query};
 use crate::{
     flow::spaces::Space,
     git::GitStatus,
@@ -30,6 +30,7 @@ pub(super) const GIT_JS: &str = include_str!("../../assets/web/git.js");
 pub(super) const SETTINGS_JS: &str = include_str!("../../assets/web/settings.js");
 pub(super) const NEW_JS: &str = include_str!("../../assets/web/new.js");
 pub(super) const KEYS_JS: &str = include_str!("../../assets/web/keys.js");
+pub(super) const SHELL_JS: &str = include_str!("../../assets/web/shell.js");
 
 /// The desktop's actions a wide page runs after the prefix (keys.js), in
 /// its help's order: the rest mean nothing on the web.
@@ -462,22 +463,70 @@ fn page(place: &Place, name: &str, regions: Vec<Region>) -> Markup {
                 script type="module" src="/git.js" {}
                 script type="module" src="/settings.js" {}
                 script type="module" src="/new.js" {}
+                script type="module" src="/shell.js" {}
                 @if !place.mobile { script type="module" src="/keys.js" {} }
             }
             body.mobile[place.mobile] data-signals:tabs="[]" data-signals:gc="''" data-signals:heard="''" data-effect=(KEEP_HEARD) data-init=(init)
                 data-keys=[keys] data-go=[go] {
                 header {
                     @match (place.mobile, &place.workspace) {
-                        (true, Some(_)) => a.quiet-chip href=(Place { workspace: None, tab: None, ..place.clone() }.path()) { "‹ Workspaces" },
-                        _ => a.quiet-chip href="/" { "‹ gerdr" },
+                        (true, Some(_)) => a.quiet-chip.back href=(Place { workspace: None, tab: None, ..place.clone() }.path()) { "‹ Workspaces" },
+                        _ => a.quiet-chip.back href="/" { "‹ gerdr" },
                     }
-                    h1 { (name) }
-                    (said_html("", "info"))
+                    (project_chip(place, name))
+                    @if place.workspace.is_some() {
+                        a.quiet-chip.head-git href=(place.with(Some(Tab::Git)).path())
+                            title=(tab_tip(place, "Show the project's repositories", "repos")) {
+                            (icons::icon("git-branch")) " Git"
+                        }
+                    }
+                    span #work hidden { span.sdot.blink {} " working " span.clock {} }
+                    span.grow {}
+                    @if !place.mobile { button.quiet-chip type="button" data-keys-help title="Show the keys" { "Keys" } }
                 }
+                div #offline role="status" hidden {}
+                (said_html("", "info"))
                 @for region in regions { (region.html) }
                 div #ask {}
             }
         }
+    }
+}
+
+/// The project's name in the header, a chip opening the list of every
+/// project to go to, and the ways to add one.
+fn project_chip(place: &Place, name: &str) -> Markup {
+    let projects = super::home_page::read(super::manage::list()).unwrap_or_default();
+    let listed = projects["projects"].as_array().cloned().unwrap_or_default();
+    let base = if place.mobile { "/m/" } else { "/p/" };
+    html! {
+        details.menu.project-chip {
+            summary.quiet-chip title="Pick a project" {
+                h1 { (name) } (icons::icon("chevron-down"))
+            }
+            div.menu-list {
+                @for x in &listed {
+                    @let id = text(&x["id"]);
+                    a href=(format!("{base}{}", encode(id))) aria-current=[(id == place.project).then_some("page")] {
+                        (text(&x["name"]))
+                        span.quiet { (if x["running"] == true { " running" } else { " stopped" }) }
+                    }
+                }
+                hr;
+                a href="/add" { "Add a project" }
+                a href="/home-new" { "New project with a home repository" }
+            }
+        }
+    }
+}
+
+/// A header or tab bar link's tooltip: `what`, with the keys of `action`
+/// on a wide page.
+fn tab_tip(place: &Place, what: &str, action: &str) -> String {
+    let keys = (!place.mobile).then(web_keys).unwrap_or_default();
+    match key_tip(&keys, action) {
+        Some(key) => format!("{what} ({key})"),
+        None => what.to_owned(),
     }
 }
 
@@ -556,9 +605,9 @@ fn side(place: &Place, open: Option<&str>, spaces: &Result<Vec<Space>, String>, 
     let html = html! {
         nav #side aria-label="Workspaces" {
             @if !features.is_empty() {
-                details.menu.features {
-                    summary { "Features " span.quiet { (features.len()) } }
-                    ul.menu-list {
+                details.features open {
+                    summary { "Features" span.count { (features.len()) } }
+                    ul.feature-list {
                         @for f in features {
                             li { a href=(feature_at(f).path()) { (f.title) } }
                         }
@@ -570,12 +619,15 @@ fn side(place: &Place, open: Option<&str>, spaces: &Result<Vec<Space>, String>, 
                 Ok(spaces) if spaces.is_empty() => p.quiet { "No workspaces" },
                 Ok(spaces) => ul {
                     @for space in spaces {
+                        @let blocked = space.agents.iter().filter(|a| a.status == AgentStatus::Blocked).count();
                         li.space.on[Some(space.id.as_str()) == open].closed[!space.open] {
                             a href=(Place { workspace: Some(space.id.clone()), tab: None, ..place.clone() }.path())
                                 aria-current=[(Some(space.id.as_str()) == open).then_some("page")] {
-                                (space.label)
+                                (icons::icon("folder"))
+                                span.name { (space.label) }
+                                @if !space.open { span.quiet.state { "closed" } }
+                                @if blocked > 0 { span.pill.turn title="Agents waiting for you" { (blocked) } }
                             }
-                            @if !space.open { " " span.quiet { "closed" } }
                             @let (status, ci) = super::shell_git::of(id, &space.dir);
                             (space_git(status.as_ref(), ci.as_ref()))
                             @for f in features.iter().filter(|f| f.dir == space.dir) {
@@ -592,10 +644,14 @@ fn side(place: &Place, open: Option<&str>, spaces: &Result<Vec<Space>, String>, 
                                             client: String::new(),
                                             mobile: place.mobile,
                                         };
-                                        li {
-                                            span class=(format!("dot {}", status_word(agent.status))) title=(status_word(agent.status)) {}
-                                            " "
-                                            a href=(at.path()) title="Open its tab" { (agent.label) }
+                                        @let shown = place.tab == Some(Tab::Agent(agent.pane.clone()));
+                                        li.agent.open[shown].blocked[agent.status == AgentStatus::Blocked] {
+                                            a href=(at.path()) title="Open its tab" aria-current=[shown.then_some("page")] {
+                                                span class=(format!("dot {}", status_word(agent.status))) title=(status_word(agent.status)) {}
+                                                (icons::agent(&agent.label))
+                                                span.name { (agent.label) }
+                                                @if agent.status == AgentStatus::Blocked { span.pill.turn { "your turn" } }
+                                            }
                                         }
                                     }
                                 }
@@ -622,6 +678,7 @@ fn space_git(status: Option<&GitStatus>, ci: Option<&RepoCi>) -> Markup {
     html! {
         @if let Some(s) = status {
             p.git {
+                (icons::icon("git-branch"))
                 span.branch { (s.branch.clone().unwrap_or_else(|| short(&s.head))) }
                 @if s.ahead > 0 { " " span.quiet title="Commits to push" { "↑" (s.ahead) } }
                 @if s.behind > 0 { " " span.quiet title="Commits to pull" { "↓" (s.behind) } }
@@ -651,6 +708,7 @@ fn space_git(status: Option<&GitStatus>, ci: Option<&RepoCi>) -> Markup {
                 @let rows: Vec<_> = ci.rows.iter().filter(|r| r.group == group).collect();
                 @if !rows.is_empty() {
                     p.ci {
+                        (icons::github())
                         span.quiet { (label) }
                         @for row in rows {
                             " "
@@ -723,32 +781,32 @@ fn tabs_region(place: &Place, tabs: &[Tab], commands: &[Value], space: Option<&S
         Tab::New => Some("New feature".to_owned()),
     };
     let on = |tab: Option<&Tab>| (place.tab.as_ref() == tab).then_some("page");
-    // What a tab's tooltip says, with the keys opening it on a wide page.
-    let keys = (!place.mobile).then(web_keys).unwrap_or_default();
-    let tip = |what: &str, action: &str| match key_tip(&keys, action) {
-        Some(key) => format!("{what} ({key})"),
-        None => what.to_owned(),
-    };
+    let tip = |what: &str, action: &str| tab_tip(place, what, action);
+    // The tabs shown, numbered as the keys go to them: Run is 1.
+    let shown: Vec<(&Tab, String)> = open.into_iter().filter_map(|t| name(t).map(|n| (t, n))).collect();
     let html = html! {
         nav #tabs aria-label="Tabs" {
-            a.tab.on[place.tab.is_none()] href=(place.with(None).path()) aria-current=[on(None)] { "Run" }
-            @if !open.contains(&&Tab::Git) && space.is_some() {
-                a.tab.add href=(place.with(Some(Tab::Git)).path()) title=(tip("The project's repositories", "repos")) { "Git" }
+            a.tab.run.on[place.tab.is_none()] href=(place.with(None).path()) aria-current=[on(None)] {
+                span.num { "1" } "Run"
             }
-            @if !open.contains(&&Tab::Settings) && space.is_some() {
-                a.tab.add href=(place.with(Some(Tab::Settings)).path()) title=(tip("The project's settings", "project-settings")) { "Settings" }
-            }
-            @if !open.contains(&&Tab::New) && space.is_some() {
-                a.tab.add href=(place.with(Some(Tab::New)).path()) title=(tip("Start a new feature", "new-feature")) { "New feature" }
-            }
-            @for tab in open {
-                @if let Some(full) = name(tab) {
-                    span.tab.on[place.tab.as_ref() == Some(tab)] {
-                        a href=(place.with(Some(tab.clone())).path()) aria-current=[on(Some(tab))] title=(full) { (short(&full)) }
-                        button.close type="button" aria-label="Close the tab" title="Close the tab"
-                            data-on:click=(close(tab)) { "×" }
+            @for (i, (tab, full)) in shown.iter().enumerate() {
+                span.tab.on[place.tab.as_ref() == Some(*tab)].feature[matches!(tab, Tab::Feature(_))] {
+                    a href=(place.with(Some((*tab).clone())).path()) aria-current=[on(Some(*tab))] title=(full) {
+                        @if i + 2 <= 9 { span.num { (i + 2) } }
+                        @if let Tab::Agent(_) = tab { (icons::agent(full)) }
+                        (short(full))
                     }
+                    button.close type="button" aria-label="Close the tab" title="Close the tab"
+                        data-on:click=(close(tab)) { (icons::icon("cross")) }
                 }
+            }
+            @if !shown.iter().any(|(t, _)| **t == Tab::Settings) && space.is_some() {
+                a.tab.add href=(place.with(Some(Tab::Settings)).path()) title=(tip("Open the project's settings", "project-settings"))
+                    aria-label="Settings" { (icons::icon("sliders")) }
+            }
+            @if !shown.iter().any(|(t, _)| **t == Tab::New) && space.is_some() {
+                a.tab.add href=(place.with(Some(Tab::New)).path()) title=(tip("Start a new feature", "new-feature"))
+                    aria-label="New feature" { (icons::icon("plus")) }
             }
         }
     };
@@ -1129,9 +1187,9 @@ mod tests {
             Tab::Agent("left".into()),
         ];
         let html = tabs_region(&place, &tabs, &commands, Some(&w), &[]).html.into_string();
-        assert!(html.contains("href=\"/p/p/w\">Run</a>"), "{html}");
+        assert!(html.contains("href=\"/p/p/w\"><span class=\"num\">1</span>Run</a>"), "{html}");
         assert!(html.contains("make &lt;up&gt;"), "{html}");
-        assert!(html.contains("aria-current=\"page\" title=\"worker\">worker</a>"), "{html}");
+        assert!(html.contains("aria-current=\"page\" title=\"worker\"><span class=\"num\">4</span>worker</a>"), "{html}");
         assert!(html.contains("href=\"/p/p/w/agent/p9\" title=\"&lt;claude&gt;\""), "{html}");
         assert!(!html.contains("gone") && !html.contains("left"), "{html}");
         assert_eq!(short(&"x".repeat(40)).chars().count(), TAB_NAME);

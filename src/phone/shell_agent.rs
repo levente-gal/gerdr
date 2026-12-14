@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use crate::chat::view;
 use super::{
     Reply, encode,
+    icons,
     shell::{DEPTHS, Look, Place, patch, said_html, text},
     shell_console::output_html,
 };
@@ -75,7 +76,7 @@ fn body(place: &Place, pane: &str, page: &Value) -> Markup {
                     None => div.console { pre { (output_html(text(&page["text"]))) } },
                 }
                 @if let Some(secs) = page["working"].as_u64() {
-                    p.work-row.quiet { span.sdot.blink {} " working · " (took(secs)) }
+                    p.work-row.quiet data-secs=(secs) { span.sdot.blink {} " working · " (took(secs)) }
                 }
             }
         }
@@ -93,7 +94,7 @@ fn body(place: &Place, pane: &str, page: &Value) -> Markup {
         }
         // What Send does now, read by the composer when it sends.
         span #agent-state hidden data-compact-first=[(page["compact_first"] == true).then_some("")]
-            data-held=[held.then_some("")] {}
+            data-held=[held.then_some("")] data-compact=[(page["compact"] == true).then_some("")] {}
         // The page morphs all but this: what is being typed stays.
         gerdr-composer data-ignore-morph data-action=(action)
             data-draft=(format!("gerdr.draft.{}/{}", encode(project), encode(pane)))
@@ -107,7 +108,23 @@ fn body(place: &Place, pane: &str, page: &Value) -> Markup {
                     title=[tip.map(|k| format!("Attach files ({k})"))] { "+" }
                 input.attach-file type="file" multiple hidden;
                 textarea rows="2" aria-label="Reply to the agent" placeholder="Reply to the agent" {}
-                button.go type="submit" { "Send" }
+                // Its look follows #agent-state: Compact and send past the
+                // limit, Take back while a reply waits (shell.css).
+                div.send-split {
+                    button.go.send type="submit" {
+                        (icons::icon("send"))
+                        span.label-send { "Send" }
+                        span.label-compact { "Compact and send" }
+                        span.label-held { "Take back" }
+                    }
+                    details.menu.send-how {
+                        summary aria-label="Send how" { (icons::icon("chevron-down")) }
+                        div.menu-list {
+                            button type="button" data-send-how="send" { "Send" }
+                            button type="button" data-send-how="compact" { "Compact and send" }
+                        }
+                    }
+                }
             }
             p.error role="alert" hidden {}
         }
@@ -148,22 +165,12 @@ fn controls(go: &dyn Fn(&str, &str) -> String, page: &Value, held: bool) -> Mark
             }
             @if held {
                 span.context { "Sends after compacting" }
-                button.quiet-chip type="button" data-take-back { "Cancel" }
             } @else if let Some(context) = page["context"].as_str() {
                 span.context.over[page["context_over"] == true] { (context) }
             }
             @if compact {
                 button.quiet-chip type="button" data-chord=[compact_key] title=[compact_tip]
                     data-on:click=(go("compact", "1")) { "Compact" }
-                details.menu data-preserve-attr="open" {
-                    summary.quiet-chip aria-label="Send how" {
-                        (if page["compact_first"] == true { "Compact and send" } else { "Send" }) " ▾"
-                    }
-                    div.menu-list {
-                        button type="button" data-send-how="send" { "Send" }
-                        button type="button" data-send-how="compact" { "Compact and send" }
-                    }
-                }
             }
             @if !models.is_empty() {
                 (list(go, "model", page["model"].as_str().unwrap_or("Model"), &models, text(&page["model_id"])))
@@ -570,7 +577,7 @@ mod tests {
         assert!(html.contains("Opus &lt;4&gt; (current)") && html.contains("do=model&amp;v=haiku"), "{html}");
         assert!(html.contains("do=effort&amp;v=low") && html.contains("data-list=\"effort\""), "{html}");
         assert!(html.contains("class=\"context over\"") && html.contains("do=compact&amp;v=1"), "{html}");
-        assert!(html.contains("Compact and send ▾") && html.contains("data-compact-first"), "{html}");
+        assert!(html.contains("label-compact") && html.contains("data-compact-first"), "{html}");
         assert!(html.contains("do=auto_approve&amp;v=on") && html.contains("Auto-approve off"), "{html}");
         assert!(html.contains("data-text=\"run &lt;tests&gt;\"") && html.contains("Typed &lt;x&gt;"), "{html}");
         assert!(html.contains("id=\"side-2\"") && html.contains("why &lt;y&gt;") && html.contains("1 earlier side question<"), "{html}");
@@ -582,7 +589,7 @@ mod tests {
         assert_eq!(html.matches("data-chord=").count(), 5, "{html}");
         let held = json!({ "label": "c", "chat": [], "compact": true, "held": true });
         let html = body(&at("p", "x", Look::default()), "x", &held).into_string();
-        assert!(html.contains("Sends after compacting") && html.contains("data-take-back"), "{html}");
+        assert!(html.contains("Sends after compacting") && html.contains("label-held"), "{html}");
         assert!(html.contains("data-held") && !html.contains("do=compact"), "{html}");
     }
 

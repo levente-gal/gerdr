@@ -109,6 +109,9 @@ class GerdrComposer extends HTMLElement {
   async sendNow() {
     const how = this.how;
     this.how = null;
+    const state = document.getElementById("agent-state")?.dataset || {};
+    // While a reply waits for the compact, Send is Take back.
+    if (state.held !== undefined) return this.takeBack();
     const words = this.box.value.trim();
     if (!words && !this.files.length) return;
     // A bare /model or /effort opens that list, as a press on its button does.
@@ -120,8 +123,6 @@ class GerdrComposer extends HTMLElement {
       menu.querySelector("input")?.focus();
       return;
     }
-    const state = document.getElementById("agent-state")?.dataset || {};
-    if (state.held !== undefined) return this.say("A reply waits for the compact; Cancel takes it back");
     const text = [words, ...this.files.map((f) => f.path)].filter(Boolean).join(" ");
     // Past the limit Send compacts first, a command never; the ▾ picks the other way.
     const compact = how ? how === "compact" : state.compactFirst !== undefined && !text.startsWith("/");
@@ -136,6 +137,12 @@ class GerdrComposer extends HTMLElement {
     this.files = [];
     this.showFiles();
     this.querySelector(".slash").hidden = true;
+  }
+
+  async takeBack() {
+    const answer = await post(this.dataset.action, JSON.stringify({ take_back: "1" }));
+    this.say(answer.error);
+    if (answer.text) this.giveBack(answer.text);
   }
 
   // A file saved by gerdr for the reply; a photo scaled down first.
@@ -227,12 +234,7 @@ document.addEventListener("click", async (e) => {
   }
   const suggest = e.target.closest(".suggest");
   if (suggest && c) c.fill(suggest.dataset.text);
-  const back = e.target.closest("[data-take-back]");
-  if (back && c) {
-    const answer = await post(c.dataset.action, JSON.stringify({ take_back: "1" }));
-    c.say(answer.error);
-    if (answer.text) c.giveBack(answer.text);
-  }
+  if (e.target.closest("[data-take-back]") && c) c.takeBack();
   const submit = e.target.closest("[data-quiz-submit]");
   if (submit) {
     const card = submit.closest(".quiz");

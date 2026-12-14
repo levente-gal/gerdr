@@ -109,3 +109,9 @@ window.addEventListener("keydown", (e) => {
   e.preventDefault();
   hit.click();
 });
+
+// The header's Keys button shows the same list.
+document.addEventListener("click", (e) => {
+  const keys = e.target.closest("[data-keys-help]") && data("keys");
+  if (keys?.prefix) help(keys);
+});

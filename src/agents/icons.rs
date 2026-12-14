@@ -49,6 +49,12 @@ const LOGOS: [&[u8]; 14] = [
 ];
 
 impl AgentIcon {
+    /// Its maker's logo as SVG, as `assets/agents` has it: none for the
+    /// generic agent and a test run.
+    pub fn logo(self) -> Option<&'static [u8]> {
+        LOGOS.get(self as usize).copied()
+    }
+
     /// The icon of the agent herdr calls `id` (`claude`, `codex`, …), or
     /// names so (`Claude Code`): case, spaces and dashes aside.
     pub fn from_agent(id: &str) -> Self {
