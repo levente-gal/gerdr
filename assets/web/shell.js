@@ -54,11 +54,21 @@ const composer = () => document.querySelector("gerdr-composer");
 function onKeyboard() {
   const vv = window.visualViewport;
   if (!vv) return;
-  const zoomed = vv.scale > 1.01;
-  const under = zoomed ? 0 : Math.max(0, innerHeight - vv.height - vv.offsetTop);
+  // A keyboard, not a zoom or the browser's own bars coming and going: with
+  // none the header sits at the top, whatever offsetTop the browser still
+  // reports (it lags a closing keyboard, and then says nothing more).
+  const open = vv.scale <= 1.01 && innerHeight - vv.height > 80;
+  const under = open ? Math.max(0, innerHeight - vv.height - vv.offsetTop) : 0;
   body.style.setProperty("--kb", `${under}px`);
-  body.classList.toggle("on-keyboard", under > 0);
-  if (header) header.style.top = `${zoomed ? 0 : vv.offsetTop}px`;
+  body.classList.toggle("on-keyboard", open);
+  if (header) header.style.top = open ? `${vv.offsetTop}px` : "";
+}
+// Read again once the browser has settled its keyboard.
+let settle = 0;
+function onKeyboardSoon() {
+  onKeyboard();
+  clearTimeout(settle);
+  settle = setTimeout(onKeyboard, 350);
 }
 
 // How high the docked box and the row over it are, for what sits above them.
@@ -140,13 +150,14 @@ const toBottom = (smooth) => window.scrollTo({ top: document.documentElement.scr
 
 if (phone) {
   body.append(toEnd, saidBar);
-  window.visualViewport?.addEventListener("resize", onKeyboard);
-  window.visualViewport?.addEventListener("scroll", onKeyboard);
+  window.visualViewport?.addEventListener("resize", onKeyboardSoon);
+  window.visualViewport?.addEventListener("scroll", onKeyboardSoon);
+  document.addEventListener("focusout", onKeyboardSoon);
   onKeyboard();
   new ResizeObserver(docked).observe(body);
   document.addEventListener("input", (e) => { if (e.target.matches?.("gerdr-composer textarea")) { fit(e.target); docked(); } });
   document.addEventListener("scroll", (e) => { if (e.target.matches?.("gerdr-composer textarea")) shade(e.target); }, true);
-  window.addEventListener("scroll", ends, { passive: true });
+  window.addEventListener("scroll", () => { ends(); onKeyboard(); }, { passive: true });
   toEnd.addEventListener("click", () => toBottom(true));
   saidBar.addEventListener("click", () => {
     const you = saidBar.said;
