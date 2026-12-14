@@ -467,14 +467,36 @@ fn rgb(h: f32, s: f32, l: f32) -> Rgb {
 /// default and dark where the browser prefers it, as the desktop follows
 /// the system. Made here so the page can't drift from the desktop.
 pub(crate) fn web_css() -> String {
-    use super::consts::{BUTTON_RADIUS, CARD_RADIUS, POPUP_RADIUS};
+    use super::consts::{
+        BAR_HEIGHT, BUTTON_RADIUS, CARD_RADIUS, DIALOG_WIDTH, PADDING, POPUP_RADIUS, QUIT_PADDING,
+        ROW_HIGHLIGHT_RADIUS, ROW_INSET, SIDEBAR_WIDTH, code_font_size, detail_font_size, font_size,
+        label_font_size, line, small_font_size, title_font_size,
+    };
     use super::toast::{TOAST_GAP, TOAST_MARGIN, TOAST_WIDTH};
     let sizes = format!(
         "--popup-radius: {POPUP_RADIUS}px; --card-radius: {CARD_RADIUS}px; --button-radius: {BUTTON_RADIUS}px; \
          --toast-w: {TOAST_WIDTH}px; --toast-margin: {TOAST_MARGIN}px; --toast-gap: {TOAST_GAP}px;",
     );
+    // The chrome's text sizes and the heights holding them, as a window
+    // draws them at the default text size.
+    let metrics = format!(
+        "--fs: {}px; --fs-small: {}px; --fs-tiny: {}px; --fs-label: {}px; --fs-title: {}px; --fs-code: {}px; \
+         --sidebar-w: {SIDEBAR_WIDTH}px; --bar-h: {BAR_HEIGHT}px; --tab-h: {}px; --row-h: {}px; --agent-row-h: {}px; \
+         --button-h: {}px; --row-inset: {ROW_INSET}px; --row-radius: {ROW_HIGHLIGHT_RADIUS}px; --pad: {PADDING}px; \
+         --dialog-w: {DIALOG_WIDTH}px; --dialog-pad: {QUIT_PADDING}px;",
+        font_size(),
+        small_font_size(),
+        detail_font_size(),
+        label_font_size(),
+        title_font_size(),
+        code_font_size(),
+        super::consts::tab_strip_height(super::consts::Density::Comfortable),
+        line(font_size(), 15),
+        line(small_font_size(), 11),
+        line(font_size(), 17),
+    );
     format!(
-        ":root {{ color-scheme: light dark; {sizes} {} }}\n\
+        ":root {{ color-scheme: light dark; {sizes} {metrics} {} }}\n\
          @media (prefers-color-scheme: dark) {{ :root {{ {} }} }}\n",
         Theme::Light.web_vars(),
         Theme::Dark.web_vars(),
@@ -509,6 +531,8 @@ impl Theme {
             ("term-bg", page.terminal_background),
             ("term-text", page.terminal_foreground),
             ("sidebar", chrome.panel),
+            ("tab-bar", chrome.tab_bar),
+            ("element", chrome.element),
             ("popup", chrome.elevated),
         ];
         let mut out: String = (colours.iter())

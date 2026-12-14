@@ -31,6 +31,7 @@ mod shell_feature;
 mod git_tab;
 mod shell_review;
 mod home_page;
+mod icons;
 mod setup_page;
 mod shell_repos;
 mod shell_new;
@@ -594,6 +595,11 @@ fn answer(target: &str, icons: &Icons) -> Reply {
         "/new.js" => Reply::ok("text/javascript; charset=utf-8", shell::NEW_JS),
         "/keys.js" => Reply::ok("text/javascript; charset=utf-8", shell::KEYS_JS),
         "/feature.css" => Reply::ok("text/css; charset=utf-8", shell::FEATURE_CSS),
+        "/shell.js" => Reply::ok("text/javascript; charset=utf-8", shell::SHELL_JS),
+        path if path.starts_with("/agent-logo/") => match icons::logo(&path[12..]) {
+            Some(svg) => Reply::ok("image/svg+xml", svg),
+            None => Reply::error(404, "No logo"),
+        },
         "/m" => home_page::get(),
         "/go" => home_page::go(target.split_once('?').map_or("", |(_, q)| q)),
         path if path.starts_with("/p/") || path.starts_with("/m/") => match shell::place(&path[3..]) {
@@ -3460,7 +3466,7 @@ mod tests {
     fn the_theme_gives_every_colour_the_page_uses() {
         let theme = crate::chrome::web_css();
         let css = format!("{}{}", shell::FEATURE_CSS, shell::SHELL_CSS);
-        let js = [shell::COMPOSER, shell::FEATURE_JS, shell::GIT_JS, shell::SETTINGS_JS, shell::NEW_JS, shell::HOME_JS].concat();
+        let js = [shell::COMPOSER, shell::SHELL_JS, shell::FEATURE_JS, shell::GIT_JS, shell::SETTINGS_JS, shell::NEW_JS, shell::HOME_JS].concat();
         // Those the page sets itself, as it measures.
         let set: Vec<&str> = js
             .split("setProperty(\"--")
