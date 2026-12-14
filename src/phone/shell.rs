@@ -28,9 +28,10 @@ pub(super) const COMPOSER: &str = include_str!("../../assets/web/composer.js");
 pub(super) const FEATURE_JS: &str = include_str!("../../assets/web/feature.js");
 pub(super) const GIT_JS: &str = include_str!("../../assets/web/git.js");
 pub(super) const SETTINGS_JS: &str = include_str!("../../assets/web/settings.js");
+pub(super) const NEW_JS: &str = include_str!("../../assets/web/new.js");
 /// The old page's look, for a feature or Settings tab's parts: nested under
 /// them, its rules reach nothing else of the shell.
-pub(super) const FEATURE_CSS: &str = concat!(":is(.feature, .settings) {\n", include_str!("../../assets/phone/app.css"), "\n}\n");
+pub(super) const FEATURE_CSS: &str = concat!(":is(.feature, .settings, .new-feature) {\n", include_str!("../../assets/phone/app.css"), "\n}\n");
 
 /// A part of the page pushed on its own: the id of its outer element, and
 /// its HTML.
@@ -130,6 +131,8 @@ pub(super) enum Tab {
     Git,
     /// The project's settings (`shell_settings`).
     Settings,
+    /// The form a new feature is started from (`shell_new`).
+    New,
 }
 
 impl Tab {
@@ -142,6 +145,7 @@ impl Tab {
             Tab::Feature(s) => format!("feature/{}", encode(s)),
             Tab::Git => "git/repos".to_owned(),
             Tab::Settings => "settings/project".to_owned(),
+            Tab::New => "new/feature".to_owned(),
         }
     }
 
@@ -161,6 +165,7 @@ impl Tab {
             "feature" => Some(Tab::Feature(decode(id))),
             "git" if id == "repos" => Some(Tab::Git),
             "settings" if id == "project" => Some(Tab::Settings),
+            "new" if id == "feature" => Some(Tab::New),
             _ => None,
         }
     }
@@ -242,6 +247,9 @@ pub(super) fn act(target: &str, body: &[u8]) -> Reply {
     }
     if let Some(id) = path.strip_prefix("/p/").and_then(|p| p.strip_suffix("/settings")) {
         return super::shell_settings::act(&decode(id), query, body);
+    }
+    if let Some(id) = path.strip_prefix("/p/").and_then(|p| p.strip_suffix("/new")) {
+        return super::shell_new::act(&decode(id), query, body);
     }
     // A file for an agent, attached to a reply: saved as the agent page's are.
     if path.strip_prefix("/p/").is_some_and(|p| p.ends_with("/file")) {
@@ -357,6 +365,7 @@ fn page(place: &Place, name: &str, regions: Vec<Region>) -> Markup {
                 script type="module" src="/feature.js" {}
                 script type="module" src="/git.js" {}
                 script type="module" src="/settings.js" {}
+                script type="module" src="/new.js" {}
             }
             body data-signals:tabs="[]" data-signals:gc="''" data-init=(init) {
                 header {
@@ -406,6 +415,7 @@ pub(super) fn regions(place: &Place, tabs: &[Tab]) -> Vec<Region> {
         (Some(_), Some(Tab::Feature(slug))) => super::shell_feature::tab(place, slug),
         (Some(_), Some(Tab::Git)) => super::git_tab::tab(id, id, &place.client),
         (Some(_), Some(Tab::Settings)) => super::shell_settings::tab(place),
+        (Some(_), Some(Tab::New)) => super::shell_new::tab(place),
         (Some((space, standing)), None) => body_run(place, space, standing),
     };
     vec![
@@ -602,6 +612,7 @@ fn tabs_region(place: &Place, tabs: &[Tab], commands: &[Value], space: Option<&S
         Tab::Feature(slug) => features.iter().find(|f| f.slug == *slug).map(|f| f.title.clone()),
         Tab::Git => Some("Git".to_owned()),
         Tab::Settings => Some("Settings".to_owned()),
+        Tab::New => Some("New feature".to_owned()),
     };
     let on = |tab: Option<&Tab>| (place.tab.as_ref() == tab).then_some("page");
     let html = html! {
@@ -612,6 +623,9 @@ fn tabs_region(place: &Place, tabs: &[Tab], commands: &[Value], space: Option<&S
             }
             @if !open.contains(&&Tab::Settings) && space.is_some() {
                 a.tab.add href=(place.with(Some(Tab::Settings)).path()) title="The project's settings" { "Settings" }
+            }
+            @if !open.contains(&&Tab::New) && space.is_some() {
+                a.tab.add href=(place.with(Some(Tab::New)).path()) title="Start a new feature" { "New feature" }
             }
             @for tab in open {
                 @if let Some(full) = name(tab) {

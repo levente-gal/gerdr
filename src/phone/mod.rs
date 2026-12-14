@@ -30,6 +30,7 @@ mod shell_console;
 mod shell_feature;
 mod git_tab;
 mod shell_review;
+mod shell_new;
 mod shell_settings;
 mod shell_git;
 pub(crate) mod web_push;
@@ -198,7 +199,7 @@ fn events(mut stream: TcpStream, request: &Request, project: Option<(shell::Plac
             let beat = match place.tab {
                 Some(shell::Tab::Console(_)) => CONSOLE_BEAT,
                 Some(shell::Tab::Agent(_)) => AGENT_BEAT,
-                Some(shell::Tab::Feature(_) | shell::Tab::Git | shell::Tab::Settings) | None => BEAT,
+                Some(shell::Tab::Feature(_) | shell::Tab::Git | shell::Tab::Settings | shell::Tab::New) | None => BEAT,
             };
             shell::stream(&mut stream, &flow_link::CHANGES, beat, still, || {
                 shell::regions(&place, &tabs)
@@ -562,6 +563,7 @@ fn answer(target: &str, icons: &Icons, from: &str) -> Reply {
         "/feature.js" => Reply::ok("text/javascript; charset=utf-8", shell::FEATURE_JS),
         "/git.js" => Reply::ok("text/javascript; charset=utf-8", shell::GIT_JS),
         "/settings.js" => Reply::ok("text/javascript; charset=utf-8", shell::SETTINGS_JS),
+        "/new.js" => Reply::ok("text/javascript; charset=utf-8", shell::NEW_JS),
         "/feature.css" => Reply::ok("text/css; charset=utf-8", shell::FEATURE_CSS),
         path if path.starts_with("/p/") => match shell::place(&path[3..]) {
             Some(mut place) => {
@@ -1784,6 +1786,12 @@ fn pane_menu(kind: Option<AgentKind>, facts: &ScreenFacts) -> Value {
 /// folder, its repositories as the new feature dialog finds them, and the
 /// agents gerdr may run its Discover on.
 fn new_offer() -> Reply {
+    Reply::json(&new_offer_value())
+}
+
+/// What a new feature can be started on: each project's repositories,
+/// bases, agents, or why it can't take one.
+fn new_offer_value() -> Value {
     let store = projects::Store::load().0;
     let ids: Vec<String> = store.projects.iter().map(|p| p.id.clone()).collect();
     let (mut agents, error) = match flow_link::with_view(|v| v.phone_new_offer(&store, &ids)) {
@@ -1822,7 +1830,7 @@ fn new_offer() -> Reply {
             entry
         })
         .collect();
-    Reply::json(&json!({ "projects": projects, "error": error }))
+    json!({ "projects": projects, "error": error })
 }
 
 /// The open pull requests of each repository of `project` on GitHub, as
@@ -3488,7 +3496,7 @@ mod tests {
         assert_eq!(answer("/datastar.js", &Icons::default(), "").body, shell::DATASTAR.as_bytes());
         assert_eq!(answer("/composer.js", &Icons::default(), "").body, shell::COMPOSER.as_bytes());
         assert_eq!(answer("/feature.js", &Icons::default(), "").body, shell::FEATURE_JS.as_bytes());
-        assert!(String::from_utf8_lossy(&answer("/feature.css", &Icons::default(), "").body).starts_with(":is(.feature, .settings) {"));
+        assert!(String::from_utf8_lossy(&answer("/feature.css", &Icons::default(), "").body).starts_with(":is(.feature, .settings, .new-feature) {"));
         assert_eq!(answer("/p/a/b/c", &Icons::default(), "").status, 404);
     }
 
