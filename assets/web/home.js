@@ -1,6 +1,7 @@
 // The home page's and Add a project's presses (ADR 0027). The server draws
 // them; this asks what a press asks, posts it to `/home?do=…` and says what
-// gerdr said. The list comes back by its event stream.
+// gerdr said. The list comes back by its event stream. The home setup
+// pages (setup_page.rs) are drawn the same way.
 import { say, sheet } from "/feature.js";
 
 const HEADERS = { "Content-Type": "application/json", "Datastar-Request": "true" };
@@ -108,18 +109,64 @@ async function look(form) {
   location.assign(`/add?d=${encodeURIComponent(d.path)}`);
 }
 
+// A new project with its home repository: the flow daemon looks at the
+// folder first, and nothing is written until Start on the setup page.
+async function homeLook(form) {
+  const button = form.querySelector("button.primary");
+  const f = form.elements;
+  button.disabled = true;
+  const a = await post("home-look", { name: f.name.value, folder: f.folder.value, repos: f.repos.value });
+  button.disabled = false;
+  if (a.error) return say([{ text: a.error }], true);
+  location.assign(`/setup/${encodeURIComponent(a.id)}`);
+}
+
+const setupId = () => document.getElementById("setup")?.dataset.project;
+
+async function homeStart(form) {
+  const button = form.querySelector("button.primary");
+  const f = form.elements;
+  const commit = [...form.querySelectorAll("input[name=commit]")].map((c) => c.checked);
+  button.disabled = true;
+  const a = await post("home-start", { p: setupId(), toml: f.toml.value, agents: f.agents.value, commit,
+    author_name: f.author_name.value, author_email: f.author_email.value, github: f.github.checked,
+    owner: Number(f.owner?.value || 0), github_name: f.github_name.value });
+  button.disabled = false;
+  if (a.error) say([{ text: a.error }], true);
+}
+
+// The setup's other presses: go on, copy, skip, open the project, dismiss.
+async function setupPress(b) {
+  const p = setupId(), what = b.dataset.home;
+  if (what === "dismiss" && !(await sheet({ title: "Dismiss this setup?", body: "What it already made stays on disk.", go: "Dismiss" }))) return;
+  const body = { p, what: what === "skip" ? "copy" : what };
+  if (what === "continue") body.url = document.querySelector("#homeurl input")?.value || "";
+  if (what === "copy") body.ticked = [...document.querySelectorAll("#homecopy input[name=copy]")].map((c) => c.checked);
+  b.disabled = true;
+  const a = await post("home", body);
+  b.disabled = false;
+  if (a.error) return say([{ text: a.error }], true);
+  if (what === "finish") return location.assign(`/p/${encodeURIComponent(p)}`);
+  if (what === "dismiss") location.assign("/");
+}
+
 document.addEventListener("click", (e) => {
   const b = e.target.closest?.("button");
   if (!b) return;
   if (b.dataset.hooks) hooks(b.dataset.hooks);
   else if (b.dataset.push) push(b.dataset.push);
+  else if (b.dataset.home) { e.preventDefault(); setupPress(b); }
   else if (b.dataset.look !== undefined) look(b.form);
 });
 
 document.addEventListener("submit", (e) => {
-  if (!e.target.matches("#addf, #clonef")) return;
+  const form = e.target;
+  if (form.matches("#homenf")) { e.preventDefault(); return homeLook(form); }
+  if (form.matches(".homef")) { e.preventDefault(); return homeStart(form); }
+  if (form.matches("#homeurl")) { e.preventDefault(); return; }
+  if (!form.matches("#addf, #clonef")) return;
   e.preventDefault();
-  addProject(e.target);
+  addProject(form);
 });
 
 // Enter in the folder field shows its folders: only Add project adds it.

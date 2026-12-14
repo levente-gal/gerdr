@@ -31,6 +31,7 @@ mod shell_feature;
 mod git_tab;
 mod shell_review;
 mod home_page;
+mod setup_page;
 mod shell_new;
 mod shell_settings;
 mod shell_git;
@@ -146,6 +147,8 @@ const BEAT: Duration = Duration::from_secs(10);
 const CONSOLE_BEAT: Duration = Duration::from_secs(1);
 /// How often an agent tab reads its pane again, as the agent page did.
 const AGENT_BEAT: Duration = Duration::from_secs(2);
+/// A home setup page's, as the old page read it.
+const SETUP_BEAT: Duration = Duration::from_secs(2);
 /// The event streams open now.
 static OPEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
@@ -183,6 +186,8 @@ enum Watch {
     Shell(shell::Place, Vec<shell::Tab>),
     /// The home page's list.
     Home,
+    /// A project's home setup, by id.
+    Setup(String),
 }
 
 fn events(mut stream: TcpStream, request: &Request, watch: Watch) {
@@ -219,6 +224,10 @@ fn events(mut stream: TcpStream, request: &Request, watch: Watch) {
             })
         }
         Watch::Home => shell::stream(&mut stream, &flow_link::CHANGES, BEAT, still, home_page::regions),
+        // The setup's steps come with no news: read again each beat.
+        Watch::Setup(id) => shell::stream(&mut stream, &flow_link::CHANGES, SETUP_BEAT, still, || {
+            setup_page::regions(&id)
+        }),
         Watch::Api => stream_events(&mut stream, &flow_link::CHANGES, BEAT, still),
     };
     if let Err(err) = ended {
@@ -347,7 +356,9 @@ fn serve(stream: TcpStream, icons: &Icons) {
             } else if request.method == "GET" && request.target == "/api/events" {
                 return events(stream, &request, Watch::Api);
             } else if request.method == "GET" && request.target.split('?').next() == Some("/events") {
-                return events(stream, &request, Watch::Home);
+                let query = parse_query(request.target.split_once('?').map_or("", |(_, q)| q));
+                let watch = query.get("setup").map_or(Watch::Home, |id| Watch::Setup(id.clone()));
+                return events(stream, &request, watch);
             } else if let Some((place, tabs)) = shell_events(&request) {
                 return events(stream, &request, Watch::Shell(place, tabs));
             } else if request.method == "GET" {
@@ -580,6 +591,8 @@ fn answer(target: &str, icons: &Icons, from: &str) -> Reply {
         "/add" => home_page::add(target.split_once('?').map_or("", |(_, q)| q)),
         // shortcut: the old page, while what isn't drawn on the server yet is there; goes in W8.
         "/old" => Reply::ok("text/html; charset=utf-8", INDEX),
+        "/home-new" => setup_page::new_form(),
+        path if path.starts_with("/setup/") => setup_page::get(&decode(&path[7..])),
         "/home.js" => Reply::ok("text/javascript; charset=utf-8", shell::HOME_JS),
         "/app.js" => Reply::ok("text/javascript; charset=utf-8", APP_JS),
         "/app.css" => Reply::ok("text/css; charset=utf-8", APP_CSS),

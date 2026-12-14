@@ -20,7 +20,7 @@ use super::{Reply, flow_link};
 use crate::{
     chrome::{
         ButtonStyle, Check, Density, DetailRow, DetailTab, DiffTone, Hint, REPOS_TREE_SHARE, RepoMark,
-        ReposHit, ReposView, Tone, TreeLine, TreeTool,
+        IdentityView, ReposHit, ReposView, Tone, TreeLine, TreeTool,
     },
     git::{
         GitStatus,
@@ -219,11 +219,7 @@ impl Host for On<'_> {
     }
 
     fn ask_identity(&mut self) {
-        // shortcut: the name and email dialog is a window's; the web's comes
-        // with the settings pages (W6).
-        let text = "git wants a name and email to commit: set them in a gerdr window \
-                    (Set name and email…), or with git config";
-        self.0.told = Some((text.into(), Level::Warning));
+        crate::git::identity::open(self);
     }
 
     fn env(&mut self) -> Env {
@@ -351,6 +347,10 @@ fn heard_of(c: &mut Client, news: RepoEvent) {
             }
             c.status.extend(git);
             refresh(c);
+        }
+        Some(RepoEvent::IdentityGuess { serial, guess }) => c.repos.identity_guess(serial, guess),
+        Some(RepoEvent::IdentitySaved { serial, result }) => {
+            crate::git::identity::saved(&mut On(c), serial, result);
         }
         Some(other) => tracing::debug!("web git tab: not shown here: {other:?}"),
         None => {}
@@ -514,6 +514,9 @@ pub(super) fn act(project: &str, body: &[u8]) -> Reply {
 /// Hand `ask` to tab `c`'s panel: its commit message, then its click or
 /// key.
 fn take(c: &mut Client, ask: &Value) {
+    if let Some(answer) = ask.get("identity") {
+        return identity(c, answer);
+    }
     let Some(panel) = c.repos.panel.as_mut() else {
         return;
     };
@@ -545,6 +548,24 @@ fn take(c: &mut Client, ask: &Value) {
         apply(c, outcome);
     }
     field_news(c);
+}
+
+/// The name and email dialog's answer: saved as typed, or closed.
+fn identity(c: &mut Client, answer: &Value) {
+    let Some(dialog) = c.repos.identity.as_mut() else {
+        return;
+    };
+    let outcome = if answer["save"].as_bool() == Some(true) {
+        dialog.name.set(answer["name"].as_str().unwrap_or_default());
+        dialog.email.set(answer["email"].as_str().unwrap_or_default());
+        dialog.global = answer["global"].as_bool() != Some(false);
+        dialog.save()
+    } else {
+        (!dialog.saving).then_some(crate::git::identity::IdentityOutcome::Cancel)
+    };
+    if let Some(outcome) = outcome {
+        crate::git::identity::apply(&mut On(c), outcome);
+    }
 }
 
 /// A commit message the panel changed itself (cleared after a commit, a
@@ -624,17 +645,54 @@ pub(super) fn tab(project: &str, title: &str, id: &str) -> Markup {
         let c = all.get(id).filter(|c| c.project == project)?;
         let env = env(c);
         let view = c.repos.view(&env, title);
-        Some((view, c.told.clone(), c.field_gen))
+        let asked = c.repos.identity.as_ref().map(|d| {
+            let typed = (d.name.to_string(), d.email.to_string());
+            (d.serial, d.view(), typed, d.saving)
+        });
+        Some((view, c.told.clone(), c.field_gen, asked))
     });
     match shown {
         None => html! { p.quiet { "Opening the repositories…" } },
-        Some((None, told, _)) => html! {
+        Some((None, told, _, _)) => html! {
             @if let Some((text, level)) = told { (told_html(&text, level)) }
             p.quiet { "Reading the repositories…" }
         },
-        Some((Some(view), told, field_gen)) => {
+        Some((Some(view), told, field_gen, asked)) => {
             let post = format!("/p/{}/git", super::encode(project));
-            html! { div.git-host data-gc=(id) data-post=(post) { (panel_html(&view, told, field_gen)) } }
+            html! {
+                div.git-host data-gc=(id) data-post=(post) {
+                    @if let Some((serial, dialog, typed, saving)) = asked { (identity_html(serial, &dialog, &typed, saving)) }
+                    (panel_html(&view, told, field_gen))
+                }
+            }
+        }
+    }
+}
+
+/// The name and email dialog of opening `serial`, filled with `typed`.
+/// Its fields are the browser's once drawn: drawn again only when the
+/// server's change (the guess came, a save was refused).
+fn identity_html(serial: u64, d: &IdentityView, typed: &(String, String), saving: bool) -> Markup {
+    let mut hash = std::hash::DefaultHasher::new();
+    std::hash::Hash::hash(typed, &mut hash);
+    let fields = format!("git-id-{serial}-{:x}", std::hash::Hasher::finish(&hash));
+    html! {
+        form #git-identity .git-identity.card aria-label="Name and email for git" {
+            h3 { "Name and email for git" }
+            p.quiet { (d.body) }
+            div #(fields) data-ignore-morph {
+                label { "Name" input name="name" autocomplete="name" value=(typed.0) autofocus; }
+                label { "Email" input name="email" type="email" autocomplete="email" autocapitalize="off" value=(typed.1); }
+                div.scope role="radiogroup" aria-label="Kept for" {
+                    label { input type="radio" name="global" value="1" checked[d.global]; "Every repository" }
+                    label { input type="radio" name="global" value="0" checked[!d.global]; (d.only) }
+                }
+            }
+            @if let Some(why) = &d.error { p.error role="alert" { (why) } }
+            div.buttons {
+                button.primary type="submit" disabled[saving] { "Save" }
+                button type="button" data-identity="cancel" { "Cancel" }
+            }
         }
     }
 }

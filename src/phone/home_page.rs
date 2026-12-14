@@ -66,7 +66,7 @@ impl Spaces {
 }
 
 /// A reply's JSON, or why there is none.
-fn read(reply: Reply) -> Result<Value, String> {
+pub(super) fn read(reply: Reply) -> Result<Value, String> {
     let v: Value = serde_json::from_slice(&reply.body).unwrap_or_default();
     match reply.status {
         200 => Ok(v),
@@ -77,7 +77,7 @@ fn read(reply: Reply) -> Result<Value, String> {
 /// `GET /`: the home page, with its list as it is now.
 pub(super) fn get() -> Reply {
     let regions = regions();
-    let html = page("gerdr", Some("@get('/events')"), html! { @for r in regions { (r.html) } });
+    let html = page("gerdr", Some("@get('/events')"), None, html! { @for r in regions { (r.html) } });
     let mut reply = Reply::ok("text/html; charset=utf-8", html.into_string());
     reply.eval = true;
     reply
@@ -94,8 +94,9 @@ pub(super) fn regions() -> Vec<Region> {
     vec![Region { id: "home", html: html! { main #home .home { (html) } } }]
 }
 
-/// A page of the home's: `init`, its Datastar start.
-fn page(title: &str, init: Option<&str>, body: Markup) -> Markup {
+/// A page of the home's: `init`, its Datastar start; `back`, where its
+/// back link goes and what it says.
+pub(super) fn page(title: &str, init: Option<&str>, back: Option<(&str, &str)>, body: Markup) -> Markup {
     html! {
         (DOCTYPE)
         html lang="en" {
@@ -114,7 +115,7 @@ fn page(title: &str, init: Option<&str>, body: Markup) -> Markup {
             }
             body.home-page data-init=[init] {
                 header {
-                    @if init.is_none() { a.quiet-chip href="/" { "‹ gerdr" } }
+                    @if let Some((href, label)) = back { a.quiet-chip href=(href) { "‹ " (label) } }
                     h1 { (title) }
                     (said_html("", "info"))
                 }
@@ -159,8 +160,7 @@ fn list(features: &Result<Value, String>, projects: &Result<Value, String>, hook
         }
         div.buttons {
             a.new-link href="/add" { "Add a project" }
-            // shortcut: home setup is still the old page's, until it is drawn here (W6).
-            a.new-link href="/old#/home-new" { "New project with a home repository" }
+            a.new-link href="/home-new" { "New project with a home repository" }
         }
         @if all.is_empty() && features.is_ok() { p.quiet { "No open features." } }
         (group("Waiting for you", &waiting, now, spaces))
@@ -327,7 +327,7 @@ fn workspace_agents(w: &Value, spaces: &Spaces) -> Markup {
 /// repository cloned into it.
 pub(super) fn add(query: &str) -> Reply {
     let d = parse_query(query).remove("d").unwrap_or_default();
-    let html = page("Add a project", None, add_body(&read(super::manage::folders(&d))));
+    let html = page("Add a project", None, Some(("/", "gerdr")), add_body(&read(super::manage::folders(&d))));
     Reply::ok("text/html; charset=utf-8", html.into_string())
 }
 
@@ -397,7 +397,7 @@ pub(super) fn act(query: &str, body: &[u8], host: &str, from: &str) -> Reply {
             Err(why) => Reply::error(500, &why),
         },
         "folders" => super::manage::folders(text(&args["d"])),
-        "push" | "push-test" | "hooks" | "project-add" | "project-clone" => {
+        "push" | "push-test" | "hooks" | "project-add" | "project-clone" | "home-look" | "home-start" | "home" => {
             let reply = super::act(&format!("/api/{what}"), body, host, from);
             flow_link::CHANGES.bump();
             reply

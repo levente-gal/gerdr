@@ -7,38 +7,12 @@ impl Gerdr {
     /// Open the dialog on the panel's batch's repositories that failed for
     /// want of a name and email, its fields filled off the thread.
     pub fn open_identity(&mut self) {
-        if self.repos.identity.is_some() {
-            return;
+        if super::open(self) {
+            self.ui.overlays.context_menu = None;
+            self.stop_key_repeat();
+            // It takes the pointer from the client under it.
+            self.refresh_pointer_focus();
         }
-        let Some(batch) = &self.repos.batch else {
-            return;
-        };
-        let roots = identity_roots(batch);
-        if roots.is_empty() {
-            return self.show_warning("Nothing failed for want of a name and email".into());
-        }
-        let (id, retry) = (batch.id, batch.kind.label().to_owned());
-        let others: Vec<PathBuf> = (self.repos.items.iter())
-            .map(|i| i.root.clone())
-            .filter(|r| !roots.contains(r))
-            .collect();
-        self.repo_jobs.next_id += 1;
-        let serial = self.repo_jobs.next_id;
-        let mut dialog = IdentityDialog::new(serial, Some(id), roots.clone(), retry);
-        if let Some((draft, global)) = self.repos.identity_draft.take() {
-            dialog.guessed(draft);
-            dialog.global = global;
-        }
-        self.ui.overlays.context_menu = None;
-        self.stop_key_repeat();
-        self.repos.identity = Some(dialog);
-        self.git_work(crate::git::work::Work::GuessIdentity {
-            serial,
-            roots,
-            others,
-        });
-        // It takes the pointer from the client under it.
-        self.refresh_pointer_focus();
     }
 
     /// A key while the dialog has the keyboard.
@@ -54,63 +28,18 @@ impl Gerdr {
     /// Do what the dialog asked: close it keeping what was typed, or write
     /// the name and email off the thread.
     pub fn apply_identity(&mut self, outcome: IdentityOutcome) {
-        match outcome {
-            IdentityOutcome::Cancel => {
-                self.repos.drop_identity();
-                self.refresh_pointer_focus();
-            }
-            IdentityOutcome::Save { who, global } => {
-                let Some(dialog) = self.repos.identity.as_mut() else {
-                    return;
-                };
-                dialog.saving = true;
-                dialog.error = None;
-                let (serial, roots) = (dialog.serial, dialog.roots.clone());
-                let asked = crate::git::work::Work::SaveIdentity {
-                    serial,
-                    roots,
-                    global,
-                    who,
-                };
-                if !self.git_work(asked)
-                    && let Some(dialog) = self.repos.identity.as_mut()
-                {
-                    dialog.saving = false;
-                    dialog.error = Some("gerdr couldn't start writing them; try again.".into());
-                }
-            }
+        let cancel = outcome == IdentityOutcome::Cancel;
+        super::apply(self, outcome);
+        if cancel {
+            self.refresh_pointer_focus();
         }
     }
 
     /// The name and email were written, or not: closed and the batch run
     /// again, or why shown in it.
     pub(crate) fn identity_saved(&mut self, serial: u64, result: Result<(), String>) {
-        let Some(dialog) = self.repos.identity.as_mut().filter(|d| d.serial == serial) else {
-            return;
-        };
-        dialog.saving = false;
-        if let Err(why) = result {
-            let why = why.trim_end_matches('.');
-            dialog.error = Some(format!("git couldn't save them: {why}."));
-            return;
-        }
-        let Some(dialog) = self.repos.identity.take() else {
-            return;
-        };
-        self.repos.identity_draft = None;
-        self.refresh_pointer_focus();
-        let whom = if dialog.global {
-            "every repository".to_owned()
-        } else {
-            match dialog.roots.as_slice() {
-                [root] => repo_name(root),
-                roots => format!("{} repositories", roots.len()),
-            }
-        };
-        self.show_success(format!("Name and email saved for {whom}"));
-        let current = self.repos.batch.as_ref().map(|b| b.id);
-        if dialog.batch.is_some() && dialog.batch == current {
-            self.retry_failed();
+        if super::saved(self, serial, result) {
+            self.refresh_pointer_focus();
         }
     }
 

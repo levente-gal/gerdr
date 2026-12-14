@@ -96,3 +96,21 @@ new MutationObserver(() => {
   attributes: true,
   attributeFilter: ['data-gen', 'data-field-focus'],
 });
+
+// The name and email git wants to commit: asked by the server when a
+// commit failed for want of them; sent as typed on Save.
+document.addEventListener('submit', (e) => {
+  const form = e.target.closest('#git-identity');
+  if (!form) return;
+  e.preventDefault();
+  const f = form.elements;
+  post({ identity: { save: true, name: f.name.value, email: f.email.value, global: f.global.value !== '0' } });
+});
+document.addEventListener('click', (e) => {
+  if (!e.target.closest('[data-identity="cancel"]')) return;
+  e.preventDefault();
+  post({ identity: { save: false } });
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && e.target.closest?.('#git-identity')) post({ identity: { save: false } });
+});

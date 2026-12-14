@@ -212,3 +212,8 @@ gerdr-composer .slash button { display: block; width: 100%; text-align: left; }
 body.home-page { display: block; height: auto; min-height: 100vh; }
 body.home-page > main { max-width: 46rem; margin: 0 auto; padding: .5rem 1rem 3rem; }
 body.home-page .buttons .new-link { display: inline-block; }
+.git-identity { max-width: 28rem; margin: 0 0 .75rem; padding: .75rem 1rem; display: flex; flex-direction: column; gap: .5rem; }
+.git-identity h3 { margin: 0; }
+.git-identity label { display: flex; flex-direction: column; gap: .25rem; }
+.git-identity .scope { display: flex; gap: 1rem; }
+.git-identity .scope label { flex-direction: row; align-items: center; gap: .35rem; }

@@ -1226,12 +1226,6 @@ impl Gerdr {
         }
     }
 
-    /// Run the panel's batch again where it failed but in conflict: what
-    /// committed only pushed again.
-    pub(crate) fn retry_failed(&mut self) {
-        host::retry_failed(self);
-    }
-
     /// Put the staged copy of `files` of the checkout at `root` back to
     /// HEAD's, off the event loop; said in a toast.
     pub fn unstage(&mut self, root: PathBuf, files: Vec<String>) {

@@ -18,11 +18,18 @@ use crate::{
     chrome::{self, IDENTITY_SAVE, IdentityFocus, IdentityHit, IdentityView},
     geometry::{Logical, Point},
     git::{
-        repos::RunState,
+        repos::{
+            RunState,
+            batches::host::{self, Host},
+        },
         runner::{Failure, Identity},
+        work::Work,
     },
     keys::ModifiersState,
-    ui::text_field::{Edit, TextField},
+    ui::{
+        text_field::{Edit, TextField},
+        toast::Level,
+    },
 };
 
 /// The dialog's state, while it is open.
@@ -85,7 +92,7 @@ impl IdentityDialog {
 
     /// Fill the fields still empty with `guess`; the keyboard goes to the
     /// first left empty.
-    fn guessed(&mut self, guess: Identity) {
+    pub(crate) fn guessed(&mut self, guess: Identity) {
         if self.name.trim().is_empty() && !guess.name.is_empty() {
             self.name.set(&guess.name);
         }
@@ -99,7 +106,7 @@ impl IdentityDialog {
     }
 
     /// What saving would do, or why it can't, as a sentence.
-    fn save(&mut self) -> Option<IdentityOutcome> {
+    pub(crate) fn save(&mut self) -> Option<IdentityOutcome> {
         if self.saving {
             return None;
         }
@@ -193,7 +200,7 @@ impl IdentityDialog {
         }
     }
 
-    fn view(&self) -> IdentityView {
+    pub(crate) fn view(&self) -> IdentityView {
         let only = match self.roots.as_slice() {
             [root] => format!("Only {}", repo_name(root)),
             roots => format!("Only these {}", roots.len()),
@@ -267,7 +274,7 @@ impl crate::git::repos::Repos {
     }
 
     /// Close the dialog, keeping what was typed for its next opening.
-    fn drop_identity(&mut self) {
+    pub(crate) fn drop_identity(&mut self) {
         if let Some(dialog) = self.identity.take() {
             let who = dialog.who();
             if !(who.name.is_empty() && who.email.is_empty()) || !dialog.global {
@@ -275,6 +282,97 @@ impl crate::git::repos::Repos {
             }
         }
     }
+}
+
+/// Open the dialog on the panel's batch's repositories that failed for
+/// want of a name and email, its fields guessed by the flow daemon; false
+/// when it is open already or nothing failed so.
+pub(crate) fn open<H: Host + ?Sized>(h: &mut H) -> bool {
+    let repos = h.repos();
+    if repos.identity.is_some() {
+        return false;
+    }
+    let Some(batch) = &repos.batch else {
+        return false;
+    };
+    let roots = identity_roots(batch);
+    if roots.is_empty() {
+        h.tell("Nothing failed for want of a name and email".into(), Level::Warning, None);
+        return false;
+    }
+    let (id, retry) = (batch.id, batch.kind.label().to_owned());
+    let others: Vec<PathBuf> = (repos.items.iter())
+        .map(|i| i.root.clone())
+        .filter(|r| !roots.contains(r))
+        .collect();
+    let jobs = h.jobs();
+    jobs.next_id += 1;
+    let serial = jobs.next_id;
+    let mut dialog = IdentityDialog::new(serial, Some(id), roots.clone(), retry);
+    let repos = h.repos();
+    if let Some((draft, global)) = repos.identity_draft.take() {
+        dialog.guessed(draft);
+        dialog.global = global;
+    }
+    repos.identity = Some(dialog);
+    h.ask_git(Work::GuessIdentity { serial, roots, others });
+    true
+}
+
+/// Do what the dialog asked: close it keeping what was typed, or have the
+/// flow daemon write the name and email.
+pub(crate) fn apply<H: Host + ?Sized>(h: &mut H, outcome: IdentityOutcome) {
+    match outcome {
+        IdentityOutcome::Cancel => h.repos().drop_identity(),
+        IdentityOutcome::Save { who, global } => {
+            let Some(dialog) = h.repos().identity.as_mut() else {
+                return;
+            };
+            dialog.saving = true;
+            dialog.error = None;
+            let (serial, roots) = (dialog.serial, dialog.roots.clone());
+            let asked = Work::SaveIdentity { serial, roots, global, who };
+            if !h.ask_git(asked)
+                && let Some(dialog) = h.repos().identity.as_mut()
+            {
+                dialog.saving = false;
+                dialog.error = Some("gerdr couldn't start writing them; try again.".into());
+            }
+        }
+    }
+}
+
+/// The name and email were written, or not: closed and the batch run
+/// again, or why shown in it. True when it closed.
+pub(crate) fn saved<H: Host + ?Sized>(h: &mut H, serial: u64, result: Result<(), String>) -> bool {
+    let repos = h.repos();
+    let Some(dialog) = repos.identity.as_mut().filter(|d| d.serial == serial) else {
+        return false;
+    };
+    dialog.saving = false;
+    if let Err(why) = result {
+        let why = why.trim_end_matches('.');
+        dialog.error = Some(format!("git couldn't save them: {why}."));
+        return false;
+    }
+    let Some(dialog) = repos.identity.take() else {
+        return false;
+    };
+    repos.identity_draft = None;
+    let whom = if dialog.global {
+        "every repository".to_owned()
+    } else {
+        match dialog.roots.as_slice() {
+            [root] => repo_name(root),
+            roots => format!("{} repositories", roots.len()),
+        }
+    };
+    let current = repos.batch.as_ref().map(|b| b.id);
+    h.tell(format!("Name and email saved for {whom}"), Level::Success, None);
+    if dialog.batch.is_some() && dialog.batch == current {
+        host::retry_failed(h);
+    }
+    true
 }
 
 /// Its glue to the popup router (see `crate::overlay::Popup`).
