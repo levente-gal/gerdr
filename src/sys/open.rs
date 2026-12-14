@@ -11,6 +11,10 @@ use std::process::Command;
 #[cfg(target_os = "linux")]
 pub const PROGRAM: &str = "xdg-open";
 
+/// Explorer opens an address in the default browser and a file in its app.
+#[cfg(windows)]
+pub const PROGRAM: &str = "explorer";
+
 /// `PROGRAM` opening `target`, a file or an address.
 pub fn command(target: &str) -> Command {
     let mut cmd = Command::new(PROGRAM);
