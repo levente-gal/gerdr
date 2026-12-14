@@ -368,7 +368,10 @@ pub(super) fn stats_hit_rects(layout: &StatsLayout) -> Vec<Rect> {
     rects.extend(layout.scope.iter().flat_map(|(_, segs)| *segs));
     rects.extend(layout.back);
     rects.push(layout.query);
-    let pressed = layout.rows.iter().filter(|(i, _)| !layout.inert.contains(i));
+    let pressed = layout
+        .rows
+        .iter()
+        .filter(|(i, _)| !layout.inert.contains(i));
     rects.extend(pressed.map(|(_, r)| *r));
     rects.extend(layout.deletes.iter().map(|(_, r)| *r));
     rects.extend(layout.buttons.iter().map(|(_, r)| *r));

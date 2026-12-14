@@ -2972,6 +2972,22 @@ impl Painter {
     }
 }
 
+/// The list's scrollbar, while not all of it shows.
+#[cfg(test)]
+fn chat_thumb(view: &ChatView) -> Option<Thumb> {
+    if message(view).is_some() {
+        return None;
+    }
+    let parts = parts(view);
+    let (_, content) = stacked(view, parts.column.1);
+    thumb_of(&parts, content, top_of(view, content, parts.list.size.h))
+}
+
+/// The footer's key hints (K3), as the chat's key tables say them.
+pub fn chat_hints(view: &ChatView) -> Vec<(&str, &str)> {
+    super::super::hint_strs(&view.hints)
+}
+
 #[cfg(test)]
 pub(in crate::chrome) mod tests {
     use super::*;
@@ -4994,20 +5010,4 @@ pub(in crate::chrome) mod tests {
         assert!((l + r - 300).abs() <= 2, "{l}..{r}");
         assert!(out.h < kept.h);
     }
-}
-
-/// The list's scrollbar, while not all of it shows.
-#[cfg(test)]
-fn chat_thumb(view: &ChatView) -> Option<Thumb> {
-    if message(view).is_some() {
-        return None;
-    }
-    let parts = parts(view);
-    let (_, content) = stacked(view, parts.column.1);
-    thumb_of(&parts, content, top_of(view, content, parts.list.size.h))
-}
-
-/// The footer's key hints (K3), as the chat's key tables say them.
-pub fn chat_hints(view: &ChatView) -> Vec<(&str, &str)> {
-    super::super::hint_strs(&view.hints)
 }

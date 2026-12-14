@@ -1277,7 +1277,7 @@ mod tests {
         std::fs::write(feature.join("web/.git"), "gitdir: /nowhere\n").unwrap();
         std::fs::create_dir_all(feature.join("docs")).unwrap();
         // A repository opens as itself.
-        assert_eq!(super::zed_roots(&home), [home.clone()]);
+        assert_eq!(super::zed_roots(&home), std::slice::from_ref(&home));
         assert_eq!(super::zed_roots(&feature), [feature.join("web")]);
         // In a repository with no repository in it: the folder alone.
         assert_eq!(
@@ -1286,7 +1286,7 @@ mod tests {
         );
         // Outside a repository: the folder alone.
         std::fs::remove_dir_all(home.join(".git")).unwrap();
-        assert_eq!(super::zed_roots(&feature), [feature.clone()]);
+        assert_eq!(super::zed_roots(&feature), std::slice::from_ref(&feature));
         let _ = std::fs::remove_dir_all(&root);
     }
 

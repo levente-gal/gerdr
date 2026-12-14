@@ -39,7 +39,8 @@ mod finding_dialog;
 mod footer;
 #[cfg(feature = "desktop")]
 mod glyphs;
-#[cfg(all(test, feature = "desktop"))]
+#[cfg(test)]
+#[cfg(feature = "desktop")]
 mod golden;
 mod help;
 #[cfg(feature = "desktop")]

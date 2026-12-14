@@ -2432,7 +2432,7 @@ mod tests {
         m.form.as_mut().unwrap().folder.set("git@h:o/docs.git");
         m.form.as_mut().unwrap().folder_changed(Some(&h));
         assert_eq!(press(&mut m, Keysym::Return), None);
-        let error = form(&m).error.map(|(f, e)| (f, e));
+        let error = form(&m).error;
         assert_eq!(
             error,
             Some((FormField::Into, "~/src/../docs is there already.".into()))

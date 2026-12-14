@@ -97,9 +97,7 @@ impl Gerdr {
     /// it waits there, the others go on with what they had left.
     pub fn toast_hover(&mut self, pos: Option<Point<f64, Logical>>) {
         let now = Instant::now();
-        let over = pos
-            .and_then(|pos| self.toast_drawn_at(pos))
-            .map(|(i, _)| i);
+        let over = pos.and_then(|pos| self.toast_drawn_at(pos)).map(|(i, _)| i);
         let mut longest = None;
         for (i, toast) in self.ui.toasts.iter_mut().enumerate() {
             if Some(i) == over {
