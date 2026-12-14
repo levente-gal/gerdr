@@ -1,6 +1,7 @@
-//! The host on Windows: its name only, so far. Without a boot time or
-//! clock ticks, process start times are unknown; without a kernel uuid,
-//! callers make their own random ids.
+//! The host on Windows: its name only, so far. No load or boot time; process
+//! start times come from the process seam, in hundredths of a second as
+//! `clock_ticks` says. Without a kernel uuid, callers make their own
+//! random ids.
 
 pub(crate) fn load() -> Option<f64> {
     None

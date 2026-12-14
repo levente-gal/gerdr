@@ -6,9 +6,6 @@ use std::io;
 use std::os::windows::fs::MetadataExt;
 use std::path::Path;
 
-/// shortcut: the creation time stands in for the inode (std's file index is
-/// unstable), so a file saved over by rename within seconds may read as the
-/// same file; use the volume serial and file index once std has them.
 /// The volume's serial number and the file's index on it, which stay
 /// with the file while it lives, unlike its creation time.
 pub(crate) fn id(file: &File) -> io::Result<(u64, u64)> {
