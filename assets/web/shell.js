@@ -29,7 +29,10 @@ const took = (s) => (s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m ${s %
 function tick() {
   if (!work) return;
   work.hidden = since === null;
-  if (since !== null) clock.textContent = took(Math.max(0, Math.round((Date.now() - since) / 1000)));
+  // Written only when it changes: a write is a mutation readWork hears,
+  // and writing the same text again would loop forever.
+  const text = since === null ? "" : took(Math.max(0, Math.round((Date.now() - since) / 1000)));
+  if (since !== null && clock.textContent !== text) clock.textContent = text;
 }
 function readWork() {
   const row = document.querySelector("#body .work-row[data-secs]");
