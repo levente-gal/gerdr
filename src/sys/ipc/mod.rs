@@ -192,6 +192,13 @@ mod fds {
     }
 }
 
+#[cfg(windows)]
+impl crate::sys::tty::Waitable for Stream {
+    fn has_input(&self) -> bool {
+        self.0.has_input()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

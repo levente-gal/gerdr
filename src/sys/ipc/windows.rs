@@ -37,7 +37,7 @@ use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED
 use windows_sys::Win32::System::Pipes::{
     ConnectNamedPipe, CreateNamedPipeW, PIPE_READMODE_BYTE,
     PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
-    WaitNamedPipeW,
+    PeekNamedPipe, WaitNamedPipeW,
 };
 use windows_sys::Win32::System::Threading::{
     CreateEventW, GetCurrentProcess, INFINITE, OpenProcessToken, WaitForSingleObject,
@@ -445,6 +445,18 @@ impl Stream {
             }
             wrote => wrote.map(|done| done as usize),
         }
+    }
+}
+
+impl crate::sys::tty::Waitable for Stream {
+    fn has_input(&self) -> bool {
+        let mut available = 0u32;
+        // SAFETY: only the count is asked for; `handle` is live while `with` runs.
+        let peeked = self.0.with(&self.0.shut_read, |handle| unsafe {
+            PeekNamedPipe(handle, null_mut(), 0, null_mut(), &mut available, null_mut())
+        });
+        // Shut, closed, or the other end gone: a read returns at once.
+        peeked.is_none_or(|ok| ok == 0) || available > 0
     }
 }
 

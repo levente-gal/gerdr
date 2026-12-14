@@ -1337,6 +1337,13 @@ impl AsFd for OutputWatch {
     }
 }
 
+#[cfg(windows)]
+impl crate::sys::tty::Waitable for OutputWatch {
+    fn has_input(&self) -> bool {
+        crate::sys::tty::Waitable::has_input(&self.stream)
+    }
+}
+
 impl OutputWatch {
     /// How many times it rang since last read; `Err` once the connection
     /// is gone, or herdr refused the subscription.

@@ -66,8 +66,6 @@ pub fn stdout_file() -> Option<std::fs::File> {
 mod tests {
     use super::*;
 
-    // Windows has no way to tell this yet.
-    #[cfg(unix)]
     #[test]
     fn a_wait_tells_which_has_something() {
         let (one, mut two) = crate::sys::ipc::Stream::pair().unwrap();
@@ -77,5 +75,22 @@ mod tests {
         std::io::Write::write_all(&mut two, b"x").unwrap();
         let some = wait_readable(&[&one, &three], Duration::from_secs(1));
         assert_eq!(some, [true, false]);
+    }
+
+    #[test]
+    fn a_wait_tells_the_other_end_went() {
+        let (one, two) = crate::sys::ipc::Stream::pair().unwrap();
+        drop(two);
+        assert_eq!(wait_readable(&[&one], Duration::from_secs(1)), [true]);
+    }
+
+    #[test]
+    fn a_wait_tells_a_connection_came() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let none = wait_readable(&[&listener], Duration::from_millis(10));
+        assert_eq!(none, [false]);
+        let _client = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let some = wait_readable(&[&listener], Duration::from_secs(1));
+        assert_eq!(some, [true]);
     }
 }
