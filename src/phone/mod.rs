@@ -28,6 +28,7 @@ mod shell;
 mod shell_agent;
 mod shell_console;
 mod shell_feature;
+mod git_tab;
 mod shell_review;
 mod shell_git;
 pub(crate) mod web_push;
@@ -189,12 +190,14 @@ fn events(mut stream: TcpStream, request: &Request, project: Option<(shell::Plac
     let ended = match project {
         Some((place, tabs)) => {
             let _git = shell_git::watch(&place.project);
+            let _tab = (place.tab == Some(shell::Tab::Git) && !place.client.is_empty())
+                .then(|| git_tab::show(&place.project, &place.client));
             // A console's output, an agent's pane, change with no news:
             // they are read again each beat.
             let beat = match place.tab {
                 Some(shell::Tab::Console(_)) => CONSOLE_BEAT,
                 Some(shell::Tab::Agent(_)) => AGENT_BEAT,
-                Some(shell::Tab::Feature(_)) | None => BEAT,
+                Some(shell::Tab::Feature(_) | shell::Tab::Git) | None => BEAT,
             };
             shell::stream(&mut stream, &flow_link::CHANGES, beat, still, || {
                 shell::regions(&place, &tabs)
@@ -499,9 +502,9 @@ fn shell_events(request: &Request) -> Option<(shell::Place, Vec<shell::Tab>)> {
     let mut query = parse_query(query);
     place.look = shell::Look::of(&query);
     let signals = query.remove("datastar").unwrap_or_default();
-    let tabs: Vec<String> = (serde_json::from_str::<Value>(&signals).ok())
-        .and_then(|s| serde_json::from_value(s["tabs"].clone()).ok())
-        .unwrap_or_default();
+    let signals: Value = serde_json::from_str(&signals).unwrap_or_default();
+    let tabs: Vec<String> = serde_json::from_value(signals["tabs"].clone()).unwrap_or_default();
+    place.client = signals["gc"].as_str().unwrap_or_default().to_owned();
     // The page keeps them as its paths name them.
     Some((place, tabs.iter().filter_map(|t| shell::Tab::parse(t)).collect()))
 }
@@ -556,6 +559,7 @@ fn answer(target: &str, icons: &Icons, from: &str) -> Reply {
         "/shell.css" => Reply::ok("text/css; charset=utf-8", shell::SHELL_CSS),
         "/composer.js" => Reply::ok("text/javascript; charset=utf-8", shell::COMPOSER),
         "/feature.js" => Reply::ok("text/javascript; charset=utf-8", shell::FEATURE_JS),
+        "/git.js" => Reply::ok("text/javascript; charset=utf-8", shell::GIT_JS),
         "/feature.css" => Reply::ok("text/css; charset=utf-8", shell::FEATURE_CSS),
         path if path.starts_with("/p/") => match shell::place(&path[3..]) {
             Some(mut place) => {
@@ -3458,6 +3462,7 @@ mod tests {
             workspace: w.map(Into::into),
             tab: None,
             look: shell::Look::default(),
+            client: String::new(),
         };
         assert_eq!(shell_events(&get("/p/my-app/events")), Some((at("my-app", None), vec![])));
         let screen = shell_events(&get("/p/my-app/g1/agent/x/events?view=screen&datastar=%7B%7D")).unwrap();

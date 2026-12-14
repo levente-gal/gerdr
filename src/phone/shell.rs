@@ -26,6 +26,7 @@ pub(super) const DATASTAR: &str = include_str!("../../assets/web/datastar.js");
 pub(super) const SHELL_CSS: &str = include_str!("../../assets/web/shell.css");
 pub(super) const COMPOSER: &str = include_str!("../../assets/web/composer.js");
 pub(super) const FEATURE_JS: &str = include_str!("../../assets/web/feature.js");
+pub(super) const GIT_JS: &str = include_str!("../../assets/web/git.js");
 /// The old page's look, for a feature tab's parts: nested under `.feature`,
 /// its rules reach nothing else of the shell.
 pub(super) const FEATURE_CSS: &str = concat!(".feature {\n", include_str!("../../assets/phone/app.css"), "\n}\n");
@@ -47,6 +48,8 @@ pub(super) struct Place {
     pub(super) tab: Option<Tab>,
     /// How an agent tab shows, from the page's query.
     pub(super) look: Look,
+    /// The page's own id (its `gc` signal): what its git tab is kept by.
+    pub(super) client: String,
 }
 
 /// How an agent tab shows: its chat, or its screen (`?view=screen`), and
@@ -116,6 +119,8 @@ pub(super) enum Tab {
     Console(String),
     Agent(String),
     Feature(String),
+    /// The project's repositories panel (`git_tab`).
+    Git,
 }
 
 impl Tab {
@@ -126,6 +131,7 @@ impl Tab {
             Tab::Console(c) => format!("console/{}", encode(c)),
             Tab::Agent(p) => format!("agent/{}", encode(p)),
             Tab::Feature(s) => format!("feature/{}", encode(s)),
+            Tab::Git => "git/repos".to_owned(),
         }
     }
 
@@ -143,6 +149,7 @@ impl Tab {
             "console" => Some(Tab::Console(decode(id))),
             "agent" => Some(Tab::Agent(decode(id))),
             "feature" => Some(Tab::Feature(decode(id))),
+            "git" if id == "repos" => Some(Tab::Git),
             _ => None,
         }
     }
@@ -184,6 +191,7 @@ pub(super) fn place(path: &str) -> Option<Place> {
         workspace: workspace.map(decode),
         tab,
         look: Look::default(),
+        client: String::new(),
     })
 }
 
@@ -214,6 +222,9 @@ pub(super) fn act(target: &str, body: &[u8]) -> Reply {
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
     if let Some(id) = path.strip_prefix("/p/").and_then(|p| p.strip_suffix("/agent")) {
         return super::shell_agent::act(&decode(id), &parse_query(query), body);
+    }
+    if let Some(id) = path.strip_prefix("/p/").and_then(|p| p.strip_suffix("/git")) {
+        return super::git_tab::act(&decode(id), body);
     }
     if let Some(id) = path.strip_prefix("/p/").and_then(|p| p.strip_suffix("/feature")) {
         return super::shell_feature::act(&decode(id), query, body);
@@ -310,7 +321,8 @@ fn page(place: &Place, name: &str, regions: Vec<Region>) -> Markup {
         None => String::new(),
     };
     let init = format!(
-        "$tabs = JSON.parse(localStorage.getItem('{key}') || '[]'); {own}\
+        "$gc = Math.random().toString(36).slice(2) + Date.now().toString(36); \
+         $tabs = JSON.parse(localStorage.getItem('{key}') || '[]'); {own}\
          localStorage.setItem('{key}', JSON.stringify($tabs)); @get('{}/events{}')",
         place.path(),
         place.look.query(),
@@ -329,8 +341,9 @@ fn page(place: &Place, name: &str, regions: Vec<Region>) -> Markup {
                 script type="module" src="/composer.js" {}
                 link rel="stylesheet" href="/feature.css";
                 script type="module" src="/feature.js" {}
+                script type="module" src="/git.js" {}
             }
-            body data-signals:tabs="[]" data-init=(init) {
+            body data-signals:tabs="[]" data-signals:gc="''" data-init=(init) {
                 header {
                     a.quiet-chip href="/" { "‹ gerdr" }
                     h1 { (name) }
@@ -376,6 +389,7 @@ pub(super) fn regions(place: &Place, tabs: &[Tab]) -> Vec<Region> {
         ),
         (Some(_), Some(Tab::Agent(pane))) => super::shell_agent::tab(place, pane),
         (Some(_), Some(Tab::Feature(slug))) => super::shell_feature::tab(place, slug),
+        (Some(_), Some(Tab::Git)) => super::git_tab::tab(id, id, &place.client),
         (Some((space, standing)), None) => body_run(place, space, standing),
     };
     vec![
@@ -404,6 +418,7 @@ fn side(place: &Place, open: Option<&str>, spaces: &Result<Vec<Space>, String>, 
             workspace: own.or_else(|| place.workspace.clone()),
             tab: Some(Tab::Feature(f.slug.clone())),
             look: Look::default(),
+            client: String::new(),
         }
     };
     let html = html! {
@@ -441,6 +456,7 @@ fn side(place: &Place, open: Option<&str>, spaces: &Result<Vec<Space>, String>, 
                                             workspace: Some(space.id.clone()),
                                             tab: Some(Tab::Agent(agent.pane.clone())),
                                             look: Look::default(),
+                                            client: String::new(),
                                         };
                                         li {
                                             span class=(format!("dot {}", status_word(agent.status))) title=(status_word(agent.status)) {}
@@ -568,11 +584,15 @@ fn tabs_region(place: &Place, tabs: &[Tab], commands: &[Value], space: Option<&S
             .find(|a| a.pane == *p)
             .map(|a| a.label.clone()),
         Tab::Feature(slug) => features.iter().find(|f| f.slug == *slug).map(|f| f.title.clone()),
+        Tab::Git => Some("Git".to_owned()),
     };
     let on = |tab: Option<&Tab>| (place.tab.as_ref() == tab).then_some("page");
     let html = html! {
         nav #tabs aria-label="Tabs" {
             a.tab.on[place.tab.is_none()] href=(place.with(None).path()) aria-current=[on(None)] { "Run" }
+            @if !open.contains(&&Tab::Git) && space.is_some() {
+                a.tab.add href=(place.with(Some(Tab::Git)).path()) title="The project's repositories" { "Git" }
+            }
             @for tab in open {
                 @if let Some(full) = name(tab) {
                     span.tab.on[place.tab.as_ref() == Some(tab)] {
@@ -819,6 +839,7 @@ mod tests {
             workspace: w.map(Into::into),
             tab,
             look: Look::default(),
+            client: String::new(),
         };
         assert_eq!(place("my%20app"), Some(at("my app", None, None)));
         assert_eq!(place("a/g1"), Some(at("a", Some("g1"), None)));

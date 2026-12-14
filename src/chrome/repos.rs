@@ -433,7 +433,7 @@ pub struct BranchCreate {
 }
 
 /// A button of the tree's toolbar.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum TreeTool {
     /// Unfold every repository and folder.
     Expand,
@@ -854,7 +854,7 @@ pub struct SheetView {
 }
 
 /// Everything the panel can be asked to do with a click.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum ReposButton {
     Commit,
     CommitPush,
@@ -1062,7 +1062,7 @@ impl ReposButton {
 }
 
 /// What the pointer is over in the repositories panel.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ReposHit {
     /// A tree line, by index into `ReposView::lines`.
     Line(usize),
@@ -1115,7 +1115,7 @@ pub enum ReposHit {
 }
 
 /// A mark after a repository's branch.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum RepoMark {
     /// A dot: changes not committed.
     Dirty,

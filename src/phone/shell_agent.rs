@@ -532,6 +532,7 @@ mod tests {
             workspace: Some("w".into()),
             tab: Some(Tab::Agent(pane.into())),
             look,
+            client: String::new(),
         }
     }
 
