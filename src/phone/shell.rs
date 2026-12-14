@@ -27,9 +27,10 @@ pub(super) const SHELL_CSS: &str = include_str!("../../assets/web/shell.css");
 pub(super) const COMPOSER: &str = include_str!("../../assets/web/composer.js");
 pub(super) const FEATURE_JS: &str = include_str!("../../assets/web/feature.js");
 pub(super) const GIT_JS: &str = include_str!("../../assets/web/git.js");
-/// The old page's look, for a feature tab's parts: nested under `.feature`,
-/// its rules reach nothing else of the shell.
-pub(super) const FEATURE_CSS: &str = concat!(".feature {\n", include_str!("../../assets/phone/app.css"), "\n}\n");
+pub(super) const SETTINGS_JS: &str = include_str!("../../assets/web/settings.js");
+/// The old page's look, for a feature or Settings tab's parts: nested under
+/// them, its rules reach nothing else of the shell.
+pub(super) const FEATURE_CSS: &str = concat!(":is(.feature, .settings) {\n", include_str!("../../assets/phone/app.css"), "\n}\n");
 
 /// A part of the page pushed on its own: the id of its outer element, and
 /// its HTML.
@@ -67,6 +68,8 @@ pub(super) struct Look {
     /// (`&file=<key>`).
     pub(super) code: bool,
     pub(super) file: Option<String>,
+    /// The page a Settings tab shows (`?page=repositories/api`); none, the first.
+    pub(super) page: Option<String>,
 }
 
 /// How many lines of its screen an agent tab reads, deeper each time
@@ -84,6 +87,7 @@ impl Look {
             doc: query.get("doc").filter(|d| !d.is_empty()).cloned(),
             code: query.get("code").is_some_and(|c| c == "1"),
             file: query.get("file").filter(|f| !f.is_empty()).cloned(),
+            page: query.get("page").filter(|p| !p.is_empty()).cloned(),
         }
     }
 
@@ -108,6 +112,9 @@ impl Look {
         if let Some(file) = &self.file {
             parts.push(format!("file={}", encode(file)));
         }
+        if let Some(page) = &self.page {
+            parts.push(format!("page={}", encode(page)));
+        }
         if parts.is_empty() { String::new() } else { format!("?{}", parts.join("&")) }
     }
 }
@@ -121,6 +128,8 @@ pub(super) enum Tab {
     Feature(String),
     /// The project's repositories panel (`git_tab`).
     Git,
+    /// The project's settings (`shell_settings`).
+    Settings,
 }
 
 impl Tab {
@@ -132,6 +141,7 @@ impl Tab {
             Tab::Agent(p) => format!("agent/{}", encode(p)),
             Tab::Feature(s) => format!("feature/{}", encode(s)),
             Tab::Git => "git/repos".to_owned(),
+            Tab::Settings => "settings/project".to_owned(),
         }
     }
 
@@ -150,6 +160,7 @@ impl Tab {
             "agent" => Some(Tab::Agent(decode(id))),
             "feature" => Some(Tab::Feature(decode(id))),
             "git" if id == "repos" => Some(Tab::Git),
+            "settings" if id == "project" => Some(Tab::Settings),
             _ => None,
         }
     }
@@ -228,6 +239,9 @@ pub(super) fn act(target: &str, body: &[u8]) -> Reply {
     }
     if let Some(id) = path.strip_prefix("/p/").and_then(|p| p.strip_suffix("/feature")) {
         return super::shell_feature::act(&decode(id), query, body);
+    }
+    if let Some(id) = path.strip_prefix("/p/").and_then(|p| p.strip_suffix("/settings")) {
+        return super::shell_settings::act(&decode(id), query, body);
     }
     // A file for an agent, attached to a reply: saved as the agent page's are.
     if path.strip_prefix("/p/").is_some_and(|p| p.ends_with("/file")) {
@@ -342,6 +356,7 @@ fn page(place: &Place, name: &str, regions: Vec<Region>) -> Markup {
                 link rel="stylesheet" href="/feature.css";
                 script type="module" src="/feature.js" {}
                 script type="module" src="/git.js" {}
+                script type="module" src="/settings.js" {}
             }
             body data-signals:tabs="[]" data-signals:gc="''" data-init=(init) {
                 header {
@@ -390,6 +405,7 @@ pub(super) fn regions(place: &Place, tabs: &[Tab]) -> Vec<Region> {
         (Some(_), Some(Tab::Agent(pane))) => super::shell_agent::tab(place, pane),
         (Some(_), Some(Tab::Feature(slug))) => super::shell_feature::tab(place, slug),
         (Some(_), Some(Tab::Git)) => super::git_tab::tab(id, id, &place.client),
+        (Some(_), Some(Tab::Settings)) => super::shell_settings::tab(place),
         (Some((space, standing)), None) => body_run(place, space, standing),
     };
     vec![
@@ -585,6 +601,7 @@ fn tabs_region(place: &Place, tabs: &[Tab], commands: &[Value], space: Option<&S
             .map(|a| a.label.clone()),
         Tab::Feature(slug) => features.iter().find(|f| f.slug == *slug).map(|f| f.title.clone()),
         Tab::Git => Some("Git".to_owned()),
+        Tab::Settings => Some("Settings".to_owned()),
     };
     let on = |tab: Option<&Tab>| (place.tab.as_ref() == tab).then_some("page");
     let html = html! {
@@ -592,6 +609,9 @@ fn tabs_region(place: &Place, tabs: &[Tab], commands: &[Value], space: Option<&S
             a.tab.on[place.tab.is_none()] href=(place.with(None).path()) aria-current=[on(None)] { "Run" }
             @if !open.contains(&&Tab::Git) && space.is_some() {
                 a.tab.add href=(place.with(Some(Tab::Git)).path()) title="The project's repositories" { "Git" }
+            }
+            @if !open.contains(&&Tab::Settings) && space.is_some() {
+                a.tab.add href=(place.with(Some(Tab::Settings)).path()) title="The project's settings" { "Settings" }
             }
             @for tab in open {
                 @if let Some(full) = name(tab) {

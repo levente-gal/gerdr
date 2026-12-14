@@ -56,6 +56,15 @@ button.go { background: var(--accent); color: var(--on-accent); border-color: va
 #ask .ask { background: var(--popup); border-radius: var(--popup-radius); padding: 1rem 1.25rem; max-width: 32rem; }
 #ask h2 { font-size: 1rem; margin: 0 0 .5rem; }
 .ask-body { white-space: pre-wrap; }
+#ask .ask.wide { max-width: min(60rem, 92vw); max-height: 85vh; overflow: auto; }
+#ask .offers { display: flex; flex-direction: column; gap: .25rem; margin-bottom: .5rem; }
+#ask .offers button { text-align: left; }
+#ask table.diff { width: 100%; border-collapse: collapse; font: 13px/1.45 ui-monospace, monospace; }
+#ask table.diff td.code { white-space: pre-wrap; overflow-wrap: anywhere; padding: 0 6px; }
+#ask table.diff .sign { user-select: none; color: var(--quiet); padding-right: 4px; }
+#ask table.diff tr.a td { background: color-mix(in srgb, var(--ok) 14%, transparent); }
+#ask table.diff tr.r td { background: color-mix(in srgb, var(--bad) 14%, transparent); }
+.project-head { display: flex; justify-content: space-between; align-items: start; gap: 1rem; }
 #side .git, #side .ci, #side .worktrees { margin: .125rem 0 0 .375rem; font-size: .875em; }
 #side .worktrees { padding-left: .75rem; }
 #side .changed { color: var(--wait); }

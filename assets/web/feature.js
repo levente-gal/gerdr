@@ -20,7 +20,7 @@ async function post(what, body) {
 const esc = (t) => String(t ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 // What gerdr said, under the header; a line's button (Undo…) presses there.
-function say(lines, bad) {
+export function say(lines, bad) {
   const said = document.getElementById("said");
   if (!said || !lines.length) return;
   const level = (l) => l.level || (bad ? "error" : "info");
@@ -30,11 +30,11 @@ function say(lines, bad) {
 
 // A question in the page's #ask: its answer, true or "other" (or the text
 // written, with `field`), null on Cancel or Escape.
-function sheet({ title, body, go, other, field, label, keep, value = "" }) {
+export function sheet({ title, body, go, other, field, label, keep, hint, value = "" }) {
   const ask = document.getElementById("ask");
   ask.innerHTML = `<form class="ask" role="dialog" aria-modal="true" aria-labelledby="ask-title">
     <h2 id="ask-title">${esc(title)}</h2>${body ? `<p class="ask-body">${esc(body)}</p>` : ""}
-    ${field ? `<label for="sheet-text">${esc(label || title)}</label><textarea id="sheet-text" rows="${keep ? 6 : 2}">${esc(value)}</textarea>` : ""}
+    ${field ? `<label for="sheet-text">${esc(label || title)}</label><textarea id="sheet-text" rows="${keep ? 6 : 2}">${esc(value)}</textarea>${hint ? `<p class="quiet small">${esc(hint)}</p>` : ""}` : ""}
     <div class="buttons"><button type="button" value="">Cancel</button>${other ? `<button type="button" value="other">${esc(other)}</button>` : ""}<button class="go" value="ok">${esc(go)}</button></div></form>`;
   const form = ask.querySelector("form");
   const box = form.querySelector("textarea");
@@ -85,7 +85,8 @@ async function ask(what, body) {
 
 const pressing = new Set();
 document.addEventListener("click", async (e) => {
-  const flow = e.target.closest("#said button[data-flow]");
+  // A Settings tab's are pressed by settings.js.
+  const flow = feature() && e.target.closest("#said button[data-flow]");
   if (flow) {
     const a = await post("button", { button: JSON.parse(flow.dataset.flow) });
     say(a.error ? [{ text: a.error }] : a.said || [], !!a.error);

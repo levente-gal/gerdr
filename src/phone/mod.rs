@@ -30,6 +30,7 @@ mod shell_console;
 mod shell_feature;
 mod git_tab;
 mod shell_review;
+mod shell_settings;
 mod shell_git;
 pub(crate) mod web_push;
 
@@ -197,7 +198,7 @@ fn events(mut stream: TcpStream, request: &Request, project: Option<(shell::Plac
             let beat = match place.tab {
                 Some(shell::Tab::Console(_)) => CONSOLE_BEAT,
                 Some(shell::Tab::Agent(_)) => AGENT_BEAT,
-                Some(shell::Tab::Feature(_) | shell::Tab::Git) | None => BEAT,
+                Some(shell::Tab::Feature(_) | shell::Tab::Git | shell::Tab::Settings) | None => BEAT,
             };
             shell::stream(&mut stream, &flow_link::CHANGES, beat, still, || {
                 shell::regions(&place, &tabs)
@@ -560,6 +561,7 @@ fn answer(target: &str, icons: &Icons, from: &str) -> Reply {
         "/composer.js" => Reply::ok("text/javascript; charset=utf-8", shell::COMPOSER),
         "/feature.js" => Reply::ok("text/javascript; charset=utf-8", shell::FEATURE_JS),
         "/git.js" => Reply::ok("text/javascript; charset=utf-8", shell::GIT_JS),
+        "/settings.js" => Reply::ok("text/javascript; charset=utf-8", shell::SETTINGS_JS),
         "/feature.css" => Reply::ok("text/css; charset=utf-8", shell::FEATURE_CSS),
         path if path.starts_with("/p/") => match shell::place(&path[3..]) {
             Some(mut place) => {
@@ -3486,7 +3488,7 @@ mod tests {
         assert_eq!(answer("/datastar.js", &Icons::default(), "").body, shell::DATASTAR.as_bytes());
         assert_eq!(answer("/composer.js", &Icons::default(), "").body, shell::COMPOSER.as_bytes());
         assert_eq!(answer("/feature.js", &Icons::default(), "").body, shell::FEATURE_JS.as_bytes());
-        assert!(String::from_utf8_lossy(&answer("/feature.css", &Icons::default(), "").body).starts_with(".feature {"));
+        assert!(String::from_utf8_lossy(&answer("/feature.css", &Icons::default(), "").body).starts_with(":is(.feature, .settings) {"));
         assert_eq!(answer("/p/a/b/c", &Icons::default(), "").status, 404);
     }
 
