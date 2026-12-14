@@ -1418,6 +1418,8 @@ async function settings(p, path) {
   }
   const d = settingsRead = await get("/api/settings?" + q({ p }));
   const to = (path) => href("settings", d.id, ...path);
+  // A section named before dashes, as old links have it: "shared file".
+  if (path[0]) path = [path[0].replace(/ /g, "-"), ...path.slice(1)];
   const is = (path) => d.pages.findIndex((x) => x.path.join("/") === path.join("/"));
   // A repository's page that went is at its section.
   const at = Math.max(0, is(path) < 0 ? is(path.slice(0, 1)) : is(path));
