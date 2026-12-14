@@ -107,8 +107,9 @@ pub(crate) struct Changes {
     n: Mutex<u64>,
     rung: Condvar,
     /// What the flow said with no desktop there to say it, as toasts of the
-    /// page, each with the change it came with: the newest few.
-    said: Mutex<std::collections::VecDeque<(u64, serde_json::Value)>>,
+    /// page, each with the change it came with and when it was said: the
+    /// newest few.
+    said: Mutex<std::collections::VecDeque<(u64, u64, serde_json::Value)>>,
 }
 
 pub(crate) static CHANGES: Changes = Changes::new();
@@ -122,13 +123,17 @@ impl Changes {
         }
     }
 
-    /// A change that says `line`, a toast, to the pages listening.
-    pub(crate) fn say(&self, line: serde_json::Value) {
+    /// A change that says `line`, a toast the flow said `at`, to the pages
+    /// listening; one heard already (the daemon says them again when the
+    /// link comes back) isn't.
+    pub(crate) fn say(&self, line: serde_json::Value, at: u64) {
         let mut n = self.n.lock().unwrap_or_else(PoisonError::into_inner);
-        *n += 1;
         let mut said = self.said.lock().unwrap_or_else(PoisonError::into_inner);
-        said.push_back((*n, line));
-        // shortcut: the last 20, in memory only; keep them on disk if a restart's loss bites.
+        if said.back().is_some_and(|(_, last, _)| at <= *last) {
+            return;
+        }
+        *n += 1;
+        said.push_back((*n, at, line));
         if said.len() > 20 {
             said.pop_front();
         }
@@ -137,12 +142,27 @@ impl Changes {
         self.rung.notify_all();
     }
 
-    /// What was said after change `seen`, up to change `upto`.
-    pub(crate) fn said_between(&self, seen: u64, upto: u64) -> Vec<serde_json::Value> {
+    /// What was said after change `seen`, up to change `upto`, each with
+    /// when.
+    pub(crate) fn said_between(&self, seen: u64, upto: u64) -> Vec<(u64, serde_json::Value)> {
+        self.said_where(|n, _| n > seen && n <= upto)
+    }
+
+    /// What was said after time `after`, up to change `upto`, each with when.
+    pub(crate) fn said_after(&self, after: u64, upto: u64) -> Vec<(u64, serde_json::Value)> {
+        self.said_where(|n, at| at > after && n <= upto)
+    }
+
+    /// When the last thing said up to change `upto` was, 0 if none is kept.
+    pub(crate) fn last_said(&self, upto: u64) -> u64 {
+        self.said_where(|n, _| n <= upto).last().map_or(0, |(at, _)| *at)
+    }
+
+    fn said_where(&self, take: impl Fn(u64, u64) -> bool) -> Vec<(u64, serde_json::Value)> {
         let said = self.said.lock().unwrap_or_else(PoisonError::into_inner);
         (said.iter())
-            .filter(|(n, _)| *n > seen && *n <= upto)
-            .map(|(_, line)| line.clone())
+            .filter(|(n, at, _)| take(*n, *at))
+            .map(|(_, at, line)| (*at, line.clone()))
             .collect()
     }
 
@@ -352,9 +372,9 @@ fn took(view: &mut View, reply: Reply) {
         // Read when a page shows them: it only has to look again.
         Reply::Settings { .. } => {}
         // What the flow said with no desktop there: the pages say it.
-        Reply::Said { effect } => {
+        Reply::Said { effect, at } => {
             if let Some(line) = super::said_json(*effect) {
-                CHANGES.say(line);
+                CHANGES.say(line, at);
             }
             return;
         }

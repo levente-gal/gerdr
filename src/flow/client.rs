@@ -478,7 +478,7 @@ fn subscribe(
                                 return;
                             }
                         }
-                        Ok(Reply::Said { effect }) => {
+                        Ok(Reply::Said { effect, .. }) => {
                             if tx.send(Push::Said(effect)).is_err() {
                                 return;
                             }
