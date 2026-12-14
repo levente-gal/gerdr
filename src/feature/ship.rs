@@ -2170,6 +2170,7 @@ pub fn squash(feature: &Feature, trees: &[(String, PathBuf)], msg: &str) -> Squa
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
 
     use super::*;
@@ -2212,6 +2213,7 @@ mod tests {
             .clone()
     }
 
+    #[cfg(unix)]
     /// A fake gh in `t` logging its arguments to `gh.log`: `pr view`
     /// finds a pull request only once `open` is there, `pr create`
     /// prints an address naming the folder it ran in, or fails there when
@@ -2270,6 +2272,7 @@ esac
         assert!(repo(true).plan().ticked(ShipStep::Merge));
     }
 
+    #[cfg(unix)]
     #[test]
     fn one_repository_ships_as_a_pull_request_and_again_keeps_it() {
         let t = Temp::new();
@@ -2426,6 +2429,7 @@ esac
         assert_eq!(run(&tree, &["status", "--porcelain"]), "");
     }
 
+    #[cfg(unix)]
     #[test]
     fn two_repositories_link_their_pull_requests() {
         let t = Temp::new();
@@ -2653,6 +2657,7 @@ esac
         assert!(!probe(&f, &Modes::default()).merged);
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_squash_a_commit_hook_reformats_reads_as_merged_by_its_commit() {
         let t = Temp::new();
@@ -2686,6 +2691,7 @@ esac
         assert!(!probe(&f, &Modes::default()).merged);
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_shipped_squash_a_hook_changed_reads_merged_with_no_conflicts() {
         let t = Temp::new();
@@ -2722,6 +2728,7 @@ esac
         assert!(!read_bases(&f, false).is_empty());
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_hook_that_only_reformats_the_squash_reads_as_layout_and_none_as_nothing() {
         let t = Temp::new();
@@ -2763,6 +2770,7 @@ esac
         assert_eq!(unpushed(&f), Some(0));
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_squash_a_hook_changed_comes_off_by_its_commit_after_the_branch_moved() {
         let t = Temp::new();
@@ -2811,6 +2819,7 @@ esac
         assert_eq!(run(&web, &["status", "--porcelain"]), "");
     }
 
+    #[cfg(unix)]
     #[test]
     fn each_project_ships_its_own_way_and_squashes_in_its_own_main() {
         let t = Temp::new();
@@ -3025,6 +3034,7 @@ esac
         assert_eq!(planned.steps(), 1);
     }
 
+    #[cfg(unix)]
     /// Committed on no branch, the worktree gets its branch back first,
     /// then it goes; with the branch ahead of it, nothing goes.
     #[test]
@@ -3072,6 +3082,7 @@ esac
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn what_ran_is_left_out_until_the_branch_moves() {
         let t = Temp::new();
@@ -3138,6 +3149,7 @@ esac
         );
     }
 
+    #[cfg(unix)]
     /// A squash not on origin comes off its base, a pushed branch off
     /// origin; a base pushed stays.
     #[test]

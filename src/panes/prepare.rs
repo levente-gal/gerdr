@@ -1225,6 +1225,7 @@ mod tests {
         assert_eq!(find_venv(&ws, &ws, &tools), Some(own));
     }
 
+    #[cfg(unix)]
     #[test]
     fn venv_tools_are_asked_only_for_their_projects() {
         let tmp = TempDir::new();
@@ -1233,6 +1234,7 @@ mod tests {
         // Stands in for poetry and pipenv: prints the venv's path.
         let tool = tmp.0.join("tool");
         std::fs::write(&tool, format!("#!/bin/sh\necho {}\n", venv.display())).unwrap();
+        #[cfg(unix)]
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
         let tools = Tools {

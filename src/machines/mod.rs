@@ -1966,6 +1966,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_look_script_finds_what_a_login_shell_finds() {
         let home = std::env::temp_dir().join(format!("gerdr-look-{}", std::process::id()));

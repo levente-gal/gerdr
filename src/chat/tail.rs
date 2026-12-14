@@ -1353,10 +1353,13 @@ mod tests {
         assert!(matches!(&home.poll()[..], [Event::Items { .. }]));
     }
 
+    #[cfg(unix)]
     /// A herdr on a socket of its own answering `integration.list` and
     /// `pane.process_info` with process `pid` in `cwd`, `calls` times.
     fn fake_herdr(name: &str, pid: u32, cwd: &Path, calls: usize) -> PathBuf {
-        use std::{io::BufRead as _, os::unix::net::UnixListener};
+        use std::io::BufRead as _;
+        #[cfg(unix)]
+        use std::os::unix::net::UnixListener;
         let socket = std::env::temp_dir().join(format!("gerdr-tail-{name}-{}", std::process::id()));
         let _ = std::fs::remove_file(&socket);
         let listener = UnixListener::bind(&socket).unwrap();
@@ -1385,6 +1388,7 @@ mod tests {
         socket
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_pane_herdr_names_no_chat_of_gets_a_guess_by_folder_and_time() {
         let mut home = Home::new("guess");
@@ -1427,6 +1431,7 @@ mod tests {
         std::fs::write(path, format!("{meta}\n")).unwrap();
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_chat_open_in_the_agent_or_under_it_is_held() {
         let home = Home::new("holds");
@@ -1443,6 +1448,7 @@ mod tests {
         assert!(!holds(&[], &path));
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_guess_moves_on_to_a_newer_chat_no_other_pane_holds() {
         let mut home = Home::new("move-on");

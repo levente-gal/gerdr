@@ -1340,6 +1340,7 @@ pub mod testing {
 #[cfg(test)]
 mod tests {
     use serde_json::json;
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt as _;
 
     use super::{testing::*, *};
@@ -1624,6 +1625,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    #[cfg(unix)]
     #[test]
     fn an_index_of_another_version_is_drawn_again() {
         let root = root("version");

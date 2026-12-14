@@ -1893,9 +1893,11 @@ mod tests {
         assert!(!web.worktree.join("node_modules/x").exists());
     }
 
+    #[cfg(unix)]
     /// A reflink from another file system always fails, whichever two.
     #[test]
     fn an_environment_copies_plainly_where_a_reflink_fails() {
+        #[cfg(unix)]
         use std::os::unix::fs::PermissionsExt;
         let shm = Path::new("/dev/shm");
         if !shm.is_dir() {
@@ -2018,6 +2020,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     /// A virtual environment in `main/.venv`, as `python -m venv` and pip
     /// leave one, with an editable install of `main`.
     fn venv_in(main: &Path) {
@@ -2056,6 +2059,7 @@ mod tests {
         .unwrap();
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_copied_venv_names_the_worktree_not_main() {
         let t = Temp::new();

@@ -178,6 +178,7 @@ pub fn write_marks(dir: &Path, marks: &Marks) -> io::Result<()> {
 #[cfg(test)]
 pub(crate) mod tests {
 
+    #[cfg(unix)]
     #[test]
     fn a_symlink_is_written_at_its_target() {
         let dir = std::env::temp_dir().join(format!("gerdr-atomic-link-{}", std::process::id()));
@@ -195,6 +196,7 @@ pub(crate) mod tests {
         assert_eq!(std::fs::read_to_string(dir.join("real")).unwrap(), "new");
         std::fs::remove_dir_all(&dir).unwrap();
     }
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt as _;
 
     use super::*;
@@ -211,6 +213,7 @@ pub(crate) mod tests {
         dir
     }
 
+    #[cfg(unix)]
     fn mode(path: &Path) -> u32 {
         std::fs::metadata(path).unwrap().permissions().mode() & 0o777
     }
@@ -229,6 +232,7 @@ pub(crate) mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_replaced_file_keeps_its_mode() {
         let path = scratch("keep-mode").join("config.toml");
@@ -242,6 +246,7 @@ pub(crate) mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn lines_append_to_the_machines_file_private() {
         let dir = scratch("append").join("proj").join("slug");
@@ -272,6 +277,7 @@ pub(crate) mod tests {
         assert_eq!(super::super::blobs::get(&dir, &blob).unwrap(), b"no head");
     }
 
+    #[cfg(unix)]
     #[test]
     fn snapshot_and_marks_are_written_whole_and_private() {
         let dir = scratch("marks");

@@ -1131,6 +1131,7 @@ mod tests {
         assert_eq!(super::shown_name("tool.sh"), "tool.sh");
     }
 
+    #[cfg(unix)]
     #[test]
     fn lineage_goes_up() {
         let chain = lineage(std::process::id());
@@ -1406,6 +1407,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    #[cfg(unix)]
     #[test]
     fn browser_profiles_start_as_a_copy_without_caches_locks_or_sessions() {
         let root = std::env::temp_dir().join(format!("gerdr-browser-{}", std::process::id()));

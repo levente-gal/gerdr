@@ -427,6 +427,7 @@ pub(crate) mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_path_is_used_only_inside_the_home() {
         let (dir, homes) = home("path");
@@ -465,6 +466,7 @@ pub(crate) mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_codex_path_is_used_only_if_a_rollout_in_its_sessions() {
         let (dir, homes) = home("codex-path");

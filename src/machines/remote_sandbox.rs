@@ -1272,7 +1272,9 @@ impl crate::flow::engine::Engine {
 
 #[cfg(test)]
 mod tests {
-    use std::{net::Shutdown, os::unix::process::ExitStatusExt, process::Stdio};
+    #[cfg(unix)]
+    use std::os::unix::process::ExitStatusExt;
+    use std::{net::Shutdown, process::Stdio};
 
     use super::*;
 
@@ -1404,6 +1406,7 @@ mod tests {
         assert!(wait_exit(&mut child).is_some(), "still running");
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_script_there_ends_when_the_browser_closes() {
         let server = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();

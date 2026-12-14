@@ -124,6 +124,7 @@ fn shorten(start: &str, rest: &Path, max_chars: usize) -> String {
 mod tests {
     use super::{display, short_path, tidy_title};
     use std::ffi::OsStr;
+    #[cfg(unix)]
     use std::os::unix::ffi::OsStrExt;
     use std::path::Path;
 
@@ -189,6 +190,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn display_shows_what_it_can_of_a_non_utf8_name() {
         let raw = Path::new(OsStr::from_bytes(b"/home/x/caf\xe9/menu"));
