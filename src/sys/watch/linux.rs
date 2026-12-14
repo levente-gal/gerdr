@@ -161,7 +161,21 @@ mod tests {
         assert!(n > 0, "the save is told");
         assert!(!watch_gone(&buf[..n as usize]));
         std::fs::remove_dir_all(&dir).unwrap();
-        assert!(drain(&fd), "the folder went");
+        // The kernel tells the watch went when it frees the folder, which
+        // under load can be after the removal returns: wait for it.
+        let mut pollfd = libc::pollfd {
+            fd: std::os::fd::AsRawFd::as_raw_fd(&fd.0),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let mut gone = false;
+        while !gone && std::time::Instant::now() < deadline {
+            // SAFETY: `pollfd` is one valid entry for the call.
+            unsafe { libc::poll(&mut pollfd, 1, 100) };
+            gone = drain(&fd);
+        }
+        assert!(gone, "the folder went");
     }
 
     #[test]
