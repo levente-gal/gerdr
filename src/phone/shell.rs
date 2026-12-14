@@ -432,9 +432,8 @@ fn page(place: &Place, name: &str, regions: Vec<Region>) -> Markup {
     let init = format!(
         "{narrow}{HEAR}$gc = Math.random().toString(36).slice(2) + Date.now().toString(36); \
          $tabs = JSON.parse(localStorage.getItem('{key}') || '[]'); {own}\
-         localStorage.setItem('{key}', JSON.stringify($tabs)); @get('{}/events{}')",
-        place.path(),
-        place.look.query(),
+         localStorage.setItem('{key}', JSON.stringify($tabs)); {}",
+        listen(&format!("{}/events{}", place.path(), place.look.query())),
     );
     // The phone's shell is touched, not typed: it gets no keys.
     let keys = (!place.mobile).then(|| web_keys().to_string());
@@ -909,29 +908,27 @@ pub(super) fn state_word(command: &Value) -> (String, &'static str) {
     }
 }
 
-/// Where a page's event stream starts: this server's `boot`, and the change
-/// after which the page last heard what the flow said, if it heard any.
-#[derive(Clone, Copy)]
-pub(super) struct Heard {
-    pub(super) boot: u64,
-    pub(super) after: Option<u64>,
-}
-
 /// How a page starts: the last `heard` its browser kept, to listen from.
 pub(super) const HEAR: &str = "$heard = localStorage.getItem('gerdr-heard') || ''; ";
+
+/// How a page listens on its event stream at `url`: opened again whenever
+/// it ends, the web view restarted too, for as long as the page is open.
+pub(super) fn listen(url: &str) -> String {
+    format!("@get('{url}', {{retry: 'always', retryMaxCount: Infinity}})")
+}
 
 /// How a page keeps the `heard` its stream sends, for its next page.
 pub(super) const KEEP_HEARD: &str = "$heard && localStorage.setItem('gerdr-heard', $heard)";
 
 /// Write the shell's event stream to `out`: its head, what the flow said
-/// since `heard.after`, and every region at once, then, each time the flow
+/// after time `heard` (as the page last heard it), and every region at once, then, each time the flow
 /// view changes or `beat` goes by, the regions whose HTML changed (a beat
 /// when none did), while `still` says to go on and `out` takes it.
 pub(super) fn stream(
     out: &mut impl Write,
     changes: &flow_link::Changes,
     beat: Duration,
-    heard: Heard,
+    heard: Option<u64>,
     mut still: impl FnMut() -> bool,
     mut render: impl FnMut() -> Vec<Region>,
 ) -> std::io::Result<()> {
@@ -941,14 +938,16 @@ pub(super) fn stream(
     let mut sent = HashMap::new();
     let mut seen = changes.now();
     out.write_all(EVENTS_HEAD.as_bytes())?;
+    // Datastar waits longer each time it opens a stream again; open, it
+    // starts over from a second.
+    out.write_all(b"retry: 1000\n\n")?;
     // What was said while the page was away, or before it opened.
-    if let Some(after) = heard.after.filter(|after| *after < seen) {
-        let said = changes.said_between(after, seen);
-        if !said.is_empty() {
-            patch(out, &said_lines(&said).into_string())?;
-        }
+    let mut said_at = changes.last_said(seen);
+    if let Some(after) = heard {
+        said(out, &changes.said_after(after, seen))?;
+        said_at = said_at.max(after);
     }
-    heard_to(out, heard.boot, seen)?;
+    heard_to(out, said_at)?;
     push(out, &mut sent, render())?;
     out.flush()?;
     loop {
@@ -957,10 +956,8 @@ pub(super) fn stream(
             return Ok(());
         }
         // What the flow said with no window there: toasts of this page.
-        let said = changes.said_between(seen, n);
-        if !said.is_empty() {
-            patch(out, &said_lines(&said).into_string())?;
-            heard_to(out, heard.boot, n)?;
+        if let Some(at) = said(out, &changes.said_between(seen, n))? {
+            heard_to(out, at)?;
         }
         seen = seen.max(n);
         // A beat renders too: a console's output changes with no news.
@@ -971,11 +968,19 @@ pub(super) fn stream(
     }
 }
 
-/// That the page has heard what was said up to change `n`: the stream's
+/// `said`, what the flow said, to the page; when the last was said.
+fn said(out: &mut impl Write, said: &[(u64, serde_json::Value)]) -> std::io::Result<Option<u64>> {
+    let Some((at, _)) = said.last() else { return Ok(None) };
+    let lines: Vec<serde_json::Value> = said.iter().map(|(_, line)| line.clone()).collect();
+    patch(out, &said_lines(&lines).into_string())?;
+    Ok(Some(*at))
+}
+
+/// That the page has heard what was said up to time `at`: the stream's
 /// event id, which Datastar sends back when it opens the stream again, and
 /// the page's `heard`, which it keeps for its next page (`KEEP_HEARD`).
-fn heard_to(out: &mut impl Write, boot: u64, n: u64) -> std::io::Result<()> {
-    write!(out, "event: datastar-patch-signals\nid: {boot}.{n}\ndata: signals {{\"heard\":\"{boot}.{n}\"}}\n\n")
+fn heard_to(out: &mut impl Write, at: u64) -> std::io::Result<()> {
+    write!(out, "event: datastar-patch-signals\nid: {at}\ndata: signals {{\"heard\":\"{at}\"}}\n\n")
 }
 
 /// Each region of `regions` whose HTML isn't the one last sent, as a
@@ -1060,14 +1065,14 @@ mod tests {
     #[test]
     fn a_stream_says_what_the_flow_said_once() {
         let changes = flow_link::Changes::new();
-        changes.say(serde_json::json!({ "text": "before" }));
+        changes.say(serde_json::json!({ "text": "before" }), 1);
         let mut out = Vec::new();
         let mut turns = 0;
         let still = || {
             turns += 1;
             if turns == 2 {
                 changes.say(serde_json::json!({ "text": "Review <posted>", "level": "success",
-                    "button": { "label": "Open", "href": "/go?p=a&s=b" } }));
+                    "button": { "label": "Open", "href": "/go?p=a&s=b" } }), 2);
             }
             turns <= 3
         };
@@ -1080,14 +1085,16 @@ mod tests {
     }
 
     /// A page that heard nothing yet.
-    const NEW: Heard = Heard { boot: 7, after: None };
+    const NEW: Option<u64> = None;
 
     #[test]
     fn a_page_back_hears_what_was_said_while_it_was_away() {
         let changes = flow_link::Changes::new();
         for n in 1..=7 {
-            changes.say(serde_json::json!({ "text": format!("line {n}") }));
+            changes.say(serde_json::json!({ "text": format!("line {n}") }), n * 10);
         }
+        // Said again when the link came back: heard already.
+        changes.say(serde_json::json!({ "text": "line 7 again" }), 70);
         changes.bump();
         let back = |after| {
             let mut out = Vec::new();
@@ -1096,19 +1103,22 @@ mod tests {
                 turns += 1;
                 turns <= 1
             };
-            stream(&mut out, &changes, Duration::from_millis(1), Heard { boot: 7, after }, still, Vec::new).unwrap();
+            stream(&mut out, &changes, Duration::from_millis(1), after, still, Vec::new).unwrap();
             String::from_utf8(out).unwrap()
         };
-        // It heard change 5: only 6 and 7 are said, then where it is.
-        let out = back(Some(5));
-        assert!(!out.contains("line 5") && out.contains("line 6") && out.contains("line 7"), "{out}");
-        assert!(out.contains("event: datastar-patch-signals\nid: 7.8\ndata: signals {\"heard\":\"7.8\"}\n\n"), "{out}");
+        // It heard what was said at 50: only 6 and 7 are said, then where it is.
+        let out = back(Some(50));
+        assert!(out.contains("retry: 1000\n\n"), "{out}");
+        assert!(!out.contains("line 5") && out.contains("line 6") && out.contains("line 7<"), "{out}");
+        assert!(!out.contains("again"), "{out}");
+        assert!(out.contains("event: datastar-patch-signals\nid: 70\ndata: signals {\"heard\":\"70\"}\n\n"), "{out}");
         // Back from long away: the last five.
         let out = back(Some(0));
         assert!(!out.contains("line 2<") && out.contains("line 3") && out.contains("line 7"), "{out}");
-        // Up to date, or nothing heard: nothing again.
-        assert!(!back(Some(8)).contains("line"));
-        assert!(!back(None).contains("line"));
+        // Up to date, or nothing heard: nothing again, and it heard all.
+        assert!(!back(Some(70)).contains("line"));
+        let out = back(None);
+        assert!(!out.contains("line") && out.contains("id: 70\n"), "{out}");
     }
 
     #[test]
@@ -1307,19 +1317,19 @@ mod tests {
     fn the_page_keeps_its_tabs_and_listens_on_its_own_place() {
         let at = Place { project: "my-app".into(), workspace: Some("g 1".into()), tab: Some(Tab::Console("c1".into())), ..Place::default() };
         let html = page(&at, "My <app>", vec![region("side", "s")]).into_string();
-        assert!(html.contains("@get('/p/my-app/g%201/console/c1/events')"), "{html}");
+        assert!(html.contains("@get('/p/my-app/g%201/console/c1/events', {retry: 'always', retryMaxCount: Infinity})"), "{html}");
         assert!(html.contains("localStorage.getItem('gerdr.tabs.my-app/g%201')"), "{html}");
         assert!(html.contains("[...$tabs, 'console/c1']"), "{html}");
         assert!(html.contains("<title>My &lt;app&gt; · gerdr</title>"), "{html}");
         assert!(html.contains("src=\"/datastar.js\""), "{html}");
         let first = page(&Place { project: "my-app".into(), ..Place::default() }, "x", Vec::new()).into_string();
-        assert!(first.contains("@get('/p/my-app/events')") && !first.contains("[...$tabs"), "{first}");
+        assert!(first.contains("@get('/p/my-app/events', {retry") && !first.contains("[...$tabs"), "{first}");
         // A narrow screen goes to the phone's shell, which stays.
         assert!(first.contains("matchMedia('(max-width: 640px)')"), "{first}");
         let phone = Place { mobile: true, ..at.clone() };
         assert_eq!(phone.path(), "/m/my-app/g%201/console/c1");
         let html = page(&phone, "x", Vec::new()).into_string();
-        assert!(html.contains("@get('/m/my-app/g%201/console/c1/events')") && !html.contains("matchMedia"), "{html}");
+        assert!(html.contains("@get('/m/my-app/g%201/console/c1/events', {retry") && !html.contains("matchMedia"), "{html}");
         assert!(html.contains("<body class=\"mobile\"") && html.contains("href=\"/m/my-app\">‹ Workspaces"), "{html}");
     }
 

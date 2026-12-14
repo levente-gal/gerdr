@@ -184,30 +184,17 @@ enum Watch {
     Setup(String),
 }
 
-/// When this web server started: event ids carry it, so a page's id from
-/// an earlier one isn't taken for a change of this one.
-static BOOT: LazyLock<u64> = LazyLock::new(|| {
-    (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)).map_or(0, |since| since.as_secs())
-});
-
-/// Where `request`'s page last heard the flow: its stream's last event id
-/// when Datastar opens it again, else the `heard` its browser kept.
-fn heard(request: &Request) -> shell::Heard {
+/// When what `request`'s page last heard the flow say was said: its
+/// stream's last event id when Datastar opens it again, else the `heard`
+/// its browser kept.
+fn heard(request: &Request) -> Option<u64> {
     let kept = || {
         let query = parse_query(request.target.split_once('?').map_or("", |(_, q)| q));
         let signals: Value = serde_json::from_str(query.get("datastar")?).ok()?;
         signals["heard"].as_str().map(str::to_owned)
     };
     let id = (!request.last_event.is_empty()).then(|| request.last_event.clone()).or_else(kept);
-    shell::Heard { boot: *BOOT, after: id.and_then(|id| said_since(&id, *BOOT)) }
-}
-
-/// The change after which a page with event id `id` hasn't heard what was
-/// said: its own if `boot` is this server's, else all of them.
-fn said_since(id: &str, boot: u64) -> Option<u64> {
-    let (was, n) = id.split_once('.')?;
-    let (was, n) = (was.parse::<u64>().ok()?, n.parse::<u64>().ok()?);
-    Some(if was == boot { n } else { 0 })
+    id?.parse().ok()
 }
 
 fn events(mut stream: TcpStream, request: &Request, watch: Watch) {
@@ -3426,17 +3413,14 @@ mod tests {
 
     #[test]
     fn a_page_is_heard_from_its_last_event_else_what_its_browser_kept() {
-        assert_eq!(said_since("7.3", 7), Some(3));
-        // An id of an earlier server: all that this one kept.
-        assert_eq!(said_since("6.9", 7), Some(0));
-        assert_eq!(said_since("junk", 7), None);
-        assert_eq!(said_since("", 7), None);
-        let boot = *BOOT;
-        let kept = Request { target: format!("/events?datastar=%7B%22heard%22%3A%22{boot}.4%22%7D"), ..Request::default() };
-        assert_eq!(heard(&kept).after, Some(4));
-        let back = Request { last_event: format!("{boot}.9"), ..kept };
-        assert_eq!(heard(&back).after, Some(9));
-        assert_eq!(heard(&Request::default()).after, None);
+        let kept = Request { target: "/events?datastar=%7B%22heard%22%3A%224%22%7D".into(), ..Request::default() };
+        assert_eq!(heard(&kept), Some(4));
+        let back = Request { last_event: "9".into(), ..kept };
+        assert_eq!(heard(&back), Some(9));
+        // An id of the web view before this change: none.
+        let old = Request { last_event: "1797278750.2".into(), ..Request::default() };
+        assert_eq!(heard(&old), None);
+        assert_eq!(heard(&Request::default()), None);
     }
 
     #[test]

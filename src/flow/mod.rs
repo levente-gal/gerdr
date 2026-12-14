@@ -40,7 +40,7 @@ use crate::sys::ipc::{Listener, Stream};
 
 /// What a desktop and the daemon must both speak; a daemon of another is
 /// told to quit.
-pub const PROTOCOL: u32 = 20;
+pub const PROTOCOL: u32 = 21;
 
 /// The command line option that runs the daemon.
 pub const COMMAND: &str = "--flow";
@@ -728,6 +728,11 @@ pub enum Reply {
     /// shows it: see `Request::Facts`).
     Said {
         effect: Box<engine::Effect>,
+        /// When the flow said it to the web clients, in ms since the epoch,
+        /// later each time: a web client knows by it what it heard (0: to a
+        /// desktop).
+        #[serde(default)]
+        at: u64,
     },
     /// What the flow has under way, to every desktop, as it changes.
     Mirror {
@@ -886,7 +891,14 @@ pub struct State {
     homes: crate::projects::home_setup::daemon::Homes,
     /// The projects' run commands (ADR 0025).
     runs: crate::projects::run_commands::Runs,
+    /// What the flow said to the web clients, each with when: the last
+    /// `SAID_KEPT`, for one that links again.
+    // shortcut: in memory, gone when the daemon stops; keep on disk if that bites.
+    said: std::collections::VecDeque<(u64, engine::Effect)>,
 }
+
+/// How many messages to the web clients the daemon keeps.
+const SAID_KEPT: usize = 20;
 
 impl State {
     pub fn new(root: Option<PathBuf>, boot: u64) -> Self {
@@ -901,6 +913,7 @@ impl State {
             locks: BTreeMap::new(),
             homes: Default::default(),
             runs: Default::default(),
+            said: Default::default(),
         }
     }
 
@@ -1079,6 +1092,7 @@ impl State {
     fn say(&mut self, id: u64, effect: engine::Effect) {
         let line = match serde_json::to_string(&Reply::Said {
             effect: Box::new(effect),
+            at: 0,
         }) {
             Ok(line) => line,
             Err(err) => return tracing::warn!("flow: {err}"),
@@ -1107,15 +1121,36 @@ impl State {
         if !says {
             return;
         }
-        let line = match serde_json::to_string(&Reply::Said {
-            effect: Box::new(effect.clone()),
-        }) {
-            Ok(line) => line,
-            Err(err) => return tracing::warn!("flow: {err}"),
-        };
+        let last = self.said.back().map_or(0, |(at, _)| *at);
+        let at = crate::ai_work::now_ms().max(last + 1);
+        self.said.push_back((at, effect.clone()));
+        if self.said.len() > SAID_KEPT {
+            self.said.pop_front();
+        }
+        self.tell_kept_web(|_| true, |kept| kept == at);
+    }
+
+    /// Say again what the flow said to the web clients to web client `id`,
+    /// one that linked again: a page away meanwhile hears it.
+    fn tell_web_again(&mut self, id: u64) {
+        self.tell_kept_web(|s| s == id, |_| true);
+    }
+
+    /// Send the kept messages said `at` a time `which` takes to the web
+    /// clients `whom` takes; one that can't take them is let go.
+    fn tell_kept_web(&mut self, whom: impl Fn(u64) -> bool, which: impl Fn(u64) -> bool) {
+        let mut lines = Vec::new();
+        for (at, effect) in self.said.iter().filter(|(at, _)| which(*at)) {
+            match serde_json::to_string(&Reply::Said { effect: Box::new(effect.clone()), at: *at }) {
+                Ok(line) => lines.push(line),
+                Err(err) => tracing::warn!("flow: {err}"),
+            }
+        }
         self.subscribers.retain_mut(|s| {
             s.kind != ClientKind::Web
-                || writeln!(s.out, "{line}")
+                || !whom(s.id)
+                || (lines.iter())
+                    .try_for_each(|line| writeln!(s.out, "{line}"))
                     .inspect_err(|err| tracing::info!("flow: subscriber {} gone: {err}", s.id))
                     .is_ok()
         });
@@ -2563,6 +2598,9 @@ fn connection(id: u64, stream: Stream, state: &Mutex<Daemon>, path: &Path) {
                         if let Some(s) = daemon.state.subscribers.iter_mut().find(|s| s.id == id) {
                             s.kind = kind;
                         }
+                        if kind == ClientKind::Web {
+                            daemon.state.tell_web_again(id);
+                        }
                         reply
                     }
                     Request::Command { project, slug, act } => {
@@ -2811,7 +2849,7 @@ mod tests {
         let mut lines = BufReader::new(b_read).lines();
         let said = serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap();
         assert!(
-            matches!(said, Reply::Said { effect } if matches!(*effect, engine::Effect::CheckCards))
+            matches!(said, Reply::Said { effect, .. } if matches!(*effect, engine::Effect::CheckCards))
         );
         assert!(lines.next().is_none(), "said twice");
         assert!(BufReader::new(a_read).lines().next().is_none());
@@ -3749,8 +3787,8 @@ mod tests {
             .map(|l| serde_json::from_str(&l.unwrap()).unwrap())
             .collect();
         assert!(matches!(&said[..], [
-            Reply::Said { effect: a },
-            Reply::Said { effect: b },
+            Reply::Said { effect: a, .. },
+            Reply::Said { effect: b, .. },
         ] if matches!(**a, engine::Effect::Chat { op: ChatOp::Answer { .. }, .. })
             && matches!(**b, engine::Effect::Drive { then: crate::chat::LineFor::Chat, .. })));
     }
@@ -3909,6 +3947,37 @@ mod tests {
                 && lines[2].contains("Abandoned"),
             "{lines:?}"
         );
+    }
+
+    #[test]
+    fn a_web_client_linking_again_hears_the_last_messages_again() {
+        let mut state = State::new(Some(root()), 1);
+        let say = |n: usize| engine::Effect::Say {
+            text: format!("line {n}"),
+            level: crate::ui::toast::Level::Info,
+            button: None,
+        };
+        for n in 0..SAID_KEPT + 5 {
+            state.tell_web(&say(n));
+        }
+        let (web, web_read) = Stream::pair().unwrap();
+        state.subscribe(2, &web, vec![]);
+        state.subscribers[0].kind = ClientKind::Web;
+        state.tell_web_again(2);
+        drop((state, web));
+        let said: Vec<(u64, String)> = (BufReader::new(web_read).lines())
+            .map(|l| match serde_json::from_str(&l.unwrap()).unwrap() {
+                Reply::Said { effect, at } => match *effect {
+                    engine::Effect::Say { text, .. } => (at, text),
+                    other => panic!("{other:?}"),
+                },
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        // The last SAID_KEPT, each later than the one before.
+        assert_eq!(said.len(), SAID_KEPT);
+        assert_eq!(said[0].1, "line 5");
+        assert!(said.windows(2).all(|w| w[0].0 < w[1].0), "{said:?}");
     }
 
     #[test]
@@ -4115,7 +4184,7 @@ mod tests {
             .filter(|r| matches!(r, Reply::Said { .. }))
             .collect();
         assert!(
-            matches!(&said[..], [Reply::Said { effect }] if matches!(**effect, engine::Effect::Drive { .. })),
+            matches!(&said[..], [Reply::Said { effect, .. }] if matches!(**effect, engine::Effect::Drive { .. })),
             "{said:?}"
         );
     }

@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use maud::{DOCTYPE, Markup, html};
 use serde_json::Value;
 
-use super::shell::{HEAR, KEEP_HEARD, Region, said_html, text};
+use super::shell::{HEAR, KEEP_HEARD, Region, listen, said_html, text};
 use super::{Reply, encode, flow_link, parse_query};
 
 /// Where the shell opens each workspace's features and agents: a
@@ -127,7 +127,7 @@ pub(super) fn read(reply: Reply) -> Result<Value, String> {
 /// `GET /`: the home page, with its list as it is now.
 pub(super) fn get() -> Reply {
     let regions = regions();
-    let html = page("gerdr", Some("@get('/events')"), None, html! { @for r in regions { (r.html) } });
+    let html = page("gerdr", Some(&listen("/events")), None, html! { @for r in regions { (r.html) } });
     let mut reply = Reply::ok("text/html; charset=utf-8", html.into_string());
     reply.eval = true;
     reply
