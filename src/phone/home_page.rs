@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use maud::{DOCTYPE, Markup, html};
 use serde_json::Value;
 
-use super::shell::{Region, said_html, text};
+use super::shell::{HEAR, KEEP_HEARD, Region, said_html, text};
 use super::{Reply, encode, flow_link, parse_query};
 
 /// Where the shell opens each workspace's features and agents: a
@@ -163,7 +163,8 @@ pub(super) fn page(title: &str, init: Option<&str>, back: Option<(&str, &str)>, 
                 script type="module" src="/datastar.js" {}
                 script type="module" src="/home.js" {}
             }
-            body.home-page data-init=[init] {
+            body.home-page data-signals:heard=[init.map(|_| "''")] data-effect=[init.map(|_| KEEP_HEARD)]
+                data-init=[init.map(|init| format!("{HEAR}{init}"))] {
                 header {
                     @if let Some((href, label)) = back { a.quiet-chip href=(href) { "‹ " (label) } }
                     h1 { (title) }

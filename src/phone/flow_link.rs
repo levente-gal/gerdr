@@ -128,6 +128,7 @@ impl Changes {
         *n += 1;
         let mut said = self.said.lock().unwrap_or_else(PoisonError::into_inner);
         said.push_back((*n, line));
+        // shortcut: the last 20, in memory only; keep them on disk if a restart's loss bites.
         if said.len() > 20 {
             said.pop_front();
         }
