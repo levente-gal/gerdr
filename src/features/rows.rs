@@ -1633,6 +1633,8 @@ pub(super) fn review_action(feature: &Feature, ctx: RowCtx) -> Option<PanelOutco
     match review {
         Some(r) if r.count(FindingState::Open) > 0 => Some(PanelOutcome::Findings),
         Some(r) if r.count(FindingState::Fix) > 0 => Some(PanelOutcome::SendFixes),
+        // The fixes are made: a fresh reviewer checks them.
+        Some(_) if fixes_to_review(feature) => Some(PanelOutcome::StartAgent(stage, true)),
         // Nothing holds it up, yet it is still current: marking it done
         // was refused (changes not committed, the feature busy). Try again.
         Some(r) if r.open() == 0 => Some(PanelOutcome::Tick),
@@ -1645,6 +1647,15 @@ pub(super) fn review_action(feature: &Feature, ctx: RowCtx) -> Option<PanelOutco
             stage,
         ),
     }
+}
+
+/// AI review's button once its findings' fixes are made.
+pub(super) const REVIEW_FIXES: &str = "Review fixes";
+
+/// Whether AI review of `feature` has fixes made for its findings and no
+/// round still making them: only a review run since can call them fixed.
+pub(super) fn fixes_to_review(feature: &Feature) -> bool {
+    feature.fix_round.is_none() && (feature.review.as_ref()).is_some_and(|r| r.fixes_made() > 0)
 }
 
 /// `n` `thing`s, in words: "1 finding", "3 findings".
@@ -1709,6 +1720,16 @@ pub(super) fn review_line(feature: &Feature, agent: Option<&str>) -> Option<Stri
         format!("{} to decide", plural(open, "finding"))
     } else if fix > 0 {
         format!("{} {wanted}", plural(fix, "finding"))
+    } else if sent > 0 && fixes_to_review(feature) {
+        let made = review.fixes_made();
+        let not = match sent - made {
+            0 => String::new(),
+            n => format!(" \u{b7} {n} not made"),
+        };
+        format!(
+            "{}{not}: {REVIEW_FIXES} checks them",
+            review_import::fixes_made_words(made)
+        )
     } else if sent > 0 {
         let planning = feature::fix_round::planning(feature.fix_round.as_ref(), Stage::AiReview);
         let word = review_import::sent_word(false, planning);
@@ -1798,6 +1819,7 @@ pub(super) fn stage_button(feature: &Feature, stage: Stage, ctx: RowCtx) -> Opti
         PanelOutcome::OpenPr(_) => Some("Open checks"),
         PanelOutcome::FinishReview => Some("Finish\u{2026}"),
         PanelOutcome::Untick(_) => Some("Reopen"),
+        PanelOutcome::StartAgent(Stage::AiReview, true) => Some(REVIEW_FIXES),
         PanelOutcome::StartAgent(..) => Some("Start agent"),
         PanelOutcome::AddRepository => Some("Add repository\u{2026}"),
         PanelOutcome::SendPrompt(_) => Some("Send prompt"),
