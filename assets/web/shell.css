@@ -126,3 +126,14 @@ main:has(gerdr-composer textarea:not(:placeholder-shown)) .suggest { display: no
 gerdr-composer .files { display: flex; flex-wrap: wrap; gap: .25rem; margin-bottom: .25rem; }
 gerdr-composer .slash { list-style: none; margin: 0 0 .25rem; padding: .25rem; background: var(--popup); border-radius: var(--popup-radius); }
 gerdr-composer .slash button { display: block; width: 100%; text-align: left; }
+
+/* A feature tab: its parts look as the old page's (/feature.css). */
+@keyframes pulse {
+  0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 55%, transparent); }
+  50% { box-shadow: 0 0 0 7px color-mix(in srgb, var(--accent) 0%, transparent); }
+}
+#side p.feature-link { margin: .125rem 0 0 .75rem; font-size: .875rem; }
+#side p.feature-link a { color: var(--accent); text-decoration: none; }
+#side details.features { margin-bottom: .5rem; }
+.feature .page-top { display: flex; align-items: flex-start; gap: .5rem; }
+.feature .page-top .rail-wrap { flex: 1; min-width: 0; }

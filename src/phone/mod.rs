@@ -27,6 +27,7 @@ mod settings;
 mod shell;
 mod shell_agent;
 mod shell_console;
+mod shell_feature;
 mod shell_git;
 pub(crate) mod web_push;
 
@@ -192,7 +193,7 @@ fn events(mut stream: TcpStream, request: &Request, project: Option<(shell::Plac
             let beat = match place.tab {
                 Some(shell::Tab::Console(_)) => CONSOLE_BEAT,
                 Some(shell::Tab::Agent(_)) => AGENT_BEAT,
-                None => BEAT,
+                Some(shell::Tab::Feature(_)) | None => BEAT,
             };
             shell::stream(&mut stream, &flow_link::CHANGES, beat, still, || {
                 shell::regions(&place, &tabs)
@@ -553,6 +554,8 @@ fn answer(target: &str, icons: &Icons, from: &str) -> Reply {
         "/datastar.js" => Reply::ok("text/javascript; charset=utf-8", shell::DATASTAR),
         "/shell.css" => Reply::ok("text/css; charset=utf-8", shell::SHELL_CSS),
         "/composer.js" => Reply::ok("text/javascript; charset=utf-8", shell::COMPOSER),
+        "/feature.js" => Reply::ok("text/javascript; charset=utf-8", shell::FEATURE_JS),
+        "/feature.css" => Reply::ok("text/css; charset=utf-8", shell::FEATURE_CSS),
         path if path.starts_with("/p/") => match shell::place(&path[3..]) {
             Some(mut place) => {
                 place.look = shell::Look::of(&query);
@@ -3444,7 +3447,7 @@ mod tests {
         };
         assert_eq!(shell_events(&get("/p/my-app/events")), Some((at("my-app", None), vec![])));
         let screen = shell_events(&get("/p/my-app/g1/agent/x/events?view=screen&datastar=%7B%7D")).unwrap();
-        assert_eq!(screen.0.look, shell::Look { screen: true, depth: 0 });
+        assert_eq!(screen.0.look, shell::Look { screen: true, depth: 0, stage: None });
         let signals = get("/p/my-app/events?datastar=%7B%7D");
         assert_eq!(shell_events(&signals), Some((at("my-app", None), vec![])));
         // {"tabs":["console/c1","agent/c%2F2","old"]}
@@ -3463,6 +3466,8 @@ mod tests {
         assert!(!Reply::error(404, "x").eval);
         assert_eq!(answer("/datastar.js", &Icons::default(), "").body, shell::DATASTAR.as_bytes());
         assert_eq!(answer("/composer.js", &Icons::default(), "").body, shell::COMPOSER.as_bytes());
+        assert_eq!(answer("/feature.js", &Icons::default(), "").body, shell::FEATURE_JS.as_bytes());
+        assert!(String::from_utf8_lossy(&answer("/feature.css", &Icons::default(), "").body).starts_with(".feature {"));
         assert_eq!(answer("/p/a/b/c", &Icons::default(), "").status, 404);
     }
 

@@ -25,6 +25,10 @@ use crate::{
 pub(super) const DATASTAR: &str = include_str!("../../assets/web/datastar.js");
 pub(super) const SHELL_CSS: &str = include_str!("../../assets/web/shell.css");
 pub(super) const COMPOSER: &str = include_str!("../../assets/web/composer.js");
+pub(super) const FEATURE_JS: &str = include_str!("../../assets/web/feature.js");
+/// The old page's look, for a feature tab's parts: nested under `.feature`,
+/// its rules reach nothing else of the shell.
+pub(super) const FEATURE_CSS: &str = concat!(".feature {\n", include_str!("../../assets/phone/app.css"), "\n}\n");
 
 /// A part of the page pushed on its own: the id of its outer element, and
 /// its HTML.
@@ -51,6 +55,8 @@ pub(super) struct Place {
 pub(super) struct Look {
     pub(super) screen: bool,
     pub(super) depth: usize,
+    /// The stage page a feature tab shows (`?stage=N`); none, its current.
+    pub(super) stage: Option<usize>,
 }
 
 /// How many lines of its screen an agent tab reads, deeper each time
@@ -64,6 +70,7 @@ impl Look {
             depth: (query.get("depth").and_then(|d| d.parse().ok()))
                 .unwrap_or(0usize)
                 .min(DEPTHS.len() - 1),
+            stage: query.get("stage").and_then(|s| s.parse().ok()),
         }
     }
 
@@ -76,15 +83,20 @@ impl Look {
         if self.depth > 0 {
             parts.push(format!("depth={}", self.depth));
         }
+        if let Some(stage) = self.stage {
+            parts.push(format!("stage={stage}"));
+        }
         if parts.is_empty() { String::new() } else { format!("?{}", parts.join("&")) }
     }
 }
 
-/// A tab past Run: a run command's console, or an agent's pane.
+/// A tab past Run: a run command's console, an agent's pane, or a
+/// feature's page (by its slug).
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Tab {
     Console(String),
     Agent(String),
+    Feature(String),
 }
 
 impl Tab {
@@ -94,6 +106,7 @@ impl Tab {
         match self {
             Tab::Console(c) => format!("console/{}", encode(c)),
             Tab::Agent(p) => format!("agent/{}", encode(p)),
+            Tab::Feature(s) => format!("feature/{}", encode(s)),
         }
     }
 
@@ -110,6 +123,7 @@ impl Tab {
         match kind {
             "console" => Some(Tab::Console(decode(id))),
             "agent" => Some(Tab::Agent(decode(id))),
+            "feature" => Some(Tab::Feature(decode(id))),
             _ => None,
         }
     }
@@ -181,6 +195,9 @@ pub(super) fn act(target: &str, body: &[u8]) -> Reply {
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
     if let Some(id) = path.strip_prefix("/p/").and_then(|p| p.strip_suffix("/agent")) {
         return super::shell_agent::act(&decode(id), &parse_query(query), body);
+    }
+    if let Some(id) = path.strip_prefix("/p/").and_then(|p| p.strip_suffix("/feature")) {
+        return super::shell_feature::act(&decode(id), query, body);
     }
     // A file for an agent, attached to a reply: saved as the agent page's are.
     if path.strip_prefix("/p/").is_some_and(|p| p.ends_with("/file")) {
@@ -291,6 +308,8 @@ fn page(place: &Place, name: &str, regions: Vec<Region>) -> Markup {
                 link rel="stylesheet" href="/shell.css";
                 script type="module" src="/datastar.js" {}
                 script type="module" src="/composer.js" {}
+                link rel="stylesheet" href="/feature.css";
+                script type="module" src="/feature.js" {}
             }
             body data-signals:tabs="[]" data-init=(init) {
                 header {
@@ -309,9 +328,18 @@ fn page(place: &Place, name: &str, regions: Vec<Region>) -> Markup {
 /// tabs its browser has open in the workspace.
 pub(super) fn regions(place: &Place, tabs: &[Tab]) -> Vec<Region> {
     let id = place.project.as_str();
-    let spaces = flow_link::with_view(|view| {
-        view.mirror.workspaces.get(id).cloned().unwrap_or_default()
+    let read = flow_link::with_view(|view| {
+        let spaces = view.mirror.workspaces.get(id).cloned().unwrap_or_default();
+        let features: Vec<Listed> = (view.features.all.get(id).into_iter().flatten())
+            .filter(|f| f.status == crate::feature::Status::Open)
+            .map(|f| Listed { slug: f.slug.clone(), title: f.title.clone(), dir: f.dir.clone() })
+            .collect();
+        (spaces, features)
     });
+    let (spaces, features) = match read {
+        Ok((spaces, features)) => (Ok(spaces), features),
+        Err(why) => (Err(why), Vec::new()),
+    };
     let open = match (&spaces, &place.workspace) {
         (Ok(spaces), Some(w)) => spaces.iter().find(|s| s.id == *w),
         _ => None,
@@ -328,18 +356,49 @@ pub(super) fn regions(place: &Place, tabs: &[Tab]) -> Vec<Region> {
             flow_link::run_commands(id, Ask::Console { only: c.clone() }),
         ),
         (Some(_), Some(Tab::Agent(pane))) => super::shell_agent::tab(place, pane),
+        (Some(_), Some(Tab::Feature(slug))) => super::shell_feature::tab(place, slug),
         (Some((space, standing)), None) => body_run(place, space, standing),
     };
     vec![
-        side(id, open.map(|s| s.id.as_str()), &spaces),
-        tabs_region(place, tabs, &commands, open),
+        side(place, open.map(|s| s.id.as_str()), &spaces, &features),
+        tabs_region(place, tabs, &commands, open, &features),
         Region { id: "body", html: html! { main #body { (body) } } },
     ]
 }
 
-fn side(id: &str, open: Option<&str>, spaces: &Result<Vec<Space>, String>) -> Region {
+/// An open feature of the project, as the shell lists it.
+pub(super) struct Listed {
+    pub(super) slug: String,
+    pub(super) title: String,
+    /// Its folder (`<root>/.features/<slug>`): the workspace whose folder
+    /// it is holds it.
+    pub(super) dir: std::path::PathBuf,
+}
+
+fn side(place: &Place, open: Option<&str>, spaces: &Result<Vec<Space>, String>, features: &[Listed]) -> Region {
+    let id = place.project.as_str();
+    // A feature opens in its own workspace's tabs, else in the open one's.
+    let feature_at = |f: &Listed| {
+        let own = (spaces.iter().flatten()).find(|s| s.dir == f.dir).map(|s| s.id.clone());
+        Place {
+            project: id.to_owned(),
+            workspace: own.or_else(|| place.workspace.clone()),
+            tab: Some(Tab::Feature(f.slug.clone())),
+            look: Look::default(),
+        }
+    };
     let html = html! {
         nav #side aria-label="Workspaces" {
+            @if !features.is_empty() {
+                details.menu.features {
+                    summary { "Features " span.quiet { (features.len()) } }
+                    ul.menu-list {
+                        @for f in features {
+                            li { a href=(feature_at(f).path()) { (f.title) } }
+                        }
+                    }
+                }
+            }
             @match spaces {
                 Ok(spaces) if spaces.is_empty() => p.quiet { "No workspaces" },
                 Ok(spaces) => ul {
@@ -352,6 +411,9 @@ fn side(id: &str, open: Option<&str>, spaces: &Result<Vec<Space>, String>) -> Re
                             @if !space.open { " " span.quiet { "closed" } }
                             @let (status, ci) = super::shell_git::of(id, &space.dir);
                             (space_git(status.as_ref(), ci.as_ref()))
+                            @for f in features.iter().filter(|f| f.dir == space.dir) {
+                                p.feature-link { a href=(feature_at(f).path()) title="Open its page" { (f.title) } }
+                            }
                             @if !space.agents.is_empty() {
                                 ul.agents {
                                     @for agent in &space.agents {
@@ -459,7 +521,7 @@ fn status_word(status: AgentStatus) -> &'static str {
 
 /// The tab bar: Run, which stays, then each tab open whose command or
 /// agent is still there, which closes with its ×.
-fn tabs_region(place: &Place, tabs: &[Tab], commands: &[Value], space: Option<&Space>) -> Region {
+fn tabs_region(place: &Place, tabs: &[Tab], commands: &[Value], space: Option<&Space>, features: &[Listed]) -> Region {
     let mut open: Vec<&Tab> = tabs.iter().collect();
     if let Some(tab) = &place.tab
         && !open.contains(&tab)
@@ -486,6 +548,7 @@ fn tabs_region(place: &Place, tabs: &[Tab], commands: &[Value], space: Option<&S
         Tab::Agent(p) => (space.into_iter().flat_map(|s| &s.agents))
             .find(|a| a.pane == *p)
             .map(|a| a.label.clone()),
+        Tab::Feature(slug) => features.iter().find(|f| f.slug == *slug).map(|f| f.title.clone()),
     };
     let on = |tab: Option<&Tab>| (place.tab.as_ref() == tab).then_some("page");
     let html = html! {
@@ -775,7 +838,7 @@ mod tests {
             Tab::Agent("p9".into()),
             Tab::Agent("left".into()),
         ];
-        let html = tabs_region(&place, &tabs, &commands, Some(&w)).html.into_string();
+        let html = tabs_region(&place, &tabs, &commands, Some(&w), &[]).html.into_string();
         assert!(html.contains("href=\"/p/p/w\">Run</a>"), "{html}");
         assert!(html.contains("make &lt;up&gt;"), "{html}");
         assert!(html.contains("aria-current=\"page\" title=\"worker\">worker</a>"), "{html}");
@@ -847,7 +910,17 @@ mod tests {
         });
         let mut second = space("g2", "web", "/b");
         second.open = false;
-        let html = side("p", Some("g2"), &Ok(vec![first, second])).html.into_string();
+        let at = Place { project: "p".into(), workspace: Some("g2".into()), ..Place::default() };
+        let features = [
+            Listed { slug: "s<1>".into(), title: "Login <form>".into(), dir: "/a".into() },
+            Listed { slug: "s2".into(), title: "Elsewhere".into(), dir: "/zz".into() },
+        ];
+        let html = side(&at, Some("g2"), &Ok(vec![first, second]), &features).html.into_string();
+        // A feature opens in its own workspace, else in the open one.
+        assert!(html.contains("href=\"/p/p/g1/feature/s%3C1%3E\""), "{html}");
+        assert!(html.contains("Login &lt;form&gt;"), "{html}");
+        assert!(html.contains("href=\"/p/p/g2/feature/s2\""), "{html}");
+        assert_eq!(html.matches("Elsewhere").count(), 1, "{html}");
         assert!(html.starts_with("<nav id=\"side\""), "{html}");
         assert!(html.contains("&lt;b&gt;api&lt;/b&gt;"), "{html}");
         assert!(html.contains("&lt;claude&gt;"), "{html}");
@@ -855,7 +928,7 @@ mod tests {
         assert!(html.contains("href=\"/p/p/g1/agent/p1\""), "{html}");
         assert!(html.contains("href=\"/p/p/g2\" aria-current=\"page\""), "{html}");
         assert!(html.contains("closed"), "{html}");
-        let down = side("p", None, &Err("<gone>".into())).html.into_string();
+        let down = side(&at, None, &Err("<gone>".into()), &[]).html.into_string();
         assert!(down.contains("&lt;gone&gt;"), "{down}");
     }
 
