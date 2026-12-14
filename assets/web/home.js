@@ -7,9 +7,16 @@ import { say, sheet } from "/feature.js";
 const HEADERS = { "Content-Type": "application/json", "Datastar-Request": "true" };
 const esc = (t) => String(t ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
-// A notification's or an old link's address is the old page's.
-// shortcut: notes still name the old page's routes; point them here once W8 drops it.
-if (location.hash.startsWith("#/")) location.replace("/old" + location.hash);
+// A note sent before the web was drawn on the server names the old
+// page's `#/go/<pane>`, `#/f/<project>/<slug>`, `#/run/<project>/<id>` or
+// `#/settings/<project>`: sent on to `/go`.
+{
+  const [kind, a, b] = location.hash.slice(2).split("/");
+  if (kind === "go" && a) location.replace(`/go?pane=${a}`);
+  else if (kind === "f" && a && b) location.replace(`/go?p=${a}&s=${b}`);
+  else if (kind === "run" && a && b) location.replace(`/go?p=${a}&run=${b}`);
+  else if (kind === "settings" && a) location.replace(`/go?p=${a}`);
+}
 
 async function post(what, body = {}) {
   try {
@@ -40,7 +47,6 @@ async function hooks(what) {
 // Notifications: the service worker shows what gerdr pushes. iOS has
 // push only once the page is on the home screen.
 const sw = "serviceWorker" in navigator ? navigator.serviceWorker.register("/sw.js").catch(() => null) : Promise.resolve(null);
-navigator.serviceWorker?.addEventListener("message", (e) => { if (e.data?.go) location.assign("/old" + e.data.go); });
 const keyBytes = (b64) => Uint8Array.from(atob(b64.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
 
 async function pushCard() {

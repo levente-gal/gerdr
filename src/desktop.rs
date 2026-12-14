@@ -2559,7 +2559,7 @@ impl Gerdr {
         }
         for news in news {
             let url = match &news.key {
-                agents::AgentKey::Herdr(pane) => format!("/#/go/{pane}"),
+                agents::AgentKey::Herdr(pane) => format!("/go?pane={}", phone::encode(pane)),
                 _ => "/".to_owned(),
             };
             let tag = news.key.to_string();

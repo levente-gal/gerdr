@@ -32,7 +32,7 @@ pub(super) const NEW_JS: &str = include_str!("../../assets/web/new.js");
 pub(super) const HOME_JS: &str = include_str!("../../assets/web/home.js");
 /// The old page's look, for a feature or Settings tab's parts: nested under
 /// them, its rules reach nothing else of the shell.
-pub(super) const FEATURE_CSS: &str = concat!(":is(.feature, .settings, .new-feature, .home) {\n", include_str!("../../assets/phone/app.css"), "\n}\n");
+pub(super) const FEATURE_CSS: &str = concat!(":is(.feature, .settings, .new-feature, .home) {\n", include_str!("../../assets/web/feature.css"), "\n}\n");
 
 /// A part of the page pushed on its own: the id of its outer element, and
 /// its HTML.
@@ -335,6 +335,26 @@ pub(super) fn said_html(text: &str, level: &str) -> Markup {
     }
 }
 
+/// `#said` holding `lines`, toasts of the flow's: each with its button, a
+/// link (`href`) or a press handed out (`flow`, feature.js).
+pub(super) fn said_lines(lines: &[serde_json::Value]) -> Markup {
+    html! {
+        div #said {
+            @for l in lines {
+                p class=(format!("said {}", l["level"].as_str().unwrap_or("info"))) role="status" {
+                    (text(&l["text"]))
+                    @let b = &l["button"];
+                    @if let Some(href) = b["href"].as_str() {
+                        " " a.button href=(href) { (text(&b["label"])) }
+                    } @else if !b["flow"].is_null() {
+                        " " button type="button" data-flow=(b["flow"].to_string()) { (text(&b["label"])) }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// The key of `place`'s workspace's open tabs in the browser's storage.
 fn tabs_key(place: &Place) -> String {
     let w = place.workspace.as_deref().unwrap_or_default();
@@ -479,6 +499,7 @@ fn side(place: &Place, open: Option<&str>, spaces: &Result<Vec<Space>, String>, 
                     }
                 }
             }
+            @if let Some(why) = super::shell_git::problem(id) { p.error.small { (why) } }
             @match spaces {
                 Ok(spaces) if spaces.is_empty() => p.quiet { "No workspaces" },
                 Ok(spaces) => ul {
@@ -781,6 +802,11 @@ pub(super) fn stream(
         if !still() {
             return Ok(());
         }
+        // What the flow said with no window there: toasts of this page.
+        let said = changes.said_between(seen, n);
+        if !said.is_empty() {
+            patch(out, &said_lines(&said).into_string())?;
+        }
         seen = seen.max(n);
         // A beat renders too: a console's output changes with no news.
         if !push(out, &mut sent, render())? {
@@ -867,6 +893,28 @@ mod tests {
         assert_eq!(out.matches("id=\"a\"").count(), 1, "{out}");
         assert_eq!(out.matches("id=\"b\"").count(), 2, "{out}");
         assert!(out.contains(">two</div>"), "{out}");
+    }
+
+    #[test]
+    fn a_stream_says_what_the_flow_said_once() {
+        let changes = flow_link::Changes::new();
+        changes.say(serde_json::json!({ "text": "before" }));
+        let mut out = Vec::new();
+        let mut turns = 0;
+        let still = || {
+            turns += 1;
+            if turns == 2 {
+                changes.say(serde_json::json!({ "text": "Review <posted>", "level": "success",
+                    "button": { "label": "Open", "href": "/go?p=a&s=b" } }));
+            }
+            turns <= 3
+        };
+        stream(&mut out, &changes, Duration::from_millis(1), still, Vec::new).unwrap();
+        let out = String::from_utf8(out).unwrap();
+        // What was said before the page listened isn't said again.
+        assert!(!out.contains("before"), "{out}");
+        assert_eq!(out.matches("id=\"said\"").count(), 1, "{out}");
+        assert!(out.contains("<p class=\"said success\" role=\"status\">Review &lt;posted&gt; <a class=\"button\" href=\"/go?p=a&amp;s=b\">Open</a></p>"), "{out}");
     }
 
     #[test]

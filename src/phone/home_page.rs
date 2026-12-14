@@ -22,6 +22,8 @@ struct Spaces {
     by_pane: HashMap<(String, String), String>,
     /// Each feature's folder, by project and slug.
     dirs: HashMap<(String, String), PathBuf>,
+    /// Each project's first workspace.
+    first: HashMap<String, String>,
 }
 
 impl Spaces {
@@ -29,6 +31,9 @@ impl Spaces {
         let read = flow_link::with_view(|view| {
             let mut s = Spaces::default();
             for (project, spaces) in &view.mirror.workspaces {
+                if let Some(space) = spaces.first() {
+                    s.first.insert(project.clone(), space.id.clone());
+                }
                 for space in spaces {
                     s.by_dir.insert((project.clone(), space.dir.clone()), space.id.clone());
                     for a in &space.agents {
@@ -63,6 +68,51 @@ impl Spaces {
             None => format!("/p/{}", encode(project)),
         }
     }
+}
+
+impl Spaces {
+    /// Where `/go?{query}` opens: `pane`, that agent's tab; `p` and `s`,
+    /// that feature's tab (at its `doc`); `p` and `run`, that command's
+    /// console; `p` alone, the project's settings.
+    fn go(&self, query: &str) -> String {
+        let q = parse_query(query);
+        let arg = |k: &str| q.get(k).cloned().unwrap_or_default();
+        let (pane, p, s) = (arg("pane"), arg("p"), arg("s"));
+        if !pane.is_empty() {
+            let owner = self.by_pane.keys().find(|(_, at)| *at == pane);
+            return owner.map_or_else(|| "/".to_owned(), |(project, _)| self.agent(project, &pane));
+        }
+        if p.is_empty() {
+            return "/".to_owned();
+        }
+        if s.is_empty() {
+            let tab = match arg("run") {
+                run if run.is_empty() => "settings/project".to_owned(),
+                run => format!("console/{}", encode(&run)),
+            };
+            return match self.first.get(&p) {
+                Some(ws) => format!("/p/{}/{}/{tab}", encode(&p), encode(ws)),
+                None => format!("/p/{}", encode(&p)),
+            };
+        }
+        let at = self.feature(&p, &s);
+        match arg("doc") {
+            doc if !doc.is_empty() && at.contains("/feature/") => format!("{at}?doc={}", encode(&doc)),
+            _ => at,
+        }
+    }
+}
+
+/// `GET /go?…`: a notification's or a toast's link, sent on to its tab,
+/// whose workspace is found now.
+pub(super) fn go(query: &str) -> Reply {
+    let to = Spaces::read().go(query);
+    let html = html! {
+        (DOCTYPE)
+        html { head { meta charset="utf-8"; meta http-equiv="refresh" content=(format!("0;url={to}")); }
+            body { a href=(to) { "Open" } } }
+    };
+    Reply::ok("text/html; charset=utf-8", html.into_string())
 }
 
 /// A reply's JSON, or why there is none.
@@ -397,7 +447,7 @@ pub(super) fn act(query: &str, body: &[u8], host: &str, from: &str) -> Reply {
             Err(why) => Reply::error(500, &why),
         },
         "folders" => super::manage::folders(text(&args["d"])),
-        "push" | "push-test" | "hooks" | "project-add" | "project-clone" | "home-look" | "home-start" | "home" => {
+        "push" | "push-test" | "button" | "hooks" | "project-add" | "project-clone" | "home-look" | "home-start" | "home" => {
             let reply = super::act(&format!("/api/{what}"), body, host, from);
             flow_link::CHANGES.bump();
             reply
@@ -466,6 +516,20 @@ mod tests {
         assert!(html.find("grok").unwrap() < html.find(">claude<").unwrap(), "{html}");
         assert!(html.contains(r#"href="/p/p/g1/agent/w%3A2""#), "{html}");
         assert!(html.contains("t&lt;x&gt;"), "{html}");
+    }
+
+    #[test]
+    fn go_finds_the_tab_of_a_pane_a_feature_a_doc_and_settings() {
+        let mut s = spaces();
+        s.first.insert("p".into(), "g1".into());
+        assert_eq!(s.go("pane=w%3A2"), "/p/p/g1/agent/w%3A2");
+        assert_eq!(s.go("pane=gone"), "/");
+        assert_eq!(s.go("p=p&s=a"), "/p/p/ws%20a/feature/a");
+        assert_eq!(s.go("p=p&s=a&doc=plan%20x.md"), "/p/p/ws%20a/feature/a?doc=plan%20x.md");
+        assert_eq!(s.go("p=p"), "/p/p/g1/settings/project");
+        assert_eq!(s.go("p=p&run=dev%201"), "/p/p/g1/console/dev%201");
+        assert_eq!(s.go("p=q&s=none&doc=x"), "/p/q");
+        assert_eq!(s.go(""), "/");
     }
 
     #[test]

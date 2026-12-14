@@ -24,8 +24,10 @@ export function say(lines, bad) {
   const said = document.getElementById("said");
   if (!said || !lines.length) return;
   const level = (l) => l.level || (bad ? "error" : "info");
-  said.innerHTML = lines.map((l) => `<p class="said ${esc(level(l))}" role="status">${esc(l.text)}${l.button
-    ? ` <button type="button" data-flow="${esc(JSON.stringify(l.button.flow))}">${esc(l.button.label)}</button>` : ""}</p>`).join("");
+  const button = (b) => !b ? "" : b.href
+    ? ` <a class="button" href="${esc(b.href)}">${esc(b.label)}</a>`
+    : ` <button type="button" data-flow="${esc(JSON.stringify(b.flow))}">${esc(b.label)}</button>`;
+  said.innerHTML = lines.map((l) => `<p class="said ${esc(level(l))}" role="status">${esc(l.text)}${button(l.button)}</p>`).join("");
 }
 
 // A question in the page's #ask: its answer, true or "other" (or the text
@@ -85,10 +87,13 @@ async function ask(what, body) {
 
 const pressing = new Set();
 document.addEventListener("click", async (e) => {
-  // A Settings tab's are pressed by settings.js.
-  const flow = feature() && e.target.closest("#said button[data-flow]");
+  // A toast's button, on any page; a Settings tab's are pressed by settings.js.
+  const flow = !document.querySelector(".settings") && e.target.closest("#said button[data-flow]");
   if (flow) {
-    const a = await post("button", { button: JSON.parse(flow.dataset.flow) });
+    const button = JSON.parse(flow.dataset.flow);
+    const a = feature() ? await post("button", { button }) : await fetch("/home?do=button",
+      { method: "POST", headers: HEADERS, body: JSON.stringify({ button }) })
+      .then((r) => r.json()).catch(() => ({ error: "Can't reach gerdr" }));
     say(a.error ? [{ text: a.error }] : a.said || [], !!a.error);
     return;
   }

@@ -150,12 +150,6 @@ fn branches(status: &GitStatus) -> Vec<Value> {
         .collect()
 }
 
-/// Repository `name`'s page: where it stands, its branches and its
-/// changed files; of file `file`, its hunks too.
-pub(super) fn page(id: &str, name: &str, file: &str) -> Reply {
-    read(id, name, Some(file)).map_or_else(|reply| reply, |page| Reply::json(&page))
-}
-
 /// The names of project `id`'s repositories.
 pub(super) fn names(id: &str) -> Result<Vec<String>, String> {
     let project = project_of(id).map_err(|_| "No such project".to_owned())?;

@@ -186,16 +186,6 @@ fn stop_body(agents: &[String]) -> String {
     }
 }
 
-/// The page of project `id`'s command `command`: how it does and its
-/// console's last lines, which the flow daemon reads.
-pub(super) fn console(id: &str, command: &str) -> Reply {
-    let only = command.to_owned();
-    match flow_link::run_commands(id, Ask::Console { only }) {
-        Ok(page) => Reply::json(&page),
-        Err(why) => Reply::error(502, &why),
-    }
-}
-
 /// The folder `typed` names, `~` being the home folder.
 pub(super) fn folder(typed: &str) -> Result<PathBuf, String> {
     let dir = menu::expand(typed, home_dir().as_deref()).ok_or("Write a folder")?;

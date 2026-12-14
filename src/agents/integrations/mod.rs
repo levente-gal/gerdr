@@ -890,7 +890,7 @@ mod tests {
     /// The files of the chat's UI, desktop and phone, and the shared
     /// readers of what an agent's screen shows: they read `Caps`, items,
     /// live events, menus and side panels, and name no agent.
-    const UI: [(&str, &str); 7] = [
+    const UI: [(&str, &str); 8] = [
         ("src/chat/view.rs", include_str!("../../chat/view.rs")),
         ("src/chat/btw.rs", include_str!("../../chat/btw.rs")),
         ("src/chat/menu.rs", include_str!("../../chat/menu.rs")),
@@ -904,8 +904,12 @@ mod tests {
             include_str!("../../phone/control.rs"),
         ),
         (
-            "assets/phone/app.js",
-            include_str!("../../../assets/phone/app.js"),
+            "assets/web/composer.js",
+            include_str!("../../../assets/web/composer.js"),
+        ),
+        (
+            "assets/web/feature.js",
+            include_str!("../../../assets/web/feature.js"),
         ),
     ];
 

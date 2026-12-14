@@ -60,7 +60,7 @@ pub struct Note {
     pub body: String,
     /// A newer note with the same tag replaces this one.
     pub tag: String,
-    /// The phone view's page a tap opens, like `/#/f/<project>/<slug>`.
+    /// The phone view's page a tap opens, like `/go?p=<project>&s=<slug>`.
     pub url: String,
 }
 

@@ -224,7 +224,7 @@ impl Gerdr {
             title: summary.to_owned(),
             body,
             tag: format!("feature:{project}/{slug}"),
-            url: format!("/#/f/{project}/{slug}"),
+            url: format!("/go?p={}&s={}", crate::phone::encode(project), crate::phone::encode(slug)),
         };
         self.push_phone(note, false);
     }

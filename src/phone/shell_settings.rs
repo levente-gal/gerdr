@@ -137,9 +137,16 @@ fn pages(d: &Value, page: &str, to: &dyn Fn(&[Value]) -> String) -> Markup {
         let parts: Vec<&str> = (x["path"].as_array().into_iter().flatten()).filter_map(Value::as_str).collect();
         parts.join("/")
     };
+    // A section named before dashes, as old links have it: "shared file".
+    let dashed = |page: &str| match page.split_once('/') {
+        Some((section, rest)) => format!("{}/{rest}", section.replace(' ', "-")),
+        None => page.replace(' ', "-"),
+    };
+    let page = dashed(page);
+    let page = page.as_str();
     let section = page.split('/').next().unwrap_or_default();
-    let at = (all.iter().position(|x| joined(x) == page))
-        .or_else(|| all.iter().position(|x| joined(x) == section))
+    let at = (all.iter().position(|x| dashed(&joined(x)) == page))
+        .or_else(|| all.iter().position(|x| dashed(&joined(x)) == section))
         .unwrap_or(0);
     let Some(shown) = all.get(at) else {
         return html! { p.quiet { "Nothing to set." } };
@@ -201,7 +208,7 @@ fn row(r: &Value, at: usize, i: usize, to: &dyn Fn(&[Value]) -> String) -> Marku
     };
     let mark = || match r["mark"].as_str() {
         Some(m) => {
-            let differs = !["never shared", "same as shared"].contains(&m);
+            let differs = !["never shared", "same as shared", "safe to share"].contains(&m);
             html! { " " span.mark.differs[differs] { (m) } }
         }
         None => html! {},
@@ -317,6 +324,9 @@ mod tests {
                     { "kind": "repo", "label": "api", "value": "main", "path": ["repositories", "api"] },
                 ] },
                 { "path": ["repositories", "api"], "title": "api", "tag": null, "rows": [] },
+                { "path": ["shared-file"], "title": "Shared file", "tag": null, "rows": [
+                    { "kind": "value", "label": "Ship", "ask": "Ship", "value": "pr", "mark": "safe to share", "menu": [] },
+                ] },
             ],
         })
     }
@@ -340,6 +350,19 @@ mod tests {
         assert!(html.contains("Nothing to set."), "{html}");
         let gone = pages(&read(), "repositories/web", &to).into_string();
         assert!(gone.contains(r#"href="/s?page=repositories" aria-current="page""#), "{gone}");
+    }
+
+    #[test]
+    fn an_old_link_with_a_space_opens_its_section_and_safe_to_share_does_not_differ() {
+        let html = pages(&read(), "shared file", &to).into_string();
+        assert!(html.contains(r#"href="/s?page=shared-file" aria-current="page""#), "{html}");
+        assert!(html.contains(r#"<span class="mark">safe to share</span>"#), "{html}");
+        // A section still named with its space opens from its own link.
+        let mut d = read();
+        let last = d["pages"].as_array().unwrap().len() - 1;
+        d["pages"][last]["path"] = json!(["shared file"]);
+        let html = pages(&d, "shared file", &to).into_string();
+        assert!(html.contains(r#"href="/s?page=shared%20file" aria-current="page""#), "{html}");
     }
 
     #[test]

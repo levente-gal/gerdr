@@ -102,7 +102,7 @@ impl Drop for Link {
 static LINK: LazyLock<Mutex<Option<Arc<Link>>>> = LazyLock::new(Mutex::default);
 
 /// How many times the flow view changed: a page's event stream waits on it
-/// (`/api/events`), and tells the page to read again.
+/// (`/events`), and draws the page again.
 pub(crate) struct Changes {
     n: Mutex<u64>,
     rung: Condvar,

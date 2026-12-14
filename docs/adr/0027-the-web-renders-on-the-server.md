@@ -1,6 +1,6 @@
 # 0027: The web renders on the server, with maud and Datastar
 
-Status: proposed
+Status: accepted
 
 ## Context
 
@@ -17,7 +17,7 @@ The web renders its HTML on the server, with no front-end build step.
 - A POST must carry `Datastar-Request`, a known Host and a matching Origin. The new routes' CSP allows `'unsafe-eval'`, which Datastar's expressions need; user text never lands in a `data-*` expression unescaped.
 - `/` stays today's simple feature list. A project opens at `/p/<project>` in the wide shell; the phone has its own shell at `/m`, built from the same components.
 - Keys come from the desktop's key tables, through one remap table for the chords the browser keeps (Ctrl+P, Ctrl+L, Ctrl+R, Ctrl+W, Ctrl+T). The `?` page is generated from them.
-- The new client runs beside `app.js` until it covers it; then `app.js`, `ansi_up.js` and their routes go.
+- The new client ran beside `app.js` until it covered it; then `app.js`, `ansi_up.js` and their routes went. A notification or a toast's link opens `/go?…`, which finds the tab's workspace when pressed.
 
 ## Why
 

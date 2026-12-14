@@ -1753,7 +1753,7 @@ impl Daemon {
     fn notify(&mut self, project: &str, slug: &str, summary: &str) {
         let (tag, url) = (
             format!("feature:{project}/{slug}"),
-            format!("/#/f/{project}/{slug}"),
+            format!("/go?p={}&s={}", crate::phone::encode(project), crate::phone::encode(slug)),
         );
         self.notify_at(project, &tag, &url, summary);
     }

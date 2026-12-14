@@ -528,7 +528,7 @@ impl Daemon {
                     self.notify_at(
                         &project,
                         &format!("run:{project}/{id}"),
-                        &format!("/#/run/{project}/{id}"),
+                        &format!("/go?p={}&run={}", crate::phone::encode(&project), crate::phone::encode(id)),
                         &said,
                     );
                 }

@@ -29,6 +29,8 @@ struct Read {
     status: BTreeMap<PathBuf, GitStatus>,
     /// By repository root; a failed read keeps what was read before.
     ci: BTreeMap<PathBuf, RepoCi>,
+    /// Why the last status read, then the last CI read, failed, until one works.
+    problem: [Option<String>; 2],
 }
 
 static READ: Mutex<Option<HashMap<String, Read>>> = Mutex::new(None);
@@ -79,6 +81,26 @@ pub(super) fn of(id: &str, dir: &Path) -> (Option<GitStatus>, Option<RepoCi>) {
     })
 }
 
+/// Why project `id`'s last Git read failed, while it does.
+pub(super) fn problem(id: &str) -> Option<String> {
+    with(|all| all.get(id).and_then(|r| r.problem.iter().flatten().next().cloned()))
+}
+
+/// Note that read `which` (0 status, 1 CI) of project `id` failed
+/// (`Some`) or worked: logged and told to the pages when it changes.
+fn failed(id: &str, which: usize, why: Option<String>) {
+    let changed = with(|all| {
+        let read = all.entry(id.to_owned()).or_default();
+        (read.problem[which] != why).then(|| std::mem::replace(&mut read.problem[which], why.clone()))
+    });
+    if changed.is_some() {
+        if let Some(why) = &why {
+            tracing::warn!("web: project {id}: {why}");
+        }
+        flow_link::CHANGES.bump();
+    }
+}
+
 /// Read project `id`'s Git until no page watches it.
 fn rounds(id: &str) {
     let mut ci_asked: Option<(Instant, Vec<PathBuf>)> = None;
@@ -111,9 +133,10 @@ fn rounds(id: &str) {
                     if changed {
                         flow_link::CHANGES.bump();
                     }
+                    failed(id, 0, None);
                 }
                 Ok(other) => tracing::warn!("web: a status read told {other:?}"),
-                Err(why) => tracing::debug!("web: reading the status of {id}: {why}"),
+                Err(why) => failed(id, 0, Some(format!("Couldn't read Git: {why}"))),
             }
         }
         let (roots, busy) = with(|all| {
@@ -131,9 +154,9 @@ fn rounds(id: &str) {
             let watched = crate::projects::Store::load().0.ci_watched;
             match flow_link::git(Work::Ci { roots, watched }) {
                 Ok(RepoEvent::Ci(read)) => {
-                    let changed = with(|all| {
+                    let (changed, bad) = with(|all| {
                         let mine = all.entry(id.to_owned()).or_default();
-                        let mut changed = false;
+                        let (mut changed, mut bad) = (false, None);
                         for (root, repo) in read {
                             match repo {
                                 Ok(repo) if mine.ci.get(&root) != Some(&repo) => {
@@ -141,17 +164,21 @@ fn rounds(id: &str) {
                                     changed = true;
                                 }
                                 Ok(_) => {}
-                                Err(why) => tracing::debug!("web: CI of {}: {why}", root.display()),
+                                Err(why) => {
+                                    let name = root.file_name().unwrap_or(root.as_os_str()).to_string_lossy();
+                                    bad = Some(format!("Couldn't read the CI of {name}: {why}"));
+                                }
                             }
                         }
-                        changed
+                        (changed, bad)
                     });
                     if changed {
                         flow_link::CHANGES.bump();
                     }
+                    failed(id, 1, bad);
                 }
                 Ok(other) => tracing::warn!("web: a CI read told {other:?}"),
-                Err(why) => tracing::debug!("web: reading the CI of {id}: {why}"),
+                Err(why) => failed(id, 1, Some(format!("Couldn't read the CI: {why}"))),
             }
         }
         std::thread::sleep(STATUS_EVERY);
@@ -209,6 +236,20 @@ mod tests {
         let ci = |state| BTreeMap::from([(PathBuf::from("/r"), repo(state))]);
         assert!(running(&ci(CiState::Running)));
         assert!(!running(&ci(CiState::Passed)));
+    }
+
+    #[test]
+    fn a_read_failing_is_shown_until_that_read_works() {
+        let id = "shell-git-problem-test";
+        failed(id, 1, Some("Couldn't read the CI of api: gh: no".into()));
+        failed(id, 0, None);
+        assert_eq!(problem(id).as_deref(), Some("Couldn't read the CI of api: gh: no"));
+        failed(id, 0, Some("Couldn't read Git: gone".into()));
+        assert_eq!(problem(id).as_deref(), Some("Couldn't read Git: gone"));
+        failed(id, 0, None);
+        failed(id, 1, None);
+        assert_eq!(problem(id), None);
+        with(|all| all.remove(id));
     }
 
     #[test]

@@ -93,11 +93,7 @@ const BODY_LIMIT: u64 = 64 * 1024;
 /// page scales a photo down before it sends it.
 const FILE_LIMIT: u64 = 20 * 1024 * 1024;
 
-const INDEX: &str = include_str!("../../assets/phone/index.html");
-const APP_JS: &str = include_str!("../../assets/phone/app.js");
 const SW_JS: &str = include_str!("../../assets/phone/sw.js");
-const APP_CSS: &str = include_str!("../../assets/phone/app.css");
-const ANSI_UP: &str = include_str!("../../assets/phone/ansi_up.js");
 const ICON: &str = include_str!("../../dist/gerdr.svg");
 const MANIFEST: &str = include_str!("../../assets/phone/manifest.webmanifest");
 
@@ -173,16 +169,12 @@ impl Drop for Slot<'_> {
     }
 }
 
-/// `GET /api/events`: an event each time the flow view changes, so the page
-/// reads again what it shows, and a beat when nothing does; or, for a
-/// shell page of `project`, its regions that changed. The flow link stays
-/// up while it is open; a phone blocked meanwhile is cut off.
-/// What an event stream is of.
+/// What an event stream is of: a page's regions that changed, and what
+/// the flow said with no window there. The flow link stays up while it is
+/// open; a phone blocked meanwhile is cut off.
 // One per stream, moved once: its size doesn't matter.
 #[allow(clippy::large_enum_variant)]
 enum Watch {
-    /// The old page's: an event each time the flow changes.
-    Api,
     /// A shell page's regions, with the tabs its browser has open.
     Shell(shell::Place, Vec<shell::Tab>),
     /// The home page's list.
@@ -229,7 +221,6 @@ fn events(mut stream: TcpStream, request: &Request, watch: Watch) {
         Watch::Setup(id) => shell::stream(&mut stream, &flow_link::CHANGES, SETUP_BEAT, still, || {
             setup_page::regions(&id)
         }),
-        Watch::Api => stream_events(&mut stream, &flow_link::CHANGES, BEAT, still),
     };
     if let Err(err) = ended {
         tracing::debug!("An event stream ended: {err}");
@@ -239,39 +230,6 @@ fn events(mut stream: TcpStream, request: &Request, watch: Watch) {
 const EVENTS_HEAD: &str = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\
     Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n\
     X-Accel-Buffering: no\r\nConnection: close\r\n\r\n";
-
-/// Write an event stream to `out`: its head and an event at once, then an
-/// event each time the flow view changes, and a beat after `beat` with
-/// none, while `still` says to go on and `out` takes it.
-fn stream_events(
-    out: &mut impl Write,
-    changes: &flow_link::Changes,
-    beat: Duration,
-    mut still: impl FnMut() -> bool,
-) -> std::io::Result<()> {
-    if !still() {
-        return Ok(());
-    }
-    let mut seen = changes.now();
-    write!(out, "{EVENTS_HEAD}retry: 3000\ndata: {seen}\n\n")?;
-    out.flush()?;
-    loop {
-        let n = changes.wait_past(seen, beat);
-        if !still() {
-            return Ok(());
-        }
-        if n > seen {
-            for line in changes.said_between(seen, n) {
-                write!(out, "event: said\ndata: {line}\n\n")?;
-            }
-            seen = n;
-            write!(out, "data: {n}\n\n")?;
-        } else {
-            out.write_all(b": beat\n\n")?;
-        }
-        out.flush()?;
-    }
-}
 
 /// The app's icon drawn for the home screens that want a picture.
 #[derive(Clone, Default)]
@@ -354,8 +312,6 @@ fn serve(stream: TcpStream, icons: &Icons) {
                 Reply::error(421, "This host isn't served")
             } else if let Some(refused) = refuse(&request) {
                 refused
-            } else if request.method == "GET" && request.target == "/api/events" {
-                return events(stream, &request, Watch::Api);
             } else if request.method == "GET" && request.target.split('?').next() == Some("/events") {
                 let query = parse_query(request.target.split_once('?').map_or("", |(_, q)| q));
                 let watch = query.get("setup").map_or(Watch::Home, |id| Watch::Setup(id.clone()));
@@ -363,7 +319,7 @@ fn serve(stream: TcpStream, icons: &Icons) {
             } else if let Some((place, tabs)) = shell_events(&request) {
                 return events(stream, &request, Watch::Shell(place, tabs));
             } else if request.method == "GET" {
-                answer(&request.target, icons, &request.from)
+                answer(&request.target, icons)
             } else if request.method == "POST" && request.target.starts_with("/home?") {
                 if from_datastar(&request) {
                     home_page::act(&request.target[6..], &request.body, &request.host, &request.from)
@@ -588,20 +544,16 @@ fn hooks(what: &str) -> Reply {
     }
 }
 
-fn answer(target: &str, icons: &Icons, from: &str) -> Reply {
+fn answer(target: &str, icons: &Icons) -> Reply {
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
     let query = parse_query(query);
     let arg = |name: &str| query.get(name).map(String::as_str).unwrap_or_default();
     match path {
         "/" => home_page::get(),
         "/add" => home_page::add(target.split_once('?').map_or("", |(_, q)| q)),
-        // shortcut: the old page, while what isn't drawn on the server yet is there; goes in W8.
-        "/old" => Reply::ok("text/html; charset=utf-8", INDEX),
         "/home-new" => setup_page::new_form(),
         path if path.starts_with("/setup/") => setup_page::get(&decode(&path[7..])),
         "/home.js" => Reply::ok("text/javascript; charset=utf-8", shell::HOME_JS),
-        "/app.js" => Reply::ok("text/javascript; charset=utf-8", APP_JS),
-        "/app.css" => Reply::ok("text/css; charset=utf-8", APP_CSS),
         "/datastar.js" => Reply::ok("text/javascript; charset=utf-8", shell::DATASTAR),
         "/shell.css" => Reply::ok("text/css; charset=utf-8", shell::SHELL_CSS),
         "/composer.js" => Reply::ok("text/javascript; charset=utf-8", shell::COMPOSER),
@@ -611,6 +563,7 @@ fn answer(target: &str, icons: &Icons, from: &str) -> Reply {
         "/new.js" => Reply::ok("text/javascript; charset=utf-8", shell::NEW_JS),
         "/feature.css" => Reply::ok("text/css; charset=utf-8", shell::FEATURE_CSS),
         "/m" => home_page::get(),
+        "/go" => home_page::go(target.split_once('?').map_or("", |(_, q)| q)),
         path if path.starts_with("/p/") || path.starts_with("/m/") => match shell::place(&path[3..]) {
             Some(mut place) => {
                 place.mobile = path.starts_with("/m/");
@@ -620,35 +573,14 @@ fn answer(target: &str, icons: &Icons, from: &str) -> Reply {
             None => Reply::error(404, "Not found"),
         },
         "/theme.css" => Reply::ok("text/css; charset=utf-8", crate::chrome::web_css()),
-        "/ansi_up.js" => Reply::ok("text/javascript; charset=utf-8", ANSI_UP),
         "/icon.svg" => Reply::ok("image/svg+xml", ICON),
         "/icon-180.png" => Reply::ok("image/png", icons.touch.clone()),
         "/icon-192.png" => Reply::ok("image/png", icons.small.clone()),
         "/icon-512.png" => Reply::ok("image/png", icons.big.clone()),
         "/manifest.webmanifest" => Reply::ok("application/manifest+json", MANIFEST),
-        "/api/features" => all_features(),
-        "/api/projects" => manage::list(),
-        "/api/project" => manage::page(arg("p")),
-        "/api/console" => manage::console(arg("p"), arg("c")),
-        "/api/repo" => repos::page(arg("p"), arg("r"), arg("f")),
-        "/api/home" => home::page(arg("p")),
-        "/api/hooks" => hooks("look"),
-        "/api/folders" => manage::folders(arg("d")),
-        "/api/new" => new_offer(),
-        "/api/settings" => settings::page(arg("p")),
-        "/api/issues" => issues(arg("p")),
-        "/api/pulls" => pulls(arg("p")),
-        "/api/feature" => feature_page(arg("p"), arg("s"), arg("stage").parse().ok()),
-        "/api/doc" => doc(arg("p"), arg("s"), arg("f")),
-        "/api/diff" => diff(arg("p"), arg("s"), arg("repo"), arg("file")),
         "/api/image" => image(arg("p"), arg("s"), arg("f")),
-        "/api/pane" => pane(arg("p"), arg("s"), arg("pane"), arg("lines")),
         "/api/commands" => commands(arg("p"), arg("s"), arg("pane")),
         "/sw.js" => Reply::ok("text/javascript; charset=utf-8", SW_JS),
-        "/api/push" => match web_push::public_key() {
-            Ok(key) => Reply::json(&json!({ "key": key, "on": web_push::claim(arg("e"), from) })),
-            Err(why) => Reply::error(500, &why),
-        },
         _ => Reply::error(404, "Nothing here"),
     }
 }
@@ -969,9 +901,10 @@ pub(crate) fn said_json(effect: crate::flow::engine::Effect) -> Option<Value> {
 /// shortcut: Pause agents has no command yet: left off the page.
 fn button_json(label: &str, button: &crate::flow::button::Button) -> Option<Value> {
     use crate::flow::button::{Button, Target};
-    let link = |parts: &[&str]| {
-        let parts: Vec<String> = parts.iter().map(|p| encode(p)).collect();
-        format!("#/{}", parts.join("/"))
+    // Opened through `/go`, which finds the tab's workspace when pressed.
+    let link = |pairs: &[(&str, &str)]| {
+        let pairs: Vec<String> = pairs.iter().map(|(k, v)| format!("{k}={}", encode(v))).collect();
+        format!("/go?{}", pairs.join("&"))
     };
     Some(match button {
         Button::Act { .. } | Button::FixAgent { .. } => {
@@ -982,21 +915,21 @@ fn button_json(label: &str, button: &crate::flow::button::Button) -> Option<Valu
             slug,
             file,
         }) => match file.name() {
-            Some(name) => json!({ "label": label, "href": link(&["doc", project, slug, name]) }),
-            None => json!({ "label": label, "href": link(&["f", project, slug]) }),
+            Some(name) => json!({ "label": label, "href": link(&[("p", project), ("s", slug), ("doc", name)]) }),
+            None => json!({ "label": label, "href": link(&[("p", project), ("s", slug)]) }),
         },
         Button::Open(Target::SetupLog { project, slug }) => {
-            json!({ "label": label, "href": link(&["doc", project, slug, setup::LOG]) })
+            json!({ "label": label, "href": link(&[("p", project), ("s", slug), ("doc", setup::LOG)]) })
         }
         Button::Open(Target::SandboxLog { project, slug }) => {
             let name = crate::features::SANDBOX_LOG;
-            json!({ "label": label, "href": link(&["doc", project, slug, name]) })
+            json!({ "label": label, "href": link(&[("p", project), ("s", slug), ("doc", name)]) })
         }
         Button::Open(Target::Feature { project, slug }) => {
-            json!({ "label": label, "href": link(&["f", project, slug]) })
+            json!({ "label": label, "href": link(&[("p", project), ("s", slug)]) })
         }
         Button::Open(Target::Checks { project, .. }) => {
-            json!({ "label": label, "href": link(&["settings", project]) })
+            json!({ "label": label, "href": link(&[("p", project)]) })
         }
         Button::PauseAgents => return None,
     })
@@ -1044,7 +977,7 @@ fn handed_back(id: u64) -> Option<Handed> {
 }
 
 /// `text` with what a link's part can't hold escaped.
-fn encode(text: &str) -> String {
+pub(crate) fn encode(text: &str) -> String {
     text.bytes()
         .map(|b| match b {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
@@ -1830,13 +1763,6 @@ fn pane_menu(kind: Option<AgentKind>, facts: &ScreenFacts) -> Value {
         json!({ "ask": ask, "rows": rows, "sideways": m.sideways, "search": m.search })
     });
     menu.unwrap_or(Value::Null)
-}
-
-/// What a new feature can be started on: each project with a workspace
-/// folder, its repositories as the new feature dialog finds them, and the
-/// agents gerdr may run its Discover on.
-fn new_offer() -> Reply {
-    Reply::json(&new_offer_value())
 }
 
 /// What a new feature can be started on: each project's repositories,
@@ -2976,7 +2902,6 @@ fn pane(project: &str, slug: &str, pane: &str, lines: &str) -> Reply {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Instant;
 
     #[test]
     fn no_press_or_chat_goes_to_a_desktop_any_more() {
@@ -3392,100 +3317,13 @@ mod tests {
 
     #[test]
     fn unknown_paths_are_not_found() {
-        assert_eq!(answer("/nope", &Icons::default(), "").status, 404);
-        assert_eq!(answer("/", &Icons::default(), "").status, 200);
+        assert_eq!(answer("/nope", &Icons::default()).status, 404);
+        assert_eq!(answer("/", &Icons::default()).status, 200);
     }
 
     #[test]
     fn the_icon_draws() {
         assert!(png(32).is_some_and(|png| png.starts_with(b"\x89PNG")));
-    }
-
-    #[test]
-    fn an_event_stream_says_so_at_once_then_beats() {
-        let changes = flow_link::Changes::new();
-        let mut out = Vec::new();
-        let mut wakes = 0;
-        let started = Instant::now();
-        let still = || {
-            wakes += 1;
-            wakes <= 3
-        };
-        stream_events(&mut out, &changes, Duration::from_millis(10), still).unwrap();
-        assert!(started.elapsed() < Duration::from_secs(2));
-        let out = String::from_utf8(out).unwrap();
-        assert!(out.starts_with("HTTP/1.1 200 OK\r\n"), "{out}");
-        assert!(out.contains("Content-Type: text/event-stream\r\n"));
-        assert!(out.contains("Cache-Control: no-store\r\n"));
-        // The first event at once, then a beat at each wake with no change.
-        let body = out.split("\r\n\r\n").nth(1).unwrap();
-        assert_eq!(body, "retry: 3000\ndata: 0\n\n: beat\n\n: beat\n\n");
-    }
-
-    #[test]
-    fn an_event_stream_tells_a_change_without_waiting_for_the_beat() {
-        let changes = std::sync::Arc::new(flow_link::Changes::new());
-        let bumps = changes.clone();
-        let bumper = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(20));
-            bumps.bump();
-        });
-        let mut out = Vec::new();
-        let mut wakes = 0;
-        let started = Instant::now();
-        let still = || {
-            wakes += 1;
-            wakes <= 2
-        };
-        stream_events(&mut out, &changes, Duration::from_millis(300), still).unwrap();
-        bumper.join().unwrap();
-        assert!(started.elapsed() < Duration::from_secs(5));
-        let out = String::from_utf8(out).unwrap();
-        assert!(out.ends_with("data: 0\n\ndata: 1\n\n"), "{out}");
-    }
-
-    #[test]
-    fn an_event_stream_says_what_the_flow_said_once() {
-        let changes = std::sync::Arc::new(flow_link::Changes::new());
-        changes.say(json!({ "text": "before" }));
-        let says = changes.clone();
-        let sayer = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(20));
-            says.say(json!({ "text": "Review posted", "level": "success" }));
-        });
-        let mut out = Vec::new();
-        let mut wakes = 0;
-        let still = || {
-            wakes += 1;
-            wakes <= 2
-        };
-        stream_events(&mut out, &changes, Duration::from_millis(300), still).unwrap();
-        sayer.join().unwrap();
-        let out = String::from_utf8(out).unwrap();
-        // What was said before the page listened isn't said again.
-        assert!(!out.contains("before"), "{out}");
-        assert!(
-            out.ends_with("data: 1\n\nevent: said\ndata: {\"level\":\"success\",\"text\":\"Review posted\"}\n\ndata: 2\n\n"),
-            "{out}"
-        );
-    }
-
-    #[test]
-    fn a_stream_refused_says_nothing_and_one_failing_ends() {
-        let changes = flow_link::Changes::new();
-        let mut out = Vec::new();
-        stream_events(&mut out, &changes, Duration::from_millis(1), || false).unwrap();
-        assert!(out.is_empty());
-        struct Gone;
-        impl Write for Gone {
-            fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
-                Err(std::io::ErrorKind::BrokenPipe.into())
-            }
-            fn flush(&mut self) -> std::io::Result<()> {
-                Ok(())
-            }
-        }
-        assert!(stream_events(&mut Gone, &changes, Duration::from_millis(1), || true).is_err());
     }
 
     #[test]
@@ -3546,11 +3384,11 @@ mod tests {
     fn the_shell_files_are_served_and_only_its_pages_allow_eval() {
         assert!(!Reply::ok("text/html; charset=utf-8", "x").eval);
         assert!(!Reply::error(404, "x").eval);
-        assert_eq!(answer("/datastar.js", &Icons::default(), "").body, shell::DATASTAR.as_bytes());
-        assert_eq!(answer("/composer.js", &Icons::default(), "").body, shell::COMPOSER.as_bytes());
-        assert_eq!(answer("/feature.js", &Icons::default(), "").body, shell::FEATURE_JS.as_bytes());
-        assert!(String::from_utf8_lossy(&answer("/feature.css", &Icons::default(), "").body).starts_with(":is(.feature, .settings, .new-feature, .home) {"));
-        assert_eq!(answer("/p/a/b/c", &Icons::default(), "").status, 404);
+        assert_eq!(answer("/datastar.js", &Icons::default()).body, shell::DATASTAR.as_bytes());
+        assert_eq!(answer("/composer.js", &Icons::default()).body, shell::COMPOSER.as_bytes());
+        assert_eq!(answer("/feature.js", &Icons::default()).body, shell::FEATURE_JS.as_bytes());
+        assert!(String::from_utf8_lossy(&answer("/feature.css", &Icons::default()).body).starts_with(":is(.feature, .settings, .new-feature, .home) {"));
+        assert_eq!(answer("/p/a/b/c", &Icons::default()).status, 404);
     }
 
     #[test]
@@ -3568,13 +3406,15 @@ mod tests {
     #[test]
     fn the_theme_gives_every_colour_the_page_uses() {
         let theme = crate::chrome::web_css();
+        let css = format!("{}{}", shell::FEATURE_CSS, shell::SHELL_CSS);
+        let js = [shell::COMPOSER, shell::FEATURE_JS, shell::GIT_JS, shell::SETTINGS_JS, shell::NEW_JS, shell::HOME_JS].concat();
         // Those the page sets itself, as it measures.
-        let set: Vec<&str> = APP_JS
+        let set: Vec<&str> = js
             .split("setProperty(\"--")
             .skip(1)
             .filter_map(|s| s.split('"').next())
             .collect();
-        let used: std::collections::BTreeSet<&str> = APP_CSS
+        let used: std::collections::BTreeSet<&str> = css
             .split("var(--")
             .skip(1)
             .filter_map(|s| s.split([')', ',']).next())
@@ -3583,14 +3423,17 @@ mod tests {
         for name in used {
             let given = theme.contains(&format!("--{name}:"))
                 || set.contains(&name)
-                || APP_CSS.contains(&format!("--{name}:"));
+                || css.contains(&format!("--{name}:"))
+                // One with a fallback where it is used needs no setting.
+                || css.contains(&format!("var(--{name}, "));
             assert!(given, "--{name} isn't in /theme.css");
         }
         // Dark too, where the browser prefers it; the page's own palette
         // is gone, so it can't drift.
         assert!(theme.contains("@media (prefers-color-scheme: dark)"));
-        assert!(!APP_CSS.contains("--bg:") && !APP_CSS.contains("--accent:"));
-        assert!(INDEX.contains("/theme.css"));
-        assert_eq!(answer("/theme.css", &Icons::default(), "").status, 200);
+        assert!(!css.contains("--bg:") && !css.contains("--accent:"));
+        let home = String::from_utf8(answer("/", &Icons::default()).body).unwrap();
+        assert!(home.contains("/theme.css"), "{home}");
+        assert_eq!(answer("/theme.css", &Icons::default()).status, 200);
     }
 }
