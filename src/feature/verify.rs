@@ -1668,9 +1668,10 @@ pub fn to_fix(run: &VerifyRun) -> Option<Vec<String>> {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
+    use std::os::unix::process::CommandExt;
     use std::{
         collections::HashMap,
-        os::unix::process::CommandExt,
         path::Path,
         process::{Command, Stdio},
         sync::atomic::AtomicUsize,
@@ -2029,6 +2030,7 @@ mod tests {
         dir
     }
 
+    #[cfg(unix)]
     /// Start the script of every check as a process, as a terminal would.
     fn start(feature: &Feature, checks: &[Check], dir: &Path) -> (Direct, Vec<Waited>) {
         let mut panes = Direct {
@@ -2065,6 +2067,7 @@ mod tests {
         (panes, waited)
     }
 
+    #[cfg(unix)]
     /// `checks` on `feature` as gerdr runs them, without the terminals.
     fn run(
         feature: &Feature,
@@ -2113,6 +2116,7 @@ mod tests {
         PerProject::all(by_name(pairs))
     }
 
+    #[cfg(unix)]
     #[test]
     fn linked_repos_check_with_their_own_projects_checks() {
         let t = Temp::new();
@@ -2558,6 +2562,7 @@ mod tests {
         assert_eq!(c.line(), "whole feature: make (this feature only)");
     }
 
+    #[cfg(unix)]
     #[test]
     fn every_check_runs_and_a_failure_fails() {
         let t = Temp::new();
@@ -2594,6 +2599,7 @@ mod tests {
         assert!(e.at > 0);
     }
 
+    #[cfg(unix)]
     #[test]
     fn uncommitted_or_stray_changes_run_nothing() {
         let t = Temp::new();
@@ -2618,6 +2624,7 @@ mod tests {
         assert!(e.patch.is_empty());
     }
 
+    #[cfg(unix)]
     #[test]
     fn checks_that_change_the_code_fail() {
         let t = Temp::new();
@@ -2639,6 +2646,7 @@ mod tests {
         assert!(!e.passed());
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_check_past_its_time_fails() {
         let t = Temp::new();
@@ -2654,6 +2662,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn checks_of_different_folders_run_at_the_same_time() {
         let t = Temp::new();
@@ -2677,6 +2686,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn checks_of_one_folder_take_turns() {
         let t = Temp::new();
@@ -2724,6 +2734,7 @@ mod tests {
         assert!(began(waiter) > wait_at, "{turns:?}");
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_daemon_a_check_leaves_doesnt_keep_the_folder() {
         let t = Temp::new();
@@ -2738,6 +2749,7 @@ mod tests {
         assert!(at.elapsed() < Duration::from_secs(5));
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_time_of_a_check_in_the_queue_hasnt_begun() {
         let t = Temp::new();
@@ -2758,6 +2770,7 @@ mod tests {
         assert!(e.outcomes.iter().all(Outcome::passed), "{:?}", e.outcomes);
     }
 
+    #[cfg(unix)]
     #[test]
     fn with_no_flock_a_check_still_runs_and_says_it_wont_wait() {
         let t = Temp::new();
@@ -2794,6 +2807,7 @@ mod tests {
             .unwrap()
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_run_numbered_as_one_before_doesnt_take_its_exit_codes() {
         let t = Temp::new();
@@ -2819,6 +2833,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_check_in_the_queue_can_stop() {
         let t = Temp::new();
@@ -2871,6 +2886,7 @@ mod tests {
         std::fs::remove_dir_all(&queues).unwrap();
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_stopped_check_says_nothing_of_the_code() {
         let t = Temp::new();
@@ -2910,6 +2926,7 @@ mod tests {
         assert!(e.interrupted() && !e.passed());
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_closed_terminal_fails_at_once() {
         let t = Temp::new();

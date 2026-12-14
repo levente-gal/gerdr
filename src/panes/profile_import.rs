@@ -573,6 +573,7 @@ pub type Imported = (Source, Result<Option<PathBuf>, String>);
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use std::os::unix::ffi::OsStringExt;
 
     /// A fresh folder for a test.
@@ -636,6 +637,7 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_live_lock_means_running() {
         let dir = scratch("lock");
@@ -653,6 +655,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_lock_older_than_its_process_names_none_to_close() {
         let dir = scratch("holder");
@@ -681,6 +684,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_running_app_is_closed_imported_and_started_again() {
         let home = scratch("closing");
@@ -752,6 +756,7 @@ mod tests {
         std::fs::remove_dir_all(&home).unwrap();
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_running_source_is_refused_and_nothing_changes() {
         let home = scratch("refused");

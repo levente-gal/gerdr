@@ -1711,6 +1711,7 @@ mod tests {
         assert!(!cite(3, "<i>x</i> y"));
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_citation_never_reads_outside_its_repository() {
         let t = Temp::new();

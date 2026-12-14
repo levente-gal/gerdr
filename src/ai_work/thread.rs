@@ -1660,8 +1660,10 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn kept_chats_are_private() {
+        #[cfg(unix)]
         use std::os::unix::fs::PermissionsExt as _;
         let root = scratch("thread-modes");
         let (dir, main) = (root.join("p/s"), root.join("c-1.jsonl"));

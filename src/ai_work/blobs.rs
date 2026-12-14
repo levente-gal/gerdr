@@ -34,10 +34,12 @@ pub fn get(dir: &Path, blob: &BlobRef) -> io::Result<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt as _;
 
     use super::*;
 
+    #[cfg(unix)]
     #[test]
     fn a_blob_is_kept_once_and_read_back() {
         let dir = super::super::write::tests::scratch("blobs");

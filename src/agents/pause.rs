@@ -194,6 +194,7 @@ impl crate::flow::engine::Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use std::os::unix::process::CommandExt;
     use std::process::Command;
     use std::time::{Duration, Instant};
@@ -216,6 +217,7 @@ mod tests {
         false
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_tree_stops_from_its_root_down_and_goes_on_again() {
         // Its own group and its own children only: nothing else is signalled.

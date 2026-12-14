@@ -493,6 +493,7 @@ impl Worker {
 #[cfg(test)]
 mod tests {
     use std::io::{BufRead, BufReader};
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
     use std::time::{Duration, Instant};
 
@@ -540,6 +541,7 @@ mod tests {
         Some(out.lines().map(str::to_owned).collect())
     }
 
+    #[cfg(unix)]
     /// A daemon under `tmp` with project `shop`, its workspaces on `dirs`.
     fn daemon(tmp: &TempDir, dirs: &[&Path]) -> (Arc<Mutex<Daemon>>, Stream) {
         let workspaces: Vec<serde_json::Value> = (dirs.iter())
@@ -636,6 +638,7 @@ esac
         assert!(work.steps.iter().all(|(_, done)| *done));
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_home_is_set_up_in_place_with_nothing_private_in_it() {
         let tmp = TempDir::new();
@@ -750,6 +753,7 @@ esac
         assert!(matches!(again, Standing::LookFailed { .. }), "{again:?}");
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_folder_shared_with_other_repositories_gets_fresh_clones_beside() {
         let tmp = TempDir::new();
@@ -813,6 +817,7 @@ esac
         assert!(api.join("mine").exists() && !home.join("api/mine").exists());
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_github_repository_there_already_is_never_pushed_to() {
         let tmp = TempDir::new();
@@ -840,6 +845,7 @@ esac
         assert_eq!(files_at(&theirs, "main"), None);
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_new_repository_github_refuses_goes_on_with_a_url() {
         let tmp = TempDir::new();
@@ -874,6 +880,7 @@ esac
         assert_eq!(Path::new(&lib.url), own);
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_failed_step_goes_on_after_the_daemon_restarts() {
         let tmp = TempDir::new();
@@ -919,6 +926,7 @@ esac
         assert_eq!(ask(&third, Ask::Standing).unwrap(), Standing::Idle);
     }
 
+    #[cfg(unix)]
     #[test]
     fn each_step_done_again_changes_nothing() {
         let tmp = TempDir::new();
@@ -942,6 +950,7 @@ esac
         assert_eq!(log.matches("repo create").count(), 1);
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_file_already_there_is_kept_or_shown() {
         let tmp = TempDir::new();
@@ -969,6 +978,7 @@ esac
         assert_eq!(read(".gitignore"), gitignore);
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_repository_is_added_with_nothing_committed() {
         let tmp = TempDir::new();
@@ -1015,6 +1025,7 @@ esac
         done(&ask(&daemon, Ask::Copy { files: Vec::new() }).unwrap());
     }
 
+    #[cfg(unix)]
     #[test]
     fn an_agent_drafts_in_a_home_that_is_set_up() {
         let tmp = TempDir::new();
@@ -1061,6 +1072,7 @@ esac
         assert!(line.starts_with("codex ") && line.contains("Do not commit"));
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_project_not_in_the_list_yet_is_looked_at_too() {
         let tmp = TempDir::new();
@@ -1087,6 +1099,7 @@ esac
         assert!(!home.exists());
     }
 
+    #[cfg(unix)]
     #[test]
     fn an_ask_out_of_turn_is_refused() {
         let tmp = TempDir::new();
@@ -1116,6 +1129,7 @@ esac
         assert!(ask(&daemon, start(&plan)).is_err());
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_home_with_no_repository_yet_is_set_up() {
         let tmp = TempDir::new();
@@ -1133,6 +1147,7 @@ esac
         assert!(file.workspaces.iter().all(|ws| !ws.tabs.is_empty()));
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_kept_setup_follows_the_projects_id_and_one_cut_off_is_not_at_work() {
         let tmp = TempDir::new();

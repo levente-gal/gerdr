@@ -132,6 +132,7 @@ mod tests {
         dir
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_feature_workspace_is_found_by_its_folder_through_symlinks() {
         let root = scratch("find");

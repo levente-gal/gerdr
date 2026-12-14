@@ -721,6 +721,7 @@ mod tests {
         serde_json::from_slice(&std::fs::read(dir.join(FILE)).unwrap()).unwrap()
     }
 
+    #[cfg(unix)]
     fn inode(path: &Path) -> u64 {
         std::os::unix::fs::MetadataExt::ino(&std::fs::metadata(path).unwrap())
     }
@@ -859,6 +860,7 @@ mod tests {
         assert_eq!(read_at(&dir).unwrap().history, record.history);
     }
 
+    #[cfg(unix)]
     #[test]
     fn new_history_is_appended_and_anything_else_written_again() {
         let t = Temp::new();
