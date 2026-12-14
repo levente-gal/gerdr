@@ -670,10 +670,10 @@ fn start_master(
     cancel: &AtomicBool,
 ) -> Result<Child, Failure> {
     let _ = std::fs::remove_file(control);
-    // It goes when this thread does (see `master_command`). No thread of
+    // It goes when this thread does (see `spawn_tied`). No thread of
     // this link ends while the master is needed.
     let mut ssh = crate::sys::remote::master_command(target, control, secs);
-    let mut master = ssh.spawn().map_err(|err| match err.kind() {
+    let mut master = crate::sys::process::spawn_tied(&mut ssh).map_err(|err| match err.kind() {
         std::io::ErrorKind::NotFound => Failure::NoSsh,
         _ => Failure::Other(err.to_string()),
     })?;

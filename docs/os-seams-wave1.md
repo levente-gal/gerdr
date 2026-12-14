@@ -18,7 +18,7 @@ Move code, don't rewrite it: the Linux behaviour stays as it is. Keep each calle
 | `$SHELL` read here | `sys::shell::login()` |
 | `.process_group(0)` (`CommandExt`) | `sys::process::new_group(&mut cmd)` |
 | `pre_exec` + `libc::setsid()` | `sys::process::detach(&mut cmd)` (not with `new_group`) |
-| `pre_exec` + `prctl(PR_SET_PDEATHSIG)` | `sys::process::die_with_parent(&mut cmd)` |
+| `pre_exec` + `prctl(PR_SET_PDEATHSIG)` | `sys::process::spawn_tied(&mut cmd)` |
 | spawn in a session, reap on a thread | `sys::process::spawn_detached(&mut cmd, log)` |
 | `kill_pid(pid, libc::SIG…)` | `sys::process::signal(Pid(pid), Signal::…)` (`.is_ok()` for the bool) |
 | `kill_group(group, libc::SIG…)` | `sys::process::signal_group(Pid(group), Signal::…)` |

@@ -215,10 +215,12 @@ pub fn detach(cmd: &mut Command) -> &mut Command {
     imp::detach(cmd)
 }
 
-/// Have `cmd` end (TERM) when the thread that started it ends, gerdr
-/// crashing or not. Where the system can't, it is left as it is.
-pub fn die_with_parent(cmd: &mut Command) -> &mut Command {
-    imp::die_with_parent(cmd)
+/// Start `cmd` so that it ends when gerdr does, crashing or not: on Linux
+/// it is sent TERM when the thread that started it ends; on Windows it is
+/// killed when gerdr's process ends. Where the system can't, it is left as
+/// it is.
+pub fn spawn_tied(cmd: &mut Command) -> std::io::Result<Child> {
+    imp::spawn_tied(cmd)
 }
 
 /// Start `command` in a session of its own (see `detach`), its output to
