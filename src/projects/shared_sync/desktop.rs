@@ -57,7 +57,7 @@ impl crate::Gerdr {
         };
         let effects = self.life.shared.sync(project, &now);
         self.projects.save();
-        self.run_shared(&now.home, effects);
+        self.run_shared(&now.home, effects, false);
         self.refresh_shared_marks();
         let new = self.life.shared.news();
         if !new.is_empty() {
@@ -72,12 +72,13 @@ impl crate::Gerdr {
         }
     }
 
-    /// Run what a sync step of the project whose home is `home` returned.
-    fn run_shared(&mut self, home: &Path, effects: Vec<Effect>) {
+    /// Run what a sync step of the project whose home is `home` returned;
+    /// `take`: the user took it, so a workspace loses their own tabs too.
+    fn run_shared(&mut self, home: &Path, effects: Vec<Effect>, take: bool) {
         for effect in effects {
             match effect {
                 Effect::Workspace { key, shared, base } => {
-                    self.take_workspace(home, &key, shared.map(|s| *s), base.map(|b| *b));
+                    self.take_workspace(home, &key, shared.map(|s| *s), base.map(|b| *b), take);
                 }
                 Effect::Notice(text) => {
                     tracing::info!("{text}");
@@ -109,13 +110,15 @@ impl crate::Gerdr {
     /// Make the shown project's workspace `key` as `shared` says (`base`:
     /// as it said before): opened, closed (asked first if something runs
     /// in it), or its tabs changed. Of its tabs, those the team dropped
-    /// close and those it added open; the user's own stay.
+    /// close and those it added open; the user's own stay, unless `take`.
+    /// A tab something runs in always stays.
     fn take_workspace(
         &mut self,
         home: &Path,
         key: &str,
         shared: Option<SharedWorkspace>,
         base: Option<SharedWorkspace>,
+        take: bool,
     ) {
         let find = |g: &Self| {
             g.workspaces.iter().position(|ws| {
@@ -153,7 +156,7 @@ impl crate::Gerdr {
         for (t, form) in forms.iter().enumerate().rev() {
             if form
                 .as_ref()
-                .is_some_and(|f| dropped.contains(f) && !shared.tabs.contains(f))
+                .is_some_and(|f| (take || dropped.contains(f)) && !shared.tabs.contains(f))
             {
                 let Some(w) = find(self) else { return };
                 // What runs in it stays: the tab is the user's then.
@@ -199,7 +202,7 @@ impl crate::Gerdr {
         // Panes opened or closed don't come back: no Undo then.
         let plain = (effects.iter()).all(|e| matches!(e, Effect::Notice(_)));
         if !plain {
-            self.run_shared(&now.home, effects);
+            self.run_shared(&now.home, effects, true);
             return self.refresh_shared_marks();
         }
         let said: Vec<String> = (effects.into_iter())
