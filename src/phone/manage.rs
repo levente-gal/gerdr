@@ -189,7 +189,9 @@ fn stop_body(agents: &[String]) -> String {
 /// The folder `typed` names, `~` being the home folder.
 pub(super) fn folder(typed: &str) -> Result<PathBuf, String> {
     let dir = menu::expand(typed, home_dir().as_deref()).ok_or("Write a folder")?;
-    let there = dir.canonicalize().ok().filter(|dir| dir.is_dir());
+    let there = crate::sys::fs::canonical(&dir)
+        .ok()
+        .filter(|dir| dir.is_dir());
     there.ok_or_else(|| format!("There is no folder {}", shown(&dir)))
 }
 
@@ -253,7 +255,7 @@ pub(super) fn made(id: String, name: &str, dir: &Path, shared: Option<&shared::S
         // Its repositories, where they are: what a feature changes.
         let theirs = (shared.workspaces.iter())
             .filter(|ws| ws.kind == Kind::Project)
-            .filter_map(|ws| dir.join(&ws.dir).canonicalize().ok());
+            .filter_map(|ws| crate::sys::fs::canonical(dir.join(&ws.dir)).ok());
         for theirs in theirs {
             if !dirs.contains(&theirs) && theirs.is_dir() {
                 dirs.push(theirs);
@@ -444,7 +446,7 @@ mod tests {
     fn a_team_folder_becomes_a_project_set_up_as_its_file_says() {
         let tmp = TempDir::new();
         std::fs::create_dir_all(tmp.0.join("api")).unwrap();
-        let dir = tmp.0.canonicalize().unwrap();
+        let dir = crate::sys::fs::canonical(&tmp.0).unwrap();
         let shared = shared::parse(
             "name = \"Shop\"\nbefore_start = \"make up\"\n\
              [[workspace]]\nlabel = \"api\"\ndir = \"api\"\n\

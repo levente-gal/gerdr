@@ -1369,6 +1369,8 @@ mod tests {
         Command::new("sh").arg("-c").arg(script).output().unwrap()
     }
 
+    // Its script runs on a Linux machine there.
+    #[cfg(unix)]
     #[test]
     fn a_look_reads_files_by_the_clock_there() {
         let t = crate::feature::tests::Temp::new();
@@ -1621,6 +1623,8 @@ mod tests {
         );
     }
 
+    // Its script runs on a Linux machine there.
+    #[cfg(unix)]
     #[test]
     fn a_sandbox_stays_out_of_what_goes_between_machines() {
         let tmp = Temp::new();
@@ -1640,6 +1644,8 @@ mod tests {
         assert!(Path::new(&to).join("verify/sandbox/note").exists());
     }
 
+    // Its script runs on a Linux machine there.
+    #[cfg(unix)]
     #[test]
     fn ai_work_brought_keeps_each_machines_own_files() {
         let tmp = Temp::new();
@@ -1716,6 +1722,8 @@ mod tests {
         (place, root)
     }
 
+    // Its script runs on a Linux machine there.
+    #[cfg(unix)]
     #[test]
     fn a_folder_holding_only_feature_folders_is_free_for_a_repository() {
         let tmp = Temp::new();
@@ -1736,6 +1744,8 @@ mod tests {
         );
     }
 
+    // Its script runs on a Linux machine there.
+    #[cfg(unix)]
     #[test]
     fn a_look_here_follows_commits_and_leaves_changes_alone() {
         let tmp = Temp::new();
@@ -1772,6 +1782,8 @@ mod tests {
         assert_eq!(std::fs::read_to_string(worktree.join("a")).unwrap(), "mine");
     }
 
+    // Its script runs on a Linux machine there.
+    #[cfg(unix)]
     #[test]
     fn heads_say_the_worktree_and_where_it_started() {
         let tmp = Temp::new();
@@ -1788,6 +1800,8 @@ mod tests {
         assert_eq!(said["app"], (String::new(), root));
     }
 
+    // Its script runs on a Linux machine there.
+    #[cfg(unix)]
     #[test]
     fn a_feature_written_elsewhere_reads_from_where_it_left_there() {
         let tmp = Temp::new();
@@ -1826,6 +1840,8 @@ mod tests {
         );
     }
 
+    // Its script runs on a Linux machine there.
+    #[cfg(unix)]
     #[test]
     fn a_repository_goes_there_and_gets_a_worktree_on_its_branch() {
         let tmp = Temp::new();
@@ -1878,6 +1894,8 @@ mod tests {
         assert!(said[0].dirty);
     }
 
+    // Its script runs on a Linux machine there.
+    #[cfg(unix)]
     #[test]
     fn a_removed_feature_leaves_only_the_repository_there() {
         let tmp = Temp::new();
@@ -1904,6 +1922,8 @@ mod tests {
         assert_eq!(branches, "main");
     }
 
+    // Its script runs on a Linux machine there.
+    #[cfg(unix)]
     #[test]
     fn a_folder_holding_something_else_is_left_alone_and_said() {
         let tmp = Temp::new();
@@ -1925,6 +1945,8 @@ mod tests {
         assert_eq!(sh(&script).status.code(), Some(3));
     }
 
+    // Its script runs on a Linux machine there.
+    #[cfg(unix)]
     #[test]
     fn a_worktree_gone_another_way_is_not_moved() {
         let tmp = Temp::new();

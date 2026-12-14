@@ -99,6 +99,8 @@ pub fn end_inside(holder: Pid, wait: Duration) {
 mod tests {
     use super::*;
 
+    // Sandboxes are Linux namespaces.
+    #[cfg(unix)]
     #[test]
     fn a_command_enters_as_the_user() {
         assert_eq!(

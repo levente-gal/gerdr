@@ -401,6 +401,8 @@ mod tests {
         crate::git::runner::tests::run(dir, args);
     }
 
+    // Its script runs on a Linux machine there.
+    #[cfg(unix)]
     #[test]
     fn the_scan_finds_clones_with_their_remotes_and_first_commits() {
         let t = crate::feature::tests::Temp::new();

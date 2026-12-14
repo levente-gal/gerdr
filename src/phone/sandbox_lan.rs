@@ -240,6 +240,8 @@ mod tests {
         assert_eq!(got, b"inside");
     }
 
+    // Sandboxes are Linux namespaces.
+    #[cfg(unix)]
     #[test]
     fn a_port_held_here_is_taken_and_said_once() {
         let held = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();

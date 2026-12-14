@@ -220,6 +220,8 @@ mod tests {
         }
     }
 
+    // Windows refuses some of these file names.
+    #[cfg(unix)]
     #[test]
     fn git_ignores_what_a_line_names_and_only_that() {
         let t = Temp::new();

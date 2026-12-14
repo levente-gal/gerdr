@@ -543,7 +543,7 @@ pub fn common_dir(dir: &Path) -> PathBuf {
         return dir.to_owned();
     };
     // As `git::status` has it, so both name a repository alike.
-    let common = common.canonicalize().unwrap_or(common);
+    let common = crate::sys::fs::canonical(&common).unwrap_or(common);
     let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
     seen.push((dir.to_owned(), common.clone()));
     common
@@ -2507,7 +2507,7 @@ pub(crate) mod tests {
             ));
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();
-            Self(dir.canonicalize().unwrap())
+            Self(crate::sys::fs::canonical(&dir).unwrap())
         }
 
         /// A repository `name` in it on branch `branch`, with a commit.
@@ -2993,18 +2993,21 @@ pub(crate) mod tests {
         // Its holder writes on in it.
         super::run(&fx.repo, &["tag", "mine"], Reach::Local).unwrap();
         let repo = fx.repo.clone();
-        let read = std::thread::spawn(move || {
+        let (read, was_read) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
             super::read(&repo, &["rev-parse", "HEAD"]).unwrap();
-            Instant::now()
+            read.send(()).unwrap();
         });
         let repo = fx.repo.clone();
         let write = std::thread::spawn(move || {
             super::run(&repo, &["tag", "theirs"], Reach::Local).unwrap();
             Instant::now()
         });
-        std::thread::sleep(Duration::from_millis(100));
+        // The turn is still held: a read that waited for it never comes.
+        was_read
+            .recv_timeout(Duration::from_secs(20))
+            .expect("read");
         let freed = Instant::now();
-        assert!(read.join().unwrap() < freed);
         drop(turn);
         assert!(write.join().unwrap() >= freed);
     }
@@ -3404,6 +3407,8 @@ pub(crate) mod tests {
         assert_eq!(std::fs::read_to_string(dir.join("a")).unwrap(), "changed");
     }
 
+    // Windows refuses some of these file names.
+    #[cfg(unix)]
     #[test]
     fn commit_only_the_picked_files() {
         let fx = Fx::local();

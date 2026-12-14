@@ -130,7 +130,7 @@ impl Gerdr {
     /// Open workspace `ws` of a shared file on `dir`, with its tabs, unless
     /// one is open there already.
     pub(super) fn open_shared_workspace(&mut self, dir: PathBuf, ws: &SharedWorkspace) {
-        let dir = dir.canonicalize().unwrap_or(dir);
+        let dir = crate::sys::fs::canonical(&dir).unwrap_or(dir);
         let kind = WorkspaceKind::from_record(ws.kind);
         // The run consoles' one is no workspace of the file's.
         let mine = |open: &&crate::Workspace| !open.record.starts_with("run:");

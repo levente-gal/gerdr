@@ -354,7 +354,7 @@ fn add_workspaces(id: &str, home: &Path, folders: &[PathBuf]) -> Result<(), Stri
         let (mut project, seen) = projects::read_saved(id)?;
         let dirs = (file.workspaces.iter())
             .filter(|ws| ws.kind == Kind::Project && folders.iter().any(|f| ws.dir.starts_with(f)))
-            .filter_map(|ws| home.join(&ws.dir).canonicalize().ok());
+            .filter_map(|ws| crate::sys::fs::canonical(home.join(&ws.dir)).ok());
         let mut added = false;
         for dir in dirs {
             if dir.is_dir() && !project.workspaces.iter().any(|w| w.dir == dir) {
@@ -386,6 +386,8 @@ fn add_workspaces(id: &str, home: &Path, folders: &[PathBuf]) -> Result<(), Stri
 mod tests {
     use super::*;
 
+    // Needs a Unix program or process group.
+    #[cfg(unix)]
     #[test]
     fn a_script_past_its_limit_is_stopped_with_its_group() {
         let dir = std::env::temp_dir().join(format!("gerdr-clone-limit-{}", std::process::id()));

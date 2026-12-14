@@ -57,7 +57,7 @@ pub fn offer(home: &Path, checkouts: &[PathBuf]) -> Vec<CopyFile> {
 
 /// The main worktrees right under `dir`, by name.
 fn repos_under(dir: &Path) -> Vec<PathBuf> {
-    let Ok(entries) = dir.canonicalize().and_then(std::fs::read_dir) else {
+    let Ok(entries) = crate::sys::fs::canonical(dir).and_then(std::fs::read_dir) else {
         return Vec::new();
     };
     let mut repos: Vec<PathBuf> = entries

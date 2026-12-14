@@ -1512,7 +1512,14 @@ mod tests {
         sender
             .send_to(&serde_json::to_vec(&event).unwrap(), &path)
             .unwrap();
-        assert_eq!(take_events(&socket), [event]);
+        // On Windows a datagram comes through a pipe a moment later.
+        let got = (0..200)
+            .map(|_| {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+                take_events(&socket)
+            })
+            .find(|got| !got.is_empty());
+        assert_eq!(got.unwrap_or_default(), [event]);
         assert!(take_events(&socket).is_empty());
         // One no gerdr listens on goes when the next binds.
         let dead = dir.join("gerdr-dead.cursor");

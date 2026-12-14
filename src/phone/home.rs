@@ -162,7 +162,7 @@ pub(super) fn page(id: &str) -> Reply {
             page["state"] = "done".into();
             let offer: Vec<Value> = (offer.iter())
                 .map(|f| {
-                    let home = work.plan.folder.canonicalize();
+                    let home = crate::sys::fs::canonical(&work.plan.folder);
                     let home = home.as_deref().unwrap_or(&work.plan.folder);
                     let to = f.to.strip_prefix(home).unwrap_or(&f.to);
                     json!({ "to": to, "from": manage::shown(&f.from), "ticked": f.ticked })
@@ -289,7 +289,7 @@ fn finish(id: &str) -> Reply {
     let Standing::Done { work, .. } = standing(id) else {
         return refused("The home isn't set up yet".into());
     };
-    let home: PathBuf = work.plan.folder.canonicalize().unwrap_or(work.plan.folder);
+    let home: PathBuf = crate::sys::fs::canonical(&work.plan.folder).unwrap_or(work.plan.folder);
     let file = match shared::read(&home) {
         Ok(file) => file,
         Err(why) => return refused(why),
@@ -301,7 +301,7 @@ fn finish(id: &str) -> Reply {
     let mut fresh = manage::made(id.to_owned(), &project.name, &home, file.as_ref());
     let mut workspaces = project.workspaces.clone();
     for ws in fresh.workspaces.drain(..) {
-        let real = |dir: &PathBuf| dir.canonicalize().unwrap_or_else(|_| dir.clone());
+        let real = |dir: &PathBuf| crate::sys::fs::canonical(dir).unwrap_or_else(|_| dir.clone());
         if !workspaces.iter().any(|w| real(&w.dir) == ws.dir) {
             let n = (1..).find(|n| !workspaces.iter().any(|w| w.id == format!("g{n}")));
             workspaces.push(manage::unopened(

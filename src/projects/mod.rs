@@ -1430,7 +1430,7 @@ impl Store {
         if !folder.join(shared::FILE).is_file() {
             return None;
         }
-        let canon = |dir: PathBuf| dir.canonicalize().unwrap_or(dir);
+        let canon = |dir: PathBuf| crate::sys::fs::canonical(&dir).unwrap_or(dir);
         let folder = canon(folder.to_path_buf());
         let project = (self.projects.iter())
             .find(|p| home::of(p).is_some_and(|home| canon(home) == folder))?;

@@ -447,7 +447,7 @@ fn moves(run: &Run, had: &Path, newer: &Path) -> bool {
     let Some(name) = process::name(Pid(run.pid)) else {
         return false;
     };
-    let cwd = std::fs::canonicalize(&run.cwd).unwrap_or_else(|_| run.cwd.clone());
+    let cwd = crate::sys::fs::canonical(&run.cwd).unwrap_or_else(|_| run.cwd.clone());
     !procs.iter().any(|&(pid, _)| {
         !tree.contains(&pid)
             && process::name(Pid(pid)).is_some_and(|comm| comm == name)
@@ -481,7 +481,7 @@ fn tree(pid: u32, procs: &[(u32, u32)]) -> Vec<u32> {
 /// Whether one of the processes `tree` has file `path` open.
 fn holds(tree: &[u32], path: &Path) -> bool {
     // An open file's link names it with no symlinks on the way.
-    let Ok(path) = std::fs::canonicalize(path) else {
+    let Ok(path) = crate::sys::fs::canonical(path) else {
         return false;
     };
     tree.iter().any(|&pid| process::holds_open(Pid(pid), &path))
@@ -729,8 +729,7 @@ impl Chat {
     /// `read`, with what of the transcript was read (`at`) held apart.
     fn read_lines(&mut self, at: &mut Lines) -> std::io::Result<()> {
         let mut file = File::open(&self.source.path)?;
-        let meta = file.metadata()?;
-        let (id, len) = (FileId::of(&meta), meta.len());
+        let (id, len) = (FileId::of(&file)?, file.metadata()?.len());
         if at.file != Some(id) || len < at.offset {
             self.restart(at, id, len);
         }
@@ -782,7 +781,7 @@ impl Chat {
         let mut file = File::open(&self.source.path)?;
         let meta = file.metadata()?;
         // Another file now: the next poll reads it from its end.
-        if read != Some(FileId::of(&meta)) || meta.len() < offset {
+        if read != Some(FileId::of(&file)?) || meta.len() < offset {
             return Ok(());
         }
         let from = self.from.saturating_sub(self.chunk);

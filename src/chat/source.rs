@@ -231,14 +231,14 @@ fn not_written(path: &str, under: &[PathBuf]) -> bool {
         let Some(parent) = at.parent() else {
             return false;
         };
-        if let Ok(real) = parent.canonicalize() {
+        if let Ok(real) = crate::sys::fs::canonical(parent) {
             break real;
         }
         at = parent;
     };
     let real = rest.iter().rev().fold(real, |path, name| path.join(name));
     (under.iter())
-        .filter_map(|dir| dir.canonicalize().ok())
+        .filter_map(|dir| crate::sys::fs::canonical(dir).ok())
         .any(|dir| real.starts_with(dir))
 }
 
@@ -254,9 +254,9 @@ pub(crate) fn transcript(
     if !path.is_absolute() {
         return None;
     }
-    let real = path.canonicalize().ok()?;
+    let real = crate::sys::fs::canonical(path).ok()?;
     let inside = (under.iter())
-        .filter_map(|dir| dir.canonicalize().ok())
+        .filter_map(|dir| crate::sys::fs::canonical(dir).ok())
         .any(|dir| real.starts_with(dir));
     let name = real.file_name().and_then(|n| n.to_str()).unwrap_or("");
     let jsonl = real.extension().is_some_and(|ext| ext == "jsonl");
@@ -436,7 +436,7 @@ pub(crate) mod tests {
         let source = find(&agent("claude", "path", inside.to_str().unwrap()), &homes);
         assert_eq!(
             source.map(|s| (s.id, s.path)),
-            Ok(("s1".into(), inside.canonicalize().unwrap()))
+            Ok(("s1".into(), crate::sys::fs::canonical(&inside).unwrap()))
         );
         let outside = dir.join("s2.jsonl");
         std::fs::write(&outside, "{}\n").expect("write");
@@ -476,7 +476,10 @@ pub(crate) mod tests {
         let path = |path: &Path| find(&agent("codex", "path", path.to_str().unwrap()), &homes);
         assert_eq!(
             path(&rollout).map(|s| (s.id, s.path)),
-            Ok(("019a-1".into(), rollout.canonicalize().unwrap()))
+            Ok((
+                "019a-1".into(),
+                crate::sys::fs::canonical(&rollout).unwrap()
+            ))
         );
         let outside = dir.join("rollout-2026-08-26T13-58-45-x.jsonl");
         put(&outside, "{}\n");

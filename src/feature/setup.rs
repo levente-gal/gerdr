@@ -768,7 +768,7 @@ fn repoint(venv: &Path, main: &Path, worktree: &Path) -> std::io::Result<()> {
         if meta.is_symlink() {
             let target = std::fs::read_link(&file)?;
             if let Ok(rest) = target.strip_prefix(main) {
-                std::fs::remove_file(&file)?;
+                crate::sys::fs::remove_link(&file)?;
                 crate::sys::fs::link(&worktree.join(rest), &file)?;
             }
         } else if meta.is_file() {
@@ -952,10 +952,7 @@ fn run_into(
         std::fs::create_dir_all(parent)
             .map_err(|err| format!("couldn't make {}: {err}", shown(parent)))?;
     }
-    let mut file = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(log)
+    let mut file = crate::sys::fs::open_log(log)
         .map_err(|err| format!("couldn't open {}: {err}", shown(log)))?;
     let _ = writeln!(file, "{RUN_START} {}", super::verify::utc(now()));
     let mut repos: Vec<_> = feature
@@ -1069,12 +1066,8 @@ pub fn cleanup(
         return Vec::new();
     }
     repos.sort_by_key(|r| r.key());
-    let opened = (log.parent().map_or(Ok(()), std::fs::create_dir_all)).and_then(|()| {
-        std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(log)
-    });
+    let opened = (log.parent().map_or(Ok(()), std::fs::create_dir_all))
+        .and_then(|()| crate::sys::fs::open_log(log));
     let mut file = match opened {
         Ok(file) => file,
         Err(err) => return vec![format!("couldn't open {}: {err}", shown(log))],
@@ -1300,6 +1293,8 @@ mod tests {
         (dir, std::fs::read_to_string(&log).unwrap())
     }
 
+    // Its script runs on a Linux machine there.
+    #[cfg(unix)]
     #[test]
     fn a_setup_there_runs_its_commands_in_their_folders_and_says_how_it_went() {
         let t = Temp::new();
@@ -1324,6 +1319,8 @@ mod tests {
         );
     }
 
+    // Its script runs on a Linux machine there.
+    #[cfg(unix)]
     #[test]
     fn a_setup_there_stops_at_its_first_failure() {
         let t = Temp::new();
@@ -1368,6 +1365,8 @@ mod tests {
         assert!(!t.0.as_path().join("here").exists());
     }
 
+    // Its script runs on a Linux machine there.
+    #[cfg(unix)]
     #[test]
     fn the_environment_built_there_is_on_for_the_next_command() {
         let t = Temp::new();
@@ -1735,6 +1734,8 @@ mod tests {
         );
     }
 
+    // Its script runs on a Linux machine there.
+    #[cfg(unix)]
     #[test]
     fn a_built_venv_runs_in_a_setup_there() {
         let t = Temp::new();
@@ -1828,6 +1829,8 @@ mod tests {
         assert!(standing(&f, Some("m1")).is_some());
     }
 
+    // Builds a venv the Unix way, with python3.
+    #[cfg(unix)]
     #[test]
     fn a_setup_here_builds_what_main_lacks_once() {
         let t = Temp::new();
@@ -2167,6 +2170,8 @@ mod tests {
         assert_eq!(swap("nothing"), None);
     }
 
+    // Reads /proc.
+    #[cfg(unix)]
     #[test]
     fn a_command_past_its_time_dies_with_what_it_started() {
         let t = Temp::new();
@@ -2203,6 +2208,8 @@ mod tests {
         let run = |c: &str| shell(c, &t.0, "f", Stdio::null(), Stdio::null(), TIMEOUT);
         assert!(run("true").passed());
         assert_eq!(run("exit 4"), Exit::Code(4));
+        // Windows has no signals to die of.
+        #[cfg(unix)]
         assert_eq!(run("kill -9 $$"), Exit::Code(137));
         let gone = shell(
             "true",

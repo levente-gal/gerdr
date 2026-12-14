@@ -283,10 +283,11 @@ pub fn apply(
         said.join(" and ")
     };
     let top = runner::run(root, &["rev-parse", "--show-toplevel"], Reach::Read).ok();
-    let same = |a: &Path, b: &Path| match (a.canonicalize(), b.canonicalize()) {
-        (Ok(a), Ok(b)) => a == b,
-        _ => a == b,
-    };
+    let same =
+        |a: &Path, b: &Path| match (crate::sys::fs::canonical(a), crate::sys::fs::canonical(b)) {
+            (Ok(a), Ok(b)) => a == b,
+            _ => a == b,
+        };
     let is_top = top.is_some_and(|t| same(Path::new(t.trim()), root));
     if !is_top {
         return Ok(Some(format!(

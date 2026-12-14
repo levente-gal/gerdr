@@ -974,7 +974,8 @@ mod tests {
         );
         all.extend(review_vars(&reviewed(), None));
         let text = prompts::render_builtin("ai-review", &all).unwrap();
-        assert!(text.contains("/d/review.json") && text.contains("by design"));
+        let file = std::path::Path::new("/d").join("review.json");
+        assert!(text.contains(&file.display().to_string()) && text.contains("by design"));
         assert!(!text.contains("didn't change since"), "{text}");
     }
 

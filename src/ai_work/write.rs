@@ -74,7 +74,7 @@ pub fn open_append(path: &Path) -> io::Result<File> {
 pub fn atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     static N: AtomicU64 = AtomicU64::new(0);
     let target = match std::fs::symlink_metadata(path) {
-        Ok(m) if m.file_type().is_symlink() => std::fs::canonicalize(path).ok(),
+        Ok(m) if m.file_type().is_symlink() => crate::sys::fs::canonical(path).ok(),
         _ => None,
     };
     let path = target.as_deref().unwrap_or(path);

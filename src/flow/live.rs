@@ -544,6 +544,8 @@ mod tests {
         );
     }
 
+    // The desktop and its apps are Linux only.
+    #[cfg(unix)]
     #[test]
     fn a_session_nothing_listens_for_is_heard_and_let_go_when_taken() {
         let dir = TempDir::new();

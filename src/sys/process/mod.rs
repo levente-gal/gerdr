@@ -338,11 +338,19 @@ pub fn holds_open(pid: Pid, path: &Path) -> bool {
 
 /// When process `pid` started, by the wall clock.
 pub fn started_at(pid: Pid) -> Option<SystemTime> {
-    let ticks = start_time(pid.0)?;
-    let booted = crate::sys::host::boot_time()?;
-    let per_second = crate::sys::host::clock_ticks();
-    let since_boot = Duration::from_millis(ticks * 1000 / per_second.max(1));
-    Some(SystemTime::UNIX_EPOCH + Duration::from_secs(booted) + since_boot)
+    // Windows counts its start times from 1601, not from boot.
+    #[cfg(windows)]
+    {
+        imp::started_at(pid)
+    }
+    #[cfg(not(windows))]
+    {
+        let ticks = start_time(pid.0)?;
+        let booted = crate::sys::host::boot_time()?;
+        let per_second = crate::sys::host::clock_ticks();
+        let since_boot = Duration::from_millis(ticks * 1000 / per_second.max(1));
+        Some(SystemTime::UNIX_EPOCH + Duration::from_secs(booted) + since_boot)
+    }
 }
 
 /// `bytes`, split at NUL bytes, the empty parts left out.

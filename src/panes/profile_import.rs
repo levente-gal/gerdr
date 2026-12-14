@@ -791,6 +791,8 @@ mod tests {
         std::fs::remove_dir_all(&home).unwrap();
     }
 
+    // The desktop and its apps are Linux only.
+    #[cfg(unix)]
     #[test]
     fn a_vs_code_running_in_a_project_is_refused() {
         let home = scratch("vs-code-busy");

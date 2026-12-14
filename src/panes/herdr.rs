@@ -143,7 +143,7 @@ fn link_config(link: &Path, config: &Path) -> std::io::Result<()> {
     if let Some(parent) = link.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    match std::fs::remove_file(link) {
+    match crate::sys::fs::remove_link(link) {
         Ok(()) => {}
         Err(err) if err.kind() == ErrorKind::NotFound => {}
         Err(err) => return Err(err),
@@ -1558,6 +1558,8 @@ fn moved_pane(mut result: Value) -> Result<PaneInfo, String> {
 mod tests {
     use super::*;
 
+    // The desktop and its apps are Linux only.
+    #[cfg(unix)]
     #[test]
     fn a_cursor_pane_is_grok_when_its_program_is_groks() {
         let me = |cwd: Option<PathBuf>| Process {

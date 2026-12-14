@@ -3369,7 +3369,7 @@ impl Gerdr {
     /// Open `dir` as a project workspace (Zed on top, a terminal below) and
     /// show it. A folder already open as a project is just switched to.
     pub fn open_project(&mut self, dir: PathBuf) {
-        let dir = dir.canonicalize().unwrap_or(dir);
+        let dir = crate::sys::fs::canonical(&dir).unwrap_or(dir);
         if let Some(idx) = self
             .workspaces
             .iter()
@@ -3412,7 +3412,7 @@ impl Gerdr {
 
     /// Open a new terminal workspace in `dir` (one full-height terminal) and show it.
     pub fn open_terminal(&mut self, dir: PathBuf) {
-        let dir = dir.canonicalize().unwrap_or(dir);
+        let dir = crate::sys::fs::canonical(&dir).unwrap_or(dir);
         nav::switcher::remember(&dir);
         let ws = self.new_workspace(dir, WorkspaceKind::Terminal);
         self.workspaces.push(ws);
@@ -6475,7 +6475,7 @@ impl Gerdr {
             None if !folders.is_empty() => match last.filter(|id| !self.open_elsewhere(id)) {
                 Some(id) => id,
                 None => {
-                    let dir = folders[0].canonicalize().unwrap_or(folders[0].clone());
+                    let dir = crate::sys::fs::canonical(&folders[0]).unwrap_or(folders[0].clone());
                     let name = dir
                         .file_name()
                         .map_or("project".into(), |n| n.to_string_lossy().into_owned());

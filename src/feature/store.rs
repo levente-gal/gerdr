@@ -96,7 +96,8 @@ fn load_dir(folder: &Path) -> Result<(Vec<Feature>, usize), String> {
         Err(err) => return Err(format!("couldn't list {}: {err}", folder.display())),
     };
     // Read again: what is still wrong here is said again, the rest is gone.
-    crate::problems::clear_under(FILE_PROBLEMS, &format!("{}/", folder.display()));
+    let under = format!("{}{}", folder.display(), std::path::MAIN_SEPARATOR);
+    crate::problems::clear_under(FILE_PROBLEMS, &under);
     let mut features = Vec::new();
     let mut moved = 0;
     let mut written = Vec::new();

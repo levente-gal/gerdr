@@ -178,7 +178,10 @@ mod tests {
         run("echo hi && pwd > here", &tmp.0, &log, LONG).unwrap();
         assert_eq!(std::fs::read_to_string(&log).unwrap(), "hi\n");
         let here = std::fs::read_to_string(tmp.0.join("here")).unwrap();
-        assert_eq!(Path::new(here.trim()), tmp.0.canonicalize().unwrap());
+        assert_eq!(
+            Path::new(here.trim()),
+            crate::sys::fs::canonical(&tmp.0).unwrap()
+        );
     }
 
     #[test]

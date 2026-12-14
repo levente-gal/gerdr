@@ -1,2 +1,9 @@
 # Tests may unwrap: a panic there fails only the test.
 allow-unwrap-in-tests = true
+
+# On Windows these give `\\?\C:\x`, which git can't take: use
+# `sys::fs::canonical`.
+disallowed-methods = [
+    { path = "std::fs::canonicalize", reason = "use sys::fs::canonical" },
+    { path = "std::path::Path::canonicalize", reason = "use sys::fs::canonical" },
+]

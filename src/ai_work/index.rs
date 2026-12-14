@@ -11,7 +11,7 @@
 use std::{
     collections::BTreeMap,
     io::{Read as _, Seek as _, SeekFrom},
-    path::{Path, PathBuf},
+    path::{MAIN_SEPARATOR, Path, PathBuf},
     time::{Duration, UNIX_EPOCH},
 };
 
@@ -281,7 +281,7 @@ pub fn prune(conn: &mut Connection) -> Result<usize, String> {
             slug: slug.clone(),
             dir: Path::new(dir),
         };
-        wipe(&tx, &f, &format!("{dir}/")).map_err(fail)?;
+        wipe(&tx, &f, &under(Path::new(dir))).map_err(fail)?;
     }
     tx.commit().map_err(fail)?;
     Ok(gone.len())
@@ -297,7 +297,7 @@ pub fn forget(conn: &mut Connection, project: &str, slug: &str, dir: &Path) -> R
         slug: slug.to_owned(),
         dir,
     };
-    wipe(&tx, &f, &format!("{}/", dir.display())).map_err(fail)?;
+    wipe(&tx, &f, &under(dir)).map_err(fail)?;
     tx.commit().map_err(fail)
 }
 
@@ -405,6 +405,11 @@ fn replaced(path: &Path, read: Read) -> bool {
     at.is_err() || last[0] != b'\n'
 }
 
+/// What the paths of the files under folder `dir` start with, as kept.
+fn under(dir: &Path) -> String {
+    format!("{}{MAIN_SEPARATOR}", dir.display())
+}
+
 /// Take in feature folder `dir`: the number of new lines.
 fn ingest_dir(tx: &Transaction, dir: &Path) -> rusqlite::Result<usize> {
     let Some((project, slug)) = names(dir) else {
@@ -412,7 +417,7 @@ fn ingest_dir(tx: &Transaction, dir: &Path) -> rusqlite::Result<usize> {
     };
     let feature = Feature { project, slug, dir };
     let f = &feature;
-    let prefix = format!("{}/", dir.display());
+    let prefix = under(dir);
     let files = events_files(dir);
 
     // A file read before that went, shrank or changed under what was read:
@@ -437,11 +442,11 @@ fn ingest_dir(tx: &Transaction, dir: &Path) -> rusqlite::Result<usize> {
         }
     }
     let is_events = |p: &str| {
-        let name = p.rsplit('/').next().unwrap_or_default();
+        let name = p.rsplit(MAIN_SEPARATOR).next().unwrap_or_default();
         name.starts_with("events-") && name.ends_with(".jsonl")
     };
     let reset = (known.iter())
-        .filter(|(p, _)| is_events(p) && !p[prefix.len()..].contains('/'))
+        .filter(|(p, _)| is_events(p) && !p[prefix.len()..].contains(MAIN_SEPARATOR))
         .any(|(p, read)| replaced(Path::new(p), *read));
     if reset {
         tracing::info!(
@@ -1496,7 +1501,7 @@ mod tests {
         let read: i64 = conn
             .query_row(
                 "SELECT count(*) FROM ingest WHERE path LIKE ?1",
-                [format!("{}/%", b.display())],
+                [format!("{}{}%", b.display(), std::path::MAIN_SEPARATOR)],
                 |r| r.get(0),
             )
             .unwrap();
@@ -1920,7 +1925,7 @@ mod tests {
         let path: String = conn
             .query_row("SELECT transcript FROM sessions", [], |r| r.get(0))
             .unwrap();
-        assert!(path.ends_with("sessions/claude-s1/transcript.jsonl.zst"));
+        assert!(Path::new(&path).ends_with("sessions/claude-s1/transcript.jsonl.zst"));
 
         // Unchanged: not read again; a new run of it: split again.
         assert_eq!(ingest(&mut conn, std::slice::from_ref(&dir)), Ok(0));

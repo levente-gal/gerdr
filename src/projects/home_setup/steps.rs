@@ -569,6 +569,8 @@ mod tests {
     use crate::projects::fixtures::TempDir;
     use crate::projects::home_setup::Entry;
 
+    // Windows refuses some of these file names.
+    #[cfg(unix)]
     #[test]
     fn what_is_not_ticked_is_ignored_whatever_its_name() {
         let tmp = TempDir::new();
@@ -624,6 +626,8 @@ mod tests {
         }
     }
 
+    // Written with Unix paths.
+    #[cfg(unix)]
     #[test]
     fn a_plan_that_reaches_out_of_the_home_is_refused() {
         let good = plan(Path::new("/w/shop"));

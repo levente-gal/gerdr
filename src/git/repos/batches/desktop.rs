@@ -1346,7 +1346,7 @@ impl Gerdr {
             .flat_map(|(_, dir)| crate::panes::launch::zed_roots(dir))
             .collect();
         let docs = feature.dir.join(crate::feature::layout::DOCS_LINK);
-        roots.extend(std::fs::canonicalize(docs).ok());
+        roots.extend(crate::sys::fs::canonical(&docs).ok());
         roots
     }
 

@@ -55,7 +55,7 @@ fn dirs(project: &Project) -> Vec<PathBuf> {
 }
 
 fn real(path: &Path) -> PathBuf {
-    path.canonicalize().unwrap_or_else(|_| path.to_owned())
+    crate::sys::fs::canonical(path).unwrap_or_else(|_| path.to_owned())
 }
 
 /// Whether `dir` is too much to be a home: the user's whole home folder.

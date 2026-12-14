@@ -424,6 +424,8 @@ mod tests {
         assert_eq!(shell_quote(""), "''");
     }
 
+    // The desktop and its apps are Linux only.
+    #[cfg(unix)]
     #[test]
     fn entries() {
         let desktops = ["gnome".to_owned()];
