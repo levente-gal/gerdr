@@ -505,7 +505,7 @@ pub(super) fn stage_page(
     let mut page = StagePage {
         primary: None,
         menu: (actions.iter().enumerate())
-            .filter(|(_, (b, o))| in_menu(b, o))
+            .filter(|(_, (b, o))| in_menu(feature, b, o))
             .map(|(i, _)| i)
             .collect(),
         title,
@@ -594,10 +594,12 @@ fn next_section(
 /// Whether a page's button is a rare one, a row of the tab's `⋯` menu rather
 /// than a button on the page: starting over, setting up again, the project's
 /// commands (unless the page wants them), a stopped sandbox's removal. A
-/// running sandbox's Reset data stays on the page, tried between runs.
-fn in_menu(button: &PageButton, outcome: &PanelOutcome) -> bool {
+/// running sandbox's Reset data stays on the page, tried between runs; so
+/// does Set up again after a failed setup: it is the way out.
+fn in_menu(feature: &Feature, button: &PageButton, outcome: &PanelOutcome) -> bool {
     match outcome {
-        PanelOutcome::StartOver(_) | PanelOutcome::SetUp | PanelOutcome::RemoveSandbox => true,
+        PanelOutcome::SetUp => !(feature.setup.as_ref()).is_some_and(|run| run.failed.is_some()),
+        PanelOutcome::StartOver(_) | PanelOutcome::RemoveSandbox => true,
         PanelOutcome::OwnChecks => true,
         PanelOutcome::EditCommands(_) => button.style == ButtonStyle::Quiet,
         _ => false,

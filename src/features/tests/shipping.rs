@@ -1102,7 +1102,7 @@ fn a_running_build_shows_its_agent_then_its_milestones() {
         (NodeMark::Waiting, "milestone 1/3")
     );
     // Its setup goes last, its failure said by the status at the top;
-    // Set up again is a rare one, a row of the `⋯` menu.
+    // Set up again, the way out, is beside it on the page, not in `⋯`.
     f.setup = Some(feature::setup::SetupRun {
         started: 1_000,
         finished: Some(1_100),
@@ -1110,8 +1110,9 @@ fn a_running_build_shows_its_agent_then_its_milestones() {
         ..Default::default()
     });
     let page = stage_page(&f, Stage::Build, &state, &actions, 2_000);
+    let set_up = (actions.iter()).position(|(_, o)| *o == PanelOutcome::SetUp);
     assert!(
-        (page.menu.iter()).any(|&b| actions[b].1 == PanelOutcome::SetUp),
+        set_up.is_some_and(|b| !page.menu.contains(&b)),
         "{:?}",
         page.menu
     );
@@ -1131,14 +1132,19 @@ fn a_running_build_shows_its_agent_then_its_milestones() {
     let tab = tab.on_rail();
     assert!((page.menu.iter()).all(|&b| tab.chord_of(&actions[b].1).is_some()));
     assert_eq!(
-        page.sections.last(),
-        Some(&lines(
-            "Setup",
-            vec![line(
-                "failed: api: `npm ci` exited with 1",
-                CheckTone::Failed
-            )]
-        ))
+        page.sections[page.sections.len() - 2..],
+        [
+            lines(
+                "Setup",
+                vec![line(
+                    "failed: api: `npm ci` exited with 1",
+                    CheckTone::Failed
+                )]
+            ),
+            PageSection::Toolbar {
+                groups: vec![(String::new(), vec![set_up.unwrap()])]
+            }
+        ]
     );
     assert!(matches!(page.sections[0], PageSection::Agent { .. }));
     assert_eq!(page.status.map(|s| s.tone), Some(CheckTone::Failed));
