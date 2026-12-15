@@ -208,31 +208,33 @@ body > header [aria-current="page"].quiet-chip { background: var(--selected); }
 #side .space-link .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #side li.space.closed .space-link .name { color: var(--quiet); font-weight: 500; }
 #side .space-link .state { font-size: var(--fs-small); font-weight: 400; }
-/* Its repository: a light card opening it on the Git page; only the branch
-   checked out here is blue, and what is said of it is smaller. */
-#side .git-card {
-  position: relative; margin: 2px var(--row-inset) 4px 30px; padding: 4px 8px 5px; font-size: var(--fs-small);
+/* Its repository: only the branch checked out here is blue, and what is
+   said of it is smaller. Its CI is a light card opening it on GitHub. */
+#side .space-git { margin: 1px var(--row-inset) 2px 32px; font-size: var(--fs-small); }
+#side .gh-card {
+  position: relative; margin: 3px var(--row-inset) 4px 30px; padding: 3px 8px 4px; font-size: var(--fs-small);
   background: color-mix(in srgb, var(--sidebar) 50%, var(--card)); border: 1px solid var(--line-soft); border-radius: var(--card-radius);
 }
-#side .git-card:hover { background: color-mix(in srgb, var(--sidebar) 30%, var(--element)); }
-#side .git-card .open { position: absolute; inset: 0; border-radius: inherit; }
-#side .git-card .open:focus-visible { outline: 1.5px solid var(--accent); outline-offset: -1px; }
-/* A row wraps before its branch is cut: only a branch too long alone ends in "…". */
+#side .gh-card:hover { background: color-mix(in srgb, var(--sidebar) 30%, var(--element)); }
+#side .gh-card .open { position: absolute; inset: 0; border-radius: inherit; }
+#side .gh-card .open:focus-visible { outline: 1.5px solid var(--accent); outline-offset: -1px; }
 #side .git, #side .ci, #side .worktrees li { display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px; min-width: 0; }
-#side .ci { gap: 3px 6px; margin-top: 3px; }
+#side .ci { gap: 3px 6px; }
+#side .ci + .ci { margin-top: 3px; }
 #side .git .icon { flex: none; color: var(--accent); }
-#side .git-card .branch { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#side .git-card .branch.head { color: var(--accent); font-weight: 550; }
-#side .git-card .meta { flex: none; color: var(--quiet); font-size: var(--fs-tiny); white-space: nowrap; }
+#side .branch { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#side .branch.head { color: var(--accent); font-weight: 550; }
+#side .space-git .meta, #side .gh-card .meta { flex: none; color: var(--quiet); font-size: var(--fs-tiny); white-space: nowrap; }
 #side .changed { flex: none; color: var(--wait); font-size: var(--fs-tiny); }
 #side .worktrees { margin-top: 1px; padding-left: 20px; }
 #side .ci .icon { color: var(--quiet); }
 #side .ci .chip {
-  position: relative; z-index: 1; display: inline-flex; align-items: center; gap: 4px; max-width: 100%; min-width: 0;
+  position: relative; z-index: 1; display: inline-block; max-width: 100%; min-width: 0;
   color: inherit; text-decoration: none; padding: 0 6px; border-radius: 999px; background: var(--element); font-size: var(--fs-tiny);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 #side .ci .chip:hover { color: var(--text); }
+#side .ci .chip .dot { vertical-align: 1px; }
 
 /* Its agents: a light card each, its chat's title cut short. */
 #side .agents { margin: 3px var(--row-inset) 0 30px; display: flex; flex-direction: column; gap: 3px; }
