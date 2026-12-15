@@ -876,7 +876,7 @@ fn space_git(status: Option<&GitStatus>, ci: Option<&RepoCi>) -> Markup {
                         span.meta title="Other worktrees" { "+" (s.worktrees.len()) (if s.worktrees.len() == 1 { " worktree" } else { " worktrees" }) }
                     }
                 }
-                @let needing: Vec<_> = s.worktrees.iter().filter(|w| w.needs_attention()).collect();
+                @let needing: Vec<_> = s.worktrees.iter().filter(|w| worktree_tag(w).is_some() || w.dirty).collect();
                 @if !needing.is_empty() {
                     ul.worktrees {
                         @for w in needing.iter().take(WORKTREE_LINES) {
@@ -884,7 +884,7 @@ fn space_git(status: Option<&GitStatus>, ci: Option<&RepoCi>) -> Markup {
                             li {
                                 span.branch title=(branch) { (branch) }
                                 @if w.dirty { span.changed title="Uncommitted changes" { "●" } }
-                                @if let Some(tag) = w.attention_tag() { span.meta { (tag) } }
+                                @if let Some(tag) = worktree_tag(w) { span.meta { (tag) } }
                             }
                         }
                         @if needing.len() > WORKTREE_LINES {
@@ -916,9 +916,22 @@ fn space_git(status: Option<&GitStatus>, ci: Option<&RepoCi>) -> Markup {
                         }
                     }
                 }
-                @if ci.other_prs > 0 { p.meta { "+" (ci.other_prs) " PRs" } }
+                @if ci.other_prs > 0 { p.meta { "+" (ci.other_prs) (if ci.other_prs == 1 { " PR" } else { " PRs" }) } }
             }
         }
+    }
+}
+
+/// What sets a worktree apart in the sidebar, besides its changes (its
+/// dot): gone, or merged and so safe to remove. Unmerged is the usual
+/// state of a worktree at work, so it says nothing.
+fn worktree_tag(w: &crate::git::Worktree) -> Option<&'static str> {
+    if w.gone {
+        Some("gone")
+    } else if w.merged && !w.main {
+        Some("merged")
+    } else {
+        None
     }
 }
 
@@ -1075,29 +1088,49 @@ fn run_tab(place: &Place, space: &Space, standing: &Value) -> Markup {
                 button type="button" title="Stops every run command of the project"
                     data-on:click=(post("stop", "")) { "Stop all" }
             }
-            ul.runs {
-                @for c in &mine {
-                    @let cid = text(&c["id"]);
-                    @let (word, class) = state_word(c);
-                    li {
-                        span.repo.quiet { (text(&c["repo"])) }
-                        a.command href=(place.with(Some(Tab::Console(cid.to_owned()))).path()) title="Open its console" {
-                            code { (text(&c["command"])) }
-                        }
-                        @if c["on"] == false { span.quiet { " off" } }
-                        span class=(format!("state {class}")) { (word) }
-                        @if c["state"] == "elsewhere" {
-                        } @else if matches!(text(&c["state"]), "running" | "starting") {
-                            button type="button" data-on:click=(post("stop", cid)) { "Stop" }
-                            button type="button" data-on:click=(post("restart", cid)) { "Restart" }
-                        } @else {
-                            button type="button" data-on:click=(post("start", cid)) { "Start" }
+            // A repository's commands under its name, in the order given.
+            @for repo in repos(&mine) {
+                section.run-repo {
+                    h3 { (repo) }
+                    ul.runs {
+                        @for c in mine.iter().filter(|c| text(&c["repo"]) == repo) {
+                            @let cid = text(&c["id"]);
+                            @let (word, class) = state_word(c);
+                            li {
+                                a.command href=(place.with(Some(Tab::Console(cid.to_owned()))).path()) title="Open its console" {
+                                    code { (text(&c["command"])) }
+                                }
+                                @if c["on"] == false { span.quiet { "off" } }
+                                span class=(format!("state {class}")) { (word) }
+                                // Said on every row: quiet, words only.
+                                span.acts {
+                                    @if c["state"] == "elsewhere" {
+                                    } @else if matches!(text(&c["state"]), "running" | "starting") {
+                                        button.quiet type="button" data-on:click=(post("stop", cid)) { "Stop" }
+                                        button.quiet type="button" data-on:click=(post("restart", cid)) { "Restart" }
+                                    } @else {
+                                        button.quiet type="button" data-on:click=(post("start", cid)) { "Start" }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
         }
     }
+}
+
+/// The repositories of `commands`, each once, in the order they come.
+fn repos<'a>(commands: &[&'a Value]) -> Vec<&'a str> {
+    let mut seen: Vec<&str> = Vec::new();
+    for c in commands {
+        let repo = text(&c["repo"]);
+        if !seen.contains(&repo) {
+            seen.push(repo);
+        }
+    }
+    seen
 }
 
 /// How a run command does, in words, and its style.
@@ -1502,7 +1535,7 @@ mod tests {
             branch: Some("main".into()),
             ahead: 2,
             dirty: true,
-            worktrees: vec![worktree("feat/<x>", false), worktree("done", true)],
+            worktrees: vec![worktree("feat/<x>", false), worktree("done/<y>", true)],
             ..GitStatus::default()
         };
         let row = |subject, group, link: &str| CiRow {
@@ -1532,11 +1565,11 @@ mod tests {
         assert!(html.contains(r#"<div class="gh-card"><a class="open" href="https://github.com/o/r""#), "{html}");
         assert!(!html.contains("git-card") && !html.contains("/git?"), "{html}");
         assert!(html.contains(r#"<span class="branch head" title="main">main</span>"#), "{html}");
-        assert!(html.contains(r#"<span class="branch" title="feat/&lt;x&gt;">"#), "{html}");
         assert!(html.contains("↑2") && html.contains("+2 worktrees"), "{html}");
-        // Only the unmerged worktree needs a look; its name is escaped.
-        assert!(html.contains("feat/&lt;x&gt;") && html.contains("unmerged"), "{html}");
-        assert!(!html.contains(">done<"), "{html}");
+        // Only the merged worktree stands out, safe to remove, its name
+        // escaped; the unmerged one at work says nothing.
+        assert!(html.contains(r#"<span class="branch" title="done/&lt;y&gt;">"#) && html.contains(">merged<"), "{html}");
+        assert!(!html.contains("feat/&lt;x&gt;") && !html.contains("unmerged"), "{html}");
         assert!(html.contains(r#"href="https://github.com/o/r/actions/runs/1""#), "{html}");
         assert!(!html.contains("javascript:"), "{html}");
         assert!(html.contains("Review") && html.contains("#7") && html.contains("dot failed"), "{html}");
@@ -1603,6 +1636,8 @@ mod tests {
         let place = Place { project: "p".into(), workspace: Some("g1".into()), tab: None, ..Place::default() };
         let html = run_tab(&place, &home, &standing).into_string();
         assert!(html.contains("make &lt;run&gt;"), "{html}");
+        // The repository's name once, over its commands.
+        assert_eq!(html.matches("<h3>api</h3>").count(), 1, "{html}");
         assert!(html.contains("href=\"/p/p/g1/console/c1\""), "{html}");
         assert!(html.contains("@post('/p/p/run?what=restart&amp;only=c1')"), "{html}");
         assert!(html.contains("@post('/p/p/run?what=start&amp;only=c2')"), "{html}");

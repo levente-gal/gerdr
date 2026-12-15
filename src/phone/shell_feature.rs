@@ -313,9 +313,14 @@ fn pick(b: &Value) -> Markup {
 }
 
 fn row(bs: &Value) -> Markup {
+    let bs = list(bs);
+    // A choice (Same or Fresh agent) is a row of picks, the taken one lit.
+    let picks = bs.iter().any(|b| b["pick"] == true);
     html! {
-        @if !list(bs).is_empty() {
-            div.buttons { @for b in list(bs) { (button(b, "")) } }
+        @if picks {
+            div.buttons.picks { @for b in bs { (pick(b)) } }
+        } @else if !bs.is_empty() {
+            div.buttons { @for b in bs { (button(b, "")) } }
         }
     }
 }
@@ -995,6 +1000,18 @@ pub(super) fn act(project: &str, query: &str, body: &[u8]) -> super::Reply {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_choice_shows_as_picks_the_taken_one_lit_not_primary() {
+        let same = json!({ "label": "Same agent", "id": "FreshFixes(false)", "primary": true, "off": true, "pick": true });
+        let fresh = json!({ "label": "Fresh agent", "id": "FreshFixes(true)", "primary": false, "off": false, "pick": true });
+        let html = row(&json!([same, fresh])).into_string();
+        assert!(html.starts_with(r#"<div class="buttons picks">"#), "{html}");
+        assert!(html.contains(r#"class="pick lit""#) && !html.contains("primary"), "{html}");
+        // Plain buttons stay a plain row.
+        let plain = row(&json!([{ "label": "Fix all open", "id": "x", "primary": true }])).into_string();
+        assert!(plain.starts_with(r#"<div class="buttons"><button class="primary""#), "{plain}");
+    }
 
     fn agent_path(p: &str) -> String {
         format!("/agent/{p}")
