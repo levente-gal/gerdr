@@ -128,6 +128,10 @@ _Avoid_: ACP client (gerdr's chat isn't one), bridge.
 **Grok**: the agent CLI (`grok`) Cursor's update switched `cursor-agent` to: Cursor's agent underneath, signed in to Cursor, its chats in `~/.grok/agent-host/sessions/<id>/session.sqlite`. An agent of its own in gerdr (`AgentKind::Grok`), beside Cursor; while `cursor-agent` leads into `~/.grok`, Cursor counts as not installed.
 _Avoid_: Grok CLI as a name for xAI's own CLI, Cursor (for a chat Grok ran).
 
+**Shared command**: a command leaf of a workspace's tabs in the shared project file, linked to its pane by `PaneRecord::shared`. After a reboot a workspace in the file starts only these, typing the file's line in the workspace's folder. A pane with no leaf there is an **extra pane**: it keeps its layout and last command, but nothing starts in it. See ADR 0028.
+
+**Last command**: the last command a terminal pane ran (`PaneRecord::last`), kept after it ends and after a gerdr restart until the pane closes. The pane's Restart button reruns it. Agents and full-screen programs (editors, pagers) don't count. See ADR 0028.
+
 **Run command**: a command of a project's settings (`workflow.run`), by repository. A sandbox runs them from a feature's worktrees; the flow daemon runs them from the main worktrees, each in a console of its own, asked by a window or a browser. See ADR 0025.
 
 **Run workspace**: the herdr workspace "Run" where the flow daemon runs a project's run commands, one console each. Both the desktop and the web start and stop them there.

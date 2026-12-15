@@ -9,37 +9,15 @@ use crate::{
 };
 
 impl Gerdr {
-    /// Restart workspace `w`'s commands (see `workspace_restarts`): the
-    /// ones chosen before, or ask which once a new one comes (see `plan`).
+    /// Ask which of workspace `w`'s commands (see `workspace_restarts`) to
+    /// restart, each checked as chosen before (ADR 0028).
     pub fn restart_workspace(&mut self, w: usize) {
         let restarts = self.workspace_restarts(w);
         if restarts.is_empty() {
             return self.show_notice("Nothing to restart in this workspace".into());
         }
         let commands: Vec<&str> = restarts.iter().map(|(_, c)| c.command.as_str()).collect();
-        match plan(&commands, self.restart_choices(w)) {
-            // None picked to run again: asked which, rather than nothing.
-            Plan::Run(chosen) if chosen.is_empty() => self.choose_restarts(w),
-            Plan::Run(chosen) => {
-                let picked = chosen.into_iter().map(|i| restarts[i].clone()).collect();
-                self.restart_commands(picked);
-            }
-            Plan::Ask(checks) => self.open_restart(w, restarts, checks),
-        }
-    }
-
-    /// Ask which of workspace `w`'s commands restarting it runs again,
-    /// as chosen before.
-    pub fn choose_restarts(&mut self, w: usize) {
-        let restarts = self.workspace_restarts(w);
-        if restarts.is_empty() {
-            return self.show_notice("Nothing to restart in this workspace".into());
-        }
-        let commands: Vec<&str> = restarts.iter().map(|(_, c)| c.command.as_str()).collect();
-        let checks = match plan(&commands, self.restart_choices(w)) {
-            Plan::Ask(checks) => checks,
-            Plan::Run(chosen) => (0..restarts.len()).map(|i| chosen.contains(&i)).collect(),
-        };
+        let checks = checks(&commands, self.restart_choices(w));
         self.open_restart(w, restarts, checks);
     }
 

@@ -20,6 +20,7 @@ pub(crate) mod list;
 pub(crate) mod lock;
 pub(crate) mod menu;
 pub(crate) mod quit;
+pub(crate) mod reboot;
 #[cfg(feature = "desktop")]
 pub(crate) mod records;
 #[cfg(feature = "desktop")]
@@ -611,8 +612,8 @@ pub struct WorkspaceRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub side: Option<bool>,
     /// Whether restarting the workspace runs each command again, as the
-    /// user chose: asked again only once a new command comes (see
-    /// `restart::plan`).
+    /// user last chose: which rows its restart dialog checks (see
+    /// `restart::checks`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub restart_choices: Vec<RestartChoice>,
     /// Added from a browser: no window opened it yet. The first to show its
@@ -698,10 +699,14 @@ pub struct PaneRecord {
     /// now, as that changes when a script execs or ends.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shared: Option<String>,
+    /// The last command that ran here, kept after it ends and after a
+    /// gerdr restart, until the pane closes: what its Restart button runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last: Option<Captured>,
 }
 
 /// A pane's foreground command, as read from herdr and `/proc`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Captured {
     pub command: String,
     pub cwd: Option<PathBuf>,
@@ -2610,6 +2615,7 @@ mod tests {
                         env: vec![("VIRTUAL_ENV".into(), "/v".into())],
                         skip: vec!["rm -rf build".into()],
                         shared: None,
+                        last: None,
                     }],
                     folded: None,
                     side: None,

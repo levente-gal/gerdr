@@ -962,6 +962,19 @@ fn find_pane_record<'a>(
     })
 }
 
+/// What a reboot didn't start again in shared workspace `name`: the
+/// `commands` that ran in its extra panes.
+fn extra_notice(name: &str, commands: &[String]) -> String {
+    let (it, adds) = match commands {
+        [_] => ("it isn't", "adds it"),
+        _ => ("they aren't", "adds them"),
+    };
+    format!(
+        "Not started again in \u{201c}{name}\u{201d}, as {it} in the shared file: {} · Port to shared {adds}",
+        commands.join(", ")
+    )
+}
+
 /// Whether process group `group` still has processes.
 fn group_alive(group: i32) -> bool {
     sys::process::group_exists(Pid(group as u32))
@@ -1667,7 +1680,7 @@ impl Gerdr {
     }
 
     /// The shown project's record of herdr workspace `herdr_id`.
-    fn herdr_record(&self, herdr_id: &str) -> Option<&WorkspaceRecord> {
+    pub(crate) fn herdr_record(&self, herdr_id: &str) -> Option<&WorkspaceRecord> {
         let project = self.projects.project(self.project.as_deref()?)?;
         project.herdr_record(herdr_id)
     }
@@ -1916,6 +1929,15 @@ impl Gerdr {
     /// get their venv. A pane is found in the records by its id, else by its
     /// place in the workspace.
     fn replay(&mut self, workspaces: &[panes::herdr::WorkspaceInfo]) {
+        // A workspace in the shared file starts only its shared commands
+        // (ADR 0028).
+        let home = self.sides_home();
+        let file = home.as_deref().and_then(|home| {
+            projects::shared::read(home)
+                .inspect_err(|err| tracing::warn!("{err}"))
+                .ok()
+                .flatten()
+        });
         let Some(herdr) = self.session.herdr.as_mut() else {
             return;
         };
@@ -1931,11 +1953,15 @@ impl Gerdr {
             .map(projects::run_commands::mains)
             .unwrap_or_default();
         let mut left_out = false;
+        let mut extras = Vec::new();
         for ws in workspaces {
             let order = herdr.tab_list(&ws.workspace_id).unwrap_or_default();
             let panes = herdr.pane_list(&ws.workspace_id).unwrap_or_default();
             let live: HashSet<&str> = panes.iter().map(|p| p.pane_id.as_str()).collect();
             let record = project.and_then(|p| p.herdr_record(&ws.workspace_id));
+            let shared = (record.zip(file.as_ref()).zip(home.as_deref()))
+                .and_then(|((r, file), home)| projects::reboot::shared_commands(file, r, home));
+            let mut extra = Vec::new();
             for pane in &panes {
                 let tab = order.iter().position(|t| *t == pane.tab_id).unwrap_or(0);
                 let index = panes
@@ -1951,8 +1977,31 @@ impl Gerdr {
                 let found = record
                     .and_then(|r| find_pane_record(&r.panes, &pane.pane_id, tab, index, &live));
                 let pane_cwd = pane.cwd.clone().unwrap_or_else(|| ws_dir.clone());
-                let cd = found.and_then(|r| r.cwd.clone());
-                let mut command = found.and_then(|r| r.restart_command()).map(str::to_owned);
+                let mut cd = found.and_then(|r| r.cwd.clone());
+                // A sandbox's env means nothing in a pane outside it.
+                let mut captured_env = found
+                    .filter(|r| !r.in_sandbox())
+                    .map(|r| r.env.clone())
+                    .unwrap_or_default();
+                use projects::reboot::Reboot;
+                let reboot = found.map_or(Reboot::Nothing, |r| {
+                    projects::reboot::after_reboot(r, shared.as_deref())
+                });
+                let mut command = match reboot {
+                    Reboot::Runs { command, shared } => {
+                        // The file's line, typed as a person would there.
+                        if shared {
+                            cd = Some(ws_dir.clone());
+                            captured_env.clear();
+                        }
+                        Some(command.to_owned())
+                    }
+                    Reboot::Extra(command) => {
+                        extra.push(chrome::command_line(command).unwrap_or(command.to_owned()));
+                        None
+                    }
+                    Reboot::Skipped(_) | Reboot::Nothing => None,
+                };
                 if let Some(line) = &command {
                     let at = cd.as_ref().unwrap_or(&pane_cwd);
                     let at = crate::sys::fs::canonical(at).unwrap_or_else(|_| at.clone());
@@ -1968,14 +2017,14 @@ impl Gerdr {
                     pane_cwd,
                     ws_dir,
                     venv: record.map(|r| r.venv.clone()).unwrap_or_default(),
-                    // A sandbox's env means nothing in a pane outside it.
-                    captured_env: found
-                        .filter(|r| !r.in_sandbox())
-                        .map(|r| r.env.clone())
-                        .unwrap_or_default(),
+                    captured_env,
                     cd,
                     command,
                 });
+            }
+            if !extra.is_empty() {
+                let name = record.map_or(String::new(), |r| r.label.clone());
+                extras.push((name, extra));
             }
         }
         // What runs again is a service, should it crash before it has run
@@ -1999,6 +2048,9 @@ impl Gerdr {
             self.show_notice(format!(
                 "{name}'s run commands now run in the Run workspace"
             ));
+        }
+        for (name, commands) in extras {
+            self.show_notice(extra_notice(&name, &commands));
         }
     }
 
@@ -2157,6 +2209,35 @@ impl Gerdr {
     /// `projects::records`' to say. A round with no tabs at all says
     /// nothing: the server may be on its way down. The workspaces a
     /// restarted server brings back late have their commands run again.
+    /// Each pane's last command, from its record, for its Restart button
+    /// after a gerdr restart (ADR 0028): once, for a pane gerdr knows
+    /// nothing of yet. Not an agent's.
+    fn seed_last_commands(&mut self, now: Instant) {
+        let mut seeds = Vec::new();
+        for pane in self.session.tabs.values().flat_map(|d| &d.panes) {
+            if self.session.last_commands.contains_key(&pane.pane_id) {
+                continue;
+            }
+            let record = (self.herdr_record(&pane.workspace_id))
+                .and_then(|r| r.panes.iter().find(|r| r.pane_id == pane.pane_id));
+            let Some(mut last) = record.and_then(|r| r.last.clone()) else {
+                continue;
+            };
+            if pane.agent.is_some()
+                || agents::cli::runs_agent(&last.command, &self.settings.agent_config)
+            {
+                continue;
+            }
+            last.cwd = last.cwd.or_else(|| pane.cwd.clone());
+            let remembered = panes::control::Remembered {
+                long: false,
+                ..panes::control::Remembered::service(last, now)
+            };
+            seeds.push((pane.pane_id.clone(), remembered));
+        }
+        self.session.last_commands.extend(seeds);
+    }
+
     fn capture_commands(&mut self) {
         if self.session.tabs.is_empty() {
             return;
@@ -2165,6 +2246,7 @@ impl Gerdr {
             return;
         };
         let now = Instant::now();
+        self.seed_last_commands(now);
         let mut live: HashSet<&str> = HashSet::new();
         let mut foregrounds = HashMap::new();
         for detail in self.session.tabs.values() {
@@ -4287,33 +4369,43 @@ impl Gerdr {
     /// `Tab::restart_target`) runs again after a restart: flip it, and say
     /// so.
     fn toggle_restart(&mut self) {
+        use projects::reboot::Reboot;
         let pane = self.tab().and_then(Tab::restart_target).cloned();
-        let project = self.project.clone();
-        let record = pane
-            .as_ref()
-            .zip(project)
-            .and_then(|(pane, project)| {
-                self.projects
-                    .herdr_record_mut(&project, &pane.workspace_id)?
-                    .panes
-                    .iter_mut()
-                    .find(|r| r.pane_id == pane.pane_id)
-            })
-            .filter(|r| r.command.is_some());
-        let summary = match record {
-            None => "Nothing runs in this pane".to_owned(),
-            Some(record) => {
-                let command = record.command.clone().unwrap_or_default();
-                if let Some(i) = record.skip.iter().position(|c| *c == command) {
-                    record.skip.remove(i);
-                    format!("`{command}` runs again after a reboot")
-                } else {
-                    record.skip.push(command.clone());
-                    format!("`{command}` won't run again after a reboot · its tab shows \u{2298}")
-                }
+        // What a reboot does with it now (ADR 0028), and the toggle's change.
+        let (skip, summary) = match pane.as_ref().map(|p| self.pane_reboot(p)) {
+            Some(Reboot::Runs { command, .. }) => (
+                Some((command.to_owned(), true)),
+                format!("`{command}` won't run again after a reboot · its tab shows \u{2298}"),
+            ),
+            Some(Reboot::Skipped(command)) => (
+                Some((command.to_owned(), false)),
+                format!("`{command}` runs again after a reboot"),
+            ),
+            Some(Reboot::Extra(command)) => (
+                None,
+                format!(
+                    "`{command}` doesn't start after a reboot: it isn't in the shared file · Port to shared adds it"
+                ),
+            ),
+            Some(Reboot::Nothing) | None => {
+                (None, "Nothing here runs again after a reboot".to_owned())
             }
         };
-        self.projects.save();
+        let record = (pane.as_ref().zip(self.project.clone())).and_then(|(pane, project)| {
+            (self
+                .projects
+                .herdr_record_mut(&project, &pane.workspace_id)?
+                .panes)
+                .iter_mut()
+                .find(|r| r.pane_id == pane.pane_id)
+        });
+        if let (Some(record), Some((command, add))) = (record, skip) {
+            record.skip.retain(|c| *c != command);
+            if add {
+                record.skip.push(command);
+            }
+            self.projects.save();
+        }
         self.toast(summary, Level::Info);
     }
 
@@ -5545,11 +5637,11 @@ impl Gerdr {
                 {
                     view.status = Some(panes::herdr::AgentStatus::Blocked);
                 }
-                let record = tab.restart_target().and_then(|p| self.pane_record(p));
-                view.restart = record.and_then(|r| {
-                    let command = r.command.as_ref()?;
-                    Some(!r.skip.contains(command))
-                });
+                view.restart = match tab.restart_target().map(|p| self.pane_reboot(p)) {
+                    Some(projects::reboot::Reboot::Runs { .. }) => Some(true),
+                    Some(projects::reboot::Reboot::Skipped(_)) => Some(false),
+                    _ => None,
+                };
                 let focused = tab.focused_id().or_else(|| tab.shown().first().copied());
                 view.github = focused
                     .and_then(|id| tab.panes.iter().find(|p| p.id == id))
@@ -8092,6 +8184,16 @@ mod tests {
         assert_eq!(found("w1:p9", 0, 0), Some("w1:p1"));
         assert_eq!(found("w1:p9", 0, 1), None);
         assert_eq!(found("w1:p9", 1, 0), None);
+    }
+
+    #[test]
+    fn the_extra_notice_names_what_didnt_start() {
+        assert_eq!(
+            extra_notice("api", &["npm run worker".into()]),
+            "Not started again in \u{201c}api\u{201d}, as it isn't in the shared file: npm run worker · Port to shared adds it"
+        );
+        let two = extra_notice("api", &["a".into(), "b".into()]);
+        assert!(two.ends_with("they aren't in the shared file: a, b · Port to shared adds them"));
     }
 
     #[test]

@@ -110,7 +110,6 @@ impl Gerdr {
             MenuAction::ShareProject(id) => self.share_project(&id),
             MenuAction::CloneMissing => self.clone_missing_repos(),
             MenuAction::RestartWorkspace(w) => self.restart_workspace(w),
-            MenuAction::ChooseRestarts(w) => self.choose_restarts(w),
             MenuAction::CloseOldAgentTabs(w) => self.close_old_agent_tabs(w),
             MenuAction::NewAgent(w) => self.open_agent_picker(w),
             MenuAction::ToggleAgentsPaused => self.toggle_agents_paused(),
