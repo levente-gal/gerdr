@@ -170,6 +170,8 @@ pub(super) fn page(title: &str, init: Option<&str>, back: Option<(&str, &str)>, 
                     h1 { (title) }
                     (said_html("", "info"))
                 }
+                // Its stream sends it when it opens (shell.rs stream).
+                (super::shell::back())
                 (body)
                 div #ask {}
             }

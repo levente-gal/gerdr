@@ -3,8 +3,11 @@
 const $ = (id) => document.getElementById(id);
 
 // Gone from gerdr: the page's stream (its body's @get) failed and tries
-// again; back once it hears from it.
+// again. Each time the stream opens it sends this line again, hidden, with
+// which run of the web it is: from another run, the page reloads, as its
+// scripts are the old run's.
 const offline = $("offline");
+const run = offline?.dataset.run;
 document.addEventListener("datastar-fetch", (e) => {
   const { type, el } = e.detail || {};
   if (!offline || el !== document.body) return;
@@ -14,10 +17,12 @@ document.addEventListener("datastar-fetch", (e) => {
   } else if (type === "retries-failed") {
     offline.textContent = "Can't reach gerdr: reload the page to try again";
     offline.hidden = false;
-  } else if (type === "started") {
-    offline.hidden = true;
   }
 });
+if (offline) {
+  new MutationObserver(() => { if (offline.dataset.run !== run) location.reload(); })
+    .observe(offline, { attributes: true, attributeFilter: ["data-run"] });
+}
 
 // The agent shown works: the header says for how long, a second at a time
 // between the server's beats (its row carries the seconds it said).
@@ -72,6 +77,16 @@ function onKeyboardSoon() {
   onKeyboard();
   clearTimeout(settle);
   settle = setTimeout(onKeyboard, 350);
+}
+
+// iOS draws the caret where the box was before the dock moved it (a file
+// chip, the / list or a new line grows the dock): setting the selection
+// again draws it where the box is now.
+function recaret() {
+  const box = document.activeElement;
+  if (!box?.matches?.("gerdr-composer textarea")) return;
+  const { selectionStart: from, selectionEnd: to, selectionDirection: way } = box;
+  box.setSelectionRange(from, to, way);
 }
 
 // How high the docked box and the row over it are, for what sits above them.
@@ -177,6 +192,8 @@ if (phone) {
   addEventListener("load", () => { docked(); if (following()) toBottom(false); ends(); });
   const box = document.querySelector("gerdr-composer textarea");
   if (box) { box.rows = 1; fit(box); }
+  const dock = composer();
+  if (dock) new ResizeObserver(() => { docked(); recaret(); }).observe(dock);
 }
 
 // An open menu closes on a press outside it, or Esc.

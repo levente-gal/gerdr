@@ -1,7 +1,8 @@
 // <gerdr-composer>: the reply box of an agent tab (ADR 0027). The server
 // draws its form; this sends what is typed to `data-action` and keeps the
 // draft in the browser's storage under `data-draft` until it is sent.
-// Enter sends; Shift+Enter breaks the line. Files attached go to
+// Enter sends; Shift+Enter breaks the line. On a touch screen Enter breaks
+// the line and only the Send button sends. Files attached go to
 // `data-files` first, their paths after the words; `/` lists the agent's
 // commands (`data-commands`).
 const PIC_SIDE = 2048;
@@ -49,7 +50,7 @@ class GerdrComposer extends HTMLElement {
       this.slash();
     });
     this.box.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+      if (e.key === "Enter" && !e.shiftKey && !e.isComposing && !matchMedia("(pointer: coarse)").matches) {
         e.preventDefault();
         this.form.requestSubmit();
       }
@@ -93,17 +94,21 @@ class GerdrComposer extends HTMLElement {
     this.error.textContent = why || "";
   }
 
-  fill(text) {
+  // Words put in the box, heard as typing: kept, and the box fits them.
+  put(text) {
     this.box.value = text;
-    this.keep();
+    this.box.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+
+  fill(text) {
+    this.put(text);
     this.querySelector(".slash").hidden = true;
     this.box.focus();
   }
 
   // Words given back, ahead of those written since.
   giveBack(words) {
-    this.box.value = this.box.value.trim() ? `${words}\n\n${this.box.value}` : words;
-    this.keep();
+    this.put(this.box.value.trim() ? `${words}\n\n${this.box.value}` : words);
   }
 
   async sendNow() {
@@ -132,8 +137,7 @@ class GerdrComposer extends HTMLElement {
     send.disabled = false;
     this.say(answer.error);
     if (answer.error) return;
-    this.box.value = "";
-    this.keep();
+    this.put("");
     this.files = [];
     this.showFiles();
     this.querySelector(".slash").hidden = true;

@@ -6,7 +6,8 @@ use std::{
     collections::HashMap,
     hash::{DefaultHasher, Hash, Hasher},
     io::Write,
-    time::Duration,
+    sync::LazyLock,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use maud::{DOCTYPE, Markup, html};
@@ -31,6 +32,13 @@ pub(super) const SETTINGS_JS: &str = include_str!("../../assets/web/settings.js"
 pub(super) const NEW_JS: &str = include_str!("../../assets/web/new.js");
 pub(super) const KEYS_JS: &str = include_str!("../../assets/web/keys.js");
 pub(super) const SHELL_JS: &str = include_str!("../../assets/web/shell.js");
+
+/// This run of the web: a page drawn by another run reloads when it hears
+/// from this one, as its scripts may be another's (`back`, shell.js).
+static RUN: LazyLock<String> = LazyLock::new(|| {
+    let started = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    format!("{}-{started}", std::process::id())
+});
 
 /// The desktop's actions a wide page runs after the prefix (keys.js), in
 /// its help's order: the rest mean nothing on the web.
@@ -484,7 +492,7 @@ fn page(place: &Place, name: &str, regions: Vec<Region>) -> Markup {
                     span.grow {}
                     @if !place.mobile { button.quiet-chip type="button" data-keys-help title="Show the keys" { "Keys" } }
                 }
-                div #offline role="status" hidden {}
+                (back())
                 (said_html("", "info"))
                 @for region in regions { (region.html) }
                 div #ask {}
@@ -917,6 +925,13 @@ pub(super) fn listen(url: &str) -> String {
     format!("@get('{url}', {{retry: 'always', retryMaxCount: Infinity}})")
 }
 
+/// The line saying gerdr can't be reached (shell.js), hidden: in the page,
+/// and sent again each time its stream opens, with which run of the web
+/// this is.
+pub(super) fn back() -> Markup {
+    html! { div #offline role="status" hidden data-run=(*RUN) {} }
+}
+
 /// How a page keeps the `heard` its stream sends, for its next page.
 pub(super) const KEEP_HEARD: &str = "$heard && localStorage.setItem('gerdr-heard', $heard)";
 
@@ -948,6 +963,7 @@ pub(super) fn stream(
         said_at = said_at.max(after);
     }
     heard_to(out, said_at)?;
+    patch(out, &back().into_string())?;
     push(out, &mut sent, render())?;
     out.flush()?;
     loop {
@@ -1116,9 +1132,12 @@ mod tests {
         let out = back(Some(0));
         assert!(!out.contains("line 2<") && out.contains("line 3") && out.contains("line 7"), "{out}");
         // Up to date, or nothing heard: nothing again, and it heard all.
-        assert!(!back(Some(70)).contains("line"));
+        assert!(!back(Some(70)).contains("line "));
         let out = back(None);
-        assert!(!out.contains("line") && out.contains("id: 70\n"), "{out}");
+        assert!(!out.contains("line ") && out.contains("id: 70\n"), "{out}");
+        // Each time it opens: the line saying gerdr can't be reached, hidden,
+        // with which run of the web this is, for a page of another to reload.
+        assert!(out.contains(&format!("<div id=\"offline\" role=\"status\" hidden data-run=\"{}\">", *RUN)), "{out}");
     }
 
     #[test]

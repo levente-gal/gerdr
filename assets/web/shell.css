@@ -468,7 +468,7 @@ body.mobile #offline { top: calc(56px + env(safe-area-inset-top)); }
 body.mobile #body { display: block; overflow: visible; padding: 8px 12px 24px; }
 /* The tabs: a row of chips that scrolls sideways. */
 body.mobile #tabs { height: auto; gap: 6px; padding: 6px 12px; border: 0; background: none; }
-body.mobile #tabs .tab { min-height: 40px; padding: 0 12px; border: 1px solid var(--line-soft); border-radius: 999px; }
+body.mobile #tabs .tab { min-height: 34px; padding: 0 12px; font-size: 15px; border: 1px solid var(--line-soft); border-radius: 999px; }
 body.mobile #tabs .tab.on { margin: 0; border-color: var(--accent); background: color-mix(in srgb, var(--accent) var(--tint), var(--bg)); }
 body.mobile #tabs .tab.feature::before { display: none; }
 body.mobile #tabs .tab .num { display: none; }
@@ -487,10 +487,12 @@ body.mobile #side .agents li a { min-height: 44px; padding-left: 30px; font-size
 body.mobile #side details.features { border: 0; }
 body.mobile #side .feature-list a { min-height: 40px; display: flex; align-items: center; }
 /* The agent's page scrolls as the page: no box of its own. */
-body.mobile .agent-head, body.mobile .console-head { margin: -8px -12px 0; padding: 0 12px; }
+body.mobile .agent-head, body.mobile .console-head { margin: -8px -12px 0; padding: 0 4px 0 12px; font-size: 14px; }
+body.mobile .agent-head .quiet-chip { min-height: 36px; font-size: 14px; }
 body.mobile .agent-out { display: block; overflow: visible; margin: 0; padding: 0; }
 body.mobile .console { display: block; overflow: visible; margin: 8px -12px 0; }
 body.mobile .msg.you { margin-top: 16px; }
+body.mobile .suggest { min-height: 36px; font-size: 15px; }
 body.mobile .chat, body.mobile .step summary { overflow-wrap: anywhere; min-width: 0; }
 body.mobile pre.out { max-height: none; }
 body.mobile .runs li { flex-wrap: wrap; gap: 4px 12px; padding: 6px 0; }
@@ -499,9 +501,9 @@ body.mobile .runs .buttons { margin-left: auto; }
 /* The reply box, docked at the bottom, over the keyboard when it shows. */
 body.mobile gerdr-composer {
   position: fixed; left: 0; right: 0; bottom: var(--kb, 0px); z-index: 3; max-width: none; margin: 0;
-  padding: 8px 12px calc(8px + env(safe-area-inset-bottom)); background: var(--bg); border-top: 1px solid var(--line-soft);
+  padding: 6px 12px calc(6px + env(safe-area-inset-bottom)); background: var(--bg);
 }
-body.mobile.on-keyboard gerdr-composer { padding-bottom: 8px; }
+body.mobile.on-keyboard gerdr-composer { padding-bottom: 6px; }
 body.mobile:has(gerdr-composer) #body { padding-bottom: calc(var(--dock-h, 160px) + 24px); }
 body.mobile gerdr-composer .say { padding: 0; gap: 6px; align-items: flex-end; background: none; border: 0; }
 body.mobile gerdr-composer .say:focus-within { outline: none; }
@@ -521,9 +523,16 @@ body.mobile .send-split .send-how > summary { height: 42px; padding: 0 8px; bord
 body.mobile:has(#agent-state[data-compact-first]) .send-split .send path { d: path("M12 3v6M8.5 6L12 9l3.5-3M12 21v-6M8.5 18l3.5-3 3.5 3M5 12h14"); }
 body.mobile:has(#agent-state[data-held]) .send-split .send { border-radius: 50%; width: 42px; }
 body.mobile:has(#agent-state[data-held]) .send-split .send path { d: path("M6.5 6.5l11 11M17.5 6.5l-11 11"); }
-body.mobile .modes-row { position: fixed; left: 0; right: 0; bottom: calc(var(--kb, 0px) + var(--box-h, 0px)); z-index: 3; margin: 0; padding: 6px 12px 0; background: var(--bg); }
-body.mobile .modes { flex: 1 0 100%; padding: 3px; border: 0; border-radius: 12px; background: var(--raised); }
-body.mobile .modes button { flex: 1; min-height: 38px; border-radius: 9px; }
+/* The agent's buttons over it, small: its modes on a line, then how full
+   its context is, Compact, model and effort on one more. */
+body.mobile .modes-row {
+  position: fixed; left: 0; right: 0; bottom: calc(var(--kb, 0px) + var(--box-h, 0px)); z-index: 3; margin: 0;
+  padding: 6px 12px 0; gap: 2px 4px; background: var(--bg); border-top: 1px solid var(--line-soft); font-size: 13px;
+}
+body.mobile .modes { flex: 1 0 100%; padding: 2px; border: 0; border-radius: 10px; background: var(--raised); }
+body.mobile .modes button { flex: 1; min-height: 30px; border-radius: 8px; font-size: 14px; }
+body.mobile .modes-row > .quiet-chip, body.mobile .modes-row > details > summary.quiet-chip { min-height: 34px; padding: 0 8px; font-size: 13px; }
+body.mobile .modes-row .context { flex: 1 1 0; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 body.mobile .modes button[aria-pressed="true"] { border-color: transparent; background: color-mix(in srgb, var(--accent) 22%, var(--card)); font-weight: 650; box-shadow: var(--shadow); }
 body.mobile .keys { display: none; }
 /* Menus and questions: a sheet from the bottom over a scrim. */
