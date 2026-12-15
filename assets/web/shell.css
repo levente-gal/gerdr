@@ -6,7 +6,7 @@
 /* The two faces: the system's, as the desktop draws with it. */
 :root {
   --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  --mono: ui-monospace, "SF Mono", Menlo, "Cascadia Mono", "DejaVu Sans Mono", monospace;
+  --mono: ui-monospace, "SF Mono", Menlo, "Cascadia Mono", "Noto Sans Mono", "DejaVu Sans Mono", "Liberation Mono", monospace;
 }
 body {
   margin: 0;
