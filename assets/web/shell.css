@@ -87,6 +87,9 @@ body > header {
 }
 body > header h1 { display: inline; font-size: var(--fs); font-weight: 650; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 body > header .back { color: var(--quiet); }
+body > header .home-mark { display: inline-flex; flex: none; padding: 2px 4px; border-radius: 8px; }
+body > header .home-mark img { display: block; width: 28px; height: 28px; }
+body.mobile > header .home-mark { min-height: 44px; align-items: center; }
 body > header .head-git .icon { color: var(--accent); }
 #work { display: inline-flex; align-items: center; gap: 6px; padding: 0 8px; color: var(--accent); font-size: var(--fs-small); white-space: nowrap; }
 #work[hidden] { display: none; }

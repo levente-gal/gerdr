@@ -477,9 +477,9 @@ fn page(place: &Place, name: &str, regions: Vec<Region>) -> Markup {
             body.mobile[place.mobile] data-signals:tabs="[]" data-signals:gc="''" data-signals:heard="''" data-effect=(KEEP_HEARD) data-init=(init)
                 data-keys=[keys] data-go=[go] {
                 header {
-                    @match (place.mobile, &place.workspace) {
-                        (true, Some(_)) => a.quiet-chip.back href=(Place { workspace: None, tab: None, ..place.clone() }.path()) { "‹ Workspaces" },
-                        _ => a.quiet-chip.back href="/" { "‹ gerdr" },
+                    (home_mark())
+                    @if let (true, Some(_)) = (place.mobile, &place.workspace) {
+                        a.quiet-chip.back href=(Place { workspace: None, tab: None, ..place.clone() }.path()) { "‹ Workspaces" }
                     }
                     (project_chip(place, name))
                     @if place.workspace.is_some() {
@@ -923,6 +923,11 @@ pub(super) const HEAR: &str = "$heard = localStorage.getItem('gerdr-heard') || '
 /// it ends, the web view restarted too, for as long as the page is open.
 pub(super) fn listen(url: &str) -> String {
     format!("@get('{url}', {{retry: 'always', retryMaxCount: Infinity}})")
+}
+
+/// gerdr's icon at the start of every header: a press goes home.
+pub(super) fn home_mark() -> Markup {
+    html! { a.home-mark href="/" title="Home" { img src="/icon.svg" alt="Home" width="28" height="28"; } }
 }
 
 /// The line saying gerdr can't be reached (shell.js), hidden: in the page,

@@ -166,6 +166,7 @@ pub(super) fn page(title: &str, init: Option<&str>, back: Option<(&str, &str)>, 
             body.home-page data-signals:heard=[init.map(|_| "''")] data-effect=[init.map(|_| KEEP_HEARD)]
                 data-init=[init.map(|init| format!("{HEAR}{init}"))] {
                 header {
+                    (super::shell::home_mark())
                     @if let Some((href, label)) = back { a.quiet-chip href=(href) { "‹ " (label) } }
                     h1 { (title) }
                     (said_html("", "info"))
