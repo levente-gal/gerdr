@@ -70,8 +70,6 @@ struct Client {
     /// panel changed it since: the page takes the panel's then.
     sent: String,
     field_gen: u64,
-    /// The folder whose repository the panel picks once it lists it.
-    want: Option<PathBuf>,
 }
 
 static CLIENTS: Mutex<Option<HashMap<String, Client>>> = Mutex::new(None);
@@ -96,9 +94,8 @@ impl Drop for Showing {
     }
 }
 
-/// Show git tab `id` of project `project`, made the first time, picking
-/// the repository at `want` when made.
-pub(super) fn show(project: &str, id: &str, want: Option<PathBuf>) -> Showing {
+/// Show git tab `id` of project `project`, made the first time.
+pub(super) fn show(project: &str, id: &str) -> Showing {
     let made = with(|all| {
         let fresh = all.get(id).is_none_or(|c| c.project != project);
         if fresh {
@@ -115,7 +112,6 @@ pub(super) fn show(project: &str, id: &str, want: Option<PathBuf>) -> Showing {
                 seen: Instant::now(),
                 sent: String::new(),
                 field_gen: 0,
-                want,
             };
             all.insert(id.to_owned(), client);
             let id = id.to_owned();
@@ -383,10 +379,6 @@ fn refresh(c: &mut Client) {
     let effects = c.repos.refresh(&env, None);
     if let Some(outcome) = host::run_effects(&mut On(c), effects) {
         apply(c, outcome);
-    }
-    if let Some(root) = (c.want.as_ref()).and_then(|dir| c.status.get(dir)).and_then(|s| s.root.clone()) {
-        c.want = None;
-        apply(c, Outcome::SelectRepo(root));
     }
     if fresh {
         fetch_stale(c);

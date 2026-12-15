@@ -130,8 +130,6 @@ pub(super) struct Look {
     pub(super) file: Option<String>,
     /// The page a Settings tab shows (`?page=repositories/api`); none, the first.
     pub(super) page: Option<String>,
-    /// The workspace whose repository the Git page picks (`?repo=<id>`).
-    pub(super) repo: Option<String>,
 }
 
 /// How many lines of its screen an agent tab reads, deeper each time
@@ -150,7 +148,6 @@ impl Look {
             code: query.get("code").is_some_and(|c| c == "1"),
             file: query.get("file").filter(|f| !f.is_empty()).cloned(),
             page: query.get("page").filter(|p| !p.is_empty()).cloned(),
-            repo: query.get("repo").filter(|r| !r.is_empty()).cloned(),
         }
     }
 
@@ -177,9 +174,6 @@ impl Look {
         }
         if let Some(page) = &self.page {
             parts.push(format!("page={}", encode(page)));
-        }
-        if let Some(repo) = &self.repo {
-            parts.push(format!("repo={}", encode(repo)));
         }
         if parts.is_empty() { String::new() } else { format!("?{}", parts.join("&")) }
     }
@@ -369,12 +363,6 @@ fn read_view(id: &str) -> Result<(Vec<Space>, Vec<Listed>), String> {
             .collect();
         (spaces, features)
     })
-}
-
-/// The folder of project `id`'s workspace `space`, while it is there.
-pub(super) fn space_dir(id: &str, space: &str) -> Option<std::path::PathBuf> {
-    let (spaces, _) = read_view(id).ok()?;
-    spaces.into_iter().find(|s| s.id == space).map(|s| s.dir)
 }
 
 /// Where `place` shows now. A feature's workspace is its page's: the
@@ -829,7 +817,7 @@ fn space_block(place: &Place, space: &Space) -> Markup {
                 @if blocked > 0 { span.pill.turn title="Agents waiting for you" { (blocked) } }
             }
             div.fold-body {
-                (space_git(status.as_ref(), ci.as_ref(), &repo_page(place, space), &space.label))
+                (space_git(status.as_ref(), ci.as_ref()))
                 @if !space.agents.is_empty() {
                     ul.agents {
                         @for agent in &space.agents {
@@ -866,26 +854,17 @@ fn agents_word(n: usize) -> String {
 /// The most worktrees needing a look a workspace lists, as a window does.
 const WORKTREE_LINES: usize = 3;
 
-/// The Git page with workspace `space`'s repository picked.
-fn repo_page(place: &Place, space: &Space) -> String {
-    format!("{}?repo={}", place.with(Some(Tab::Git)).path(), encode(&space.id))
-}
-
-/// Where a workspace's repository stands, a card opening it on the Git
-/// page (`open`): its branch with what it has to push and pull and whether
-/// it has changes, the count of its other worktrees, those of them that
-/// need a look, then its CI and pull requests, a line per group, each a
-/// chip opening its page on GitHub.
-fn space_git(status: Option<&GitStatus>, ci: Option<&RepoCi>, open: &str, label: &str) -> Markup {
+/// Where a workspace's repository stands: its branch with what it has to
+/// push and pull and whether it has changes, the count of its other
+/// worktrees, those of them that need a look; then its CI and pull
+/// requests, a card opening the repository on GitHub, a line per group,
+/// each a chip opening its page there.
+fn space_git(status: Option<&GitStatus>, ci: Option<&RepoCi>) -> Markup {
     let short = |head: &Option<String>| head.as_deref().map_or("detached", |h| &h[..h.len().min(7)]).to_owned();
-    let rows = ci.map(|ci| ci.rows.len() + ci.other_prs).unwrap_or(0);
-    if status.is_none() && rows == 0 {
-        return html! {};
-    }
+    let ci = ci.filter(|ci| !ci.rows.is_empty() || ci.other_prs > 0);
     html! {
-        div.git-card {
-            a.open href=(open) title="Open in Git" aria-label=(format!("Open {label} in Git")) {}
-            @if let Some(s) = status {
+        @if let Some(s) = status {
+            div.space-git {
                 @let branch = s.branch.clone().unwrap_or_else(|| short(&s.head));
                 p.git {
                     (icons::icon("git-branch"))
@@ -914,7 +893,12 @@ fn space_git(status: Option<&GitStatus>, ci: Option<&RepoCi>, open: &str, label:
                     }
                 }
             }
-            @if let Some(ci) = ci {
+        }
+        @if let Some(ci) = ci {
+            div.gh-card {
+                @let repo = ci.web_url();
+                a.open href=[repo.starts_with("https://").then_some(&repo)] target="_blank" rel="noopener noreferrer"
+                    title=(format!("Open {} on GitHub", ci.slug)) aria-label=(format!("Open {} on GitHub", ci.slug)) {}
                 @for (group, label) in [(Group::Branch, "CI"), (Group::Mine, "Mine"), (Group::Review, "Review")] {
                     @let rows: Vec<_> = ci.rows.iter().filter(|r| r.group == group).collect();
                     @if !rows.is_empty() {
@@ -1542,10 +1526,11 @@ mod tests {
             closed: Vec::new(),
             error: None,
         };
-        let html = space_git(Some(&status), Some(&ci), "/p/p/git?repo=w", "api").into_string();
-        // A card opening the repository on the Git page; only its own
-        // branch is the checked out one.
-        assert!(html.contains(r#"<a class="open" href="/p/p/git?repo=w""#) && html.contains("Open api in Git"), "{html}");
+        let html = space_git(Some(&status), Some(&ci)).into_string();
+        // Only its CI is a card, opening the repository on GitHub; only
+        // its own branch is the checked out one.
+        assert!(html.contains(r#"<div class="gh-card"><a class="open" href="https://github.com/o/r""#), "{html}");
+        assert!(!html.contains("git-card") && !html.contains("/git?"), "{html}");
         assert!(html.contains(r#"<span class="branch head" title="main">main</span>"#), "{html}");
         assert!(html.contains(r#"<span class="branch" title="feat/&lt;x&gt;">"#), "{html}");
         assert!(html.contains("↑2") && html.contains("+2 worktrees"), "{html}");
@@ -1556,7 +1541,7 @@ mod tests {
         assert!(!html.contains("javascript:"), "{html}");
         assert!(html.contains("Review") && html.contains("#7") && html.contains("dot failed"), "{html}");
         assert!(html.contains("Fix &lt;it&gt;") && html.contains("+3 PRs"), "{html}");
-        assert_eq!(space_git(None, None, "/x", "api").into_string(), "");
+        assert_eq!(space_git(None, None).into_string(), "");
     }
 
     #[test]
