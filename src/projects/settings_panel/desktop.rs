@@ -183,10 +183,7 @@ impl Gerdr {
         if let Some(id) = rows::run_command_of(project, &item) {
             let project = project.id.clone();
             self.close_project_settings();
-            let only = Some(id);
-            let ask = crate::projects::run_commands::Ask::Start { only, hook: false };
-            self.flow_runs(&project, ask);
-            return;
+            return self.run_start(&project, Some(id));
         }
         let Some((dir, command)) = rows::run_of(project, &item, self.settings_known().repos) else {
             return;

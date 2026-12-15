@@ -261,6 +261,18 @@ impl Gerdr {
     /// Project `project` changed, its run commands maybe: the open run
     /// prompt showing them asks the flow daemon again.
     pub(crate) fn runs_came(&mut self, project: &str) {
+        // What this window asked is done: a failure is told here, as the
+        // daemon works on after it answered.
+        if self.life.runs_asked.contains(project) {
+            let ask = crate::projects::run_commands::Ask::Standing;
+            let standing = self.flow_runs(project, ask).unwrap_or_default();
+            if standing["doing"].is_null() {
+                self.life.runs_asked.remove(project);
+                if let Some(why) = standing["failed"].as_str() {
+                    self.show_warning(why.to_owned());
+                }
+            }
+        }
         let prompt = (self.ui.overlays.switcher.as_ref()).is_some_and(|s| s.run);
         if prompt && self.project.as_deref() == Some(project) {
             self.runs_look();
@@ -825,15 +837,15 @@ impl Gerdr {
             Target::RepoPage(url) => self.open_page(self.active_workspace, url),
             Target::ImportProfile(source) => self.import_profile(source),
             Target::RunCommand { project, id } => self.run_command_picked(&project, &id),
-            Target::RunAll { project, start } => {
-                use crate::projects::run_commands::Ask;
-                let ask = match start {
-                    true => Ask::Start {
-                        only: None,
-                        hook: false,
-                    },
-                    false => Ask::Stop { only: None },
-                };
+            Target::RunAll {
+                project,
+                start: true,
+            } => self.run_start(&project, None),
+            Target::RunAll {
+                project,
+                start: false,
+            } => {
+                let ask = crate::projects::run_commands::Ask::Stop { only: None };
                 self.flow_runs(&project, ask);
             }
         }

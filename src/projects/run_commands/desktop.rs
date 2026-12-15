@@ -90,12 +90,7 @@ impl Gerdr {
             );
         }
         if !up(&command) {
-            let ask = Ask::Start {
-                only: Some(id.to_owned()),
-                hook: false,
-            };
-            self.flow_runs(project, ask);
-            return;
+            return self.run_start(project, Some(id.to_owned()));
         }
         let pane = command["pane"].as_str().unwrap_or_default();
         let found = (self.workspaces.iter().enumerate())
@@ -112,6 +107,19 @@ impl Gerdr {
             }
             None => self.show_notice("Its console isn't shown yet".into()),
         }
+    }
+
+    /// Ask the daemon to start project `project`'s run command `only`, or
+    /// all Start starts; commands not trusted yet ask first.
+    pub(crate) fn run_start(&mut self, project: &str, only: Option<String>) {
+        let Some(trusted) = (self.projects.project(project)).map(crate::projects::trust::trusted)
+        else {
+            return;
+        };
+        if !trusted {
+            return self.ask_trust_runs(project, only);
+        }
+        self.flow_runs(project, Ask::Start { only, hook: false });
     }
 
     /// Ask the daemon to stop project `project`'s run commands, and once

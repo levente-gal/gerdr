@@ -733,12 +733,22 @@ impl Gerdr {
         project: &str,
         ask: crate::projects::run_commands::Ask,
     ) -> Option<serde_json::Value> {
+        use crate::projects::run_commands::Ask;
+        let work = !matches!(
+            ask,
+            Ask::Standing | Ask::Console { .. } | Ask::Closing { .. }
+        );
         let request = Request::RunCommands {
             project: project.to_owned(),
             ask,
         };
         match self.flow.call(&request, COMMAND_TIME) {
-            Ok(Reply::Done { value, .. }) => return Some(value),
+            Ok(Reply::Done { value, .. }) => {
+                if work {
+                    self.life.runs_asked.insert(project.to_owned());
+                }
+                return Some(value);
+            }
             Ok(Reply::Refused { why, level }) => self.toast_with(why, toast_level(level), None),
             Ok(Reply::Error { why }) => self.show_error(why),
             Ok(other) => {

@@ -185,6 +185,21 @@ impl Gerdr {
         self.ask("Run its commands?".into(), body, "Trust and run", then);
     }
 
+    /// Ask whether to trust the commands project `id` runs before the flow
+    /// daemon starts its run command `only`, or all (see `Then::TrustRuns`).
+    pub(crate) fn ask_trust_runs(&mut self, id: &str, only: Option<String>) {
+        let Some(project) = self.projects.project(id) else {
+            return;
+        };
+        let body = crate::projects::trust::body(project);
+        let then = Then::TrustRuns {
+            id: id.to_owned(),
+            only,
+            seen: crate::projects::trust::digest(project),
+        };
+        self.ask("Run its commands?".into(), body, "Trust and run", then);
+    }
+
     /// Forget project `id` (see `forget_project_now`); one that still runs
     /// asks first, and stops before it is forgotten: a session left behind
     /// could never be reached again. Not the shown one.
@@ -426,6 +441,15 @@ impl Gerdr {
                     Some((pick, folders)) => self.enter_project(&id, pick, folders),
                     None => self.run_start_commands(&id),
                 }
+            }
+            Then::TrustRuns { id, only, seen } => {
+                // Changed since it asked: not trusted, so going on asks again.
+                let project = self.projects.project(&id);
+                if let Some(project) = project.filter(|p| crate::projects::trust::digest(p) == seen)
+                {
+                    crate::projects::trust::trust(project);
+                }
+                self.run_start(&id, only);
             }
             Then::CloneMissing { id, home, seen } => {
                 if self.project.as_deref() == Some(id.as_str()) {

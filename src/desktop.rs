@@ -7408,6 +7408,7 @@ fn new_gerdr(
             attach_once: None,
             previous_project: None,
             runs: None,
+            runs_asked: Default::default(),
         },
         web: state::Web {
             pending: false,

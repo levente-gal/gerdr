@@ -77,6 +77,14 @@ pub enum Then {
         enter: Option<(bool, Vec<std::path::PathBuf>)>,
         seen: String,
     },
+    /// Trust what this project runs, then ask the flow daemon to start its
+    /// run command `only`, or all Start starts (see `Gerdr::run_start`).
+    /// `seen` as in `TrustStart`.
+    TrustRuns {
+        id: String,
+        only: Option<String>,
+        seen: String,
+    },
     /// Clone the missing repositories of this project's shared file in
     /// `home` and run their setup commands (see `Gerdr::clone_missing_in`).
     /// `seen` is the `clones::digest` the question showed: what changed
@@ -302,6 +310,7 @@ impl Then {
             self,
             Then::TakeOver(..)
                 | Then::TrustStart { .. }
+                | Then::TrustRuns { .. }
                 | Then::CloneMissing { .. }
                 | Then::PortShared { .. }
                 | Then::ChangeProjectId(..)
