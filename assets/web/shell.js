@@ -70,6 +70,7 @@ function onKeyboard() {
   body.style.setProperty("--kb", `${under}px`);
   body.classList.toggle("on-keyboard", open);
   if (header) header.style.top = open ? `${vv.offsetTop}px` : "";
+  docked();
 }
 // Read again once the browser has settled its keyboard.
 let settle = 0;
@@ -193,7 +194,8 @@ if (phone) {
   const box = document.querySelector("gerdr-composer textarea");
   if (box) { box.rows = 1; fit(box); }
   const dock = composer();
-  if (dock) new ResizeObserver(() => { docked(); recaret(); }).observe(dock);
+  // The border box: the keyboard changes the dock's padding, not its content.
+  if (dock) new ResizeObserver(() => { docked(); recaret(); }).observe(dock, { box: "border-box" });
 }
 
 // An open menu closes on a press outside it, or Esc.
