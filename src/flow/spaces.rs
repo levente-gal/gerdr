@@ -39,25 +39,29 @@ pub struct SpaceAgent {
     pub pane: String,
     pub label: String,
     pub status: AgentStatus,
+    /// Its chat's title, as its sidebar card shows it.
+    #[serde(default)]
+    pub title: Option<String>,
 }
 
 /// The workspaces of a project with `records`, with what the poll of its
 /// session found (`live`, its workspaces; `agents`, by pane, each with its
-/// label), if it runs. Its records come first, in their order; then the
+/// label, status and title), if it runs. Its records come first, in their order; then the
 /// workspaces gerdr opened with no record, except the run consoles'.
 pub fn of(
     records: &[WorkspaceRecord],
     live: &[SeenSpace],
-    agents: &BTreeMap<String, (String, AgentStatus)>,
+    agents: &BTreeMap<String, (String, AgentStatus, Option<String>)>,
 ) -> Vec<Space> {
     let agents_in = |w: &SeenSpace| -> Vec<SpaceAgent> {
         (w.panes.iter())
             .filter_map(|pane| {
-                let (label, status) = agents.get(pane)?;
+                let (label, status, title) = agents.get(pane)?;
                 Some(SpaceAgent {
                     pane: pane.clone(),
                     label: label.clone(),
                     status: *status,
+                    title: title.clone(),
                 })
             })
             .collect()
@@ -130,13 +134,13 @@ mod tests {
         let records = [record("g1", Some("w1"), "/a"), record("g2", None, "/b"), record("g3", None, "/c")];
         let seen = [live("w1", "x", "/z", &["p1", "p2"]), live("w2", "y", "/b", &["p3"])];
         let agents = BTreeMap::from([
-            ("p2".to_string(), ("claude".to_string(), AgentStatus::Blocked)),
-            ("p3".to_string(), ("codex".to_string(), AgentStatus::Working)),
+            ("p2".to_string(), ("claude".to_string(), AgentStatus::Blocked, Some("Fix login".to_string()))),
+            ("p3".to_string(), ("codex".to_string(), AgentStatus::Working, None)),
         ]);
         let all = of(&records, &seen, &agents);
         let open: Vec<_> = all.iter().map(|s| (s.id.as_str(), s.open)).collect();
         assert_eq!(open, [("g1", true), ("g2", true), ("g3", false)]);
-        assert_eq!(all[0].agents, [SpaceAgent { pane: "p2".into(), label: "claude".into(), status: AgentStatus::Blocked }]);
+        assert_eq!(all[0].agents, [SpaceAgent { pane: "p2".into(), label: "claude".into(), status: AgentStatus::Blocked, title: Some("Fix login".into()) }]);
         assert_eq!(all[1].agents[0].pane, "p3");
         assert!(all[2].agents.is_empty());
     }

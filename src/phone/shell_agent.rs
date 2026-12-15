@@ -553,6 +553,7 @@ mod tests {
         Place {
             project: project.into(),
             workspace: Some("w".into()),
+            feature: None,
             tab: Some(Tab::Agent(pane.into())),
             look,
             client: String::new(),
