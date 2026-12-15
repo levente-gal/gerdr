@@ -3,7 +3,8 @@
 // to `/p/<project>/feature?do=…` and says what gerdr said under the header.
 // The page itself comes back by its event stream.
 const HEADERS = { "Content-Type": "application/json", "Datastar-Request": "true" };
-const feature = () => document.querySelector(".feature");
+// Not the tab strip's `.tab.feature`: the page, which names its feature.
+const feature = () => document.querySelector(".feature[data-slug]");
 
 async function post(what, body) {
   const f = feature();
