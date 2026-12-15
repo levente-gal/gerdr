@@ -16,6 +16,7 @@ The flow daemon runs them (`projects::run_commands`), asked by `Request::RunComm
 - The start commands run first whenever none of the project's run commands runs. If they fail, nothing is started.
 - Stop presses Ctrl+C in the pane. Stopping the project does that, waits up to 5 s, stops the herdr session, then runs the stop commands.
 - An end the user didn't ask for is told once. Nothing is started again on its own, not after a reboot either.
+- A command the daemon didn't start, found running in its repository's main worktree (a process there whose arguments end with its words), shows as running in a terminal. Start leaves it be, and the browser neither stops it nor shows its output.
 - A browser reads only panes of that workspace, and types nothing to them.
 - A window shows the workspace, keeps no record of it and runs nothing in it again.
 

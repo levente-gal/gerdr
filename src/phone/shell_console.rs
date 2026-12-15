@@ -24,7 +24,8 @@ pub(super) fn tab(place: &Place, console: Result<Value, String>) -> Markup {
             span.repo.quiet { (text(&page["repo"])) }
             code { (text(&page["command"])) }
             span class=(format!("state {class}")) { (word) }
-            @if matches!(text(&page["state"]), "running" | "starting") {
+            @if page["state"] == "elsewhere" {
+            } @else if matches!(text(&page["state"]), "running" | "starting") {
                 button type="button" data-on:click=(post(id, "stop", cid)) { "Stop" }
                 button type="button" data-on:click=(post(id, "restart", cid)) { "Restart" }
             } @else {

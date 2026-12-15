@@ -151,6 +151,9 @@ struct Listed {
     command: String,
     /// Whether Start starts it: not one written with a `#`.
     on: bool,
+    /// Not started here, it runs in a terminal of its own in its
+    /// repository's main worktree: Start leaves it be.
+    elsewhere: bool,
 }
 
 /// A command, and how it does if it was started.
@@ -171,10 +174,35 @@ fn listed(run: &BTreeMap<String, Vec<String>>) -> Vec<Listed> {
                 repo: repo.clone(),
                 command: command.to_owned(),
                 on: !line.starts_with('#'),
+                elsewhere: false,
             });
         }
     }
     all
+}
+
+/// Each process's folder and its arguments joined by spaces.
+fn processes() -> Vec<(PathBuf, String)> {
+    (process::list().into_iter())
+        .filter_map(|pid| {
+            let args = process::args(pid)?;
+            let line = args.iter().map(|a| a.to_string_lossy()).collect::<Vec<_>>().join(" ");
+            Some((process::cwd(pid)?, line))
+        })
+        .collect()
+}
+
+/// Whether one of `procs` runs `command` in folder `main`: its arguments
+/// are the command's words, after a program's path maybe (`…/celery -A x`).
+// shortcut: a command a shell runs as `sh -c "<line>"`, or one quoting
+// its words, isn't found; upgrade if such a command shows not started.
+fn runs_in(procs: &[(PathBuf, String)], main: &Path, command: &str) -> bool {
+    (procs.iter()).any(|(cwd, line)| {
+        cwd == main
+            && (line == command
+                || line.ends_with(&format!(" {command}"))
+                || line.ends_with(&format!("/{command}")))
+    })
 }
 
 /// The script running `command`, command `id` of those in `dir`. It clears
@@ -358,9 +386,9 @@ impl Daemon {
     /// As `runs_all`; when `stopping`, a settings file that doesn't read
     /// leaves only what runs, as stopping it runs nothing.
     fn runs_of(&mut self, project: &str, stopping: bool) -> Result<Vec<Standing>, String> {
-        let listed = match self.runs_project(project) {
-            Ok(held) => listed(&held.workflow.run),
-            Err(_) if stopping => Vec::new(),
+        let (listed, held) = match self.runs_project(project) {
+            Ok(held) => (listed(&held.workflow.run), Some(held)),
+            Err(_) if stopping => (Vec::new(), None),
             Err(why) => return Err(why),
         };
         let dir = root().join(project);
@@ -381,10 +409,26 @@ impl Daemon {
                 repo: run.repo.clone(),
                 command: run.command.clone(),
                 on: false,
+                elsewhere: false,
             };
             let run = with_now(&id, run);
             if run.1.up() {
                 all.push((gone, Some(run)));
+            }
+        }
+        let down: Vec<usize> = (0..all.len())
+            .filter(|&n| !all[n].1.as_ref().is_some_and(|(_, now)| now.up()))
+            .collect();
+        if let Some(held) = held.filter(|_| !down.is_empty())
+            && let Ok(root) = crate::features::project_root(&held)
+        {
+            let procs = processes();
+            for n in down {
+                let l = &mut all[n].0;
+                let main = (root.repos.iter().chain(&root.home)).find(|r| r.name == l.repo);
+                // A process's folder has its links followed.
+                let main = main.map(|r| crate::sys::fs::canonical(&r.main).unwrap_or_else(|_| r.main.clone()));
+                l.elsewhere = main.is_some_and(|main| runs_in(&procs, &main, &l.command));
             }
         }
         Ok(all)
@@ -394,6 +438,7 @@ impl Daemon {
         let commands: Vec<Value> = (self.runs_all(project)?.into_iter())
             .map(|(l, run)| {
                 let (state, code) = match run.as_ref().map(|(_, now)| *now) {
+                    _ if l.elsewhere => ("elsewhere", None),
                     None => ("idle", None),
                     Some(Now::Starting) => ("starting", None),
                     Some(Now::Running) => ("running", None),
@@ -431,6 +476,9 @@ impl Daemon {
             .ok_or("No such command")?;
         let session = self.runs_held(project)?.session;
         let read = match (standing["workspace"].as_str(), page["pane"].as_str()) {
+            _ if page["state"] == "elsewhere" => {
+                Err("gerdr didn't start it: its output is in the terminal it runs in".to_owned())
+            }
             (Some(workspace), Some(pane)) => console(&session, workspace, pane, CONSOLE_LINES),
             _ => Err("It wasn't started yet".to_owned()),
         };
@@ -575,11 +623,11 @@ impl Worker {
             let display = d.engine().shown_on();
             Ok::<_, String>((project, d.runs_all(&self.project)?, display))
         })?;
-        let up = |run: &Option<(Run, Now)>| run.as_ref().is_some_and(|(_, now)| now.up());
-        let first = !all.iter().any(|(_, run)| up(run));
+        let up = |(l, run): &Standing| l.elsewhere || run.as_ref().is_some_and(|(_, now)| now.up());
+        let first = !all.iter().any(up);
         let several = all.iter().any(|(l, _)| l.repo != all[0].0.repo);
         let wanted: Vec<&Listed> = (all.iter())
-            .filter(|(l, run)| !up(run) && only.map_or(l.on, |id| l.id == id))
+            .filter(|s| !up(s) && only.map_or(s.0.on, |id| s.0.id == id))
             .map(|(l, _)| l)
             .collect();
         if wanted.is_empty() {
@@ -868,6 +916,21 @@ fn console(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_command_runs_elsewhere_in_its_folder_after_a_programs_path() {
+        let main = Path::new("/w/api");
+        let procs = vec![
+            (main.to_path_buf(), "/bin/bash ./runlocal.sh".to_owned()),
+            (main.to_path_buf(), "/v/bin/python /v/bin/celery -A x worker".to_owned()),
+            (PathBuf::from("/w/other"), "make up".to_owned()),
+        ];
+        assert!(runs_in(&procs, main, "./runlocal.sh"));
+        assert!(runs_in(&procs, main, "celery -A x worker"));
+        assert!(!runs_in(&procs, main, "make up"), "another folder");
+        assert!(!runs_in(&procs, main, "lery -A x worker"), "part of a word");
+        assert!(!runs_in(&procs, main, "celery -A x"), "the start of it");
+    }
+
     use super::*;
     use crate::projects::fixtures::TempDir;
 

@@ -288,7 +288,7 @@ fn running_in(id: &str, name: &str) -> Vec<Value> {
     let all = standing["commands"].as_array().cloned().unwrap_or_default();
     (all.into_iter())
         .filter(|c| {
-            c["repo"] == name && matches!(c["state"].as_str(), Some("running" | "starting"))
+            c["repo"] == name && matches!(c["state"].as_str(), Some("running" | "starting" | "elsewhere"))
         })
         .map(|c| json!({ "id": c["id"], "command": c["command"] }))
         .collect()
