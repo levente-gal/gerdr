@@ -4,6 +4,7 @@
 
 use std::{
     collections::{HashMap, HashSet},
+    path::Path,
     time::{Duration, Instant},
 };
 
@@ -148,7 +149,8 @@ impl Forgetting {
                         .find(|w| w.mirrors(&pane.workspace_id))
                 }) {
                     let place = (detail.index, index);
-                    changed |= note_pane(&mut record.panes, &pane.pane_id, place, note);
+                    let cwd = pane.cwd.as_deref();
+                    changed |= note_pane(&mut record.panes, &pane.pane_id, place, note, cwd);
                 }
             }
         }
@@ -341,14 +343,15 @@ fn leader_note(
     }
 }
 
-/// Bring the record of herdr pane `pane_id` (tab `tab`, pane `index` in it)
-/// up to date with what runs in it, as `note` says. Returns whether it
-/// changed.
+/// Bring the record of herdr pane `pane_id` (tab `tab`, pane `index` in it,
+/// in folder `pane_cwd`) up to date with what runs in it, as `note` says.
+/// Returns whether it changed.
 fn note_pane(
     records: &mut Vec<PaneRecord>,
     pane_id: &str,
     (tab, index): (usize, usize),
     note: Note,
+    pane_cwd: Option<&Path>,
 ) -> bool {
     let existing = records.iter_mut().find(|r| r.pane_id == pane_id);
     let record = match (existing, &note) {
@@ -365,6 +368,16 @@ fn note_pane(
     let before = record.clone();
     record.tab = tab;
     record.index = index;
+    // The last command, with where it ran: the shell may move on. Kept
+    // whatever runs next, for the pane's Restart button.
+    if let Note::Set(captured) | Note::Fill(captured) = &note
+        && (matches!(note, Note::Set(_)) || record.last.is_none())
+        && super::reboot::is_last_command(&captured.command)
+    {
+        let mut last = captured.clone();
+        last.cwd = last.cwd.or_else(|| pane_cwd.map(Path::to_path_buf));
+        record.last = Some(last);
+    }
     match note {
         Note::Fill(_) if record.command.is_some() => {}
         Note::Fill(captured) | Note::Set(captured) => {
@@ -808,40 +821,63 @@ mod tests {
     #[test]
     fn commands_are_kept_until_forgotten() {
         let mut records = Vec::new();
-        assert!(!note_pane(&mut records, "w1:p1", (0, 0), Note::Clear));
-        assert!(!note_pane(&mut records, "w1:p1", (0, 0), Note::Keep));
+        assert!(!note_pane(&mut records, "w1:p1", (0, 0), Note::Clear, None));
+        assert!(!note_pane(&mut records, "w1:p1", (0, 0), Note::Keep, None));
         assert!(records.is_empty());
 
         let busy = Note::Set(captured("npm run dev"));
-        assert!(note_pane(&mut records, "w1:p1", (1, 2), busy.clone()));
+        assert!(note_pane(&mut records, "w1:p1", (1, 2), busy.clone(), None));
         assert_eq!(records[0].command.as_deref(), Some("npm run dev"));
         assert_eq!(records[0].cwd, Some("/src/app".into()));
         assert_eq!((records[0].tab, records[0].index), (1, 2));
-        assert!(!note_pane(&mut records, "w1:p1", (1, 2), busy));
+        assert!(!note_pane(&mut records, "w1:p1", (1, 2), busy, None));
 
         // Filled only if empty.
         let fill = Note::Fill(captured("gunicorn: master"));
-        assert!(!note_pane(&mut records, "w1:p1", (1, 2), fill.clone()));
+        assert!(!note_pane(
+            &mut records,
+            "w1:p1",
+            (1, 2),
+            fill.clone(),
+            None
+        ));
         assert_eq!(records[0].command.as_deref(), Some("npm run dev"));
 
         // Idle for a moment: kept, though its place is followed.
-        assert!(note_pane(&mut records, "w1:p1", (0, 0), Note::Keep));
+        assert!(note_pane(&mut records, "w1:p1", (0, 0), Note::Keep, None));
         assert_eq!(records[0].command.as_deref(), Some("npm run dev"));
 
         records[0].skip.push("npm run dev".into());
-        assert!(note_pane(&mut records, "w1:p1", (0, 0), Note::Clear));
+        assert!(note_pane(&mut records, "w1:p1", (0, 0), Note::Clear, None));
         assert_eq!(records[0].command, None);
         assert_eq!(records[0].cwd, None);
         assert!(records[0].env.is_empty());
         assert_eq!(records[0].skip, ["npm run dev"]);
+        // The last command stays, for the pane's Restart button.
+        let last = records[0].last.as_ref().map(|l| l.command.as_str());
+        assert_eq!(last, Some("npm run dev"));
 
-        assert!(note_pane(&mut records, "w1:p1", (0, 0), fill));
+        assert!(note_pane(&mut records, "w1:p1", (0, 0), fill, None));
         assert_eq!(records[0].command.as_deref(), Some("gunicorn: master"));
+        let last = records[0].last.as_ref().map(|l| l.command.as_str());
+        assert_eq!(last, Some("npm run dev"));
+        // Where it ran is kept with it: the pane's folder when not apart.
+        let mut set = captured("cargo test");
+        set.cwd = None;
+        assert!(note_pane(
+            &mut records,
+            "w1:p1",
+            (0, 0),
+            Note::Set(set),
+            Some(Path::new("/p"))
+        ));
+        assert_eq!(records[0].last.as_ref().unwrap().cwd, Some("/p".into()));
         assert!(note_pane(
             &mut records,
             "w1:p2",
             (0, 1),
-            Note::Fill(captured("x"))
+            Note::Fill(captured("x")),
+            None
         ));
         assert_eq!(records.len(), 2);
     }

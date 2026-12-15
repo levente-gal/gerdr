@@ -138,11 +138,9 @@ pub enum MenuAction {
     /// Clone the shown project's missing repositories (see
     /// `Gerdr::clone_missing_repos`).
     CloneMissing,
-    /// Restart workspace `w`'s commands, agents aside (see
-    /// `Gerdr::workspace_restarts`).
+    /// Ask which of workspace `w`'s commands to restart, agents aside
+    /// (see `Gerdr::workspace_restarts`).
     RestartWorkspace(usize),
-    /// Choose which of workspace `w`'s commands restarting it runs again.
-    ChooseRestarts(usize),
     /// Close feature workspace `w`'s tabs of old agents (see
     /// `Gerdr::old_agent_tabs`).
     CloseOldAgentTabs(usize),

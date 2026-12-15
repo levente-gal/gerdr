@@ -42,11 +42,14 @@ use crate::{
     agents::cli,
     chrome::{self, BarButton, BarButtons, BarHit, BarStatus, Help, PaneBarView, Rect},
     geometry::{Logical, Point, Rectangle},
-    panes::herdr::{AgentStatus, Herdr, PaneState, Process, ProcessInfo},
+    panes::herdr::{AgentStatus, Herdr, PaneInfo, PaneState, Process, ProcessInfo},
     panes::layout::Dir,
     panes::prepare::{self, Plan, Prep, Shell, Step, Tools},
     panes::web_control::WebStep,
-    projects::{Captured, Foreground, VenvSetting},
+    projects::{
+        Captured, Foreground, VenvSetting,
+        reboot::{Reboot, after_reboot},
+    },
     ui::menu::{MenuAction, MenuItem, MenuSpec},
     ui::toast::Level,
     ui::tooltip::Tooltip,
@@ -112,6 +115,11 @@ pub fn remember(
     let Some(Foreground::Busy { pid, captured }) = foreground else {
         return;
     };
+    // An editor or a pager in front of it keeps it, as a program never run
+    // again does.
+    if !crate::projects::reboot::is_last_command(&captured.command) {
+        return;
+    }
     if let Some(r) = memory.get_mut(pane_id).filter(|r| r.pid == *pid) {
         r.long |= now.duration_since(r.since) >= LONG_RUN;
         return;
@@ -466,19 +474,17 @@ pub fn button_unavailable(button: BarButton, content: &BarContent) -> Option<&'s
 }
 
 /// What a bar's label says when the pointer rests on it at `rect`: all
-/// of what runs, whether it runs again after a reboot (`restart`, when
-/// the pane has a command kept for one), and what the pointer can do
-/// there.
-pub fn label_tooltip(label: &str, rect: Rect, restart: Option<bool>) -> Tooltip {
-    let mut fields: Vec<(String, String)> = restart
-        .map(|again| {
-            let word = if again {
-                "Runs again"
-            } else {
-                "Won't run again"
-            };
-            ("After a reboot".into(), word.into())
-        })
+/// of what runs, what it does after a reboot (`reboot`, when the pane
+/// has a command for one), and what the pointer can do there.
+pub fn label_tooltip(label: &str, rect: Rect, reboot: &Reboot) -> Tooltip {
+    let word = match reboot {
+        Reboot::Runs { .. } => Some("Runs again"),
+        Reboot::Skipped(_) => Some("Won't run again"),
+        Reboot::Extra(_) => Some("Doesn't start: not in the shared file (Port to shared adds it)"),
+        Reboot::Nothing => None,
+    };
+    let mut fields: Vec<(String, String)> = word
+        .map(|word| ("After a reboot".into(), word.into()))
         .into_iter()
         .collect();
     fields.extend([
@@ -968,17 +974,17 @@ impl Gerdr {
         let content = self.pane_bar_of(pane);
         let bar = self.pane_bar_drawn(id)?.bar;
         let BarHit::Button(button) = hit else {
-            // Whether its command runs again after a reboot: what the
-            // toggle's toast said, kept in sight.
-            let restart = pane
-                .herdr
-                .as_ref()
-                .and_then(|herdr| self.pane_record(herdr))
-                .and_then(|r| Some(!r.skip.contains(r.command.as_ref()?)));
-            return Some(label_tooltip(&content.label, bar, restart));
+            // What a reboot does with it: what the toggle's toast said,
+            // kept in sight.
+            let reboot = (pane.herdr.as_ref()).map_or(Reboot::Nothing, |h| self.pane_reboot(h));
+            return Some(label_tooltip(&content.label, bar, &reboot));
         };
         let rect = self.bar_button_rect(id, button)?;
-        let tip = button_tooltip(button, rect, &self.ui.keys.keymap.help());
+        let mut tip = button_tooltip(button, rect, &self.ui.keys.keymap.help());
+        // What it runs again, when nothing runs (see `PaneRecord::last`).
+        if button == BarButton::Restart && content.status == BarStatus::Exited {
+            tip.text = format!("Restart: {}", content.label);
+        }
         Some(match button_unavailable(button, &content) {
             Some(why) => tip.fields(vec![("Unavailable".into(), why.into())]),
             None => tip,
@@ -1205,12 +1211,29 @@ impl Gerdr {
         self.restarts_of(w).next().is_some()
     }
 
+    /// What a reboot does with herdr pane `pane` (see `reboot::after_reboot`),
+    /// its workspace's shared commands as the shared file was last read.
+    pub(crate) fn pane_reboot(&self, pane: &PaneInfo) -> Reboot<'_> {
+        let Some(ws) = self.herdr_record(&pane.workspace_id) else {
+            return Reboot::Nothing;
+        };
+        let Some(record) = ws.panes.iter().find(|r| r.pane_id == pane.pane_id) else {
+            return Reboot::Nothing;
+        };
+        after_reboot(record, self.life.shared.shared_commands(&ws.id))
+    }
+
     /// `workspace_restarts`, one at a time.
     fn restarts_of(&self, w: usize) -> impl Iterator<Item = (String, Captured)> + '_ {
-        let tabs = self.workspaces.get(w).map_or(&[][..], |ws| &ws.tabs[..]);
+        let ws = self.workspaces.get(w);
+        let tabs = ws.map_or(&[][..], |ws| &ws.tabs[..]);
+        let record = ws.and_then(|ws| self.record(&ws.record));
+        // A workspace in the shared file restarts only its shared commands.
+        let shared = record.is_some_and(|r| self.life.shared.shared_commands(&r.id).is_some());
+        let ws_dir = record.map(|r| r.dir.clone());
         tabs.iter()
             .flat_map(Tab::herdr_panes)
-            .filter_map(|pane| {
+            .filter_map(move |pane| {
                 let content = self.pane_bar_content(&pane.pane_id);
                 if matches!(content.status, BarStatus::Running | BarStatus::Agent(_))
                     && !content.can_restart
@@ -1219,18 +1242,25 @@ impl Gerdr {
                 }
                 let record = self.pane_record(pane);
                 let remembered = self.session.last_commands.get(&pane.pane_id);
-                if let Some(record) = record
-                    && let Some(command) = record.restart_command()
-                {
-                    let captured = match remembered {
-                        Some(r) if r.captured.command == command => r.captured.clone(),
-                        _ => Captured {
+                if let Reboot::Runs { command, shared } = self.pane_reboot(pane) {
+                    let captured = match (remembered, record) {
+                        (Some(r), _) if r.captured.command == command => r.captured.clone(),
+                        // The file's line, typed in the workspace's folder.
+                        _ if shared => Captured {
                             command: command.to_owned(),
-                            cwd: record.cwd.clone().or_else(|| pane.cwd.clone()),
-                            env: record.env.clone(),
+                            cwd: ws_dir.clone().or_else(|| pane.cwd.clone()),
+                            env: Vec::new(),
+                        },
+                        (_, record) => Captured {
+                            command: command.to_owned(),
+                            cwd: (record.and_then(|r| r.cwd.clone())).or_else(|| pane.cwd.clone()),
+                            env: record.map(|r| r.env.clone()).unwrap_or_default(),
                         },
                     };
                     return Some((pane.pane_id.clone(), captured));
+                }
+                if shared {
+                    return None;
                 }
                 let service = remembered.filter(|r| r.long)?;
                 let skipped = record.is_some_and(|r| r.skip.contains(&service.captured.command));
@@ -1878,17 +1908,23 @@ mod tests {
         );
         assert_eq!(button_unavailable(BarButton::Forward, &followed), None);
         assert_eq!(button_unavailable(BarButton::Reload, &followed), None);
-        let tip = label_tooltip("npm run dev", Rect::default(), None);
+        let tip = label_tooltip("npm run dev", Rect::default(), &Reboot::Nothing);
         assert_eq!(tip.text, "npm run dev");
         assert!(tip.fields.iter().any(|(k, _)| k == "Double-click"));
         assert!(!tip.fields.iter().any(|(k, _)| k == "After a reboot"));
-        let skipped = label_tooltip("npm run dev", Rect::default(), Some(false));
+        let skipped = label_tooltip("npm run dev", Rect::default(), &Reboot::Skipped("x"));
         assert_eq!(
             skipped.fields[0],
             ("After a reboot".into(), "Won't run again".into())
         );
-        let kept = label_tooltip("npm run dev", Rect::default(), Some(true));
+        let runs = Reboot::Runs {
+            command: "x",
+            shared: true,
+        };
+        let kept = label_tooltip("npm run dev", Rect::default(), &runs);
         assert_eq!(kept.fields[0].1, "Runs again");
+        let extra = label_tooltip("npm run dev", Rect::default(), &Reboot::Extra("x"));
+        assert!(extra.fields[0].1.starts_with("Doesn't start"));
     }
 
     #[test]

@@ -1404,11 +1404,8 @@ impl Gerdr {
                     items.push(hinted(item, Action::Worktrees));
                 }
                 let restartable = !self.workspace_restarts(i).is_empty();
-                let restart = MenuItem::new("Restart commands", MenuAction::RestartWorkspace(i));
+                let restart = MenuItem::new("Restart commands…", MenuAction::RestartWorkspace(i));
                 items.push(restart.enabled(restartable));
-                let choose =
-                    MenuItem::new("Choose commands to restart…", MenuAction::ChooseRestarts(i));
-                items.push(choose.enabled(restartable));
                 // A feature's workspace gathers a tab per agent it ran.
                 if self.workspace_feature(i).is_some() {
                     let n = self.old_agent_tabs(i).len();

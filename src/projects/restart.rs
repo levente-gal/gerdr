@@ -1,12 +1,10 @@
 //! Restarting a workspace's commands, from the button on its sidebar
 //! header: which of them run again.
 //!
-//! Every command is the user's to choose once: the first restart that
-//! finds a command not chosen for or against yet opens the restart dialog,
-//! a row per command, the new ones checked and the others as chosen
-//! before. The choices are kept in the workspace's record; while no new
-//! command comes, restarting runs the chosen ones without asking. The
-//! workspace's menu opens the dialog anyway, to change them.
+//! It always asks, in the restart dialog, a row per command: what a reboot
+//! would run (ADR 0028). The user's choices are kept in the workspace's
+//! record and only decide which rows start checked: a new command is
+//! checked, the others as chosen before.
 //!
 //! Not the same choice as a pane's command running again after a reboot
 //! (prefix Shift+S, kept in the pane's record as `skip`): that one is a
@@ -40,41 +38,16 @@ use crate::{
 /// The Restart button, after Cancel.
 const RESTART: usize = 1;
 
-/// What restarting a workspace does with its commands.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Plan {
-    /// Run these again (by index) without asking: every command was
-    /// chosen for or against before.
-    Run(Vec<usize>),
-    /// Ask, each checked or not as given.
-    Ask(Vec<bool>),
-}
-
-/// What restarting `commands` does, given the user's `choices`: run the
-/// chosen ones while all of them were chosen for or against before, else
-/// ask, each checked as chosen before and a new one checked.
-pub fn plan(commands: &[&str], choices: &[RestartChoice]) -> Plan {
-    let chosen: Vec<Option<bool>> = commands
-        .iter()
+/// Which of `commands` the restart dialog checks, given the user's
+/// `choices`: each as chosen before, a new one checked.
+pub fn checks(commands: &[&str], choices: &[RestartChoice]) -> Vec<bool> {
+    (commands.iter())
         .map(|command| {
-            choices
-                .iter()
+            (choices.iter())
                 .find(|c| c.command == *command)
-                .map(|c| c.restart)
+                .is_none_or(|c| c.restart)
         })
-        .collect();
-    if chosen.iter().all(Option::is_some) {
-        Plan::Run(
-            chosen
-                .iter()
-                .enumerate()
-                .filter(|(_, c)| **c == Some(true))
-                .map(|(i, _)| i)
-                .collect(),
-        )
-    } else {
-        Plan::Ask(chosen.iter().map(|c| c.unwrap_or(true)).collect())
-    }
+        .collect()
 }
 
 /// Keep the user's `picks` in `choices`: a command chosen before takes
@@ -287,27 +260,18 @@ mod tests {
     }
 
     #[test]
-    fn a_new_command_asks_with_it_checked_and_the_rest_as_chosen() {
-        let choices = [chose("celery worker", true), chose("pytest", false)];
-        assert_eq!(
-            plan(&["celery worker", "pytest", "npm run dev"], &choices),
-            Plan::Ask(vec![true, false, true])
-        );
-        assert_eq!(plan(&["npm run dev"], &[]), Plan::Ask(vec![true]));
-    }
-
-    #[test]
-    fn known_commands_run_as_chosen_without_asking() {
+    fn a_new_command_is_checked_and_the_rest_as_chosen() {
         let choices = [
             chose("celery worker", true),
             chose("pytest", false),
             chose("gone", true),
         ];
         assert_eq!(
-            plan(&["pytest", "celery worker"], &choices),
-            Plan::Run(vec![1])
+            checks(&["celery worker", "pytest", "npm run dev"], &choices),
+            [true, false, true]
         );
-        assert_eq!(plan(&["pytest"], &choices), Plan::Run(vec![]));
+        assert_eq!(checks(&["npm run dev"], &[]), [true]);
+        assert_eq!(checks(&["pytest"], &choices), [false]);
     }
 
     #[test]

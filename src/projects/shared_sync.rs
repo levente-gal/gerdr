@@ -82,7 +82,7 @@ fn first_base(now: &Now) -> Shared {
 const SHOWN_SETTLE: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// The key of the workspace on `dir`, relative to the home, of `kind`.
-fn workspace_key(dir: &Path, kind: Kind) -> String {
+pub(crate) fn workspace_key(dir: &Path, kind: Kind) -> String {
     match kind {
         Kind::Project => format!("{WORKSPACE}{}", dir.display()),
         kind => {
@@ -645,6 +645,9 @@ pub struct SharedSync {
     told: BTreeMap<String, Option<Value>>,
     /// Whether the marks are of a shared file: without one, none are.
     file: bool,
+    /// The shared commands of each of the shown project's workspaces in
+    /// the file, by record id (see `reboot::shared_commands`).
+    commands: BTreeMap<String, Vec<String>>,
 }
 
 impl SharedSync {
@@ -682,10 +685,23 @@ impl SharedSync {
     pub fn clear(&mut self) {
         self.marks.clear();
         self.file = false;
+        self.commands.clear();
+    }
+
+    /// The shared commands of workspace `record`, when it is in the file
+    /// as last read: `None` when it isn't.
+    pub fn shared_commands(&self, record: &str) -> Option<&[String]> {
+        self.commands.get(record).map(Vec::as_slice)
     }
 
     /// Mark again what of `project` differs from its shared file (`now`).
     pub fn mark(&mut self, project: &Project, now: &Now) {
+        self.commands = (project.workspaces.iter())
+            .filter_map(|r| {
+                let commands = super::reboot::shared_commands(&now.shared, r, &now.home)?;
+                Some((r.id.clone(), commands))
+            })
+            .collect();
         let (shared, base, mine) = now.items();
         let records: BTreeMap<String, String> = (project.workspaces.iter())
             .filter_map(|r| Some((item_key(r, &now.home)?, r.id.clone())))
