@@ -33,6 +33,8 @@ pub struct Seen {
     pub workspaces: Vec<super::spaces::SeenSpace>,
     /// What each agent is called, by pane.
     pub names: BTreeMap<String, String>,
+    /// Each agent's title, as its sidebar card shows it, by pane.
+    pub titles: BTreeMap<String, String>,
 }
 
 /// Where a new pane goes: the workspace on feature folder `dir` of herdr
@@ -1315,14 +1317,15 @@ impl Engine {
                 continue;
             };
             let seen = self.seen.get(&p.session);
-            let (live, names) = match seen {
-                Some(seen) => (seen.workspaces.as_slice(), &seen.names),
-                None => (&[][..], &BTreeMap::new()),
+            let none = BTreeMap::new();
+            let (live, names, titles) = match seen {
+                Some(seen) => (seen.workspaces.as_slice(), &seen.names, &seen.titles),
+                None => (&[][..], &none, &none),
             };
             let agents = (seen.into_iter().flat_map(|s| &s.agents))
                 .map(|(pane, status)| {
                     let label = names.get(pane).cloned().unwrap_or_default();
-                    (pane.clone(), (label, *status))
+                    (pane.clone(), (label, *status, titles.get(pane).cloned()))
                 })
                 .collect();
             let spaces = super::spaces::of(&p.workspaces, live, &agents);
@@ -1539,6 +1542,9 @@ impl Herdr for Sessions {
             let mut seen = Seen::default();
             for agent in herdr.agent_list()? {
                 seen.names.insert(agent.pane_id.clone(), agent.label().to_owned());
+                if let Some(title) = agent.shown_title() {
+                    seen.titles.insert(agent.pane_id.clone(), title);
+                }
                 seen.agents.insert(agent.pane_id, agent.agent_status);
             }
             for w in herdr.workspace_list()? {

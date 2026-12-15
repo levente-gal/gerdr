@@ -583,6 +583,7 @@ fn answer(target: &str, icons: &Icons) -> Reply {
         "/keys.js" => Reply::ok("text/javascript; charset=utf-8", shell::KEYS_JS),
         "/feature.css" => Reply::ok("text/css; charset=utf-8", shell::FEATURE_CSS),
         "/shell.js" => Reply::ok("text/javascript; charset=utf-8", shell::SHELL_JS),
+        "/side.js" => Reply::ok("text/javascript; charset=utf-8", shell::SIDE_JS),
         path if path.starts_with("/agent-logo/") => match icons::logo(&path[12..]) {
             Some(svg) => Reply::ok("image/svg+xml", svg),
             None => Reply::error(404, "No logo"),
@@ -593,7 +594,7 @@ fn answer(target: &str, icons: &Icons) -> Reply {
             Some(mut place) => {
                 place.mobile = path.starts_with("/m/");
                 place.look = shell::Look::of(&query);
-                shell::get(&place)
+                shell::get(&place, path)
             }
             None => Reply::error(404, "Not found"),
         },
@@ -2168,6 +2169,36 @@ fn all_features() -> Reply {
     }))
 }
 
+/// The open features of project `id` with their cards, as the home lists
+/// them: those waiting for the user (or failed) first, then those at work,
+/// then the rest, each group the last changed first.
+pub(super) fn project_cards(id: &str) -> Vec<Value> {
+    let store = projects::Store::load().0;
+    let Some(project) = store.project(id) else {
+        return Vec::new();
+    };
+    let listed = flow_link::with_view(|view| {
+        let status = |pane: &str| pane_status(view, id, pane);
+        let mut features: Vec<Value> = (view.features.all.get(id).into_iter().flatten())
+            .filter(|f| f.status == Status::Open)
+            .map(|f| summary(project, f, &status))
+            .collect();
+        add_cards(view, &store, &mut features);
+        features
+    });
+    let mut features = listed.unwrap_or_default();
+    features.sort_by_key(|f| {
+        let rank = match f["card"]["tone"].as_str() {
+            Some("waits" | "failed") => 0,
+            Some("working") => 1,
+            _ if !f["waits"].is_null() => 0,
+            _ => 2,
+        };
+        (rank, u64::MAX - f["updated"].as_u64().unwrap_or(0))
+    });
+    features
+}
+
 /// Put on each of `features` its sidebar card as gerdr draws it (marks,
 /// line, tone), from the flow view.
 fn add_cards(view: &crate::flow::view::View, store: &projects::Store, features: &mut [Value]) {
@@ -3389,10 +3420,7 @@ mod tests {
         let at = |p: &str, w: Option<&str>| shell::Place {
             project: p.into(),
             workspace: w.map(Into::into),
-            tab: None,
-            look: shell::Look::default(),
-            client: String::new(),
-            mobile: false,
+            ..shell::Place::default()
         };
         assert_eq!(shell_events(&get("/p/my-app/events")), Some((at("my-app", None), vec![])));
         let screen = shell_events(&get("/p/my-app/g1/agent/x/events?view=screen&datastar=%7B%7D")).unwrap();

@@ -44,9 +44,9 @@ function step(links, by) {
 }
 
 function run(action, keys) {
-  // Run, then each tab open: not the links opening Git, Settings, New feature.
-  const tabs = [...document.querySelectorAll("#tabs > a.tab:not(.add), #tabs > span.tab > a")];
-  const spaces = [...document.querySelectorAll("#side li.space > a")];
+  // A feature's tab on its page, Run, then each tab open.
+  const tabs = [...document.querySelectorAll("#tabs > a.tab, #tabs > span.tab > a")];
+  const spaces = [...document.querySelectorAll("#side li.space a.space-link")];
   const n = action.match(/^go-to-tab-(\d)$/);
   if (n) return tabs[n[1] - 1] ? go(tabs[n[1] - 1]) : tell(`There's no tab ${n[1]}`);
   switch (action) {
@@ -64,13 +64,13 @@ function run(action, keys) {
     case "project-settings":
     case "new-feature": {
       const to = data("go")?.[action];
-      return to ? location.assign(to) : tell("Open a workspace first");
+      return to && location.assign(to);
     }
     case "features": {
-      const list = document.querySelector("#side details.features");
-      if (!list) return tell("No features yet");
-      list.open = true;
-      return list.querySelector("a")?.focus();
+      const first = document.querySelector("#side .features .card a.name");
+      if (!first) return tell("No open features");
+      document.querySelector('#side [data-fold-toggle="features"][aria-expanded="false"]')?.click();
+      return first.focus();
     }
     case "shortcuts": return help(keys);
   }

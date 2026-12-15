@@ -91,6 +91,7 @@ body > header .home-mark { display: inline-flex; flex: none; padding: 2px 4px; b
 body > header .home-mark img { display: block; width: 28px; height: 28px; }
 body.mobile > header .home-mark { min-height: 44px; align-items: center; }
 body > header .head-git .icon { color: var(--accent); }
+body > header [aria-current="page"].quiet-chip { background: var(--selected); }
 #work { display: inline-flex; align-items: center; gap: 6px; padding: 0 8px; color: var(--accent); font-size: var(--fs-small); white-space: nowrap; }
 #work[hidden] { display: none; }
 #work .clock { font-variant-numeric: tabular-nums; }
@@ -118,57 +119,129 @@ body > header .head-git .icon { color: var(--accent); }
 .menu-list input[type=search] { margin: 2px 2px 4px; }
 .project-chip .menu-list { top: calc(100% + 4px); left: 0; min-width: 18rem; }
 
-/* The sidebar: the project's workspaces, with what is in each. */
-#side { grid-area: side; background: var(--sidebar); overflow: auto; padding: 6px 0; border-right: 1px solid var(--line); font-size: var(--fs); }
+/* The sidebar: the project's features, then its workspaces, each a block
+   that folds (side.js), with what is in it. */
+#side { grid-area: side; background: var(--sidebar); overflow: auto; padding: 4px 0 12px; border-right: 1px solid var(--line); font-size: var(--fs); }
 #side ul { list-style: none; margin: 0; padding: 0; }
-#side > ul > li.space { margin: 2px var(--row-inset); padding: 2px 0 4px; border-radius: var(--card-radius); }
-#side li.space.on { background: color-mix(in srgb, var(--sidebar) 55%, var(--selected)); }
-#side li.space > a {
-  display: flex; align-items: center; gap: 8px; min-height: var(--row-h); padding: 0 8px;
-  color: inherit; text-decoration: none; border-radius: var(--card-radius);
-}
-#side li.space > a:hover { background: color-mix(in srgb, var(--sidebar) 70%, var(--element)); }
-#side li.space > a .icon { color: var(--dim); }
-#side li.space > a .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#side li.space.closed > a .name { color: var(--quiet); }
-#side li.space > a .state { font-size: var(--fs-small); }
 #side p { margin: 0; }
+#side > p { padding: 4px 14px; }
+.fold-only { display: none; }
+#side .block { position: relative; }
+#side .block + .block, #side .features + * { border-top: 1px solid var(--line-soft); }
+#side .block-head { display: flex; align-items: center; gap: 4px; min-height: var(--row-h); padding: 0 8px 0 2px; }
+#side .fold {
+  min-width: 0; min-height: 0; width: 22px; height: 22px; padding: 0; flex: none;
+  color: var(--dim); background: none; border: 0; border-radius: var(--row-radius);
+}
+#side .fold:hover { color: var(--text); background: color-mix(in srgb, var(--sidebar) 70%, var(--element)); }
+#side .fold .icon { transition: transform .12s ease; }
+#side .count { color: var(--quiet); font-size: var(--fs-small); font-variant-numeric: tabular-nums; }
+
+/* Features: a heading that folds, its "+", and a card each. */
+#side .features { padding-bottom: 6px; }
+#side .features h2 { margin: 0; font-size: var(--fs-small); font-weight: 650; color: var(--quiet); }
+#side .features .add {
+  display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; flex: none;
+  color: var(--quiet); border-radius: var(--row-radius);
+}
+#side .features .add:hover, #side .features .add[aria-current] { color: var(--text); background: color-mix(in srgb, var(--sidebar) 70%, var(--element)); }
+#side .features .none { padding: 2px 10px 4px 26px; font-size: var(--fs-small); }
+#side .card {
+  position: relative; margin: 0 var(--row-inset) 4px; padding: 6px 8px 6px 11px; overflow: hidden;
+  background: color-mix(in srgb, var(--sidebar) 50%, var(--card)); border: 1px solid var(--line-soft); border-radius: var(--card-radius);
+}
+#side .card::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; }
+#side .card.tone-working::before { background: var(--accent); }
+#side .card.tone-waits::before { background: var(--wait); }
+#side .card.tone-failed::before { background: var(--bad); }
+#side .card:hover { background: color-mix(in srgb, var(--sidebar) 30%, var(--element)); }
+#side .card.on { background: var(--selected); border-color: color-mix(in srgb, var(--accent) 45%, var(--line-soft)); }
+#side .card .top { display: flex; align-items: baseline; gap: 6px; }
+/* Its name's link covers the card; its chips sit over that. */
+#side .card .name {
+  flex: 1; min-width: 0; color: inherit; text-decoration: none; font-weight: 620; line-height: 1.3;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere;
+}
+#side .card .name::after { content: ""; position: absolute; inset: 0; }
+#side .card .name:focus-visible { outline: 0; }
+#side .card:has(.name:focus-visible) { outline: 1.5px solid var(--accent); outline-offset: -1px; }
+#side .card .ago { flex: none; color: var(--quiet); font-size: var(--fs-tiny); white-space: nowrap; }
+#side .card .status { display: flex; align-items: center; gap: 6px; margin-top: 4px; font-size: var(--fs-small); }
+#side .card .line { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--quiet); }
+#side .card.tone-working .line { color: var(--accent); }
+#side .card.tone-waits .line { color: var(--wait); }
+#side .card.tone-failed .line { color: var(--bad); }
+#side .card .dots { display: flex; align-items: center; gap: 2px; flex: none; }
+#side .card .dots .dot { width: 6px; height: 6px; animation: none; background: var(--dim); box-shadow: none; }
+#side .card .dots .dot.big { width: 9px; height: 9px; }
+#side .card .dots .dot.done { background: var(--ok); }
+#side .card .dots .dot.stale, #side .card .dots .dot.waiting { background: var(--wait); }
+#side .card .dots .dot.current, #side .card .dots .dot.fixing { background: var(--accent); }
+#side .card .dots .dot.failed { background: var(--bad); }
+#side .card .dots .dot.ran { background: var(--quiet); }
+#side .card .dots .dot.later { background: transparent; box-shadow: inset 0 0 0 1.5px var(--dim); }
+#side .card .dots .dot.paused { background: transparent; box-shadow: inset 0 0 0 1.5px var(--accent); }
+#side .card .dots .dot.blink { animation: blink 1.2s ease-in-out infinite alternate; }
+#side .card .chips { position: relative; z-index: 1; display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
+#side .card .chip-link { min-width: 0; max-width: 100%; color: inherit; text-decoration: none; border-radius: 999px; }
+#side .card .chip {
+  display: inline-flex; align-items: center; gap: 5px; max-width: 100%; padding: 1px 8px 1px 6px; border-radius: 999px;
+  font-size: var(--fs-tiny); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--quiet); background: var(--element);
+}
+#side .card .chip-link:hover .chip { color: var(--text); }
+#side .card .chip.working { color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, var(--sidebar)); }
+#side .card .chip.waiting { color: var(--wait); background: color-mix(in srgb, var(--wait) 14%, var(--sidebar)); font-weight: 600; }
+#side .card .chip.done { color: var(--ok); background: color-mix(in srgb, var(--ok) 14%, var(--sidebar)); }
+#side .card .chip .sdot { width: 6px; height: 6px; background: currentColor; }
+
+/* A workspace: its folder and branch, its agents under a guide line. The
+   open one is lighter, with the accent down its edge. */
+#side li.space { padding: 2px 0 6px; }
+#side li.space.on { background: color-mix(in srgb, var(--sidebar) 55%, var(--selected)); }
+#side li.space.on::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--accent); }
+#side .space-link {
+  display: flex; align-items: center; gap: 7px; flex: 1; min-width: 0; min-height: var(--row-h); padding: 0 6px;
+  color: inherit; text-decoration: none; border-radius: var(--row-radius); font-weight: 600;
+}
+#side .space-link:hover { background: color-mix(in srgb, var(--sidebar) 70%, var(--element)); }
+#side .space-link .icon { color: var(--dim); }
+#side li.space.on .space-link .icon { color: var(--accent); }
+#side .space-link .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#side li.space.closed .space-link .name { color: var(--quiet); font-weight: 500; }
+#side .space-link .state { font-size: var(--fs-small); font-weight: 400; }
 #side .git, #side .ci {
-  display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; padding: 0 8px 2px 30px; font-size: var(--fs-tiny);
+  display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; padding: 0 8px 2px 32px; font-size: var(--fs-tiny);
 }
 #side .git .icon { color: var(--accent); }
 #side .git .branch, #side .worktrees .branch { color: var(--accent); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
 #side .changed { color: var(--wait); }
 #side .ci .icon { color: var(--quiet); }
-#side .chip { display: inline-flex; align-items: center; gap: 4px; color: inherit; text-decoration: none; padding: 0 6px; border-radius: 999px; background: var(--element); }
-#side .worktrees { padding: 0 8px 2px 42px; font-size: var(--fs-tiny); }
-#side > ul > li.space > p.quiet { padding: 0 8px 0 30px; font-size: var(--fs-tiny); }
-#side p.feature-link { padding: 1px 8px 1px 30px; font-size: var(--fs-small); }
-#side p.feature-link a { color: var(--accent); text-decoration: none; }
-#side .agents { margin-top: 2px; }
+#side .ci .chip { display: inline-flex; align-items: center; gap: 4px; color: inherit; text-decoration: none; padding: 0 6px; border-radius: 999px; background: var(--element); }
+#side .worktrees { padding: 0 8px 2px 44px; font-size: var(--fs-tiny); }
+#side li.space .fold-body > p.quiet { padding: 0 8px 0 32px; font-size: var(--fs-tiny); }
+#side .agents { margin: 3px 6px 0 18px; padding-left: 6px; border-left: 1px solid var(--line); }
 #side .agents li a {
-  position: relative; display: flex; align-items: center; gap: 7px; min-height: var(--agent-row-h); padding: 0 8px 0 30px;
+  position: relative; display: flex; align-items: flex-start; gap: 7px; min-height: var(--agent-row-h); padding: 3px 6px;
   color: inherit; text-decoration: none; font-size: var(--fs-small); border-radius: var(--row-radius);
 }
 #side .agents li a:hover { background: color-mix(in srgb, var(--sidebar) 70%, var(--element)); }
-#side .agents li .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#side .agents li a > .dot { margin-top: calc((1.4em - 7px) / 2); }
+#side .agents .two { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+#side .agents .line1 { display: flex; align-items: center; gap: 6px; min-width: 0; }
+#side .agents .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#side .agents .title { color: var(--quiet); font-size: var(--fs-tiny); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#side .agents .pill { margin-top: 2px; }
 #side .agents li.blocked a { background: color-mix(in srgb, var(--wait) 12%, transparent); }
 #side .agents li.open a { background: var(--selected); }
-#side .agents li.open a::before { content: ""; position: absolute; left: 0; top: 3px; bottom: 3px; width: 2px; border-radius: 2px; background: var(--accent); }
+#side .agents li.open a::before { content: ""; position: absolute; left: -7px; top: 3px; bottom: 3px; width: 2px; border-radius: 2px; background: var(--accent); }
 #side .agents .logo { color: var(--quiet); }
-#side > p { padding: 4px 14px; }
-#side details.features { margin: 4px 0 8px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
-#side details.features > summary {
-  display: flex; align-items: center; gap: 6px; min-height: var(--agent-row-h); padding: 0 14px;
-  color: var(--quiet); font-size: var(--fs-small); cursor: pointer; list-style: none;
+
+/* The grip on the sidebar's edge: drag it, or ←/→ on it. */
+#side-grip {
+  grid-area: side; justify-self: end; z-index: 2; width: 7px; margin-right: -4px; cursor: col-resize; touch-action: none;
 }
-#side details.features > summary::-webkit-details-marker { display: none; }
-#side details.features > summary .count { margin-left: auto; }
-#side .feature-list a {
-  display: block; padding: 3px 14px 3px 22px; color: inherit; text-decoration: none; font-size: var(--fs-small);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-#side .feature-list a:hover { background: color-mix(in srgb, var(--sidebar) 70%, var(--element)); }
+#side-grip:hover, #side-grip:focus-visible, html.resizing #side-grip { background: color-mix(in srgb, var(--accent) 55%, transparent); outline: 0; }
+html.resizing, html.resizing * { cursor: col-resize !important; user-select: none; }
 
 /* The tab bar: flat tabs, the one shown opening into the page. */
 #tabs {
@@ -190,9 +263,8 @@ body > header .head-git .icon { color: var(--accent); }
 #tabs .tab.feature { background: color-mix(in srgb, var(--accent) 10%, var(--tab-bar)); }
 #tabs .tab.feature.on { background: color-mix(in srgb, var(--accent) 10%, var(--bg)); }
 #tabs .tab.feature::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 2px; background: var(--accent); }
-#tabs .tab.add { padding: 0 9px; border-right: 0; color: var(--quiet); }
-#tabs .tab.add:hover { color: var(--text); }
-#tabs .tab:not(.add) + .tab.add { margin-left: auto; border-left: 1px solid var(--line); }
+/* A page of the project's (Git, Settings, New feature) has no tabs. */
+#tabs:empty { display: none; }
 
 /* The page under the tabs. */
 #body { grid-area: body; overflow: auto; padding: 12px 16px; display: flex; flex-direction: column; min-height: 0; }
@@ -475,20 +547,29 @@ body.mobile #tabs .tab { min-height: 34px; padding: 0 12px; font-size: 15px; bor
 body.mobile #tabs .tab.on { margin: 0; border-color: var(--accent); background: color-mix(in srgb, var(--accent) var(--tint), var(--bg)); }
 body.mobile #tabs .tab.feature::before { display: none; }
 body.mobile #tabs .tab .num { display: none; }
-body.mobile #tabs .tab:not(.add) + .tab.add { margin-left: 0; border-left: 1px solid var(--line-soft); }
 /* The workspaces: a card each, its edge the tone of what waits in it. */
-body.mobile #side { display: block; padding: 8px 12px 32px; border: 0; background: none; }
-body.mobile #side > ul > li.space {
-  position: relative; margin: 0 0 10px; padding: 6px 4px 8px 8px; overflow: hidden;
+body.mobile #side { display: block; padding: 4px 12px 32px; border: 0; background: none; font-size: 16px; }
+body.mobile #side .block + .block, body.mobile #side .features + * { border-top: 0; }
+body.mobile #side .block-head { min-height: 44px; }
+body.mobile #side .fold { width: 32px; height: 44px; }
+body.mobile #side .features .add { width: 44px; height: 44px; }
+body.mobile #side .features h2 { font-size: 15px; }
+body.mobile #side .card { margin: 0 0 8px; padding: 10px 12px 10px 14px; border-radius: 14px; background: var(--card); box-shadow: var(--shadow); }
+body.mobile #side .card .ago { font-size: 12px; }
+body.mobile #side .card .status { font-size: 14px; }
+body.mobile #side .card .chip { padding: 4px 10px 4px 8px; font-size: 13px; }
+body.mobile #side li.space {
+  margin: 0 0 10px; padding: 2px 4px 8px; overflow: hidden;
   background: var(--card); border: 1px solid var(--line-soft); border-radius: 14px; box-shadow: var(--shadow);
 }
-body.mobile #side li.space::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; }
+body.mobile #side li.space::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: none; }
 body.mobile #side li.space:has(.dot.working)::before { background: var(--accent); }
 body.mobile #side li.space:has(.dot.blocked)::before { background: var(--wait); }
-body.mobile #side li.space > a { min-height: 44px; font-weight: 650; }
-body.mobile #side .agents li a { min-height: 44px; padding-left: 30px; font-size: 15px; }
-body.mobile #side details.features { border: 0; }
-body.mobile #side .feature-list a { min-height: 40px; display: flex; align-items: center; }
+body.mobile #side .space-link { min-height: 44px; font-weight: 650; }
+body.mobile #side .agents li a { min-height: 44px; align-items: center; font-size: 15px; }
+body.mobile #side .agents .title { font-size: 13px; }
+body.mobile > header .head-git .label, body.mobile > header .head-settings .label { display: none; }
+body.mobile > header .head-git, body.mobile > header .head-settings { min-width: 44px; justify-content: center; }
 /* The agent's page scrolls as the page: no box of its own. */
 body.mobile .agent-head, body.mobile .console-head { margin: -8px -12px 0; padding: 0 4px 0 12px; font-size: 14px; }
 body.mobile .agent-head .quiet-chip { min-height: 36px; font-size: 14px; }

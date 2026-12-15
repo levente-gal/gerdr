@@ -6,7 +6,6 @@
 //! `/home?do=…`.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
 
 use maud::{DOCTYPE, Markup, html};
 use serde_json::Value;
@@ -14,14 +13,11 @@ use serde_json::Value;
 use super::shell::{HEAR, KEEP_HEARD, Region, listen, said_html, text};
 use super::{Reply, encode, flow_link, parse_query};
 
-/// Where the shell opens each workspace's features and agents: a
-/// feature's folder, an agent's pane, to its workspace's id.
+/// Where the shell opens each workspace's agents: an agent's pane, to its
+/// workspace's id.
 #[derive(Default)]
 struct Spaces {
-    by_dir: HashMap<(String, PathBuf), String>,
     by_pane: HashMap<(String, String), String>,
-    /// Each feature's folder, by project and slug.
-    dirs: HashMap<(String, String), PathBuf>,
     /// Each project's first workspace.
     first: HashMap<String, String>,
 }
@@ -35,15 +31,9 @@ impl Spaces {
                     s.first.insert(project.clone(), space.id.clone());
                 }
                 for space in spaces {
-                    s.by_dir.insert((project.clone(), space.dir.clone()), space.id.clone());
                     for a in &space.agents {
                         s.by_pane.insert((project.clone(), a.pane.clone()), space.id.clone());
                     }
-                }
-            }
-            for (project, all) in &view.features.all {
-                for f in all {
-                    s.dirs.insert((project.clone(), f.slug.clone()), f.dir.clone());
                 }
             }
             s
@@ -51,17 +41,17 @@ impl Spaces {
         read.unwrap_or_default()
     }
 
-    /// A feature's tab: in its own workspace, else the project's first.
-    fn feature(&self, project: &str, slug: &str) -> String {
-        let space = (self.dirs.get(&(project.to_owned(), slug.to_owned())))
-            .and_then(|dir| self.by_dir.get(&(project.to_owned(), dir.clone())));
-        match space {
-            Some(ws) => format!("/p/{}/{}/feature/{}", encode(project), encode(ws), encode(slug)),
-            None => format!("/p/{}", encode(project)),
+    /// A feature's page; with `pane`, that agent's tab on it.
+    fn feature(project: &str, slug: &str, pane: Option<&str>) -> String {
+        let page = format!("/p/{}/feature/{}", encode(project), encode(slug));
+        match pane {
+            Some(pane) => format!("{page}/agent/{}", encode(pane)),
+            None => page,
         }
     }
 
-    /// An agent's tab, in its workspace.
+    /// An agent's tab, in its workspace: one on a feature's folder sends
+    /// it on to the feature's page (`shell::get`).
     fn agent(&self, project: &str, pane: &str) -> String {
         match self.by_pane.get(&(project.to_owned(), pane.to_owned())) {
             Some(ws) => format!("/p/{}/{}/agent/{}", encode(project), encode(ws), encode(pane)),
@@ -73,7 +63,7 @@ impl Spaces {
 impl Spaces {
     /// Where `/go?{query}` opens: `pane`, that agent's tab; `p` and `s`,
     /// that feature's tab (at its `doc`); `p` and `run`, that command's
-    /// console; `p` alone, the project's settings.
+    /// console; `p` alone, the project's Settings page.
     fn go(&self, query: &str) -> String {
         let q = parse_query(query);
         let arg = |k: &str| q.get(k).cloned().unwrap_or_default();
@@ -86,18 +76,16 @@ impl Spaces {
             return "/".to_owned();
         }
         if s.is_empty() {
-            let tab = match arg("run") {
-                run if run.is_empty() => "settings/project".to_owned(),
-                run => format!("console/{}", encode(&run)),
-            };
+            let run = arg("run");
             return match self.first.get(&p) {
-                Some(ws) => format!("/p/{}/{}/{tab}", encode(&p), encode(ws)),
+                _ if run.is_empty() => format!("/p/{}/settings", encode(&p)),
+                Some(ws) => format!("/p/{}/{}/console/{}", encode(&p), encode(ws), encode(&run)),
                 None => format!("/p/{}", encode(&p)),
             };
         }
-        let at = self.feature(&p, &s);
+        let at = Spaces::feature(&p, &s, None);
         match arg("doc") {
-            doc if !doc.is_empty() && at.contains("/feature/") => format!("{at}?doc={}", encode(&doc)),
+            doc if !doc.is_empty() => format!("{at}?doc={}", encode(&doc)),
             _ => at,
         }
     }
@@ -106,7 +94,11 @@ impl Spaces {
 /// `GET /go?…`: a notification's or a toast's link, sent on to its tab,
 /// whose workspace is found now.
 pub(super) fn go(query: &str) -> Reply {
-    let to = Spaces::read().go(query);
+    sent_to(&Spaces::read().go(query))
+}
+
+/// A page sending its browser on to `to` at once, in its place.
+pub(super) fn sent_to(to: &str) -> Reply {
     let html = html! {
         (DOCTYPE)
         html { head { meta charset="utf-8"; meta http-equiv="refresh" content=(format!("0;url={to}")); }
@@ -217,8 +209,8 @@ fn list(features: &Result<Value, String>, projects: &Result<Value, String>, hook
             a.new-link href="/home-new" { "New project with a home repository" }
         }
         @if all.is_empty() && features.is_ok() { p.quiet { "No open features." } }
-        (group("Waiting for you", &waiting, now, spaces))
-        (group("In progress", &rest, now, spaces))
+        (group("Waiting for you", &waiting, now))
+        (group("In progress", &rest, now))
         @for w in agents { (workspace_agents(w, spaces)) }
         div #push-card data-ignore-morph {}
     }
@@ -261,18 +253,24 @@ fn hooks_card(h: &Value) -> Markup {
 }
 
 /// A group of feature cards, with its count; none, nothing.
-fn group(name: &str, fs: &[&Value], now: u64, spaces: &Spaces) -> Markup {
+fn group(name: &str, fs: &[&Value], now: u64) -> Markup {
     html! {
         @if !fs.is_empty() {
             h2 { (name) " " span.count { (fs.len()) } }
-            @for f in fs { (card(f, now, spaces)) }
+            @for f in fs {
+                @let (project, slug) = (text(&f["project"]), text(&f["slug"]));
+                (card(f, now, &|pane| Spaces::feature(project, slug, pane), false, false))
+            }
         }
     }
 }
 
 /// A feature's card, as the old list drew it: its line says what it waits
-/// for; only agents at work or waiting show.
-fn card(f: &Value, now: u64, spaces: &Spaces) -> Markup {
+/// for; only agents at work or waiting show. `to`: where its name goes,
+/// with no pane, and an agent's chip, with its pane. `compact`, the
+/// sidebar's: no project, and a chip says only the agent's name. `on`: its
+/// page is open.
+pub(super) fn card(f: &Value, now: u64, to: &dyn Fn(Option<&str>) -> String, compact: bool, on: bool) -> Markup {
     let c = &f["card"];
     let stages = f["stages"].as_array().cloned().unwrap_or_default();
     let tone = c["tone"].as_str().map(str::to_owned).unwrap_or_else(|| {
@@ -291,14 +289,15 @@ fn card(f: &Value, now: u64, spaces: &Spaces) -> Markup {
     let busy: Vec<&Value> = (f["agents"].as_array().into_iter().flatten())
         .filter(|a| !matches!(text(&a["status"]), "idle" | "unknown"))
         .collect();
-    let href = spaces.feature(text(&f["project"]), text(&f["slug"]));
+    // A block holding links, not a link holding links: its name's link
+    // covers it (CSS), its chips over that.
     html! {
-        a class=(format!("card tone-{tone}")) href=(href) {
+        div class=(format!("card tone-{tone}{}", if on { " on" } else { "" })) {
             div.top {
-                span.name { (text(&f["title"])) }
+                a.name href=(to(None)) title=(text(&f["title"])) aria-current=[on.then_some("page")] { (text(&f["title"])) }
                 span.ago { (crate::sys::clock::ago(now, f["updated"].as_u64().unwrap_or(now))) }
             }
-            div.meta { (text(&f["projectName"])) }
+            @if !compact { div.meta { (text(&f["projectName"])) } }
             div.status {
                 span.dots {
                     @for (i, m) in marks.iter().enumerate() {
@@ -307,11 +306,16 @@ fn card(f: &Value, now: u64, spaces: &Spaces) -> Markup {
                             title=(text(&stages.get(i).map_or(Value::Null, |s| s["label"].clone()))) {}
                     }
                 }
-                span.line { (line) }
+                span.line title=(line) { (line) }
             }
             @if !busy.is_empty() {
                 div.chips {
-                    @for a in &busy { (chip(a, &format!("{}: {}", text(&a["label"]), text(&a["status"])))) }
+                    @for a in &busy {
+                        @let said = format!("{}: {}", text(&a["label"]), text(&a["status"]));
+                        a.chip-link href=(to(a["pane"].as_str().filter(|p| !p.is_empty()))) title=(said) {
+                            (chip(a, if compact { text(&a["label"]) } else { &said }))
+                        }
+                    }
                 }
             }
         }
@@ -470,7 +474,7 @@ mod tests {
             { "project": "p", "projectName": "P", "slug": "a", "title": "Waits <a>", "updated": 3600,
               "waits": { "since": 3600, "next": "review" }, "stage": "Plan",
               "stages": [{ "label": "Discover", "done": true }, { "label": "Plan", "now": true }],
-              "agents": [{ "label": "Claude", "status": "waiting for you" }, { "label": "Grok", "status": "idle" }],
+              "agents": [{ "label": "Claude", "pane": "w:9", "status": "waiting for you" }, { "label": "Grok", "status": "idle" }],
               "card": null },
             { "project": "p", "projectName": "P", "slug": "b", "title": "Busy", "updated": 7100,
               "waits": null, "stage": "Build", "stages": [], "agents": [],
@@ -492,8 +496,6 @@ mod tests {
 
     fn spaces() -> Spaces {
         let mut s = Spaces::default();
-        s.dirs.insert(("p".into(), "a".into()), PathBuf::from("/r/.features/a"));
-        s.by_dir.insert(("p".into(), PathBuf::from("/r/.features/a")), "ws a".into());
         s.by_pane.insert(("p".into(), "w:2".into()), "g1".into());
         s
     }
@@ -507,9 +509,10 @@ mod tests {
         assert!(html.contains(">stopped<"), "{html}");
         let waiting = html.find("Waiting for you").unwrap();
         assert!(waiting < html.find("In progress").unwrap(), "{html}");
-        // A feature opens in its workspace; one with none, the project's page.
-        assert!(html.contains(r#"href="/p/p/ws%20a/feature/a""#), "{html}");
-        assert!(html.contains(r#"class="card tone-working" href="/p/p""#), "{html}");
+        // A card is a block: its name opens the feature's page, a chip
+        // its agent's tab there.
+        assert!(html.contains(r#"<div class="card tone-working"><div class="top"><a class="name" href="/p/p/feature/b""#), "{html}");
+        assert!(html.contains(r#"href="/p/p/feature/a/agent/w%3A9" title="Claude: waiting for you""#), "{html}");
         assert!(html.contains("Waits &lt;a&gt;"), "{html}");
         assert!(html.contains("1h ago"), "{html}");
         // Only agents at work or waiting show on a card.
@@ -528,11 +531,12 @@ mod tests {
         s.first.insert("p".into(), "g1".into());
         assert_eq!(s.go("pane=w%3A2"), "/p/p/g1/agent/w%3A2");
         assert_eq!(s.go("pane=gone"), "/");
-        assert_eq!(s.go("p=p&s=a"), "/p/p/ws%20a/feature/a");
-        assert_eq!(s.go("p=p&s=a&doc=plan%20x.md"), "/p/p/ws%20a/feature/a?doc=plan%20x.md");
-        assert_eq!(s.go("p=p"), "/p/p/g1/settings/project");
+        assert_eq!(s.go("p=p&s=a"), "/p/p/feature/a");
+        assert_eq!(s.go("p=p&s=a&doc=plan%20x.md"), "/p/p/feature/a?doc=plan%20x.md");
+        assert_eq!(s.go("p=p"), "/p/p/settings");
+        assert_eq!(s.go("p=q"), "/p/q/settings");
         assert_eq!(s.go("p=p&run=dev%201"), "/p/p/g1/console/dev%201");
-        assert_eq!(s.go("p=q&s=none&doc=x"), "/p/q");
+        assert_eq!(s.go("p=q&run=x"), "/p/q");
         assert_eq!(s.go(""), "/");
     }
 

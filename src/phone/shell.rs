@@ -32,6 +32,7 @@ pub(super) const SETTINGS_JS: &str = include_str!("../../assets/web/settings.js"
 pub(super) const NEW_JS: &str = include_str!("../../assets/web/new.js");
 pub(super) const KEYS_JS: &str = include_str!("../../assets/web/keys.js");
 pub(super) const SHELL_JS: &str = include_str!("../../assets/web/shell.js");
+pub(super) const SIDE_JS: &str = include_str!("../../assets/web/side.js");
 
 /// This run of the web: a page drawn by another run reloads when it hears
 /// from this one, as its scripts may be another's (`back`, shell.js).
@@ -90,12 +91,18 @@ pub(super) struct Region {
 }
 
 /// What a shell path names: `<project>`, `<project>/<workspace>` or
-/// `<project>/<workspace>/<tab>`, a tab past Run.
+/// `<project>/<workspace>/<tab>`, a tab past Run; a feature's page,
+/// `<project>/feature/<slug>[/run | /<tab>]`; or a page of the project's,
+/// `<project>/git`, `/settings` or `/new`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Place {
     pub(super) project: String,
     pub(super) workspace: Option<String>,
-    /// The tab open past Run. None, the Run tab.
+    /// The feature whose page this is: its tab comes first, then the tabs
+    /// of its own workspace, the one on its folder.
+    pub(super) feature: Option<String>,
+    /// The tab open past Run. None, the Run tab. Git, Settings and New
+    /// are pages of the project's, with no tabs.
     pub(super) tab: Option<Tab>,
     /// How an agent tab shows, from the page's query.
     pub(super) look: Look,
@@ -228,19 +235,59 @@ impl Place {
     pub(super) fn path(&self) -> String {
         let shell = if self.mobile { "m" } else { "p" };
         let mut path = format!("/{shell}/{}", encode(&self.project));
-        if let Some(w) = &self.workspace {
-            path.push_str(&format!("/{}", encode(w)));
-            if let Some(tab) = &self.tab {
-                path.push('/');
-                path.push_str(&tab.key());
+        match (&self.tab, &self.feature, &self.workspace) {
+            (Some(Tab::Git), ..) => path.push_str("/git"),
+            (Some(Tab::Settings), ..) => path.push_str("/settings"),
+            (Some(Tab::New), ..) => path.push_str("/new"),
+            (tab, Some(slug), _) => {
+                path.push_str(&format!("/feature/{}", encode(slug)));
+                match tab {
+                    Some(Tab::Feature(_)) => {}
+                    None => path.push_str("/run"),
+                    Some(tab) => path.push_str(&format!("/{}", tab.key())),
+                }
             }
+            (tab, None, Some(w)) => {
+                path.push_str(&format!("/{}", encode(w)));
+                if let Some(tab) = tab {
+                    path.push_str(&format!("/{}", tab.key()));
+                }
+            }
+            (_, None, None) => {}
         }
         path
     }
 
     /// This place with `tab` open; none, the Run tab.
     pub(super) fn with(&self, tab: Option<Tab>) -> Place {
-        Place { tab, ..self.clone() }
+        Place { tab, ..self.clone() }.settled()
+    }
+
+    /// This place as its tab has it: a feature's tab is its page, and Git,
+    /// Settings and New are the project's pages, in no workspace.
+    fn settled(mut self) -> Place {
+        match &self.tab {
+            Some(Tab::Git | Tab::Settings | Tab::New) => {
+                self.workspace = None;
+                self.feature = None;
+            }
+            Some(Tab::Feature(slug)) => self.feature = Some(slug.clone()),
+            _ => {}
+        }
+        if self.feature.is_some() {
+            self.workspace = None;
+        }
+        self
+    }
+
+    /// Whether this is a page of the project's: Git, Settings, New feature.
+    pub(super) fn project_page(&self) -> bool {
+        matches!(self.tab, Some(Tab::Git | Tab::Settings | Tab::New))
+    }
+
+    /// Whether this is the phone's list of the project's workspaces.
+    fn listing(&self) -> bool {
+        self.workspace.is_none() && self.feature.is_none() && !self.project_page()
     }
 }
 
@@ -249,41 +296,99 @@ pub(super) fn place(path: &str) -> Option<Place> {
     if parts.iter().any(|p| p.is_empty()) {
         return None;
     }
-    let (workspace, tab) = match parts[1..] {
-        [] => (None, None),
-        [w] => (Some(w), None),
-        [w, kind, id] => (Some(w), Some(Tab::of(kind, id)?)),
+    // A workspace's tab: only a console or an agent past its Run; an older
+    // page's feature, Git or Settings tab names their pages now.
+    let (workspace, feature, tab) = match parts[1..] {
+        [] => (None, None, None),
+        ["git"] => (None, None, Some(Tab::Git)),
+        ["settings"] => (None, None, Some(Tab::Settings)),
+        ["new"] => (None, None, Some(Tab::New)),
+        ["feature", slug] => (None, Some(slug), Some(Tab::Feature(decode(slug)))),
+        ["feature", slug, "run"] => (None, Some(slug), None),
+        ["feature", slug, kind, id] => match Tab::of(kind, id)? {
+            tab @ (Tab::Console(_) | Tab::Agent(_)) => (None, Some(slug), Some(tab)),
+            _ => return None,
+        },
+        [w] => (Some(w), None, None),
+        [w, kind, id] => (Some(w), None, Some(Tab::of(kind, id)?)),
         _ => return None,
     };
-    Some(Place {
+    let place = Place {
         project: decode(parts[0]),
         workspace: workspace.map(decode),
+        feature: feature.map(decode),
         tab,
         look: Look::default(),
         client: String::new(),
         mobile: false,
-    })
+    };
+    Some(place.settled())
 }
 
-/// `GET /p/<project>[/<workspace>[/<tab>]]`: the page, with its
-/// regions as they are now; with no workspace named, its first.
-pub(super) fn get(place: &Place) -> Reply {
+/// `GET <place>`, asked for at path `asked`: the page, with its regions as
+/// they are now. An older address, or a feature's workspace, sends the
+/// browser on to the page showing it now (`moved`); with no workspace
+/// named, the first that is no feature's.
+pub(super) fn get(place: &Place, asked: &str) -> Reply {
     let store = projects::Store::load().0;
     let Some(project) = store.project(&place.project) else {
         return Reply::error(404, "No such project");
     };
-    let mut place = place.clone();
+    let (spaces, features) = read_view(&place.project).unwrap_or_default();
+    let mut place = moved(place.clone(), &spaces, &features);
+    if place.path() != asked {
+        return super::home_page::sent_to(&format!("{}{}", place.path(), place.look.query()));
+    }
     // The phone lists the workspaces on a page of their own.
-    if place.workspace.is_none() && !place.mobile {
-        let first = flow_link::with_view(|view| {
-            (view.mirror.workspaces.get(&place.project)).and_then(|s| s.first().map(|s| s.id.clone()))
-        });
-        place.workspace = first.ok().flatten();
+    if place.listing() && !place.mobile {
+        place.workspace = (spaces.iter())
+            .find(|s| !features.iter().any(|f| f.dir == s.dir))
+            .map(|s| s.id.clone());
     }
     let html = page(&place, &project.name, regions(&place, &[]));
     let mut reply = Reply::ok("text/html; charset=utf-8", html.into_string());
     reply.eval = true;
     reply
+}
+
+/// The project's workspaces and open features, as the flow view has them.
+fn read_view(id: &str) -> Result<(Vec<Space>, Vec<Listed>), String> {
+    flow_link::with_view(|view| {
+        let spaces = view.mirror.workspaces.get(id).cloned().unwrap_or_default();
+        let features = (view.features.all.get(id).into_iter().flatten())
+            .filter(|f| f.status == crate::feature::Status::Open)
+            .map(|f| Listed { slug: f.slug.clone(), title: f.title.clone(), dir: f.dir.clone() })
+            .collect();
+        (spaces, features)
+    })
+}
+
+/// Where `place` shows now. A feature's workspace is its page's: the
+/// workspace's Run, the feature's tab, and its other tabs the page's. An
+/// agent of a feature's page in a workspace not the feature's is that
+/// workspace's.
+fn moved(mut place: Place, spaces: &[Space], features: &[Listed]) -> Place {
+    let feature_of = |space: &Space| features.iter().find(|f| f.dir == space.dir);
+    if let (Some(slug), Some(Tab::Agent(pane))) = (&place.feature, &place.tab) {
+        let own = (features.iter().find(|f| f.slug == *slug))
+            .and_then(|f| spaces.iter().find(|s| s.dir == f.dir));
+        let holds = |s: &&Space| s.agents.iter().any(|a| a.pane == *pane);
+        if !own.is_some_and(|s| holds(&s))
+            && let Some(other) = spaces.iter().find(holds)
+        {
+            place.feature = None;
+            place.workspace = Some(other.id.clone());
+        }
+    }
+    let space = (place.workspace.as_ref()).and_then(|w| spaces.iter().find(|s| s.id == *w));
+    if let Some(f) = space.and_then(feature_of) {
+        place.workspace = None;
+        place.feature = Some(f.slug.clone());
+        if place.tab.is_none() {
+            place.tab = Some(Tab::Feature(f.slug.clone()));
+        }
+    }
+    place
 }
 
 /// `POST /p/<project>/run?what=…`, from a page Datastar drives (the caller
@@ -418,10 +523,22 @@ pub(super) fn said_lines(lines: &[serde_json::Value]) -> Markup {
     }
 }
 
-/// The key of `place`'s workspace's open tabs in the browser's storage.
+/// The key of `place`'s workspace's open tabs in the browser's storage:
+/// a feature's page keeps its own.
 fn tabs_key(place: &Place) -> String {
-    let w = place.workspace.as_deref().unwrap_or_default();
-    format!("gerdr.tabs.{}/{}", encode(&place.project), encode(w))
+    match &place.feature {
+        Some(slug) => format!("gerdr.tabs.{}/feature/{}", encode(&place.project), encode(slug)),
+        None => {
+            let w = place.workspace.as_deref().unwrap_or_default();
+            format!("gerdr.tabs.{}/{}", encode(&place.project), encode(w))
+        }
+    }
+}
+
+/// Whether `tab` is one a page keeps open past Run: a console or an agent.
+/// Older pages kept a feature's, Git's and Settings' too: those are pages.
+fn kept(tab: &Tab) -> bool {
+    matches!(tab, Tab::Console(_) | Tab::Agent(_))
 }
 
 /// The page: it reads its workspace's open tabs from the browser's
@@ -429,8 +546,8 @@ fn tabs_key(place: &Place) -> String {
 fn page(place: &Place, name: &str, regions: Vec<Region>) -> Markup {
     let key = tabs_key(place);
     let own = match &place.tab {
-        Some(tab) => format!("$tabs = $tabs.includes('{0}') ? $tabs : [...$tabs, '{0}']; ", tab.key()),
-        None => String::new(),
+        Some(tab) if kept(tab) => format!("$tabs = $tabs.includes('{0}') ? $tabs : [...$tabs, '{0}']; ", tab.key()),
+        _ => String::new(),
     };
     // A narrow screen gets the phone's shell, from any link to the wide one.
     let narrow = match place.mobile {
@@ -439,14 +556,14 @@ fn page(place: &Place, name: &str, regions: Vec<Region>) -> Markup {
     };
     let init = format!(
         "{narrow}{HEAR}$gc = Math.random().toString(36).slice(2) + Date.now().toString(36); \
-         $tabs = JSON.parse(localStorage.getItem('{key}') || '[]'); {own}\
+         $tabs = JSON.parse(localStorage.getItem('{key}') || '[]').filter(t => t.startsWith('console/') || t.startsWith('agent/')); {own}\
          localStorage.setItem('{key}', JSON.stringify($tabs)); {}",
         listen(&format!("{}/events{}", place.path(), place.look.query())),
     );
     // The phone's shell is touched, not typed: it gets no keys.
     let keys = (!place.mobile).then(|| web_keys().to_string());
-    let go = (!place.mobile && place.workspace.is_some()).then(|| {
-        let at = |tab| place.with(Some(tab)).path();
+    let at = |tab| place.with(Some(tab)).path();
+    let go = (!place.mobile).then(|| {
         serde_json::json!({
             "repos": at(Tab::Git),
             "project-settings": at(Tab::Settings),
@@ -464,6 +581,8 @@ fn page(place: &Place, name: &str, regions: Vec<Region>) -> Markup {
                 link rel="icon" href="/icon.svg" type="image/svg+xml";
                 link rel="stylesheet" href="/theme.css";
                 link rel="stylesheet" href="/shell.css";
+                // Before the page shows: the sidebar's width and folds.
+                script src="/side.js" data-project=(place.project) {}
                 script type="module" src="/datastar.js" {}
                 script type="module" src="/composer.js" {}
                 link rel="stylesheet" href="/feature.css";
@@ -478,15 +597,18 @@ fn page(place: &Place, name: &str, regions: Vec<Region>) -> Markup {
                 data-keys=[keys] data-go=[go] {
                 header {
                     (home_mark())
-                    @if let (true, Some(_)) = (place.mobile, &place.workspace) {
-                        a.quiet-chip.back href=(Place { workspace: None, tab: None, ..place.clone() }.path()) { "‹ Workspaces" }
+                    @if place.mobile && !place.listing() {
+                        a.quiet-chip.back href=(Place { workspace: None, feature: None, tab: None, ..place.clone() }.path()) { "‹ Workspaces" }
                     }
                     (project_chip(place, name))
-                    @if place.workspace.is_some() {
-                        a.quiet-chip.head-git href=(place.with(Some(Tab::Git)).path())
-                            title=(tab_tip(place, "Show the project's repositories", "repos")) {
-                            (icons::icon("git-branch")) " Git"
-                        }
+                    @let on = |tab: Tab| (place.tab == Some(tab)).then_some("page");
+                    a.quiet-chip.head-git href=(at(Tab::Git)) aria-current=[on(Tab::Git)]
+                        title=(tab_tip(place, "Show the project's repositories", "repos")) {
+                        (icons::icon("git-branch")) span.label { "Git" }
+                    }
+                    a.quiet-chip.head-settings href=(at(Tab::Settings)) aria-current=[on(Tab::Settings)]
+                        title=(tab_tip(place, "Open the project's settings", "project-settings")) {
+                        (icons::icon("sliders")) span.label { "Settings" }
                     }
                     span #work hidden { span.sdot.blink {} " working " span.clock {} }
                     span.grow {}
@@ -494,6 +616,12 @@ fn page(place: &Place, name: &str, regions: Vec<Region>) -> Markup {
                 }
                 (back())
                 (said_html("", "info"))
+                @if !place.mobile {
+                    // Dragged, or ←/→ while focused, it sets the sidebar's
+                    // width; a double click puts it back (shell.js).
+                    div #side-grip role="separator" aria-orientation="vertical" aria-label="Sidebar width"
+                        tabindex="0" title="Drag to resize the sidebar, double-click to reset" {}
+                }
                 @for region in regions { (region.html) }
                 div #ask {}
             }
@@ -542,20 +670,15 @@ fn tab_tip(place: &Place, what: &str, action: &str) -> String {
 /// tabs its browser has open in the workspace.
 pub(super) fn regions(place: &Place, tabs: &[Tab]) -> Vec<Region> {
     let id = place.project.as_str();
-    let read = flow_link::with_view(|view| {
-        let spaces = view.mirror.workspaces.get(id).cloned().unwrap_or_default();
-        let features: Vec<Listed> = (view.features.all.get(id).into_iter().flatten())
-            .filter(|f| f.status == crate::feature::Status::Open)
-            .map(|f| Listed { slug: f.slug.clone(), title: f.title.clone(), dir: f.dir.clone() })
-            .collect();
-        (spaces, features)
-    });
-    let (spaces, features) = match read {
+    let (spaces, features) = match read_view(id) {
         Ok((spaces, features)) => (Ok(spaces), features),
         Err(why) => (Err(why), Vec::new()),
     };
-    let open = match (&spaces, &place.workspace) {
-        (Ok(spaces), Some(w)) => spaces.iter().find(|s| s.id == *w),
+    let feature = (place.feature.as_ref()).and_then(|slug| features.iter().find(|f| f.slug == *slug));
+    // The workspace whose tabs show: a feature's own, on its folder.
+    let open = match (&spaces, &place.workspace, feature) {
+        (Ok(spaces), _, Some(f)) => spaces.iter().find(|s| s.dir == f.dir),
+        (Ok(spaces), Some(w), None) if place.feature.is_none() => spaces.iter().find(|s| s.id == *w),
         _ => None,
     };
     let standing = open.map(|_| flow_link::run_commands(id, Ask::Standing));
@@ -563,108 +686,91 @@ pub(super) fn regions(place: &Place, tabs: &[Tab]) -> Vec<Region> {
         .and_then(|s| s.as_ref().ok())
         .and_then(|s| s["commands"].as_array().cloned())
         .unwrap_or_default();
-    let body = match (open.zip(standing), &place.tab) {
-        (None, _) => body_none(place.workspace.is_some()),
-        (Some(_), Some(Tab::Console(c))) => super::shell_console::tab(
+    let body = match (&place.tab, open.zip(standing)) {
+        (Some(Tab::Git), _) if place.mobile => super::shell_repos::tab(id),
+        (Some(Tab::Git), _) => super::git_tab::tab(id, id, &place.client),
+        (Some(Tab::Settings), _) => super::shell_settings::tab(place),
+        (Some(Tab::New), _) => super::shell_new::tab(place),
+        (Some(Tab::Feature(slug)), _) => super::shell_feature::tab(place, slug),
+        (_, None) => body_none(place),
+        (Some(Tab::Console(c)), Some(_)) => super::shell_console::tab(
             place,
             flow_link::run_commands(id, Ask::Console { only: c.clone() }),
         ),
-        (Some(_), Some(Tab::Agent(pane))) => super::shell_agent::tab(place, pane),
-        (Some(_), Some(Tab::Feature(slug))) => super::shell_feature::tab(place, slug),
-        (Some(_), Some(Tab::Git)) if place.mobile => super::shell_repos::tab(id),
-        (Some(_), Some(Tab::Git)) => super::git_tab::tab(id, id, &place.client),
-        (Some(_), Some(Tab::Settings)) => super::shell_settings::tab(place),
-        (Some(_), Some(Tab::New)) => super::shell_new::tab(place),
-        (Some((space, standing)), None) => body_run(place, space, standing),
+        (Some(Tab::Agent(pane)), Some(_)) => super::shell_agent::tab(place, pane),
+        (None, Some((space, standing))) => body_run(place, space, standing),
     };
-    let side = side(place, open.map(|s| s.id.as_str()), &spaces, &features);
-    let tabs = tabs_region(place, tabs, &commands, open, &features);
+    let tabs: Vec<Tab> = tabs.iter().filter(|t| kept(t)).cloned().collect();
+    let side = side(place, &spaces, &features, &super::project_cards(id));
+    let tabs = tabs_region(place, &tabs, &commands, open, feature);
     let body = Region { id: "body", html: html! { main #body { (body) } } };
-    match (place.mobile, &place.workspace) {
+    match (place.mobile, place.listing()) {
         (false, _) => vec![side, tabs, body],
-        (true, None) => vec![side],
-        (true, Some(_)) => vec![tabs, body],
+        (true, true) => vec![side],
+        (true, false) => vec![tabs, body],
     }
 }
 
 /// An open feature of the project, as the shell lists it.
+#[derive(Clone, Debug, PartialEq)]
 pub(super) struct Listed {
     pub(super) slug: String,
     pub(super) title: String,
-    /// Its folder (`<root>/.features/<slug>`): the workspace whose folder
-    /// it is holds it.
+    /// Its folder (`<root>/.features/<slug>`): the workspace on it is the
+    /// feature's own, shown on its page and not with the workspaces.
     pub(super) dir: std::path::PathBuf,
 }
 
-fn side(place: &Place, open: Option<&str>, spaces: &Result<Vec<Space>, String>, features: &[Listed]) -> Region {
+/// The sidebar: the project's open features as cards (`cards`, as the
+/// home has them), then its workspaces, each a block that folds, but those
+/// of a feature. Folds are the browser's (side.js): a block's
+/// `data-fold` names it, its `.fold-body` hides, its `.fold-only` shows.
+fn side(place: &Place, spaces: &Result<Vec<Space>, String>, features: &[Listed], cards: &[Value]) -> Region {
     let id = place.project.as_str();
-    // A feature opens in its own workspace's tabs, else in the open one's.
-    let feature_at = |f: &Listed| {
-        let own = (spaces.iter().flatten()).find(|s| s.dir == f.dir).map(|s| s.id.clone());
-        Place {
+    let now = crate::sys::clock::now_secs();
+    let page = |slug: &str, pane: Option<&str>| {
+        let at = Place {
             project: id.to_owned(),
-            workspace: own.or_else(|| place.workspace.clone()),
-            tab: Some(Tab::Feature(f.slug.clone())),
-            look: Look::default(),
-            client: String::new(),
+            feature: Some(slug.to_owned()),
+            tab: Some(match pane {
+                Some(pane) => Tab::Agent(pane.to_owned()),
+                None => Tab::Feature(slug.to_owned()),
+            }),
             mobile: place.mobile,
-        }
+            ..Place::default()
+        };
+        at.path()
     };
+    let new = place.with(Some(Tab::New)).path();
     let html = html! {
-        nav #side aria-label="Workspaces" {
-            @if !features.is_empty() {
-                details.features open {
-                    summary { "Features" span.count { (features.len()) } }
-                    ul.feature-list {
-                        @for f in features {
-                            li { a href=(feature_at(f).path()) { (f.title) } }
-                        }
+        nav #side aria-label="Features and workspaces" {
+            section.features.block data-fold="features" {
+                div.block-head {
+                    (fold_button("features", "Features"))
+                    h2 { "Features" }
+                    span.count.fold-only { (cards.len()) }
+                    span.grow {}
+                    a.add href=(new) aria-current=[(place.tab == Some(Tab::New)).then_some("page")]
+                        title=(tab_tip(place, "Start a new feature", "new-feature")) aria-label="New feature" {
+                        (icons::icon("plus"))
                     }
+                }
+                div.fold-body {
+                    @for f in cards {
+                        @let slug = text(&f["slug"]);
+                        @let on = place.feature.as_deref() == Some(slug);
+                        (super::home_page::card(f, now, &|pane| page(slug, pane), true, on))
+                    }
+                    @if cards.is_empty() { p.quiet.none { "No open features" } }
                 }
             }
             @if let Some(why) = super::shell_git::problem(id) { p.error.small { (why) } }
             @match spaces {
-                Ok(spaces) if spaces.is_empty() => p.quiet { "No workspaces" },
-                Ok(spaces) => ul {
-                    @for space in spaces {
-                        @let blocked = space.agents.iter().filter(|a| a.status == AgentStatus::Blocked).count();
-                        li.space.on[Some(space.id.as_str()) == open].closed[!space.open] {
-                            a href=(Place { workspace: Some(space.id.clone()), tab: None, ..place.clone() }.path())
-                                aria-current=[(Some(space.id.as_str()) == open).then_some("page")] {
-                                (icons::icon("folder"))
-                                span.name { (space.label) }
-                                @if !space.open { span.quiet.state { "closed" } }
-                                @if blocked > 0 { span.pill.turn title="Agents waiting for you" { (blocked) } }
-                            }
-                            @let (status, ci) = super::shell_git::of(id, &space.dir);
-                            (space_git(status.as_ref(), ci.as_ref()))
-                            @for f in features.iter().filter(|f| f.dir == space.dir) {
-                                p.feature-link { a href=(feature_at(f).path()) title="Open its page" { (f.title) } }
-                            }
-                            @if !space.agents.is_empty() {
-                                ul.agents {
-                                    @for agent in &space.agents {
-                                        @let at = Place {
-                                            project: id.to_owned(),
-                                            workspace: Some(space.id.clone()),
-                                            tab: Some(Tab::Agent(agent.pane.clone())),
-                                            look: Look::default(),
-                                            client: String::new(),
-                                            mobile: place.mobile,
-                                        };
-                                        @let shown = place.tab == Some(Tab::Agent(agent.pane.clone()));
-                                        li.agent.open[shown].blocked[agent.status == AgentStatus::Blocked] {
-                                            a href=(at.path()) title="Open its tab" aria-current=[shown.then_some("page")] {
-                                                span class=(format!("dot {}", status_word(agent.status))) title=(status_word(agent.status)) {}
-                                                (icons::agent(&agent.label))
-                                                span.name { (agent.label) }
-                                                @if agent.status == AgentStatus::Blocked { span.pill.turn { "your turn" } }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                Ok(spaces) => {
+                    @let shown: Vec<&Space> = spaces.iter().filter(|s| !features.iter().any(|f| f.dir == s.dir)).collect();
+                    @if shown.is_empty() { p.quiet { "No workspaces" } }
+                    ul.spaces {
+                        @for space in shown { (space_block(place, space)) }
                     }
                 },
                 Err(why) => p.error { "The flow daemon can't be reached: " (why) },
@@ -672,6 +778,76 @@ fn side(place: &Place, open: Option<&str>, spaces: &Result<Vec<Space>, String>, 
         }
     };
     Region { id: "side", html }
+}
+
+/// The chevron folding block `fold` of the sidebar, `what` by name.
+fn fold_button(fold: &str, what: &str) -> Markup {
+    html! {
+        button.fold type="button" data-fold-toggle=(fold) aria-expanded="true" title=(format!("Fold {what}")) aria-label=(format!("Fold {what}")) {
+            (icons::icon("chevron-down"))
+        }
+    }
+}
+
+/// A workspace in the sidebar: its folder and branch, then its agents,
+/// each with its chat's title; folded, its agents' count.
+fn space_block(place: &Place, space: &Space) -> Markup {
+    let id = place.project.as_str();
+    let on = place.workspace.as_deref() == Some(space.id.as_str()) && place.feature.is_none();
+    let blocked = space.agents.iter().filter(|a| a.status == AgentStatus::Blocked).count();
+    let fold = format!("ws:{}", space.id);
+    let at = |tab: Option<Tab>| {
+        Place { workspace: Some(space.id.clone()), feature: None, tab, mobile: place.mobile, project: id.to_owned(), ..Place::default() }
+            .path()
+    };
+    let (status, ci) = super::shell_git::of(id, &space.dir);
+    html! {
+        li.space.block.on[on].closed[!space.open] data-fold=(fold) {
+            div.block-head {
+                (fold_button(&fold, &space.label))
+                a.space-link href=(at(None)) aria-current=[on.then_some("page")] {
+                    (icons::icon("folder"))
+                    span.name { (space.label) }
+                    @if !space.open { span.quiet.state { "closed" } }
+                }
+                @if !space.agents.is_empty() {
+                    span.count.fold-only title=(agents_word(space.agents.len())) { (space.agents.len()) }
+                }
+                @if blocked > 0 { span.pill.turn title="Agents waiting for you" { (blocked) } }
+            }
+            div.fold-body {
+                (space_git(status.as_ref(), ci.as_ref()))
+                @if !space.agents.is_empty() {
+                    ul.agents {
+                        @for agent in &space.agents {
+                            @let shown = on && place.tab == Some(Tab::Agent(agent.pane.clone()));
+                            @let title = agent.title.as_deref().filter(|t| !t.is_empty());
+                            li.agent.open[shown].blocked[agent.status == AgentStatus::Blocked] {
+                                a href=(at(Some(Tab::Agent(agent.pane.clone()))))
+                                    title=(title.map_or_else(|| "Open its tab".to_owned(), str::to_owned))
+                                    aria-current=[shown.then_some("page")] {
+                                    span class=(format!("dot {}", status_word(agent.status))) title=(status_word(agent.status)) {}
+                                    span.two {
+                                        span.line1 {
+                                            (icons::agent(&agent.label))
+                                            span.name { (agent.label) }
+                                        }
+                                        @if let Some(t) = title { span.title { (t) } }
+                                    }
+                                    @if agent.status == AgentStatus::Blocked { span.pill.turn { "your turn" } }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// "1 agent", "3 agents".
+fn agents_word(n: usize) -> String {
+    if n == 1 { "1 agent".to_owned() } else { format!("{n} agents") }
 }
 
 /// The most worktrees needing a look a workspace lists, as a window does.
@@ -754,19 +930,23 @@ fn status_word(status: AgentStatus) -> &'static str {
     }
 }
 
-/// The tab bar: Run, which stays, then each tab open whose command or
-/// agent is still there, which closes with its ×.
-fn tabs_region(place: &Place, tabs: &[Tab], commands: &[Value], space: Option<&Space>, features: &[Listed]) -> Region {
+/// The tab bar: on a feature's page its tab first; Run, which stays,
+/// while there is a workspace; then each tab open whose command or agent
+/// is still there, which closes with its ×. A page of the project's has
+/// none.
+fn tabs_region(place: &Place, tabs: &[Tab], commands: &[Value], space: Option<&Space>, feature: Option<&Listed>) -> Region {
     let mut open: Vec<&Tab> = tabs.iter().collect();
-    if let Some(tab) = &place.tab
+    if let Some(tab) = place.tab.as_ref().filter(|t| kept(t))
         && !open.contains(&tab)
     {
         open.push(tab);
     }
     let key = tabs_key(place);
+    // The tab a closed one gives way to: the feature's on its page.
+    let first = place.feature.as_ref().map(|slug| Tab::Feature(slug.clone()));
     let close = |tab: &Tab| {
         let to = match place.tab.as_ref() == Some(tab) {
-            true => place.with(None).path(),
+            true => place.with(first.clone()).path(),
             false => place.path(),
         };
         format!(
@@ -783,38 +963,41 @@ fn tabs_region(place: &Place, tabs: &[Tab], commands: &[Value], space: Option<&S
         Tab::Agent(p) => (space.into_iter().flat_map(|s| &s.agents))
             .find(|a| a.pane == *p)
             .map(|a| a.label.clone()),
-        Tab::Feature(slug) => features.iter().find(|f| f.slug == *slug).map(|f| f.title.clone()),
-        Tab::Git => Some("Git".to_owned()),
-        Tab::Settings => Some("Settings".to_owned()),
-        Tab::New => Some("New feature".to_owned()),
+        _ => None,
     };
     let on = |tab: Option<&Tab>| (place.tab.as_ref() == tab).then_some("page");
-    let tip = |what: &str, action: &str| tab_tip(place, what, action);
-    // The tabs shown, numbered as the keys go to them: Run is 1.
-    let shown: Vec<(&Tab, String)> = open.into_iter().filter_map(|t| name(t).map(|n| (t, n))).collect();
+    let shown: Vec<(&Tab, String)> = match space {
+        Some(_) => open.into_iter().filter_map(|t| name(t).map(|n| (t, n))).collect(),
+        None => Vec::new(),
+    };
+    // Numbered as the keys go to them, from 1.
+    let lead = usize::from(first.is_some()) + usize::from(space.is_some());
     let html = html! {
         nav #tabs aria-label="Tabs" {
-            a.tab.run.on[place.tab.is_none()] href=(place.with(None).path()) aria-current=[on(None)] {
-                span.num { "1" } "Run"
-            }
-            @for (i, (tab, full)) in shown.iter().enumerate() {
-                span.tab.on[place.tab.as_ref() == Some(*tab)].feature[matches!(tab, Tab::Feature(_))] {
-                    a href=(place.with(Some((*tab).clone())).path()) aria-current=[on(Some(*tab))] title=(full) {
-                        @if i + 2 <= 9 { span.num { (i + 2) } }
-                        @if let Tab::Agent(_) = tab { (icons::agent(full)) }
-                        (short(full))
+            @if !place.project_page() {
+                @if let Some(tab) = &first {
+                    @let title = feature.map_or_else(|| place.feature.clone().unwrap_or_default(), |f| f.title.clone());
+                    a.tab.feature.on[place.tab.as_ref() == Some(tab)] href=(place.with(Some(tab.clone())).path())
+                        aria-current=[on(Some(tab))] title=(title) {
+                        span.num { "1" } (short(&title))
                     }
-                    button.close type="button" aria-label="Close the tab" title="Close the tab"
-                        data-on:click=(close(tab)) { (icons::icon("cross")) }
                 }
-            }
-            @if !shown.iter().any(|(t, _)| **t == Tab::Settings) && space.is_some() {
-                a.tab.add href=(place.with(Some(Tab::Settings)).path()) title=(tip("Open the project's settings", "project-settings"))
-                    aria-label="Settings" { (icons::icon("sliders")) }
-            }
-            @if !shown.iter().any(|(t, _)| **t == Tab::New) && space.is_some() {
-                a.tab.add href=(place.with(Some(Tab::New)).path()) title=(tip("Start a new feature", "new-feature"))
-                    aria-label="New feature" { (icons::icon("plus")) }
+                @if space.is_some() {
+                    a.tab.run.on[place.tab.is_none()] href=(place.with(None).path()) aria-current=[on(None)] {
+                        span.num { (lead) } "Run"
+                    }
+                }
+                @for (i, (tab, full)) in shown.iter().enumerate() {
+                    span.tab.on[place.tab.as_ref() == Some(*tab)] {
+                        a href=(place.with(Some((*tab).clone())).path()) aria-current=[on(Some(*tab))] title=(full) {
+                            @if i + lead < 9 { span.num { (i + lead + 1) } }
+                            @if let Tab::Agent(_) = tab { (icons::agent(full)) }
+                            (short(full))
+                        }
+                        button.close type="button" aria-label="Close the tab" title="Close the tab"
+                            data-on:click=(close(tab)) { (icons::icon("cross")) }
+                    }
+                }
             }
         }
     };
@@ -832,10 +1015,12 @@ fn short(name: &str) -> String {
     }
 }
 
-fn body_none(named: bool) -> Markup {
-    match named {
-        true => html! { p.quiet { "No such workspace" } },
-        false => html! { p.quiet { "No workspace" } },
+/// The body of a page with no workspace to show.
+fn body_none(place: &Place) -> Markup {
+    match (&place.feature, &place.workspace) {
+        (Some(_), _) => html! { p.quiet { "This feature has no workspace of its own" } },
+        (None, Some(_)) => html! { p.quiet { "No such workspace" } },
+        (None, None) => html! { p.quiet { "No workspace" } },
     }
 }
 
@@ -1172,9 +1357,7 @@ mod tests {
             project: p.into(),
             workspace: w.map(Into::into),
             tab,
-            look: Look::default(),
-            client: String::new(),
-            mobile: false,
+            ..Place::default()
         };
         assert_eq!(place("my%20app"), Some(at("my app", None, None)));
         assert_eq!(place("a/g1"), Some(at("a", Some("g1"), None)));
@@ -1195,6 +1378,59 @@ mod tests {
     }
 
     #[test]
+    fn features_git_settings_and_new_have_pages_of_their_own() {
+        let feature = |tab: Option<Tab>| Place { project: "a".into(), feature: Some("s 1".into()), tab, ..Place::default() };
+        let front = feature(Some(Tab::Feature("s 1".into())));
+        assert_eq!(place("a/feature/s%201"), Some(front.clone()));
+        assert_eq!(front.path(), "/p/a/feature/s%201");
+        assert_eq!(place("a/feature/s%201/run"), Some(feature(None)));
+        assert_eq!(front.with(None).path(), "/p/a/feature/s%201/run");
+        let agent = feature(Some(Tab::Agent("w:1".into())));
+        assert_eq!(place("a/feature/s%201/agent/w%3A1"), Some(agent.clone()));
+        assert_eq!(agent.path(), "/p/a/feature/s%201/agent/w%3A1");
+        assert_eq!(agent.with(Some(Tab::Feature("s 1".into()))), front);
+        assert_eq!(place("a/feature/s/git/repos"), None);
+        for (path, tab) in [("git", Tab::Git), ("settings", Tab::Settings), ("new", Tab::New)] {
+            let page = Place { project: "a".into(), tab: Some(tab.clone()), ..Place::default() };
+            assert_eq!(place(&format!("a/{path}")), Some(page.clone()));
+            assert_eq!(page.path(), format!("/p/a/{path}"));
+            // From a workspace or a feature's page: the project's page.
+            assert_eq!(agent.with(Some(tab.clone())), page);
+            assert!(page.project_page() && !page.listing());
+        }
+        // An older page's tabs name the pages they are now.
+        assert_eq!(place("a/g1/git/repos").unwrap().path(), "/p/a/git");
+        assert_eq!(place("a/g1/settings/project").unwrap().path(), "/p/a/settings");
+        assert_eq!(place("a/g1/new/feature").unwrap().path(), "/p/a/new");
+        assert_eq!(place("a/g1/feature/s%201"), Some(front));
+    }
+
+    #[test]
+    fn a_features_workspace_and_its_agents_go_to_its_page() {
+        let agent = |pane: &str, label: &str| crate::flow::spaces::SpaceAgent {
+            pane: pane.into(),
+            label: label.into(),
+            status: AgentStatus::Working,
+            title: None,
+        };
+        let mut own = space("g2", "login", "/r/.features/login");
+        own.agents.push(agent("p1", "claude"));
+        let mut home = space("g1", "home", "/r");
+        home.agents.push(agent("p2", "codex"));
+        let spaces = [home, own];
+        let features = [Listed { slug: "login".into(), title: "Login".into(), dir: "/r/.features/login".into() }];
+        let at = |path: &str| moved(place(path).unwrap(), &spaces, &features).path();
+        assert_eq!(at("a/g2"), "/p/a/feature/login");
+        assert_eq!(at("a/g2/agent/p1"), "/p/a/feature/login/agent/p1");
+        assert_eq!(at("a/g2/console/c1"), "/p/a/feature/login/console/c1");
+        assert_eq!(at("a/g1/agent/p2"), "/p/a/g1/agent/p2");
+        // An agent of the feature's that runs in another workspace: there.
+        assert_eq!(at("a/feature/login/agent/p2"), "/p/a/g1/agent/p2");
+        assert_eq!(at("a/feature/login/agent/p1"), "/p/a/feature/login/agent/p1");
+        assert_eq!(at("a/feature/login/agent/gone"), "/p/a/feature/login/agent/gone");
+    }
+
+    #[test]
     fn the_tab_bar_keeps_run_and_each_tab_open_that_is_still_there() {
         let place = Place { project: "p".into(), workspace: Some("w".into()), tab: Some(Tab::Console("c2".into())), ..Place::default() };
         let commands = [
@@ -1206,6 +1442,7 @@ mod tests {
             pane: "p9".into(),
             label: "<claude>".into(),
             status: AgentStatus::Working,
+            title: None,
         });
         let tabs = [
             Tab::Console("c1".into()),
@@ -1213,7 +1450,7 @@ mod tests {
             Tab::Agent("p9".into()),
             Tab::Agent("left".into()),
         ];
-        let html = tabs_region(&place, &tabs, &commands, Some(&w), &[]).html.into_string();
+        let html = tabs_region(&place, &tabs, &commands, Some(&w), None).html.into_string();
         assert!(html.contains("href=\"/p/p/w\"><span class=\"num\">1</span>Run</a>"), "{html}");
         assert!(html.contains("make &lt;up&gt;"), "{html}");
         assert!(html.contains("aria-current=\"page\" title=\"worker\"><span class=\"num\">4</span>worker</a>"), "{html}");
@@ -1223,6 +1460,21 @@ mod tests {
         // Closing another tab stays; closing this one goes to Run.
         assert!(html.contains("t !== 'console/c1'") && html.contains("replace('/p/p/w/console/c2')"), "{html}");
         assert!(html.contains("t !== 'console/c2'") && html.contains("replace('/p/p/w')"), "{html}");
+        // A feature's page: its tab first, then its workspace's Run; a tab
+        // closed there goes back to the feature's.
+        let on = Place { project: "p".into(), feature: Some("s".into()), tab: Some(Tab::Agent("p9".into())), ..Place::default() };
+        let f = Listed { slug: "s".into(), title: "Login <form>".into(), dir: "/w".into() };
+        let html = tabs_region(&on, &[], &commands, Some(&w), Some(&f)).html.into_string();
+        assert!(html.contains("href=\"/p/p/feature/s\" title=\"Login &lt;form&gt;\"><span class=\"num\">1</span>Login &lt;form&gt;</a>"), "{html}");
+        assert!(html.contains("href=\"/p/p/feature/s/run\"><span class=\"num\">2</span>Run</a>"), "{html}");
+        assert!(html.contains("<span class=\"num\">3</span>"), "{html}");
+        assert!(html.contains("replace('/p/p/feature/s')"), "{html}");
+        // With no workspace of its own: its tab alone.
+        let html = tabs_region(&on, &[], &commands, None, Some(&f)).html.into_string();
+        assert!(!html.contains("Run") && html.contains("Login"), "{html}");
+        // A page of the project's: none.
+        let git = Place { project: "p".into(), tab: Some(Tab::Git), ..Place::default() };
+        assert_eq!(tabs_region(&git, &tabs, &commands, None, None).html.into_string(), "<nav id=\"tabs\" aria-label=\"Tabs\"></nav>");
     }
 
     #[test]
@@ -1276,35 +1528,48 @@ mod tests {
     }
 
     #[test]
-    fn the_sidebar_links_each_workspace_and_escapes_its_text() {
+    fn the_sidebar_shows_feature_cards_then_workspaces_that_fold() {
         let mut first = space("g1", "<b>api</b>", "/a");
         first.agents.push(crate::flow::spaces::SpaceAgent {
             pane: "p1".into(),
             label: "<claude>".into(),
             status: AgentStatus::Blocked,
+            title: Some("Fix <login>".into()),
         });
         let mut second = space("g2", "web", "/b");
         second.open = false;
+        let own = space("g3", "login", "/r/.features/login");
+        let features = [Listed { slug: "login".into(), title: "Login".into(), dir: "/r/.features/login".into() }];
+        let cards = [serde_json::json!({ "project": "p", "slug": "login", "title": "Login <form>", "updated": 1,
+            "stages": [], "agents": [{ "label": "Build", "pane": "p7", "status": "working" }],
+            "card": { "tone": "working", "marks": ["done", "current"], "big": 1, "running": true, "line": "building" } })];
         let at = Place { project: "p".into(), workspace: Some("g2".into()), ..Place::default() };
-        let features = [
-            Listed { slug: "s<1>".into(), title: "Login <form>".into(), dir: "/a".into() },
-            Listed { slug: "s2".into(), title: "Elsewhere".into(), dir: "/zz".into() },
-        ];
-        let html = side(&at, Some("g2"), &Ok(vec![first, second]), &features).html.into_string();
-        // A feature opens in its own workspace, else in the open one.
-        assert!(html.contains("href=\"/p/p/g1/feature/s%3C1%3E\""), "{html}");
-        assert!(html.contains("Login &lt;form&gt;"), "{html}");
-        assert!(html.contains("href=\"/p/p/g2/feature/s2\""), "{html}");
-        assert_eq!(html.matches("Elsewhere").count(), 1, "{html}");
+        let html = side(&at, &Ok(vec![first, second, own]), &features, &cards).html.into_string();
         assert!(html.starts_with("<nav id=\"side\""), "{html}");
-        assert!(html.contains("&lt;b&gt;api&lt;/b&gt;"), "{html}");
-        assert!(html.contains("&lt;claude&gt;"), "{html}");
-        assert!(html.contains("dot blocked"), "{html}");
-        assert!(html.contains("href=\"/p/p/g1/agent/p1\""), "{html}");
+        // Its features: a card each, to its page and its agents' tabs there.
+        assert!(html.contains("data-fold=\"features\""), "{html}");
+        assert!(html.contains("<a class=\"name\" href=\"/p/p/feature/login\""), "{html}");
+        assert!(html.contains("href=\"/p/p/feature/login/agent/p7\""), "{html}");
+        assert!(html.contains("Login &lt;form&gt;") && html.contains("dot current big blink"), "{html}");
+        assert!(html.contains("href=\"/p/p/new\""), "{html}");
+        // The feature's own workspace isn't listed with the others.
+        assert!(!html.contains(">login<"), "{html}");
+        // A workspace: a block that folds, its agents with their titles.
+        assert!(html.contains("data-fold=\"ws:g1\"") && html.contains("data-fold-toggle=\"ws:g1\""), "{html}");
+        assert!(html.contains("&lt;b&gt;api&lt;/b&gt;") && html.contains("&lt;claude&gt;"), "{html}");
+        assert!(html.contains("<span class=\"title\">Fix &lt;login&gt;</span>"), "{html}");
+        assert!(html.contains("title=\"Fix &lt;login&gt;\""), "{html}");
+        assert!(html.contains("<span class=\"count fold-only\" title=\"1 agent\">1</span>"), "{html}");
+        assert!(html.contains("dot blocked") && html.contains("href=\"/p/p/g1/agent/p1\""), "{html}");
         assert!(html.contains("href=\"/p/p/g2\" aria-current=\"page\""), "{html}");
         assert!(html.contains("closed"), "{html}");
-        let down = side(&at, None, &Err("<gone>".into()), &[]).html.into_string();
-        assert!(down.contains("&lt;gone&gt;"), "{down}");
+        // On the feature's page, its card is the one marked.
+        let on = Place { project: "p".into(), feature: Some("login".into()), tab: Some(Tab::Feature("login".into())), ..Place::default() };
+        let html = side(&on, &Ok(Vec::new()), &features, &cards).html.into_string();
+        assert!(html.contains("<div class=\"card tone-working on\">") && html.contains("aria-current=\"page\""), "{html}");
+        assert!(html.contains("No workspaces"), "{html}");
+        let down = side(&at, &Err("<gone>".into()), &[], &[]).html.into_string();
+        assert!(down.contains("&lt;gone&gt;") && down.contains("No open features"), "{down}");
     }
 
     #[test]
@@ -1361,6 +1626,12 @@ mod tests {
         let html = page(&phone, "x", Vec::new()).into_string();
         assert!(html.contains("@get('/m/my-app/g%201/console/c1/events', {retry") && !html.contains("matchMedia"), "{html}");
         assert!(html.contains("<body class=\"mobile\"") && html.contains("href=\"/m/my-app\">‹ Workspaces"), "{html}");
+        assert!(!html.contains("side-grip"), "{html}");
+        // Older pages kept a feature's, Git's and Settings' tabs: dropped.
+        assert!(html.contains(".filter(t =&gt; t.startsWith('console/') || t.startsWith('agent/'))"), "{html}");
+        let feature = Place { project: "a".into(), feature: Some("s".into()), tab: Some(Tab::Feature("s".into())), ..Place::default() };
+        let html = page(&feature, "x", Vec::new()).into_string();
+        assert!(html.contains("localStorage.getItem('gerdr.tabs.a/feature/s')") && !html.contains("[...$tabs"), "{html}");
     }
 
     #[test]
@@ -1368,10 +1639,14 @@ mod tests {
         let at = Place { project: "my-app".into(), workspace: Some("g 1".into()), ..Place::default() };
         let html = page(&at, "x", Vec::new()).into_string();
         assert!(html.contains("src=\"/keys.js\"") && html.contains("data-keys=\"{&quot;keys&quot;:["), "{html}");
-        assert!(html.contains("&quot;repos&quot;:&quot;/p/my-app/g%201/git/repos&quot;"), "{html}");
-        // No workspace: nothing for Git, Settings or New feature to open in.
+        assert!(html.contains("&quot;repos&quot;:&quot;/p/my-app/git&quot;"), "{html}");
+        assert!(html.contains("&quot;new-feature&quot;:&quot;/p/my-app/new&quot;"), "{html}");
+        // Git and Settings are the project's pages, from any page of it.
         let bare = page(&Place { project: "my-app".into(), ..Place::default() }, "x", Vec::new()).into_string();
-        assert!(bare.contains("data-keys") && !bare.contains("data-go"), "{bare}");
+        assert!(bare.contains("data-go") && bare.contains("href=\"/p/my-app/git\"") && bare.contains("href=\"/p/my-app/settings\""), "{bare}");
+        let git = page(&Place { project: "my-app".into(), tab: Some(Tab::Git), ..Place::default() }, "x", Vec::new()).into_string();
+        assert!(git.contains("href=\"/p/my-app/git\" aria-current=\"page\""), "{git}");
+        assert!(git.contains("id=\"side-grip\"") && git.contains("src=\"/side.js\" data-project=\"my-app\""), "{git}");
         let phone = page(&Place { mobile: true, ..at }, "x", Vec::new()).into_string();
         assert!(!phone.contains("keys.js") && !phone.contains("data-keys") && !phone.contains("data-go"), "{phone}");
         let keys = serde_json::json!({ "prefix": { "label": "Ctrl+B" }, "keys": [{ "action": "repos", "label": "G" }] });
