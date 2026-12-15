@@ -889,7 +889,8 @@ fn run_tab(place: &Place, space: &Space, standing: &Value) -> Markup {
                         }
                         @if c["on"] == false { span.quiet { " off" } }
                         span class=(format!("state {class}")) { (word) }
-                        @if matches!(text(&c["state"]), "running" | "starting") {
+                        @if c["state"] == "elsewhere" {
+                        } @else if matches!(text(&c["state"]), "running" | "starting") {
                             button type="button" data-on:click=(post("stop", cid)) { "Stop" }
                             button type="button" data-on:click=(post("restart", cid)) { "Restart" }
                         } @else {
@@ -907,6 +908,8 @@ pub(super) fn state_word(command: &Value) -> (String, &'static str) {
     match text(&command["state"]) {
         "starting" => ("starting".into(), "wait"),
         "running" => ("running".into(), "ok"),
+        // gerdr didn't start it: it can't stop it or show its output.
+        "elsewhere" => ("running in a terminal".into(), "ok"),
         "stopped" => ("stopped".into(), "quiet"),
         "ended" => match command["code"].as_i64() {
             Some(0) | None => ("ended".into(), "quiet"),
@@ -1313,6 +1316,7 @@ mod tests {
             { "id": "c1", "repo": "api", "command": "make <run>", "on": true, "state": "running" },
             { "id": "c2", "repo": "api", "command": "worker", "on": false, "state": "ended", "code": 2 },
             { "id": "c3", "repo": "other", "command": "x", "on": true, "state": "idle" },
+            { "id": "c4", "repo": "api", "command": "beat", "on": true, "state": "elsewhere" },
         ]});
         let place = Place { project: "p".into(), workspace: Some("g1".into()), tab: None, ..Place::default() };
         let html = run_tab(&place, &home, &standing).into_string();
@@ -1322,6 +1326,8 @@ mod tests {
         assert!(html.contains("@post('/p/p/run?what=start&amp;only=c2')"), "{html}");
         assert!(html.contains("failed (2)"), "{html}");
         assert!(!html.contains(">x<"), "{html}");
+        assert!(html.contains("running in a terminal"), "{html}");
+        assert!(!html.contains("only=c4"), "{html}");
         let elsewhere = space("g2", "web", "/nowhere/web");
         let none = run_tab(&place, &elsewhere, &standing).into_string();
         assert!(none.contains("No run commands for this workspace"), "{none}");

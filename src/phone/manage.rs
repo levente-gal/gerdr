@@ -113,7 +113,7 @@ pub(super) fn run(id: &str, what: &str, command: &str, confirm: bool, seen: &str
         return Reply::json(&json!({ "said": [], "asks": asks }));
     }
     let (ask, said) = match (what, only) {
-        ("start", only) => (Ask::Start { only }, "Starting"),
+        ("start", only) => (Ask::Start { only, hook: true }, "Starting"),
         ("stop", only) => (Ask::Stop { only }, "Stopping"),
         ("restart", Some(only)) => (Ask::Restart { only }, "Restarting"),
         ("stop-project", None) => {

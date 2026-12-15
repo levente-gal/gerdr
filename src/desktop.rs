@@ -1925,6 +1925,12 @@ impl Gerdr {
             .as_deref()
             .and_then(|id| self.projects.project(id));
         let mut preps = Vec::new();
+        // The flow daemon runs these now (ADR 0025): a terminal that ran
+        // one comes back as a shell.
+        let runs = (project.filter(|p| !p.workflow.run.is_empty()))
+            .map(projects::run_commands::mains)
+            .unwrap_or_default();
+        let mut left_out = false;
         for ws in workspaces {
             let order = herdr.tab_list(&ws.workspace_id).unwrap_or_default();
             let panes = herdr.pane_list(&ws.workspace_id).unwrap_or_default();
@@ -1944,9 +1950,22 @@ impl Gerdr {
                     .unwrap_or_default();
                 let found = record
                     .and_then(|r| find_pane_record(&r.panes, &pane.pane_id, tab, index, &live));
+                let pane_cwd = pane.cwd.clone().unwrap_or_else(|| ws_dir.clone());
+                let cd = found.and_then(|r| r.cwd.clone());
+                let mut command = found.and_then(|r| r.restart_command()).map(str::to_owned);
+                if let Some(line) = &command {
+                    let at = cd.as_ref().unwrap_or(&pane_cwd);
+                    let at = crate::sys::fs::canonical(at).unwrap_or_else(|_| at.clone());
+                    if (runs.iter()).any(|(main, run)| {
+                        *main == at && projects::run_commands::is_command(line, run)
+                    }) {
+                        command = None;
+                        left_out = true;
+                    }
+                }
                 preps.push(panes::prepare::Prep {
                     pane_id: pane.pane_id.clone(),
-                    pane_cwd: pane.cwd.clone().unwrap_or_else(|| ws_dir.clone()),
+                    pane_cwd,
                     ws_dir,
                     venv: record.map(|r| r.venv.clone()).unwrap_or_default(),
                     // A sandbox's env means nothing in a pane outside it.
@@ -1954,8 +1973,8 @@ impl Gerdr {
                         .filter(|r| !r.in_sandbox())
                         .map(|r| r.env.clone())
                         .unwrap_or_default(),
-                    cd: found.and_then(|r| r.cwd.clone()),
-                    command: found.and_then(|r| r.restart_command()).map(str::to_owned),
+                    cd,
+                    command,
                 });
             }
         }
@@ -1976,6 +1995,11 @@ impl Gerdr {
             }
         }
         panes::prepare::spawn_prepare(socket, preps);
+        if left_out && let Some(name) = project.map(|p| p.name.clone()) {
+            self.show_notice(format!(
+                "{name}'s run commands now run in the Run workspace"
+            ));
+        }
     }
 
     fn on_herdr_event(&mut self, event: panes::herdr::Event) {
@@ -3716,6 +3740,9 @@ impl Gerdr {
             .flat_map(|tab| &tab.panes)
             .map(|p| p.id)
             .collect();
+        if self.runs_workspace(idx) {
+            return self.ask_close_runs(ids, running.len());
+        }
         self.ask_close_workspace(idx, ids, &running);
     }
 
@@ -3772,6 +3799,9 @@ impl Gerdr {
         panes: Vec<(Option<Window>, Option<panes::herdr::PaneInfo>)>,
     ) {
         for (window, pane) in panes {
+            if let Some(pane) = &pane {
+                self.run_console_closing(&pane.pane_id);
+            }
             let closed = match (self.session.herdr.as_mut(), &pane) {
                 (Some(herdr), Some(pane)) => herdr
                     .pane_close(&pane.pane_id)
@@ -5655,10 +5685,11 @@ impl Gerdr {
                     && !panes::herdr::is_running(&project.session)
             };
             let still_starting = self.life.starting.contains(id);
-            // Its start and stop commands may come from a shared file.
+            // Its start, run and stop commands may come from a shared file.
             let hooks = [Hook::BeforeStart, Hook::AfterStop]
                 .into_iter()
-                .any(|hook| !hook.line(project).is_empty());
+                .any(|hook| !hook.line(project).is_empty())
+                || !project.workflow.run.is_empty();
             if !still_starting
                 && hooks
                 && !panes::herdr::is_running(&project.session)
@@ -5685,21 +5716,35 @@ impl Gerdr {
                     id,
                     pick,
                     pending.map(|p| p.folders).unwrap_or_default(),
+                    false,
                 );
             }
         }
-        self.enter_project_now(id, pick, folders);
+        self.enter_project_now(id, pick, folders, true);
     }
 
     /// Show project `id`, opening `folders` in it; if it has no workspaces
     /// and `pick`, ask for a folder to open in it. The project left, if any,
     /// is remembered for `switch_to_last_project`, and a notice says it
-    /// keeps running.
-    fn enter_project_now(&mut self, id: &str, pick: bool, folders: Vec<PathBuf>) {
+    /// keeps running. Started by this (its session didn't run), the flow
+    /// daemon starts its run commands, as `runs` lets it: not after start
+    /// commands that failed.
+    fn enter_project_now(&mut self, id: &str, pick: bool, folders: Vec<PathBuf>, runs: bool) {
         // Another project was asked for since.
         self.life.pending_enter = None;
+        let cold = (self.projects.project(id))
+            .filter(|p| runs && !p.workflow.run.is_empty() && self.project.as_deref() != Some(id))
+            .is_some_and(|p| !panes::herdr::is_running(&p.session));
         if !self.show_project(id, pick) {
             return;
+        }
+        if cold {
+            // Its start commands ran here already.
+            let ask = projects::run_commands::Ask::Start {
+                only: None,
+                hook: false,
+            };
+            self.flow_runs(id, ask);
         }
         self.open_pending_shared(id);
         self.home_draft_now(id);
@@ -6212,7 +6257,12 @@ impl Gerdr {
             return;
         };
         let id = id.to_owned();
+        let runs = (self.projects.project(&id)).is_some_and(|p| !p.workflow.run.is_empty());
         std::thread::spawn(move || {
+            // The flow daemon's run commands first: Ctrl+C, a while to end.
+            if runs && let Err(why) = flow::client::stop_runs(&id, Duration::from_secs(5)) {
+                tracing::warn!("stopping project {id}'s run commands: {why}");
+            }
             let stopped = match panes::herdr::stop_server(&session) {
                 Ok(()) => true,
                 Err(err) => {
@@ -6604,7 +6654,7 @@ impl Gerdr {
                     open,
                 }) = self.life.pending_enter.take()
             {
-                self.enter_project_now(&id, pick, folders);
+                self.enter_project_now(&id, pick, folders, result.is_ok());
                 if let Some((folder, kind)) = open.filter(|_| self.project.as_deref() == Some(&id))
                 {
                     self.open_as(folder, kind);
@@ -7357,6 +7407,8 @@ fn new_gerdr(
             just_created: None,
             attach_once: None,
             previous_project: None,
+            runs: None,
+            runs_asked: Default::default(),
         },
         web: state::Web {
             pending: false,

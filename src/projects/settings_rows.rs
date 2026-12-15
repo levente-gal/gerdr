@@ -2082,6 +2082,17 @@ pub(super) fn run_of(
     list.runs().then_some((dir, line))
 }
 
+/// The id the flow daemon knows the run command of row `item` by, if it is
+/// one (ADR 0025).
+pub(super) fn run_command_of(project: &Project, item: &Item) -> Option<String> {
+    let Item::Line(List::Run, repo, Some(i)) = item else {
+        return None;
+    };
+    let line = project.workflow.run.get(repo)?.get(*i)?;
+    let line = line.trim_start_matches('#').trim();
+    Some(crate::projects::run_commands::id_of(repo, line))
+}
+
 /// The stages the Features section has a row for: those a new feature starts
 /// an agent on, and those run on a machine.
 fn agent_rows_stages() -> Vec<Stage> {

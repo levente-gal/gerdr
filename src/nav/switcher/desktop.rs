@@ -249,12 +249,35 @@ impl Gerdr {
                 .entry(dir)
                 .or_insert_with_key(|dir| git::web_url(dir));
         }
+        self.runs_look();
         let mut switcher = Switcher::new(Vec::new(), true, place);
         switcher.icons = self.launcher.program_icons();
         switcher.set_items(self.run_items());
         switcher.set_room(self.switcher_room());
         self.ui.overlays.switcher = Some(switcher);
         self.launcher.scan_installed_apps();
+    }
+
+    /// Project `project` changed, its run commands maybe: the open run
+    /// prompt showing them asks the flow daemon again.
+    pub(crate) fn runs_came(&mut self, project: &str) {
+        // What this window asked is done: a failure is told here, as the
+        // daemon works on after it answered.
+        if self.life.runs_asked.contains(project) {
+            let ask = crate::projects::run_commands::Ask::Standing;
+            let standing = self.flow_runs(project, ask).unwrap_or_default();
+            if standing["doing"].is_null() {
+                self.life.runs_asked.remove(project);
+                if let Some(why) = standing["failed"].as_str() {
+                    self.show_warning(why.to_owned());
+                }
+            }
+        }
+        let prompt = (self.ui.overlays.switcher.as_ref()).is_some_and(|s| s.run);
+        if prompt && self.project.as_deref() == Some(project) {
+            self.runs_look();
+            self.refresh_run_prompt();
+        }
     }
 
     /// Bring the open run prompt's items up to date.
@@ -305,6 +328,7 @@ impl Gerdr {
                 Target::Command(command),
             )
         }));
+        items.extend(self.run_command_entries());
         items.extend(self.agent_entries(self.active_workspace));
         items.push(self.inbox_entry());
         items.push(self.tasks_entry());
@@ -331,6 +355,16 @@ impl Gerdr {
         }
         items.extend(project_file_items(self.project.as_deref(), home.as_deref()));
         self.weighed(items)
+    }
+
+    /// A row per run command of the shown project the flow daemon runs, as
+    /// it last told (`runs_look`), then rows starting or stopping them all.
+    fn run_command_entries(&self) -> Vec<Item> {
+        (self.life.runs.as_ref())
+            .filter(|(of, _)| self.project.as_deref() == Some(of))
+            .map_or(Vec::new(), |(project, standing)| {
+                run_rows(project, standing)
+            })
     }
 
     /// A row per installed agent, starting it in workspace `w`, naming it;
@@ -802,6 +836,18 @@ impl Gerdr {
             }
             Target::RepoPage(url) => self.open_page(self.active_workspace, url),
             Target::ImportProfile(source) => self.import_profile(source),
+            Target::RunCommand { project, id } => self.run_command_picked(&project, &id),
+            Target::RunAll {
+                project,
+                start: true,
+            } => self.run_start(&project, None),
+            Target::RunAll {
+                project,
+                start: false,
+            } => {
+                let ask = crate::projects::run_commands::Ask::Stop { only: None };
+                self.flow_runs(&project, ask);
+            }
         }
     }
 

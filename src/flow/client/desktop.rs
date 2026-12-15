@@ -121,7 +121,11 @@ impl Gerdr {
             Push::HomeSetup { project, standing } => {
                 self.home_setup_came(&project, *standing);
             }
-            Push::Project(project) => self.project_file_came(&project),
+            Push::Project(project) => {
+                // Also how the run commands tell a change (`runs_tell`).
+                self.runs_came(&project);
+                self.project_file_came(&project);
+            }
             Push::Settings { project, settings } => {
                 self.project_settings_came(&project, *settings);
             }
@@ -715,6 +719,44 @@ impl Gerdr {
             }
             Err(err) => {
                 tracing::warn!("flow: {project}'s home setup: {err}");
+                self.flow_down();
+            }
+        }
+        None
+    }
+
+    /// Ask the flow daemon `ask` of project `project`'s run commands (ADR
+    /// 0025): what it answers, none when it didn't take it; the user is
+    /// told why not.
+    pub(crate) fn flow_runs(
+        &mut self,
+        project: &str,
+        ask: crate::projects::run_commands::Ask,
+    ) -> Option<serde_json::Value> {
+        use crate::projects::run_commands::Ask;
+        let work = !matches!(
+            ask,
+            Ask::Standing | Ask::Console { .. } | Ask::Closing { .. }
+        );
+        let request = Request::RunCommands {
+            project: project.to_owned(),
+            ask,
+        };
+        match self.flow.call(&request, COMMAND_TIME) {
+            Ok(Reply::Done { value, .. }) => {
+                if work {
+                    self.life.runs_asked.insert(project.to_owned());
+                }
+                return Some(value);
+            }
+            Ok(Reply::Refused { why, level }) => self.toast_with(why, toast_level(level), None),
+            Ok(Reply::Error { why }) => self.show_error(why),
+            Ok(other) => {
+                unexpected(&other);
+                self.show_error("The flow daemon answered something unexpected".into());
+            }
+            Err(err) => {
+                tracing::warn!("flow: {project}'s run commands: {err}");
                 self.flow_down();
             }
         }

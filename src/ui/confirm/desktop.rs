@@ -94,6 +94,22 @@ impl Gerdr {
         self.ask(title, body, "Close workspace", Then::CloseWorkspace(panes));
     }
 
+    /// Ask before closing the Run workspace, holding `panes`, where `n` of
+    /// the flow daemon's run commands run: they are stopped first.
+    pub fn ask_close_runs(&mut self, panes: Vec<u32>, n: usize) {
+        let (title, body) = match n {
+            1 => (
+                "Stop 1 run command?".to_owned(),
+                "It stops, then its console closes",
+            ),
+            _ => (
+                format!("Stop {n} run commands?"),
+                "They stop, then their consoles close",
+            ),
+        };
+        self.ask(title, body.into(), "Stop and close", Then::CloseRuns(panes));
+    }
+
     /// Ask before closing workspace `w` of shipped feature `slug`, with
     /// `running` running in it (see `Gerdr::ask_close_shipped`).
     pub fn ask_close_shipped_workspace(
@@ -164,6 +180,21 @@ impl Gerdr {
         let then = Then::TrustStart {
             id: id.to_owned(),
             enter,
+            seen: crate::projects::trust::digest(project),
+        };
+        self.ask("Run its commands?".into(), body, "Trust and run", then);
+    }
+
+    /// Ask whether to trust the commands project `id` runs before the flow
+    /// daemon starts its run command `only`, or all (see `Then::TrustRuns`).
+    pub(crate) fn ask_trust_runs(&mut self, id: &str, only: Option<String>) {
+        let Some(project) = self.projects.project(id) else {
+            return;
+        };
+        let body = crate::projects::trust::body(project);
+        let then = Then::TrustRuns {
+            id: id.to_owned(),
+            only,
             seen: crate::projects::trust::digest(project),
         };
         self.ask("Run its commands?".into(), body, "Trust and run", then);
@@ -411,6 +442,15 @@ impl Gerdr {
                     None => self.run_start_commands(&id),
                 }
             }
+            Then::TrustRuns { id, only, seen } => {
+                // Changed since it asked: not trusted, so going on asks again.
+                let project = self.projects.project(&id);
+                if let Some(project) = project.filter(|p| crate::projects::trust::digest(p) == seen)
+                {
+                    crate::projects::trust::trust(project);
+                }
+                self.run_start(&id, only);
+            }
             Then::CloneMissing { id, home, seen } => {
                 if self.project.as_deref() == Some(id.as_str()) {
                     self.clone_missing_in(home, Some(&seen));
@@ -585,6 +625,19 @@ impl Gerdr {
                 }
             }
             Then::CloseOldAgentTabs(ids) => self.close_old_agent_tabs_now(&ids),
+            Then::CloseRuns(panes) => {
+                let Some(project) = self.project.clone() else {
+                    return;
+                };
+                self.after_runs_stop(&project, move |gerdr| {
+                    let found = gerdr.workspaces.iter().position(|ws| {
+                        (ws.tabs.iter().flat_map(|tab| &tab.panes)).any(|p| panes.contains(&p.id))
+                    });
+                    if let Some(idx) = found {
+                        gerdr.close_workspace_asked(idx);
+                    }
+                });
+            }
             Then::StopProject(id, stops) => {
                 self.stop_project_now(&id, stops);
                 self.refresh_project_menu();

@@ -142,6 +142,17 @@ pub enum Target {
     /// A model for a feature stage's agent or a new agent, picked (see
     /// `Gerdr::open_model_picker`).
     StageModel(ModelPick),
+    /// A run command of project `project` the flow daemon runs (ADR 0025),
+    /// by id: started, or its console shown when it runs.
+    RunCommand {
+        project: String,
+        id: String,
+    },
+    /// All of project `project`'s run commands started, or stopped.
+    RunAll {
+        project: String,
+        start: bool,
+    },
 }
 
 /// A model picked for `agent`, for what `of` says; none for what it uses on
@@ -224,7 +235,9 @@ impl Target {
             | Target::ProjectSettings(_)
             | Target::Command(_)
             | Target::RepoPage(_)
-            | Target::ImportProfile(_) => Section::Commands,
+            | Target::ImportProfile(_)
+            | Target::RunCommand { .. }
+            | Target::RunAll { .. } => Section::Commands,
         }
     }
 
@@ -265,7 +278,9 @@ impl Target {
             | Target::ProjectSettings(_)
             | Target::Command(_)
             | Target::RepoPage(_)
-            | Target::ImportProfile(_) => "command",
+            | Target::ImportProfile(_)
+            | Target::RunAll { .. } => "command",
+            Target::RunCommand { .. } => "run",
         }
     }
 }
@@ -1103,6 +1118,7 @@ fn frecency_key(
         }
         Target::StageModel(pick) => format!("model:{}:{}", pick.agent, pick.model.as_ref()?),
         Target::Project(id) => format!("project:{id}"),
+        Target::RunCommand { project, id } => format!("run:{project}:{id}"),
         Target::Folder(dir) => format!("folder:{}", dir.display()),
         Target::App(command) | Target::Command(command) | Target::RepoPage(command) => {
             format!("app:{command}")
@@ -1129,8 +1145,61 @@ fn frecency_key(
         | Target::NewFeature
         | Target::Features
         | Target::UndoAfter(..)
-        | Target::ImportProfile(_) => return None,
+        | Target::ImportProfile(_)
+        | Target::RunAll { .. } => return None,
     })
+}
+
+/// The run prompt's rows of project `project`'s run commands, as the flow
+/// daemon tells how they stand (`runs_standing`): one each, then a row to
+/// start those Start would, and one to stop those running.
+pub(crate) fn run_rows(project: &str, standing: &serde_json::Value) -> Vec<Item> {
+    let all = standing["commands"].as_array().cloned().unwrap_or_default();
+    let state = |c: &serde_json::Value| c["state"].as_str().unwrap_or_default().to_owned();
+    let up = |c: &serde_json::Value| matches!(&*state(c), "running" | "starting");
+    let mut items: Vec<Item> = (all.iter())
+        .map(|c| {
+            let said = match &*state(c) {
+                "running" => "running".to_owned(),
+                "starting" => "starting".to_owned(),
+                "elsewhere" => "running in a terminal".to_owned(),
+                "ended" => format!("ended with code {}", c["code"]),
+                "stopped" => "stopped".to_owned(),
+                _ => "not started".to_owned(),
+            };
+            let detail = format!("{} · {said}", c["repo"].as_str().unwrap_or_default());
+            let target = Target::RunCommand {
+                project: project.to_owned(),
+                id: c["id"].as_str().unwrap_or_default().to_owned(),
+            };
+            let command = c["command"].as_str().unwrap_or_default();
+            Item::new(ItemIcon::Command, command, detail, target)
+        })
+        .collect();
+    let startable = |c: &&serde_json::Value| c["on"] == true && !up(c) && state(c) != "elsewhere";
+    if all.iter().any(|c| startable(&c)) {
+        items.push(Item::new(
+            ItemIcon::Command,
+            "Start all run commands",
+            "those not turned off with #, in the Run workspace",
+            Target::RunAll {
+                project: project.to_owned(),
+                start: true,
+            },
+        ));
+    }
+    if all.iter().any(up) {
+        items.push(Item::new(
+            ItemIcon::Command,
+            "Stop all run commands",
+            "Ctrl+C in each console",
+            Target::RunAll {
+                project: project.to_owned(),
+                start: false,
+            },
+        ));
+    }
+    items
 }
 
 /// The icon of `agent`'s row.
@@ -1300,6 +1369,39 @@ pub(crate) struct SwitcherPopup;
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_run_prompt_offers_to_start_only_what_start_would() {
+        let standing = |states: &[(&str, bool)]| {
+            let commands: Vec<_> = (states.iter().enumerate())
+                .map(|(n, (state, on))| {
+                    serde_json::json!({"id": n.to_string(), "repo": "api", "command": "make",
+                        "on": on, "state": state, "code": 2})
+                })
+                .collect();
+            serde_json::json!({ "commands": commands })
+        };
+        let labels = |v| -> Vec<String> {
+            let rows = run_rows("p", &v);
+            rows.iter()
+                .map(|i| format!("{} {}", i.label, i.detail))
+                .collect()
+        };
+        assert_eq!(
+            labels(standing(&[("running", true), ("ended", true)])),
+            [
+                "make api · running",
+                "make api · ended with code 2",
+                "Start all run commands those not turned off with #, in the Run workspace",
+                "Stop all run commands Ctrl+C in each console",
+            ]
+        );
+        // Typed by hand, or turned off: Start all would start none.
+        assert_eq!(
+            labels(standing(&[("elsewhere", true), ("idle", false)])),
+            ["make api · running in a terminal", "make api · not started"]
+        );
+    }
+
     use super::*;
 
     #[test]
