@@ -219,7 +219,10 @@ fn events(mut stream: TcpStream, request: &Request, watch: Watch) {
         Watch::Shell(place, tabs) => {
             let _git = shell_git::watch(&place.project);
             let _tab = (place.tab == Some(shell::Tab::Git) && !place.client.is_empty())
-                .then(|| git_tab::show(&place.project, &place.client));
+                .then(|| {
+                    let want = place.look.repo.as_deref().and_then(|w| shell::space_dir(&place.project, w));
+                    git_tab::show(&place.project, &place.client, want)
+                });
             // A console's output, an agent's pane, change with no news:
             // they are read again each beat.
             let beat = match place.tab {

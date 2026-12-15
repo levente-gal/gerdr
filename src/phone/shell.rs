@@ -92,7 +92,7 @@ pub(super) struct Region {
 
 /// What a shell path names: `<project>`, `<project>/<workspace>` or
 /// `<project>/<workspace>/<tab>`, a tab past Run; a feature's page,
-/// `<project>/feature/<slug>[/run | /<tab>]`; or a page of the project's,
+/// `<project>/feature/<slug>[/<tab>]`; or a page of the project's,
 /// `<project>/git`, `/settings` or `/new`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Place {
@@ -130,6 +130,8 @@ pub(super) struct Look {
     pub(super) file: Option<String>,
     /// The page a Settings tab shows (`?page=repositories/api`); none, the first.
     pub(super) page: Option<String>,
+    /// The workspace whose repository the Git page picks (`?repo=<id>`).
+    pub(super) repo: Option<String>,
 }
 
 /// How many lines of its screen an agent tab reads, deeper each time
@@ -148,6 +150,7 @@ impl Look {
             code: query.get("code").is_some_and(|c| c == "1"),
             file: query.get("file").filter(|f| !f.is_empty()).cloned(),
             page: query.get("page").filter(|p| !p.is_empty()).cloned(),
+            repo: query.get("repo").filter(|r| !r.is_empty()).cloned(),
         }
     }
 
@@ -174,6 +177,9 @@ impl Look {
         }
         if let Some(page) = &self.page {
             parts.push(format!("page={}", encode(page)));
+        }
+        if let Some(repo) = &self.repo {
+            parts.push(format!("repo={}", encode(repo)));
         }
         if parts.is_empty() { String::new() } else { format!("?{}", parts.join("&")) }
     }
@@ -242,8 +248,7 @@ impl Place {
             (tab, Some(slug), _) => {
                 path.push_str(&format!("/feature/{}", encode(slug)));
                 match tab {
-                    Some(Tab::Feature(_)) => {}
-                    None => path.push_str("/run"),
+                    Some(Tab::Feature(_)) | None => {}
                     Some(tab) => path.push_str(&format!("/{}", tab.key())),
                 }
             }
@@ -258,7 +263,8 @@ impl Place {
         path
     }
 
-    /// This place with `tab` open; none, the Run tab.
+    /// This place with `tab` open; none, the Run tab, on a feature's page
+    /// its tab.
     pub(super) fn with(&self, tab: Option<Tab>) -> Place {
         Place { tab, ..self.clone() }.settled()
     }
@@ -272,6 +278,7 @@ impl Place {
                 self.feature = None;
             }
             Some(Tab::Feature(slug)) => self.feature = Some(slug.clone()),
+            None => self.tab = self.feature.clone().map(Tab::Feature),
             _ => {}
         }
         if self.feature.is_some() {
@@ -304,7 +311,8 @@ pub(super) fn place(path: &str) -> Option<Place> {
         ["settings"] => (None, None, Some(Tab::Settings)),
         ["new"] => (None, None, Some(Tab::New)),
         ["feature", slug] => (None, Some(slug), Some(Tab::Feature(decode(slug)))),
-        ["feature", slug, "run"] => (None, Some(slug), None),
+        // Its Run tab, gone: its page.
+        ["feature", slug, "run"] => (None, Some(slug), Some(Tab::Feature(decode(slug)))),
         ["feature", slug, kind, id] => match Tab::of(kind, id)? {
             tab @ (Tab::Console(_) | Tab::Agent(_)) => (None, Some(slug), Some(tab)),
             _ => return None,
@@ -361,6 +369,12 @@ fn read_view(id: &str) -> Result<(Vec<Space>, Vec<Listed>), String> {
             .collect();
         (spaces, features)
     })
+}
+
+/// The folder of project `id`'s workspace `space`, while it is there.
+pub(super) fn space_dir(id: &str, space: &str) -> Option<std::path::PathBuf> {
+    let (spaces, _) = read_view(id).ok()?;
+    spaces.into_iter().find(|s| s.id == space).map(|s| s.dir)
 }
 
 /// Where `place` shows now. A feature's workspace is its page's: the
@@ -610,7 +624,6 @@ fn page(place: &Place, name: &str, regions: Vec<Region>) -> Markup {
                         title=(tab_tip(place, "Open the project's settings", "project-settings")) {
                         (icons::icon("sliders")) span.label { "Settings" }
                     }
-                    span #work hidden { span.sdot.blink {} " working " span.clock {} }
                     span.grow {}
                     @if !place.mobile { button.quiet-chip type="button" data-keys-help title="Show the keys" { "Keys" } }
                 }
@@ -816,7 +829,7 @@ fn space_block(place: &Place, space: &Space) -> Markup {
                 @if blocked > 0 { span.pill.turn title="Agents waiting for you" { (blocked) } }
             }
             div.fold-body {
-                (space_git(status.as_ref(), ci.as_ref()))
+                (space_git(status.as_ref(), ci.as_ref(), &repo_page(place, space), &space.label))
                 @if !space.agents.is_empty() {
                     ul.agents {
                         @for agent in &space.agents {
@@ -853,60 +866,74 @@ fn agents_word(n: usize) -> String {
 /// The most worktrees needing a look a workspace lists, as a window does.
 const WORKTREE_LINES: usize = 3;
 
-/// Where a workspace's repository stands: its branch with what it has to
-/// push and pull and whether it has changes, the count of its other
-/// worktrees, those of them that need a look, then its CI and pull
-/// requests, a line per group, each a chip opening its page on GitHub.
-fn space_git(status: Option<&GitStatus>, ci: Option<&RepoCi>) -> Markup {
+/// The Git page with workspace `space`'s repository picked.
+fn repo_page(place: &Place, space: &Space) -> String {
+    format!("{}?repo={}", place.with(Some(Tab::Git)).path(), encode(&space.id))
+}
+
+/// Where a workspace's repository stands, a card opening it on the Git
+/// page (`open`): its branch with what it has to push and pull and whether
+/// it has changes, the count of its other worktrees, those of them that
+/// need a look, then its CI and pull requests, a line per group, each a
+/// chip opening its page on GitHub.
+fn space_git(status: Option<&GitStatus>, ci: Option<&RepoCi>, open: &str, label: &str) -> Markup {
     let short = |head: &Option<String>| head.as_deref().map_or("detached", |h| &h[..h.len().min(7)]).to_owned();
+    let rows = ci.map(|ci| ci.rows.len() + ci.other_prs).unwrap_or(0);
+    if status.is_none() && rows == 0 {
+        return html! {};
+    }
     html! {
-        @if let Some(s) = status {
-            p.git {
-                (icons::icon("git-branch"))
-                span.branch { (s.branch.clone().unwrap_or_else(|| short(&s.head))) }
-                @if s.ahead > 0 { " " span.quiet title="Commits to push" { "↑" (s.ahead) } }
-                @if s.behind > 0 { " " span.quiet title="Commits to pull" { "↓" (s.behind) } }
-                @if s.dirty { " " span.changed title="Uncommitted changes" { "●" } }
-                @if !s.worktrees.is_empty() {
-                    " " span.quiet title="Other worktrees" { "+" (s.worktrees.len()) (if s.worktrees.len() == 1 { " worktree" } else { " worktrees" }) }
+        div.git-card {
+            a.open href=(open) title="Open in Git" aria-label=(format!("Open {label} in Git")) {}
+            @if let Some(s) = status {
+                @let branch = s.branch.clone().unwrap_or_else(|| short(&s.head));
+                p.git {
+                    (icons::icon("git-branch"))
+                    span.branch.head title=(branch) { (branch) }
+                    @if s.ahead > 0 { span.meta title="Commits to push" { "↑" (s.ahead) } }
+                    @if s.behind > 0 { span.meta title="Commits to pull" { "↓" (s.behind) } }
+                    @if s.dirty { span.changed title="Uncommitted changes" { "●" } }
+                    @if !s.worktrees.is_empty() {
+                        span.meta title="Other worktrees" { "+" (s.worktrees.len()) (if s.worktrees.len() == 1 { " worktree" } else { " worktrees" }) }
+                    }
                 }
-            }
-            @let needing: Vec<_> = s.worktrees.iter().filter(|w| w.needs_attention()).collect();
-            @if !needing.is_empty() {
-                ul.worktrees {
-                    @for w in needing.iter().take(WORKTREE_LINES) {
-                        li {
-                            span.branch { (w.branch.clone().unwrap_or_else(|| short(&w.head))) }
-                            @if w.dirty { " " span.changed title="Uncommitted changes" { "●" } }
-                            @if let Some(tag) = w.attention_tag() { " " span.quiet { (tag) } }
+                @let needing: Vec<_> = s.worktrees.iter().filter(|w| w.needs_attention()).collect();
+                @if !needing.is_empty() {
+                    ul.worktrees {
+                        @for w in needing.iter().take(WORKTREE_LINES) {
+                            @let branch = w.branch.clone().unwrap_or_else(|| short(&w.head));
+                            li {
+                                span.branch title=(branch) { (branch) }
+                                @if w.dirty { span.changed title="Uncommitted changes" { "●" } }
+                                @if let Some(tag) = w.attention_tag() { span.meta { (tag) } }
+                            }
+                        }
+                        @if needing.len() > WORKTREE_LINES {
+                            li.meta { "+" (needing.len() - WORKTREE_LINES) " more" }
                         }
                     }
-                    @if needing.len() > WORKTREE_LINES {
-                        li.quiet { "+" (needing.len() - WORKTREE_LINES) " more" }
-                    }
                 }
             }
-        }
-        @if let Some(ci) = ci {
-            @for (group, label) in [(Group::Branch, "CI"), (Group::Mine, "Mine"), (Group::Review, "Review")] {
-                @let rows: Vec<_> = ci.rows.iter().filter(|r| r.group == group).collect();
-                @if !rows.is_empty() {
-                    p.ci {
-                        (icons::github())
-                        span.quiet { (label) }
-                        @for row in rows {
-                            " "
-                            a.chip href=[row.link.starts_with("https://").then_some(&row.link)]
-                                target="_blank" rel="noopener noreferrer"
-                                title=(row.title.clone().unwrap_or_else(|| ci_word(row.state).into())) {
-                                span class=(format!("dot {}", ci_word(row.state))) {} " "
-                                (crate::github::ci::subject_label(&row.subject))
+            @if let Some(ci) = ci {
+                @for (group, label) in [(Group::Branch, "CI"), (Group::Mine, "Mine"), (Group::Review, "Review")] {
+                    @let rows: Vec<_> = ci.rows.iter().filter(|r| r.group == group).collect();
+                    @if !rows.is_empty() {
+                        p.ci {
+                            (icons::github())
+                            span.meta { (label) }
+                            @for row in rows {
+                                a.chip href=[row.link.starts_with("https://").then_some(&row.link)]
+                                    target="_blank" rel="noopener noreferrer"
+                                    title=(row.title.clone().unwrap_or_else(|| ci_word(row.state).into())) {
+                                    span class=(format!("dot {}", ci_word(row.state))) {} " "
+                                    (crate::github::ci::subject_label(&row.subject))
+                                }
                             }
                         }
                     }
                 }
+                @if ci.other_prs > 0 { p.meta { "+" (ci.other_prs) " PRs" } }
             }
-            @if ci.other_prs > 0 { p.quiet { "+" (ci.other_prs) " PRs" } }
         }
     }
 }
@@ -930,8 +957,8 @@ fn status_word(status: AgentStatus) -> &'static str {
     }
 }
 
-/// The tab bar: on a feature's page its tab first; Run, which stays,
-/// while there is a workspace; then each tab open whose command or agent
+/// The tab bar: on a feature's page its tab first, else Run, which
+/// stays, while there is a workspace; then each tab open whose command or agent
 /// is still there, which closes with its ×. A page of the project's has
 /// none.
 fn tabs_region(place: &Place, tabs: &[Tab], commands: &[Value], space: Option<&Space>, feature: Option<&Listed>) -> Region {
@@ -971,7 +998,8 @@ fn tabs_region(place: &Place, tabs: &[Tab], commands: &[Value], space: Option<&S
         None => Vec::new(),
     };
     // Numbered as the keys go to them, from 1.
-    let lead = usize::from(first.is_some()) + usize::from(space.is_some());
+    let run = space.is_some() && first.is_none();
+    let lead = usize::from(first.is_some()) + usize::from(run);
     let html = html! {
         nav #tabs aria-label="Tabs" {
             @if !place.project_page() {
@@ -982,7 +1010,7 @@ fn tabs_region(place: &Place, tabs: &[Tab], commands: &[Value], space: Option<&S
                         span.num { "1" } (short(&title))
                     }
                 }
-                @if space.is_some() {
+                @if run {
                     a.tab.run.on[place.tab.is_none()] href=(place.with(None).path()) aria-current=[on(None)] {
                         span.num { (lead) } "Run"
                     }
@@ -1383,8 +1411,9 @@ mod tests {
         let front = feature(Some(Tab::Feature("s 1".into())));
         assert_eq!(place("a/feature/s%201"), Some(front.clone()));
         assert_eq!(front.path(), "/p/a/feature/s%201");
-        assert_eq!(place("a/feature/s%201/run"), Some(feature(None)));
-        assert_eq!(front.with(None).path(), "/p/a/feature/s%201/run");
+        // It has no Run tab: an older link to it is its page.
+        assert_eq!(place("a/feature/s%201/run"), Some(front.clone()));
+        assert_eq!(front.with(None), front);
         let agent = feature(Some(Tab::Agent("w:1".into())));
         assert_eq!(place("a/feature/s%201/agent/w%3A1"), Some(agent.clone()));
         assert_eq!(agent.path(), "/p/a/feature/s%201/agent/w%3A1");
@@ -1460,14 +1489,13 @@ mod tests {
         // Closing another tab stays; closing this one goes to Run.
         assert!(html.contains("t !== 'console/c1'") && html.contains("replace('/p/p/w/console/c2')"), "{html}");
         assert!(html.contains("t !== 'console/c2'") && html.contains("replace('/p/p/w')"), "{html}");
-        // A feature's page: its tab first, then its workspace's Run; a tab
-        // closed there goes back to the feature's.
+        // A feature's page: its tab first, no Run; a tab closed there goes
+        // back to the feature's.
         let on = Place { project: "p".into(), feature: Some("s".into()), tab: Some(Tab::Agent("p9".into())), ..Place::default() };
         let f = Listed { slug: "s".into(), title: "Login <form>".into(), dir: "/w".into() };
         let html = tabs_region(&on, &[], &commands, Some(&w), Some(&f)).html.into_string();
         assert!(html.contains("href=\"/p/p/feature/s\" title=\"Login &lt;form&gt;\"><span class=\"num\">1</span>Login &lt;form&gt;</a>"), "{html}");
-        assert!(html.contains("href=\"/p/p/feature/s/run\"><span class=\"num\">2</span>Run</a>"), "{html}");
-        assert!(html.contains("<span class=\"num\">3</span>"), "{html}");
+        assert!(!html.contains(">Run<") && html.contains("<span class=\"num\">2</span>"), "{html}");
         assert!(html.contains("replace('/p/p/feature/s')"), "{html}");
         // With no workspace of its own: its tab alone.
         let html = tabs_region(&on, &[], &commands, None, Some(&f)).html.into_string();
@@ -1514,8 +1542,12 @@ mod tests {
             closed: Vec::new(),
             error: None,
         };
-        let html = space_git(Some(&status), Some(&ci)).into_string();
-        assert!(html.contains(r#"<span class="branch">main</span>"#), "{html}");
+        let html = space_git(Some(&status), Some(&ci), "/p/p/git?repo=w", "api").into_string();
+        // A card opening the repository on the Git page; only its own
+        // branch is the checked out one.
+        assert!(html.contains(r#"<a class="open" href="/p/p/git?repo=w""#) && html.contains("Open api in Git"), "{html}");
+        assert!(html.contains(r#"<span class="branch head" title="main">main</span>"#), "{html}");
+        assert!(html.contains(r#"<span class="branch" title="feat/&lt;x&gt;">"#), "{html}");
         assert!(html.contains("↑2") && html.contains("+2 worktrees"), "{html}");
         // Only the unmerged worktree needs a look; its name is escaped.
         assert!(html.contains("feat/&lt;x&gt;") && html.contains("unmerged"), "{html}");
@@ -1524,7 +1556,7 @@ mod tests {
         assert!(!html.contains("javascript:"), "{html}");
         assert!(html.contains("Review") && html.contains("#7") && html.contains("dot failed"), "{html}");
         assert!(html.contains("Fix &lt;it&gt;") && html.contains("+3 PRs"), "{html}");
-        assert_eq!(space_git(None, None).into_string(), "");
+        assert_eq!(space_git(None, None, "/x", "api").into_string(), "");
     }
 
     #[test]

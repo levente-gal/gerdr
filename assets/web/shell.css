@@ -92,8 +92,7 @@ body > header .home-mark img { display: block; width: 28px; height: 28px; }
 body.mobile > header .home-mark { min-height: 44px; align-items: center; }
 body > header .head-git .icon { color: var(--accent); }
 body > header [aria-current="page"].quiet-chip { background: var(--selected); }
-#work { display: inline-flex; align-items: center; gap: 6px; padding: 0 8px; color: var(--accent); font-size: var(--fs-small); white-space: nowrap; }
-#work[hidden] { display: none; }
+#work { flex: none; display: inline-flex; align-items: center; gap: 6px; color: var(--accent); white-space: nowrap; }
 #work .clock { font-variant-numeric: tabular-nums; }
 #offline {
   position: fixed; top: calc(var(--bar-h) + 8px); left: 50%; transform: translateX(-50%); z-index: 6;
@@ -209,31 +208,48 @@ body > header [aria-current="page"].quiet-chip { background: var(--selected); }
 #side .space-link .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #side li.space.closed .space-link .name { color: var(--quiet); font-weight: 500; }
 #side .space-link .state { font-size: var(--fs-small); font-weight: 400; }
-#side .git, #side .ci {
-  display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; padding: 0 8px 2px 32px; font-size: var(--fs-tiny);
+/* Its repository: a light card opening it on the Git page; only the branch
+   checked out here is blue, and what is said of it is smaller. */
+#side .git-card {
+  position: relative; margin: 2px var(--row-inset) 4px 30px; padding: 4px 8px 5px; font-size: var(--fs-small);
+  background: color-mix(in srgb, var(--sidebar) 50%, var(--card)); border: 1px solid var(--line-soft); border-radius: var(--card-radius);
 }
-#side .git .icon { color: var(--accent); }
-#side .git .branch, #side .worktrees .branch { color: var(--accent); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
-#side .changed { color: var(--wait); }
+#side .git-card:hover { background: color-mix(in srgb, var(--sidebar) 30%, var(--element)); }
+#side .git-card .open { position: absolute; inset: 0; border-radius: inherit; }
+#side .git-card .open:focus-visible { outline: 1.5px solid var(--accent); outline-offset: -1px; }
+/* A row wraps before its branch is cut: only a branch too long alone ends in "…". */
+#side .git, #side .ci, #side .worktrees li { display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px; min-width: 0; }
+#side .ci { gap: 3px 6px; margin-top: 3px; }
+#side .git .icon { flex: none; color: var(--accent); }
+#side .git-card .branch { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#side .git-card .branch.head { color: var(--accent); font-weight: 550; }
+#side .git-card .meta { flex: none; color: var(--quiet); font-size: var(--fs-tiny); white-space: nowrap; }
+#side .changed { flex: none; color: var(--wait); font-size: var(--fs-tiny); }
+#side .worktrees { margin-top: 1px; padding-left: 20px; }
 #side .ci .icon { color: var(--quiet); }
-#side .ci .chip { display: inline-flex; align-items: center; gap: 4px; color: inherit; text-decoration: none; padding: 0 6px; border-radius: 999px; background: var(--element); }
-#side .worktrees { padding: 0 8px 2px 44px; font-size: var(--fs-tiny); }
-#side li.space .fold-body > p.quiet { padding: 0 8px 0 32px; font-size: var(--fs-tiny); }
-#side .agents { margin: 3px 6px 0 18px; padding-left: 6px; border-left: 1px solid var(--line); }
-#side .agents li a {
-  position: relative; display: flex; align-items: flex-start; gap: 7px; min-height: var(--agent-row-h); padding: 3px 6px;
-  color: inherit; text-decoration: none; font-size: var(--fs-small); border-radius: var(--row-radius);
+#side .ci .chip {
+  position: relative; z-index: 1; display: inline-flex; align-items: center; gap: 4px; max-width: 100%; min-width: 0;
+  color: inherit; text-decoration: none; padding: 0 6px; border-radius: 999px; background: var(--element); font-size: var(--fs-tiny);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-#side .agents li a:hover { background: color-mix(in srgb, var(--sidebar) 70%, var(--element)); }
-#side .agents li a > .dot { margin-top: calc((1.4em - 7px) / 2); }
+#side .ci .chip:hover { color: var(--text); }
+
+/* Its agents: a light card each, its chat's title cut short. */
+#side .agents { margin: 3px var(--row-inset) 0 30px; display: flex; flex-direction: column; gap: 3px; }
+#side .agents li a {
+  position: relative; display: flex; align-items: flex-start; gap: 7px; min-height: var(--agent-row-h); padding: 4px 8px;
+  color: inherit; text-decoration: none; font-size: var(--fs-small); border-radius: var(--card-radius);
+  background: color-mix(in srgb, var(--sidebar) 50%, var(--card)); border: 1px solid var(--line-soft);
+}
+#side .agents li a:hover { background: color-mix(in srgb, var(--sidebar) 30%, var(--element)); }
+#side .agents li a > .dot { flex: none; margin-top: calc((1.4em - 7px) / 2); }
 #side .agents .two { display: flex; flex-direction: column; flex: 1; min-width: 0; }
 #side .agents .line1 { display: flex; align-items: center; gap: 6px; min-width: 0; }
 #side .agents .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#side .agents .title { color: var(--quiet); font-size: var(--fs-tiny); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#side .agents .pill { margin-top: 2px; }
-#side .agents li.blocked a { background: color-mix(in srgb, var(--wait) 12%, transparent); }
-#side .agents li.open a { background: var(--selected); }
-#side .agents li.open a::before { content: ""; position: absolute; left: -7px; top: 3px; bottom: 3px; width: 2px; border-radius: 2px; background: var(--accent); }
+#side .agents .title { min-width: 0; color: var(--quiet); font-size: var(--fs-tiny); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#side .agents .pill { flex: none; margin-top: 2px; }
+#side .agents li.blocked a { background: color-mix(in srgb, var(--wait) 12%, var(--card)); border-color: color-mix(in srgb, var(--wait) 35%, var(--line-soft)); }
+#side .agents li.open a { background: var(--selected); border-color: color-mix(in srgb, var(--accent) 45%, var(--line-soft)); }
 #side .agents .logo { color: var(--quiet); }
 
 /* The grip on the sidebar's edge: drag it, or ←/→ on it. */
@@ -344,7 +360,8 @@ body[data-armed]::after {
   display: flex; gap: 8px; align-items: center; min-height: 30px; margin: -12px -16px 0; padding: 0 16px;
   background: var(--tab-bar); border-bottom: 1px solid var(--line-soft); font-size: var(--fs-small);
 }
-.agent-head .quiet-chip { margin-left: auto; }
+.agent-head > .quiet { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-head .quiet-chip { margin-left: auto; flex: none; }
 .agent-out { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column-reverse; margin: 0 -16px; padding: 0 16px; }
 .agent-out > div { width: 100%; max-width: 800px; margin: 0 auto; }
 .agent-out .console { overflow: visible; flex: none; margin: 8px 0; border-radius: var(--card-radius); }

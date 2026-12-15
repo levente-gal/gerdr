@@ -59,6 +59,10 @@ fn body(place: &Place, pane: &str, page: &Value) -> Markup {
         div.agent-head {
             b { (text(&page["label"])) }
             @if let Some(title) = page["title"].as_str() { span.quiet { " · " (title) } }
+            // How long it works, a second at a time between beats (shell.js).
+            @if let Some(secs) = page["working"].as_u64() {
+                span #work data-secs=(secs) title="Working for" { span.sdot.blink {} " working " span.clock { (took(secs)) } }
+            }
             @if has_chat {
                 @if as_chat {
                     a.quiet-chip href=(look(Look { screen: true, depth: 0, ..Look::default() })) { "Show screen" }
@@ -640,6 +644,8 @@ mod tests {
         assert!(html.contains("data-preserve-attr=\"open\""), "{html}");
         assert!(html.contains("new &lt;line&gt;"), "{html}");
         assert!(html.contains("working · 1m 15s"), "{html}");
+        // Its head says how long it works, for shell.js to count on.
+        assert!(html.contains(r#"<span id="work" data-secs="75" title="Working for">"#) && html.contains(r#"<span class="clock">1m 15s</span>"#), "{html}");
         assert!(html.contains("@post('/p/my%20app/agent?pane=w%3A1&amp;ask=a%201&amp;reply=allow')"), "{html}");
         assert!(html.contains("<gerdr-composer data-ignore-morph"), "{html}");
         assert!(html.contains("data-draft=\"gerdr.draft.my%20app/w%3A1\""), "{html}");
