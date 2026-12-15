@@ -262,6 +262,25 @@ fn script(dir: &Path, id: &str, command: &str) -> String {
     )
 }
 
+/// The command of project `project`'s console whose leading process runs
+/// `cmdline` (as a pane's bar reads it), `run` its run commands: none when
+/// it isn't one of the consoles' scripts. Its bar and close question name
+/// the command, not the script.
+// shortcut: a script path with a space doesn't match, if the state folder ever has one.
+pub(crate) fn console_command(
+    project: &str,
+    run: &BTreeMap<String, Vec<String>>,
+    cmdline: &str,
+) -> Option<String> {
+    let script = Path::new(cmdline.strip_prefix("sh ")?);
+    let id = script.file_stem()?.to_str()?;
+    let ours = script.parent() == Some(&root().join(project))
+        && script.extension().is_some_and(|e| e == "sh");
+    (ours.then(|| listed(run)).into_iter().flatten())
+        .find(|l| l.id == id)
+        .map(|l| l.command)
+}
+
 fn script_path(dir: &Path, id: &str) -> PathBuf {
     dir.join(format!("{id}.sh"))
 }
@@ -993,6 +1012,20 @@ mod tests {
 
     use super::*;
     use crate::projects::fixtures::TempDir;
+
+    #[test]
+    fn a_consoles_script_is_named_by_its_command() {
+        let run = BTreeMap::from([("api".to_owned(), vec!["# tick api".to_owned()])]);
+        let script = script_path(&root().join("p"), &id_of("api", "tick api"));
+        let line = format!("sh {}", script.display());
+        assert_eq!(
+            console_command("p", &run, &line).as_deref(),
+            Some("tick api")
+        );
+        assert_eq!(console_command("q", &run, &line), None, "another project's");
+        assert_eq!(console_command("p", &run, "sh ./x.sh"), None);
+        assert_eq!(console_command("p", &run, "tick api"), None);
+    }
 
     #[test]
     fn a_start_runs_the_start_commands_unless_asked_without() {

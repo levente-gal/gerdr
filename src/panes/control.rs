@@ -760,6 +760,17 @@ impl Gerdr {
         );
         let agent = pane.filter(|p| p.agent.is_some()).map(|p| p.agent_status);
         content.status = status_with_agent(content.status, agent);
+        // A console of the Run workspace: its leader is the daemon's script.
+        let project = self.project.as_deref();
+        let run = project
+            .and_then(|id| self.projects.project(id))
+            .map(|p| &p.workflow.run);
+        if let (Some(project), Some(run)) = (project, run)
+            && let Some(command) =
+                crate::projects::run_commands::console_command(project, run, &content.label)
+        {
+            content.label = command;
+        }
         content
     }
 
