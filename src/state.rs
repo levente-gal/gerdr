@@ -424,6 +424,9 @@ pub struct Life {
     /// The project shown before the one shown now, by id, for
     /// `Action::LastProject`.
     pub previous_project: Option<String>,
+    /// How the shown project's run commands stood when the flow daemon was
+    /// last asked, by project id: for the run prompt.
+    pub runs: Option<(String, serde_json::Value)>,
 }
 
 /// Web panes steered through the browser extension.

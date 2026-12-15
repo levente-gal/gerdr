@@ -40,7 +40,7 @@ use crate::sys::ipc::{Listener, Stream};
 
 /// What a desktop and the daemon must both speak; a daemon of another is
 /// told to quit.
-pub const PROTOCOL: u32 = 21;
+pub const PROTOCOL: u32 = 22;
 
 /// The command line option that runs the daemon.
 pub const COMMAND: &str = "--flow";
@@ -3449,7 +3449,7 @@ mod tests {
             Reply::Refused { why, .. } => why,
             other => panic!("{other:?}"),
         };
-        let why = refusal(&mut daemon, Ask::Start { only: None });
+        let why = refusal(&mut daemon, Ask::Start { only: None, hook: true });
         assert!(why.starts_with("P's settings file doesn't read"), "{why}");
         // Stopping runs none of them: it gets past the file, to the worker
         // this test has none of.

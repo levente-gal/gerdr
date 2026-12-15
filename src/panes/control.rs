@@ -1126,6 +1126,10 @@ impl Gerdr {
     /// page again.
     pub fn restart_focused_pane(&mut self) {
         if let Some(pane_id) = self.focused_terminal() {
+            // A run command's console: the flow daemon restarts it.
+            if self.run_console_key(&pane_id, true) {
+                return;
+            }
             return self.restart_pane(&pane_id);
         }
         let page = self.tab().and_then(|tab| {
@@ -1145,6 +1149,7 @@ impl Gerdr {
 
     pub fn stop_focused_pane(&mut self) {
         match self.focused_terminal() {
+            Some(pane_id) if self.run_console_key(&pane_id, false) => {}
             Some(pane_id) => self.stop_pane(&pane_id),
             None => self.show_notice("Not a terminal pane".into()),
         }

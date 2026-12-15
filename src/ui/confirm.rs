@@ -59,6 +59,9 @@ pub enum Then {
     /// Close the workspace holding these panes (see
     /// `Gerdr::close_workspace`), wherever it is by then.
     CloseWorkspace(Vec<u32>),
+    /// Stop the run commands, then close the Run workspace holding these
+    /// panes.
+    CloseRuns(Vec<u32>),
     /// Close those of these tabs (`Tab::id`) still holding old agents only
     /// (see `Gerdr::close_old_agent_tabs`).
     CloseOldAgentTabs(Vec<u64>),

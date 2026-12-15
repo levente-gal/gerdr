@@ -35,6 +35,9 @@ use crate::{
     },
 };
 
+#[cfg(feature = "desktop")]
+pub(crate) mod desktop;
+
 /// The herdr workspace holding the consoles, by its label: a window shows
 /// it and keeps no record of it.
 pub const WORKSPACE: &str = "Run";
@@ -61,8 +64,12 @@ pub enum Ask {
     Console {
         only: String,
     },
+    /// With the start commands first when none runs yet (`hook`): a
+    /// window runs those itself, so it asks without.
     Start {
         only: Option<String>,
+        #[serde(default = "yes")]
+        hook: bool,
     },
     Stop {
         only: Option<String>,
@@ -72,6 +79,15 @@ pub enum Ask {
     },
     /// Stop the project's whole session, its agents too.
     StopProject,
+    /// A window closes the console of herdr pane `pane`: what ran in it
+    /// stopped on purpose, so its end is not told.
+    Closing {
+        pane: String,
+    },
+}
+
+fn yes() -> bool {
+    true
 }
 
 /// A command that was started.
@@ -138,7 +154,7 @@ fn root() -> PathBuf {
 }
 
 /// A command's id: of its repository and its words.
-fn id_of(repo: &str, command: &str) -> String {
+pub(crate) fn id_of(repo: &str, command: &str) -> String {
     let digest = Sha256::digest(format!("{repo}\0{command}"));
     digest[..6].iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -186,7 +202,11 @@ fn processes() -> Vec<(PathBuf, String)> {
     (process::list().into_iter())
         .filter_map(|pid| {
             let args = process::args(pid)?;
-            let line = args.iter().map(|a| a.to_string_lossy()).collect::<Vec<_>>().join(" ");
+            let line = args
+                .iter()
+                .map(|a| a.to_string_lossy())
+                .collect::<Vec<_>>()
+                .join(" ");
             Some((process::cwd(pid)?, line))
         })
         .collect()
@@ -197,12 +217,30 @@ fn processes() -> Vec<(PathBuf, String)> {
 // shortcut: a command a shell runs as `sh -c "<line>"`, or one quoting
 // its words, isn't found; upgrade if such a command shows not started.
 fn runs_in(procs: &[(PathBuf, String)], main: &Path, command: &str) -> bool {
-    (procs.iter()).any(|(cwd, line)| {
-        cwd == main
-            && (line == command
-                || line.ends_with(&format!(" {command}"))
-                || line.ends_with(&format!("/{command}")))
-    })
+    (procs.iter()).any(|(cwd, line)| cwd == main && is_command(line, command))
+}
+
+/// Whether arguments `line` are `command`'s words, after a program's path
+/// maybe.
+pub(crate) fn is_command(line: &str, command: &str) -> bool {
+    line == command
+        || line.ends_with(&format!(" {command}"))
+        || line.ends_with(&format!("/{command}"))
+}
+
+/// Project `project`'s run commands, each with the main worktree of its
+/// repository, links followed: where a terminal runs one by hand.
+pub(crate) fn mains(project: &Project) -> Vec<(PathBuf, String)> {
+    let Ok(root) = crate::features::project_root(project) else {
+        return Vec::new();
+    };
+    (listed(&project.workflow.run).into_iter())
+        .filter_map(|l| {
+            let repo = (root.repos.iter().chain(&root.home)).find(|r| r.name == l.repo)?;
+            let main = crate::sys::fs::canonical(&repo.main).unwrap_or_else(|_| repo.main.clone());
+            Some((main, l.command))
+        })
+        .collect()
 }
 
 /// The script running `command`, command `id` of those in `dir`. It clears
@@ -286,6 +324,10 @@ impl Daemon {
         let done = match ask {
             Ask::Standing => self.runs_standing(project),
             Ask::Console { only } => self.runs_console(project, &only),
+            Ask::Closing { pane } => {
+                self.runs_closing(project, &pane);
+                Ok(Value::Null)
+            }
             ask => self.runs_ask(project, ask).map(|()| Value::Null),
         };
         match done {
@@ -427,7 +469,8 @@ impl Daemon {
                 let l = &mut all[n].0;
                 let main = (root.repos.iter().chain(&root.home)).find(|r| r.name == l.repo);
                 // A process's folder has its links followed.
-                let main = main.map(|r| crate::sys::fs::canonical(&r.main).unwrap_or_else(|_| r.main.clone()));
+                let main = main
+                    .map(|r| crate::sys::fs::canonical(&r.main).unwrap_or_else(|_| r.main.clone()));
                 l.elsewhere = main.is_some_and(|main| runs_in(&procs, &main, &l.command));
             }
         }
@@ -500,9 +543,9 @@ impl Daemon {
             return Err(format!("Wait until this is done: {doing}"));
         }
         let only = match &ask {
-            Ask::Start { only } | Ask::Stop { only } => only.as_ref(),
+            Ask::Start { only, .. } | Ask::Stop { only } => only.as_ref(),
             Ask::Restart { only } => Some(only),
-            Ask::Standing | Ask::Console { .. } | Ask::StopProject => None,
+            Ask::Standing | Ask::Console { .. } | Ask::StopProject | Ask::Closing { .. } => None,
         };
         if let Some(id) = only
             && !all.iter().any(|(l, _)| l.id == *id)
@@ -518,17 +561,19 @@ impl Daemon {
             Ask::Start { .. } => "Starting…",
             Ask::Restart { .. } => "Restarting…",
             Ask::StopProject => "Stopping the project…",
-            Ask::Stop { .. } | Ask::Standing | Ask::Console { .. } => "Stopping…",
+            Ask::Stop { .. } | Ask::Standing | Ask::Console { .. } | Ask::Closing { .. } => {
+                "Stopping…"
+            }
         };
         std::thread::Builder::new()
             .name("run commands".into())
             .spawn(move || {
                 let end = match ask {
-                    Ask::Start { only } => worker.start(only.as_deref(), true),
+                    Ask::Start { only, hook } => worker.start(only.as_deref(), hook),
                     Ask::Stop { only } => worker.stop(only.as_deref()),
                     Ask::Restart { only } => worker.restart(&only),
                     Ask::StopProject => worker.stop_project(),
-                    Ask::Standing | Ask::Console { .. } => Ok(()),
+                    Ask::Standing | Ask::Console { .. } | Ask::Closing { .. } => Ok(()),
                 };
                 worker.with(|daemon| {
                     let project = &worker.project;
@@ -547,6 +592,19 @@ impl Daemon {
         runs.failed.remove(project);
         self.runs_tell(project);
         Ok(())
+    }
+
+    /// The console of herdr pane `pane` closes: what ran in it ends quiet.
+    fn runs_closing(&mut self, project: &str, pane: &str) {
+        let closing =
+            (self.book(project).runs.iter()).any(|(_, run)| run.pane == pane && !run.quiet);
+        if closing {
+            self.book_change(project, |book| {
+                for run in book.runs.values_mut().filter(|run| run.pane == pane) {
+                    run.quiet = true;
+                }
+            });
+        }
     }
 
     /// Have the pages showing project `project` look again.
@@ -576,7 +634,11 @@ impl Daemon {
                     self.notify_at(
                         &project,
                         &format!("run:{project}/{id}"),
-                        &format!("/go?p={}&run={}", crate::phone::encode(&project), crate::phone::encode(id)),
+                        &format!(
+                            "/go?p={}&run={}",
+                            crate::phone::encode(&project),
+                            crate::phone::encode(id)
+                        ),
                         &said,
                     );
                 }
@@ -894,12 +956,7 @@ fn is_consoles(herdr: &mut Herdr, id: &str) -> bool {
 
 /// The last lines of console `pane`, with their colours: only of a pane in
 /// the consoles' workspace `workspace`, as a page may read no other.
-fn console(
-    session: &str,
-    workspace: &str,
-    pane: &str,
-    lines: usize,
-) -> Result<String, String> {
+fn console(session: &str, workspace: &str, pane: &str, lines: usize) -> Result<String, String> {
     let mut herdr = Herdr::on_socket(herdr::socket_path(session));
     let mine = is_consoles(&mut herdr, workspace)
         && (herdr.pane_info(pane)).is_ok_and(|p| p.workspace_id == workspace);
@@ -921,7 +978,10 @@ mod tests {
         let main = Path::new("/w/api");
         let procs = vec![
             (main.to_path_buf(), "/bin/bash ./runlocal.sh".to_owned()),
-            (main.to_path_buf(), "/v/bin/python /v/bin/celery -A x worker".to_owned()),
+            (
+                main.to_path_buf(),
+                "/v/bin/python /v/bin/celery -A x worker".to_owned(),
+            ),
             (PathBuf::from("/w/other"), "make up".to_owned()),
         ];
         assert!(runs_in(&procs, main, "./runlocal.sh"));
@@ -933,6 +993,26 @@ mod tests {
 
     use super::*;
     use crate::projects::fixtures::TempDir;
+
+    #[test]
+    fn a_start_runs_the_start_commands_unless_asked_without() {
+        let ask: Ask = serde_json::from_str(r#"{"start":{"only":null}}"#).unwrap();
+        assert_eq!(
+            ask,
+            Ask::Start {
+                only: None,
+                hook: true
+            }
+        );
+        let ask: Ask = serde_json::from_str(r#"{"start":{"only":"a","hook":false}}"#).unwrap();
+        assert_eq!(
+            ask,
+            Ask::Start {
+                only: Some("a".into()),
+                hook: false
+            }
+        );
+    }
 
     #[test]
     fn each_command_is_listed_once_and_one_behind_a_hash_is_not_started() {
