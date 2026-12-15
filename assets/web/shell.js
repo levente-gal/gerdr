@@ -24,23 +24,21 @@ if (offline) {
     .observe(offline, { attributes: true, attributeFilter: ["data-run"] });
 }
 
-// The agent shown works: the header says for how long, a second at a time
-// between the server's beats (its row carries the seconds it said).
-const work = $("work");
-const clock = work?.querySelector(".clock");
+// The agent shown works: its head says for how long, a second at a time
+// between the server's beats (it carries the seconds the server said).
 let since = null;
 const took = (s) => (s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m ${s % 60}s`
   : `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`);
 function tick() {
-  if (!work) return;
-  work.hidden = since === null;
+  const clock = $("work")?.querySelector(".clock");
+  if (!clock || since === null) return;
   // Written only when it changes: a write is a mutation readWork hears,
   // and writing the same text again would loop forever.
-  const text = since === null ? "" : took(Math.max(0, Math.round((Date.now() - since) / 1000)));
-  if (since !== null && clock.textContent !== text) clock.textContent = text;
+  const text = took(Math.max(0, Math.round((Date.now() - since) / 1000)));
+  if (clock.textContent !== text) clock.textContent = text;
 }
 function readWork() {
-  const row = document.querySelector("#body .work-row[data-secs]");
+  const row = $("work");
   const secs = row ? Number(row.dataset.secs) : NaN;
   const now = Number.isFinite(secs) ? Date.now() - secs * 1000 : null;
   // Kept between beats unless the server's count moved it more than a beat.
