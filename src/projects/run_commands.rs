@@ -212,9 +212,11 @@ fn listed(run: &BTreeMap<String, Vec<String>>) -> Vec<Listed> {
     all
 }
 
-/// Each process's folder and its arguments joined by spaces.
+/// Each process's folder and its arguments joined by spaces: not those in a
+/// feature's sandbox, whose copies of the commands aren't the project's.
 fn processes() -> Vec<(PathBuf, String)> {
     (process::list().into_iter())
+        .filter(|&pid| !process::environ(pid).is_some_and(|env| sandboxed(&env)))
         .filter_map(|pid| {
             let args = process::args(pid)?;
             let line = args
@@ -225,6 +227,12 @@ fn processes() -> Vec<(PathBuf, String)> {
             Some((process::cwd(pid)?, line))
         })
         .collect()
+}
+
+/// Whether a process's environment `environ` is a feature sandbox's.
+fn sandboxed(environ: &[u8]) -> bool {
+    let var = format!("{}=", crate::feature::sandbox_run::SANDBOX_VAR);
+    (environ.split(|&b| b == 0)).any(|entry| entry.starts_with(var.as_bytes()))
 }
 
 /// Whether one of `procs` runs `command` in folder `main`: its arguments
@@ -770,6 +778,10 @@ impl Worker {
             .filter(|s| !up(s) && only.map_or(s.0.on, |id| s.0.id == id))
             .map(|(l, _)| l)
             .collect();
+        // Asked by name, one a terminal runs isn't passed over in silence.
+        if let Some((l, _)) = (all.iter()).find(|(l, _)| l.elsewhere && only == Some(l.id.as_str())) {
+            return Err(format!("{} runs in a terminal already: stop it there first", l.command));
+        }
         if wanted.is_empty() {
             return Ok(());
         }
@@ -1315,6 +1327,13 @@ mod tests {
         assert_eq!(at("/state/runs/p/x.sh").as_deref(), Some("w1:p4"));
         assert_eq!(at("/state/runs/p/y.sh").as_deref(), Some("w3:p9"));
         assert_eq!(at("/state/runs/p/z.sh"), None);
+    }
+
+    #[test]
+    fn a_sandboxs_copy_of_a_command_is_not_the_projects() {
+        assert!(sandboxed(b"HOME=/h\0GERDR_SANDBOX=fix\0PATH=/b\0"));
+        assert!(!sandboxed(b"HOME=/h\0MY_GERDR_SANDBOX=x\0PATH=/b\0"));
+        assert!(!sandboxed(b""));
     }
 
     #[test]
