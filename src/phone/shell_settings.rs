@@ -209,7 +209,13 @@ fn row(r: &Value, at: usize, i: usize, to: &dyn Fn(&[Value]) -> String) -> Marku
     };
     let mark = || match r["mark"].as_str() {
         Some(m) => {
-            let differs = !["never shared", "same as shared", "safe to share"].contains(&m);
+            let same = [
+                "never shared",
+                "same as shared",
+                "safe to share",
+                "from shared file",
+            ];
+            let differs = !same.contains(&m);
             html! { " " span.mark.differs[differs] { (m) } }
         }
         None => html! {},
@@ -228,7 +234,7 @@ fn row(r: &Value, at: usize, i: usize, to: &dyn Fn(&[Value]) -> String) -> Marku
                 }
             }
         },
-        "heading" => html! { h3.sub { (text(&r["label"])) } },
+        "heading" => html! { h3.sub { (text(&r["label"])) (mark()) } },
         "note" => html! { p.quiet.small { (text(&r["label"])) } },
         "repo" => html! {
             a.row href=(to(r["path"].as_array().map(Vec::as_slice).unwrap_or_default())) {
