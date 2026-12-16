@@ -44,6 +44,7 @@ fn form(id: &str, offer: &Value) -> Markup {
     let first_reviewer = x["agents"]["reviewers"]["default"].as_str();
     html! {
         div.new-feature #new-feature data-ignore-morph data-project=(id) {
+            h2.page-title { "New feature" }
             @if let Some(why) = error {
                 p.error.small { "Starting a feature needs gerdr's flow: " (why) }
             }
@@ -65,7 +66,7 @@ fn form(id: &str, offer: &Value) -> Markup {
                     }
                 }
                 label { "Title"
-                    input name="title" autocomplete="off" enterkeyhint="next" placeholder="Bulk edit";
+                    input name="title" autocomplete="off" enterkeyhint="next" placeholder="What the feature is called";
                 }
                 @if x["multi"] == true && !repos.is_empty() {
                     div.checks {

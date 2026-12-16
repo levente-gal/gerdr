@@ -182,7 +182,9 @@ fn list(features: &Result<Value, String>, projects: &Result<Value, String>, hook
     let projects_listed = projects.as_ref().ok().and_then(|d| d["projects"].as_array()).unwrap_or(&empty);
     html! {
         @if let Err(why) = features { p.error { "Couldn't read the features: " (why) } }
-        (hooks_card(hooks))
+        @if hooks["ask"] == true { (hooks_card(hooks)) }
+        // What needs the user first, then where to go.
+        (group("Waiting for you", &waiting, now))
         h2 { "Projects " span.count { (projects_listed.len()) } }
         @match projects {
             Err(why) => p.error { (why) },
@@ -209,10 +211,10 @@ fn list(features: &Result<Value, String>, projects: &Result<Value, String>, hook
             a.new-link href="/home-new" { "New project with a home repository" }
         }
         @if all.is_empty() && features.is_ok() { p.quiet { "No open features." } }
-        (group("Waiting for you", &waiting, now))
         (group("In progress", &rest, now))
         @for w in agents { (workspace_agents(w, spaces)) }
         div #push-card data-ignore-morph {}
+        @if hooks["ask"] != true { (hooks_card(hooks)) }
     }
 }
 
@@ -244,9 +246,9 @@ fn hooks_card(h: &Value) -> Markup {
                 }
             }
         } @else if h["added"].as_array().is_some_and(|a| !a.is_empty()) {
-            div.card {
-                div.quiet.small { "gerdr added its hooks to " (names("added")) "." }
-                div.buttons { button data-hooks="undo" { "Undo" } }
+            p.hooks-note.quiet.small {
+                "gerdr added its hooks to " (names("added")) ". "
+                button.quiet data-hooks="undo" { "Undo" }
             }
         }
     }

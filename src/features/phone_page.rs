@@ -38,6 +38,9 @@ struct PhoneButton {
     value: String,
     /// The feature tab's key pressing it now, as its table writes it.
     key: Option<&'static str>,
+    /// One of a choice drawn as segments on the desktop (Same or Fresh
+    /// agent): the one taken is primary and off.
+    pick: bool,
 }
 
 impl PhoneButton {
@@ -52,6 +55,7 @@ impl PhoneButton {
             tone: None,
             value: String::new(),
             key: None,
+            pick: false,
         }
     }
 
@@ -73,6 +77,7 @@ impl PhoneButton {
             "asks": self.asks,
             "value": self.value,
             "key": self.key.and_then(crate::keys::web_chord),
+            "pick": self.pick,
         })
     }
 }
@@ -966,6 +971,7 @@ impl crate::flow::view::View {
                         let mut pick =
                             PhoneButton::new(chrome::SHIP_ROUTES[k], outcome, k == route.on);
                         pick.off = k == route.on;
+                        pick.pick = true;
                         extra.push((Some(i), pick));
                     }
                 }
@@ -984,6 +990,7 @@ impl crate::flow::view::View {
                     };
                     let mut pick = PhoneButton::new(label, outcome, *fresh == to);
                     pick.off = *fresh == to;
+                    pick.pick = true;
                     extra.push((Some(i), pick));
                 }
                 continue;
