@@ -269,6 +269,9 @@ pub struct PlannedCheck {
     pub skipped: bool,
     /// Only this feature runs it: it isn't borrowed, so can't be skipped.
     pub own: bool,
+    /// It is borrowed from a shared file's list, not the project's own
+    /// (ADR 0030).
+    pub shared: bool,
 }
 
 /// `repo` (a `Repo::key` or `FEATURE_KEY`) as the user knows it.
@@ -288,6 +291,7 @@ pub fn plan_cards(feature: &Feature, config: &Config) -> Vec<PlannedCheck> {
             command: check.command,
             skipped,
             own: check.own,
+            shared: false,
         })
         .collect()
 }

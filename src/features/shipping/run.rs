@@ -539,6 +539,10 @@ impl crate::flow::engine::Engine {
         }
         // What its worktrees left outside them goes with them (`workflow.cleanup`).
         let cleanup = self.projects.workflows(&feature, |w| w.cleanup.clone());
+        if let Some(why) = self.projects.shared_error(&feature) {
+            // A removal isn't refused for it: the project's commands clean up.
+            tracing::warn!("feature {project}/{slug} cleans up with its project's commands: {why}");
+        }
         let venv = self.feature_venv(project, slug);
         let cleanup_log =
             crate::feature::setup::cleanup_log_path(&feature::store::dir(None, project, slug));

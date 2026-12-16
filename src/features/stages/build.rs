@@ -516,6 +516,7 @@ impl crate::flow::engine::Engine {
         let old_pane = (feature.setup_at(place.as_deref())).and_then(|s| s.pane.clone());
         let commands = self.projects.workflows(&feature, |w| w.setup.clone());
         let extras = self.projects.workflows(&feature, |w| w.copy.clone());
+        let broken = self.projects.shared_error(&feature);
         let venv = self.feature_venv(project, slug);
         let key = (project.to_owned(), slug.to_owned());
         if !self.jobs.build.setting_up.insert(key) {
@@ -565,6 +566,11 @@ impl crate::flow::engine::Engine {
                 });
             };
             let report = match &remote {
+                // Its commands are the shared file's: none run on a guess.
+                _ if broken.is_some() => feature::setup::Report {
+                    failed: broken.map(|why| format!("the shared file doesn't read: {why}")),
+                    ..Default::default()
+                },
                 Some(remote) => {
                     let on_pane = |pane: String| {
                         // As for the progress.
@@ -811,21 +817,40 @@ impl crate::flow::engine::Engine {
             what: format!("Verifying \u{201c}{title}\u{201d}"),
         };
         let data = store::dir(None, project, slug);
+        let broken = self.projects.shared_error(&feature);
         let (project, slug) = (project.to_owned(), slug.to_owned());
-        self.feature_work(Some(busy), move |_| match verify::begin(&feature) {
-            Ok(begun) => Done::ChecksBegun {
-                project,
-                slug,
-                n,
-                begun,
-            },
-            Err(evidence) => Done::Verified {
-                project,
-                slug,
-                n,
-                evidence: write_evidence(&feature, &data, *evidence),
-            },
+        self.feature_work(Some(busy), move |_| {
+            match broken_or_begin(&feature, broken) {
+                Ok(begun) => Done::ChecksBegun {
+                    project,
+                    slug,
+                    n,
+                    begun,
+                },
+                Err(evidence) => Done::Verified {
+                    project,
+                    slug,
+                    n,
+                    evidence: write_evidence(&feature, &data, *evidence),
+                },
+            }
         });
+    }
+}
+
+/// `verify::begin` of `feature`, unless a shared file of its doesn't read
+/// (`broken`): its checks are the file's, so none run on a guess.
+fn broken_or_begin(
+    feature: &Feature,
+    broken: Option<String>,
+) -> Result<verify::Begun, Box<Evidence>> {
+    match broken {
+        Some(why) => Err(Box::new(Evidence {
+            at: feature::now(),
+            problems: vec![format!("the shared file doesn't read: {why}")],
+            ..Evidence::default()
+        })),
+        None => verify::begin(feature),
     }
 }
 

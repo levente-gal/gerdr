@@ -666,9 +666,36 @@ pub(super) fn verify_sections(
     if let Some((place, _)) = &state.machine_line {
         said.insert(0, line(place.clone(), CheckTone::Note));
     }
+    if let Some(from) = checks_from(&state.plan) {
+        said.push(line(from, CheckTone::Note));
+    }
     let mut out = vec![lines(&checks_heading(&cards), said)];
     out.extend(cards.into_iter().map(PageSection::Finding));
     out
+}
+
+/// Where the lists of `plan`'s borrowed checks come from, by repository,
+/// once a shared file gives some (ADR 0030): nothing while none does.
+pub(super) fn checks_from(plan: &[PlannedCheck]) -> Option<String> {
+    let (mut file, mut project) = (Vec::new(), Vec::new());
+    for p in plan.iter().filter(|p| !p.own) {
+        let to = if p.shared { &mut file } else { &mut project };
+        let place = crate::feature::verify::place_of(&p.repo);
+        if !to.contains(&place) {
+            to.push(place);
+        }
+    }
+    if file.is_empty() {
+        return None;
+    }
+    let mut out = format!("checks from the shared file: {}", file.join(", "));
+    if !project.is_empty() {
+        out.push_str(&format!(
+            "; from the project's settings: {}",
+            project.join(", ")
+        ));
+    }
+    Some(out)
 }
 
 /// How Verify's checks last went in `feature`.

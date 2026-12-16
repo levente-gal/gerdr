@@ -536,6 +536,26 @@ pub struct Workflow {
     pub retro: Retro,
 }
 
+/// The workflow of the shared file `feature` reads for its project `link`
+/// (`None`: its home one), ADR 0030: the one in its feature folder, where a
+/// worktree is that folder (the home repository's, a single repository's),
+/// so a branch brings its own; else, a home that isn't a repository, the
+/// home's own.
+fn feature_file(
+    feature: &crate::feature::Feature,
+    link: Option<&str>,
+) -> Result<Option<shared::SharedWorkflow>, String> {
+    let (root, dir) = match link {
+        None => (&feature.root, &feature.dir),
+        Some(id) => match feature.link(id) {
+            Some(l) => (&l.root, &l.dir),
+            None => return Ok(None),
+        },
+    };
+    let worktree = feature.repos_of(link).any(|r| r.worktree == *dir);
+    shared::workflow_in(if worktree { dir } else { root })
+}
+
 /// When a shipped feature's retro runs: its agent proposes what would stop
 /// the feature's problems happening again, as a new feature's brief.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -1454,20 +1474,55 @@ impl Store {
     /// project's, and each linked one's by id (a project gone from the
     /// store is left out, so its repositories get none). Workflow lookups
     /// for a repository then go to its own project's, by its plain name.
+    /// The shared file in the feature's folder sets its `shared::LIVE`
+    /// keys over the project's (ADR 0030); one that doesn't read sets
+    /// none, and `shared_error` says why.
     pub fn workflows<T: Default>(
         &self,
         feature: &crate::feature::Feature,
         of: impl Fn(&Workflow) -> T,
     ) -> crate::feature::PerProject<T> {
+        let of_project = |id: &str, link: Option<&str>| {
+            let p = self.project(id)?;
+            Some(match feature_file(feature, link) {
+                Ok(Some(file)) => {
+                    let mut w = p.workflow.clone();
+                    file.over(&mut w);
+                    of(&w)
+                }
+                _ => of(&p.workflow),
+            })
+        };
         crate::feature::PerProject {
-            home: self
-                .project(&feature.project)
-                .map(|p| of(&p.workflow))
-                .unwrap_or_default(),
-            links: feature
-                .links
-                .iter()
-                .filter_map(|l| Some((l.project.clone(), of(&self.project(&l.project)?.workflow))))
+            home: of_project(&feature.project, None).unwrap_or_default(),
+            links: (feature.links.iter())
+                .filter_map(|l| {
+                    Some((l.project.clone(), of_project(&l.project, Some(&l.project))?))
+                })
+                .collect(),
+        }
+    }
+
+    /// Why a shared file of `feature`'s projects doesn't read, the first
+    /// one's: its `shared::LIVE` keys are then the project's.
+    pub fn shared_error(&self, feature: &crate::feature::Feature) -> Option<String> {
+        (feature.folders().into_iter()).find_map(|(link, _)| feature_file(feature, link).err())
+    }
+
+    /// The repositories (or `verify::FEATURE_KEY`) whose checks come from
+    /// a shared file in `feature`'s folders, per project.
+    pub fn checks_from_file(
+        &self,
+        feature: &crate::feature::Feature,
+    ) -> crate::feature::PerProject<std::collections::BTreeSet<String>> {
+        let keys = |link: Option<&str>| match feature_file(feature, link) {
+            Ok(Some(file)) => file.verify.into_keys().collect(),
+            _ => Default::default(),
+        };
+        crate::feature::PerProject {
+            home: keys(None),
+            links: (feature.links.iter())
+                .map(|l| (l.project.clone(), keys(Some(&l.project))))
                 .collect(),
         }
     }
@@ -1602,12 +1657,11 @@ impl Project {
         }
     }
 
-    /// Take `shared`'s settings, its shared file's, as its base; but for
-    /// the commands features run on their own, which wait to be taken
-    /// (marked Shared changed): none runs before the user saw it. The start
-    /// commands are asked about before they run (`trust`).
+    /// Take `shared`'s settings, its shared file's, as its base. The start
+    /// commands are asked about before they run (`trust`); what features
+    /// run on their own they read from the file anyway (ADR 0030).
     pub fn take_shared(&mut self, shared: &shared::Shared) {
-        let shared = shared_sync::without_unseen(shared);
+        let shared = shared.clone();
         self.before_start = shared.before_start.clone();
         self.after_stop = shared.after_stop.clone();
         self.tickets = shared.tickets.clone();
@@ -2525,6 +2579,62 @@ mod tests {
         let json = r#"{"version": 1, "open_feature_groups": {"api": ["login"]}}"#;
         let state: State = serde_json::from_str(json).unwrap();
         assert!(state.open_feature_groups["api"].contains("login"));
+    }
+
+    #[test]
+    fn a_features_own_shared_file_gives_what_it_runs_over_the_projects() {
+        use crate::features::fixtures::{feature, repo};
+        let tmp = fixtures::TempDir::new();
+        let (root, dir) = (tmp.0.join("app"), tmp.0.join("app/.features/f"));
+        let file = |folder: &Path, text: &str| {
+            std::fs::create_dir_all(folder.join(".gerdr")).unwrap();
+            std::fs::write(folder.join(shared::FILE), format!("name = \"app\"\n{text}")).unwrap();
+        };
+        let mut store = sample();
+        let w = &mut store.projects[0].workflow;
+        w.verify.insert("api".into(), vec!["old test".into()]);
+        w.verify.insert("web".into(), vec!["npm test".into()]);
+        w.run.insert("api".into(), vec!["make run".into()]);
+        let mut api = repo("api", true);
+        api.worktree = dir.clone();
+        let mut f = feature("f", vec![api], 0);
+        (f.project, f.root, f.dir) = ("api".into(), root.clone(), dir.clone());
+        let verify = |store: &Store, f: &crate::feature::Feature| {
+            store
+                .workflows(f, |w| (w.verify.clone(), w.verify_timeout))
+                .home
+        };
+        // No file: the project's.
+        assert_eq!(verify(&store, &f).0["api"], ["old test"]);
+        // The branch's file, per repository, over the project's.
+        file(&root, "[workflow.verify]\napi = [\"main test\"]\n");
+        file(
+            &dir,
+            "[workflow]\nverify_timeout = 600\n\n[workflow.verify]\napi = [\"branch test\"]\n",
+        );
+        let (checks, timeout) = verify(&store, &f);
+        assert_eq!(checks["api"], ["branch test"]);
+        assert_eq!(checks["web"], ["npm test"]);
+        assert_eq!(timeout, Some(600));
+        assert_eq!(
+            store.workflows(&f, |w| w.run.clone()).home["api"],
+            ["make run"]
+        );
+        assert!(store.checks_from_file(&f).home.contains("api"));
+        assert_eq!(store.shared_error(&f), None);
+        // Changed again, it is read again.
+        file(
+            &dir,
+            "[workflow.verify]\napi = [\"branch test\", \"lint\"]\n",
+        );
+        assert_eq!(verify(&store, &f).0["api"], ["branch test", "lint"]);
+        // One that doesn't read: the project's lists, and why.
+        file(&dir, "[workflow.verify\n");
+        assert_eq!(verify(&store, &f).0["api"], ["old test"]);
+        assert!(store.shared_error(&f).is_some());
+        // A home folder that isn't a repository: the home's file.
+        f.repos[0].worktree = dir.join("api");
+        assert_eq!(verify(&store, &f).0["api"], ["main test"]);
     }
 
     fn sample() -> Store {

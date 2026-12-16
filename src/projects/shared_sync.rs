@@ -4,9 +4,7 @@
 //! took or ported it (the base, kept in the user's project file), and as
 //! the user's project holds it. Then one rule:
 //!
-//! - the team changed it, the user didn't: taken, quietly; but commands
-//!   features run on their own (`UNSEEN`) are marked Shared changed, so
-//!   none runs before the user saw it;
+//! - the team changed it, the user didn't: taken, quietly;
 //! - the user changed it, the team didn't: the user's stays, marked
 //!   Changed (Only yours when the file never had it), to Port to shared;
 //! - both changed it: the user's stays, marked Shared changed, to Take
@@ -14,6 +12,11 @@
 //!
 //! Only Port to shared writes the file, an item at a time, as the user
 //! confirms what it changes. Sides are never items: they aren't shared.
+//!
+//! What features run on their own (`shared::LIVE`) they read from the file
+//! in their own folder (ADR 0030): the user's side of those is the file's
+//! lists over theirs, as features get them, and a team change to them
+//! isn't taken, nor marked: there is nothing to take.
 
 #[cfg(feature = "desktop")]
 mod desktop;
@@ -40,34 +43,12 @@ const WORKFLOW: &str = "workflow.";
 /// The key of a workspace's item: `workspace api`, by its folder.
 const WORKSPACE: &str = "workspace ";
 
-/// The keys of commands features run on their own (set up, Verify, clean
-/// up, sandbox preparation): a team change to them isn't taken unseen.
-/// The start commands are asked about before they run (`trust`).
-pub(crate) const UNSEEN: [&str; 4] = [
-    "workflow.setup",
-    "workflow.verify",
-    "workflow.cleanup",
-    "workflow.prepare",
-];
-
-/// `shared` without its `UNSEEN` commands: what a project meeting it takes
-/// as its base, so they wait to be taken (marked Shared changed).
-pub fn without_unseen(shared: &Shared) -> Shared {
-    let mut seen = shared.clone();
-    for key in UNSEEN {
-        if let Err(err) = put(&mut seen, key, None) {
-            tracing::warn!("{err}");
-        }
-    }
-    seen
-}
-
 /// The base a project meeting its shared file (`now`) for the first time
-/// takes: the file without its `UNSEEN` commands, and without what the user
-/// hasn't set, so that is taken from the file as a new project takes it,
-/// while what they set differently stays theirs.
+/// takes: the file without what the user hasn't set, so that is taken from
+/// the file as a new project takes it, while what they set differently
+/// stays theirs.
 fn first_base(now: &Now) -> Shared {
-    let mut base = without_unseen(&now.shared);
+    let mut base = now.shared.clone();
     let mine = items(&now.mine);
     for key in items(&base).into_keys().filter(|k| !mine.contains_key(k)) {
         if let Err(err) = put(&mut base, &key, None) {
@@ -159,8 +140,7 @@ pub fn put(shared: &mut Shared, key: &str, value: Option<Value>) -> Result<(), S
 /// How an item stands that differs, as marked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mark {
-    /// The team changed it, and so did the user, or it is commands
-    /// (`UNSEEN`): Take shared.
+    /// The team changed it, and so did the user: Take shared.
     SharedChanged,
     /// The user changed it: Port to shared.
     Changed,
@@ -202,8 +182,12 @@ pub fn step(key: &str, shared: Option<&Value>, base: Option<&Value>, mine: Optio
         };
     }
     if shared != base {
+        // Features read it from the file: the base only follows.
+        if shared::LIVE.contains(&key) {
+            return Step::Rebase;
+        }
         // A workspace the team dropped isn't closed unasked.
-        if mine == base && !(workspace && shared.is_none()) && !UNSEEN.contains(&key) {
+        if mine == base && !(workspace && shared.is_none()) {
             Step::Take
         } else {
             Step::Mark(Mark::SharedChanged)
@@ -535,6 +519,16 @@ pub struct Now {
     mine: Shared,
 }
 
+/// `mine` as features get it: the `shared::LIVE` keys of the file
+/// `shared` over its own.
+fn live_mine(shared: &Shared, mut mine: Shared) -> Shared {
+    let mut w = super::Workflow::default();
+    mine.workflow.apply(&mut w);
+    shared.workflow.over(&mut w);
+    mine.workflow = SharedWorkflow::of(&w);
+    mine
+}
+
 impl Now {
     /// `project` beside its shared file in `home`, `None` without one; an
     /// error says what in the file is wrong. Its panes as the file has
@@ -571,7 +565,7 @@ impl Now {
             id: project.id.clone(),
             name: project.name.clone(),
             base: project.shared_base.as_deref().cloned(),
-            mine: shared::mine(project, &home, agents),
+            mine: live_mine(&shared, shared::mine(project, &home, agents)),
             home,
             shared,
         };
@@ -756,8 +750,7 @@ impl SharedSync {
     /// Take what only the team changed in `project`'s shared file
     /// (`now`), quietly. A project meeting its file for the first time
     /// takes what the user hasn't set from it (see `first_base`): what they
-    /// set differently stays theirs, and its `UNSEEN` commands wait to be
-    /// taken.
+    /// set differently stays theirs.
     pub fn sync(&mut self, project: &mut Project, now: &Now) -> Vec<Effect> {
         let first = now.base.is_none();
         let mut base = now.base.clone().unwrap_or_else(|| first_base(now));
@@ -1168,12 +1161,16 @@ mod tests {
         assert_eq!(w(None, Some(&a), Some(&a)), Step::Mark(Mark::SharedChanged));
         // One the user closed is theirs to open again.
         assert_eq!(w(Some(&a), Some(&a), None), Step::Same);
-        // Commands features run on their own wait to be taken.
-        let c = |key| step(key, Some(&b), Some(&a), Some(&a));
-        for key in UNSEEN {
-            assert_eq!(c(key), Step::Mark(Mark::SharedChanged));
+        // What features read from the file is never taken nor marked for
+        // it: the base only follows.
+        for key in shared::LIVE {
+            assert_eq!(step(key, Some(&b), Some(&a), Some(&a)), Step::Rebase);
+            assert_eq!(step(key, Some(&b), Some(&a), Some(&c)), Step::Rebase);
         }
-        assert_eq!(c("workflow.copy"), Step::Take);
+        assert_eq!(
+            step("workflow.copy", Some(&b), Some(&a), Some(&a)),
+            Step::Take
+        );
     }
 
     #[test]
@@ -1280,32 +1277,51 @@ mod tests {
     }
 
     #[test]
-    fn a_project_made_from_its_file_waits_to_take_the_commands_features_run() {
+    fn a_project_made_from_its_file_takes_the_commands_features_run() {
         let tmp = home(
             "name = \"app\"\n\n[workflow.verify]\napi = [\"make test\"]\n\n\
              [workflow.setup]\napi = [\"npm ci\"]\n\n[workflow.copy]\napi = [\".env\"]\n",
         );
         let mut p = project(&[]);
         p.take_shared(&shared::read(&tmp.0).unwrap().unwrap());
-        assert!(p.workflow.verify.is_empty() && p.workflow.setup.is_empty());
+        assert_eq!(p.workflow.verify["api"], ["make test"]);
+        assert_eq!(p.workflow.setup["api"], ["npm ci"]);
         assert_eq!(p.workflow.copy["api"], [".env"]);
         let mut sync = SharedSync::default();
         let n = now(&mut p, &tmp.0);
         assert_eq!(sync.sync(&mut p, &n), []);
         sync.mark(&p, &n);
-        let marks: Vec<(&str, Mark)> = (sync.marks().iter())
-            .map(|m| (m.key.as_str(), m.mark))
-            .collect();
-        assert_eq!(
-            marks,
-            [
-                ("workflow.setup", Mark::SharedChanged),
-                ("workflow.verify", Mark::SharedChanged)
-            ]
-        );
-        sync.take(&mut p, &n, None);
+        assert_eq!(sync.marks(), []);
+    }
+
+    #[test]
+    fn a_team_change_to_what_features_run_is_neither_taken_nor_marked() {
+        let tmp = home("name = \"app\"\n\n[workflow.verify]\napi = [\"make test\"]\n");
+        let mut p = project(&[]);
+        p.take_shared(&shared::read(&tmp.0).unwrap().unwrap());
+        // The user's own list for a repository the file doesn't name.
+        p.workflow
+            .verify
+            .insert("web".into(), vec!["npm test".into()]);
+        std::fs::write(
+            tmp.0.join(FILE),
+            "name = \"app\"\n\n[workflow.verify]\napi = [\"make test\", \"make lint\"]\n",
+        )
+        .unwrap();
+        let mut sync = SharedSync::default();
+        let n = now(&mut p, &tmp.0);
+        assert_eq!(sync.sync(&mut p, &n), []);
+        // Stored as it was: features read the file's.
         assert_eq!(p.workflow.verify["api"], ["make test"]);
-        assert_eq!(p.workflow.setup["api"], ["npm ci"]);
+        let n = now(&mut p, &tmp.0);
+        sync.mark(&p, &n);
+        assert_eq!(sync.news(), Vec::<String>::new());
+        let marks: Vec<(&str, Mark, Vec<&String>)> = (sync.marks().iter())
+            .map(|m| (m.key.as_str(), m.mark, m.parts.keys().collect()))
+            .collect();
+        // Only what the user has the file hasn't, to port.
+        let web = "web".to_owned();
+        assert_eq!(marks, [("workflow.verify", Mark::Changed, vec![&web])]);
     }
 
     #[test]
@@ -1327,6 +1343,7 @@ mod tests {
         );
         assert_eq!(p.workflow.copy["api"], [".env"]);
         assert_eq!(p.workflow.ignore, ["target"]);
+        // Not taken: features read it from the file.
         assert!(p.workflow.verify.is_empty());
         let n = now(&mut p, &tmp.0);
         sync.mark(&p, &n);
@@ -1338,7 +1355,6 @@ mod tests {
             [
                 ("before_start", Mark::OnlyYours),
                 ("workflow.ignore", Mark::Changed),
-                ("workflow.verify", Mark::SharedChanged)
             ]
         );
     }

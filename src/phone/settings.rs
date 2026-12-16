@@ -97,6 +97,8 @@ impl Seen {
             // No tab here to run a command in.
             shown: false,
             home: crate::home_dir(),
+            file: crate::projects::home::of(&self.project)
+                .and_then(|home| crate::projects::shared::workflow_in(&home).ok().flatten()),
         }
     }
 
@@ -256,6 +258,10 @@ fn row_json(seen: &Seen, row: Row, title: &str, under: &mut String) -> Value {
     }
     let item = &row.item;
     match item {
+        // A list the shared file gives says so on its title.
+        Item::Heading if !mark.is_empty() => {
+            return json!({ "kind": "heading", "label": label, "mark": mark });
+        }
         Item::Heading => return json!({ "kind": "heading", "label": label }),
         Item::Note => return json!({ "kind": "note", "label": label }),
         _ => {}

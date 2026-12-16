@@ -30,6 +30,9 @@ impl Gerdr {
             },
             shared_file: shown && self.life.shared.has_file(),
             home: crate::home_dir(),
+            file: (panel.and_then(|p| self.projects.project(&p.project)))
+                .and_then(crate::projects::home::of)
+                .and_then(|home| crate::projects::shared::workflow_in(&home).ok().flatten()),
         }
     }
 

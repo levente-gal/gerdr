@@ -194,6 +194,69 @@ impl SharedWorkflow {
     }
 }
 
+/// The workflow keys a feature reads from the shared file in its own
+/// folder each time it runs them, over its project's (ADR 0030): what
+/// features run on their own, and how long a check may run.
+pub const LIVE: [&str; 5] = [
+    "workflow.setup",
+    "workflow.verify",
+    "workflow.cleanup",
+    "workflow.prepare",
+    "workflow.verify_timeout",
+];
+
+impl SharedWorkflow {
+    /// Set its `LIVE` keys over `w`'s: a repository's list where it has
+    /// one, the time limit where it sets one. A repository it doesn't name
+    /// keeps the project's list.
+    pub fn over(&self, w: &mut Workflow) {
+        w.setup.extend(self.setup.clone());
+        w.verify.extend(self.verify.clone());
+        w.cleanup.extend(self.cleanup.clone());
+        w.prepare.extend(self.prepare.clone());
+        if self.verify_timeout.is_some() {
+            w.verify_timeout = self.verify_timeout;
+        }
+    }
+}
+
+/// The workflow of the shared file in folder `dir`, as `read` gives it,
+/// read again only once the file changed: features read it each time they
+/// run, and their pages each time they show.
+pub fn workflow_in(dir: &Path) -> Result<Option<SharedWorkflow>, String> {
+    use std::{
+        collections::HashMap,
+        sync::{LazyLock, Mutex},
+        time::SystemTime,
+    };
+    type Seen = (
+        Option<SystemTime>,
+        u64,
+        Result<Option<SharedWorkflow>, String>,
+    );
+    static READ: LazyLock<Mutex<HashMap<PathBuf, Seen>>> = LazyLock::new(Default::default);
+    let path = dir.join(FILE);
+    let Ok(meta) = std::fs::metadata(&path) else {
+        if let Ok(mut read) = READ.lock() {
+            read.remove(&path);
+        }
+        return read(dir).map(|s| s.map(|s| s.workflow));
+    };
+    let stamp = (meta.modified().ok(), meta.len());
+    let read_now = || read(dir).map(|s| s.map(|s| s.workflow));
+    let Ok(mut cache) = READ.lock() else {
+        return read_now();
+    };
+    if let Some((at, len, out)) = cache.get(&path)
+        && (*at, *len) == stamp
+    {
+        return out.clone();
+    }
+    let out = read_now();
+    cache.insert(path, (stamp.0, stamp.1, out.clone()));
+    out
+}
+
 /// The shared file in the home folder `home`: `None` without one; an error
 /// names the file and what in it is wrong.
 pub fn read(home: &Path) -> Result<Option<Shared>, String> {

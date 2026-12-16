@@ -534,6 +534,10 @@ settings_repo dark 1 0x0c9836091dcfb56a
 settings_repo dark 2 0x163e18f77bf5a055
 settings_repo light 1 0xb9d3718c43d4aa16
 settings_repo light 2 0x114f3d4a69aa0114
+settings_repo_shared_file dark 1 0x5f5e2dec84d35809
+settings_repo_shared_file dark 2 0x5ba54cabd1949ba3
+settings_repo_shared_file light 1 0x5c9a8c1c6478f8e9
+settings_repo_shared_file light 2 0xeaacd108d824336e
 settings_repos dark 1 0x0d0b207640c09c33
 settings_repos dark 2 0xa8e6ff6abd415cda
 settings_repos light 1 0xa99bdb6528cb77cb

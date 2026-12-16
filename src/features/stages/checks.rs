@@ -528,8 +528,7 @@ impl crate::flow::engine::Engine {
         let Some(run) = feature.verify.clone() else {
             return;
         };
-        let timeout = (self.projects.project(project))
-            .and_then(|p| p.workflow.verify_timeout)
+        let timeout = (self.projects.workflows(&feature, |w| w.verify_timeout).home)
             .map_or(verify::TIMEOUT, std::time::Duration::from_secs);
         let there = match &run.machine {
             Some(id) => match self.machine_remote(id, &feature) {

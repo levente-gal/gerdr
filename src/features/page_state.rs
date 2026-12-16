@@ -36,7 +36,16 @@ pub(super) fn planned_checks(
     feature: &Feature,
 ) -> Vec<PlannedCheck> {
     let config = projects.workflows(feature, |w| w.verify.clone());
-    feature::verify::plan_cards(feature, &config)
+    let from_file = projects.checks_from_file(feature);
+    let mut plan = feature::verify::plan_cards(feature, &config);
+    for p in plan.iter_mut().filter(|p| !p.own) {
+        let (set, name) = match feature.repo(&p.repo) {
+            Some(repo) => (from_file.of(repo), repo.name.as_str()),
+            None => (Some(&from_file.home), p.repo.as_str()),
+        };
+        p.shared = set.is_some_and(|s| s.contains(name));
+    }
+    plan
 }
 
 impl crate::flow::view::View {

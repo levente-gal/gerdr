@@ -610,6 +610,12 @@ impl crate::flow::engine::Engine {
         {
             return Ok(());
         }
+        if let Some(why) = self.projects.shared_error(&feature) {
+            // Its preparation is the shared file's: none runs on a guess.
+            let why = format!("The shared file doesn't read: {why}");
+            self.show_error(why.clone());
+            return Err(why);
+        }
         let key = (project.to_owned(), slug.to_owned());
         let prepares = self.projects.workflows(&feature, |w| w.prepare.clone());
         let runs = self.projects.workflows(&feature, |w| w.run.clone());
