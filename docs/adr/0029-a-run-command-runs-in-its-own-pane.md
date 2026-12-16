@@ -19,7 +19,8 @@ The flow daemon still starts, stops and restarts the run commands, for a window 
 - Closing its pane stops the command (no ended notice) and forgets the pane (`Closing`). The next Start makes a new tab.
 - A command typed by hand doesn't make a pane its pane. It still shows as running in a terminal.
 - Restore leaves a command's pane as it is, its venv included: only the daemon types there. No notice says so.
-- Prefix S, Prefix A, the pane bar's Stop and Restart, and the workspace card's restart go to the daemon for a command's pane.
+- A project made from its shared file opens a run command's leaf as a shell, pinned to the leaf. Once the workspaces are laid out, the window asks the daemon to start the commands (`runs_start_soon`). A window's cold open asks the same way, after the shared file's workspaces open.
+- Prefix S, Prefix A, the pane bar's Stop and Restart, and the workspace card's restart go to the daemon for a command's pane. A Stop while the command doesn't run there stops what does, as in any pane. The card asks once for all its commands (`Restarts`), as the daemon does one thing at a time per project.
 - A browser reads only a pane the book gives a command.
 - The list of commands is still `workflow.run`. Sandboxes are unchanged.
 - A "Run" workspace from before keeps running what runs in it. A command started again leaves it for its own pane, and once nothing runs there the daemon closes the workspace.
@@ -34,4 +35,4 @@ The flow daemon still starts, stops and restarts the run commands, for a window 
 
 - A browser can start a stopped project: herdr brings its workspaces back, and the daemon waits up to 10 s for them before giving a command a new tab.
 - A browser sees a command's pane after the command ends too, until its pane closes. That pane may then show what the user typed there.
-- `PROTOCOL` went to 23 for `Moved`.
+- `PROTOCOL` went to 23 for `Moved` and `Restarts`.
