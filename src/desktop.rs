@@ -5835,12 +5835,9 @@ impl Gerdr {
         // Which panes are its commands' (`run_command_of`).
         self.runs_look();
         if cold {
-            // Its start commands ran here already.
-            let ask = projects::run_commands::Ask::Start {
-                only: None,
-                hook: false,
-            };
-            self.flow_runs(id, ask);
+            // Its start commands ran here already. Once its shared file's
+            // workspaces are open, as they hold the commands' panes.
+            self.runs_start_soon(id);
         }
         self.open_pending_shared(id);
         self.home_draft_now(id);
@@ -7505,6 +7502,7 @@ fn new_gerdr(
             previous_project: None,
             runs: None,
             runs_asked: Default::default(),
+            runs_soon: None,
         },
         web: state::Web {
             pending: false,

@@ -3,7 +3,7 @@
 //! browser does, so both see and control the same ones. Each runs in its
 //! pane, in the project's own workspaces (ADR 0029).
 
-use std::time::Instant;
+use std::{path::Path, time::Instant};
 
 use calloop::timer::{TimeoutAction, Timer};
 use serde_json::Value;
@@ -151,6 +151,33 @@ impl Gerdr {
             }
             None => self.show_notice("Its pane isn't shown yet".into()),
         }
+    }
+
+    /// Ask the daemon to start project `project`'s run commands once what
+    /// is being opened now is laid out: their panes are made first.
+    pub(crate) fn runs_start_soon(&mut self, project: &str) {
+        if self.life.runs_soon.replace(project.to_owned()).is_some() {
+            return;
+        }
+        self.loop_handle.insert_idle(|gerdr| {
+            if let Some(project) = gerdr.life.runs_soon.take() {
+                gerdr.run_start(&project, None);
+            }
+        });
+    }
+
+    /// Whether `command`, of a shared file's tab on `dir`, is one of the
+    /// shown project's run commands there: the daemon runs it in its pane.
+    pub(crate) fn is_run_command_in(&self, dir: &Path, command: &str) -> bool {
+        let Some(project) = (self.project.as_deref()).and_then(|id| self.projects.project(id))
+        else {
+            return false;
+        };
+        if project.workflow.run.is_empty() {
+            return false;
+        }
+        let dir = crate::sys::fs::canonical(dir).unwrap_or_else(|_| dir.to_path_buf());
+        (super::mains(project).iter()).any(|(main, run)| *main == dir && run == command.trim())
     }
 
     /// Ask the daemon to start project `project`'s run command `only`, or

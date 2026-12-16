@@ -431,6 +431,9 @@ pub struct Life {
     /// The projects whose run commands this window asked the flow daemon to
     /// start, stop or restart, until the daemon is done: what fails is told.
     pub runs_asked: std::collections::BTreeSet<String>,
+    /// The project whose run commands the daemon is asked to start once
+    /// what is being opened now is laid out (`runs_start_soon`).
+    pub runs_soon: Option<String>,
 }
 
 /// Web panes steered through the browser extension.

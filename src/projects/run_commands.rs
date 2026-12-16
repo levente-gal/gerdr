@@ -1100,8 +1100,9 @@ impl Consoles {
     }
 
     /// A new tab named `tab` for command `l`, in its repository's
-    /// workspace, else the project's home one, else a workspace of its own
-    /// named by the repository.
+    /// workspace, else the project's home one, else a workspace on its
+    /// folder (one made before for another command, or a new one named by
+    /// the repository).
     fn new_tab(
         &mut self,
         project: &Project,
@@ -1120,14 +1121,18 @@ impl Consoles {
                 break;
             }
         }
+        if target.is_none() {
+            let all = self.herdr.workspace_list().unwrap_or_default();
+            target = (all.into_iter())
+                .find(|w| w.label != WORKSPACE && w.dir().is_some_and(|dir| same_dir(&dir, main)))
+                .map(|w| w.workspace_id);
+        }
         if let Some(ws) = target {
             let pane = (self.herdr).tab_create(&ws, main, Some(tab), &self.env)?;
             return Ok(pane.pane_id);
         }
-        let params = json!({ "cwd": main, "label": l.repo, "env": self.env });
-        let made = self.herdr.call("workspace.create", params)?;
-        let pane: herdr::PaneInfo = serde_json::from_value(made["root_pane"].clone())
-            .map_err(|err| format!("workspace.create: {err}"))?;
+        // Marked as a project's, on its folder: a window shows it as one.
+        let pane = (self.herdr).workspace_create(main, &l.repo, true, &self.env)?;
         if let Err(why) = self.herdr.tab_rename(&pane.tab_id, tab) {
             tracing::warn!("naming a command's tab: {why}");
         }
