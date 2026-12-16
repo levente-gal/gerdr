@@ -360,6 +360,7 @@ impl SidebarLayout {
             up(r);
         }
         self.more.iter_mut().flatten().for_each(up);
+        self.checks.iter_mut().flatten().for_each(up);
         for ci in self.ci.iter_mut().flatten() {
             up(&mut ci.card);
             ci.chips.iter_mut().for_each(up);
@@ -3802,6 +3803,9 @@ mod tests {
         let fold = super::checks_fold(row);
         assert_eq!(layout.hit(mid(fold)), Some(SidebarHit::ChecksFold(0)));
         assert_eq!(SidebarHit::ChecksFold(0).pill(), SidebarHit::Checks(0));
+        // Scrolled, and as a block's own buffer draws it: with the rest.
+        let moved = layout.clone().shifted(10).checks[0].unwrap();
+        assert_eq!(moved.loc.y, row.loc.y - 10);
         let mut open = workspaces.clone();
         open[0].checks_open = true;
         let layout = sidebar_layout(&open, &[cards], 240);
