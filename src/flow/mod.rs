@@ -2598,10 +2598,15 @@ fn connection(id: u64, stream: Stream, state: &Mutex<Daemon>, path: &Path) {
                         if let Some(s) = daemon.state.subscribers.iter_mut().find(|s| s.id == id) {
                             s.kind = kind;
                         }
+                        // Answered under the lock: nothing told to the new
+                        // subscriber may come before its `Subscribed`.
+                        if writeln!(out, "{}", json(&reply)).is_err() {
+                            break;
+                        }
                         if kind == ClientKind::Web {
                             daemon.state.tell_web_again(id);
                         }
-                        reply
+                        continue;
                     }
                     Request::Command { project, slug, act } => {
                         daemon.command(&project, &slug, act, kind)
@@ -2787,6 +2792,42 @@ mod tests {
                 Some(crate::git::repos::RepoEvent::Status { ref asked, .. })
                     if asked == std::slice::from_ref(&t)
             ));
+        });
+        let _ = std::fs::remove_dir_all(&t);
+    }
+
+    #[test]
+    fn a_web_client_subscribing_hears_subscribed_before_the_kept_messages() {
+        let t = std::env::temp_dir().join(format!("gerdr-web-sub-{}", std::process::id()));
+        let (mut daemon, _client) = Daemon::in_test(t.clone());
+        daemon.state.tell_web(&engine::Effect::Say {
+            text: "kept".into(),
+            level: crate::ui::toast::Level::Info,
+            button: None,
+        });
+        let state = Mutex::new(daemon);
+        let (web, there) = Stream::pair().unwrap();
+        let path = t.join("flow.sock");
+        std::thread::scope(|scope| {
+            scope.spawn(|| connection(9, there, &state, &path));
+            let mut link = web.try_clone().unwrap();
+            for ask in [
+                Request::Hello {
+                    protocol: PROTOCOL,
+                    display: None,
+                    kind: ClientKind::Web,
+                },
+                Request::Subscribe { projects: vec![] },
+            ] {
+                writeln!(link, "{}", serde_json::to_string(&ask).unwrap()).unwrap();
+            }
+            let mut lines = BufReader::new(web.try_clone().unwrap()).lines();
+            let mut next =
+                || serde_json::from_str::<Reply>(&lines.next().unwrap().unwrap()).unwrap();
+            assert!(matches!(next(), Reply::Hello { .. }));
+            assert!(matches!(next(), Reply::Subscribed));
+            assert!(matches!(next(), Reply::Said { .. }));
+            web.shutdown(std::net::Shutdown::Both).unwrap();
         });
         let _ = std::fs::remove_dir_all(&t);
     }
