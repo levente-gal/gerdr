@@ -15,8 +15,8 @@ use crate::{
     agents::AgentKey,
     agents::cli::CliAgent,
     chrome::{
-        self, AgentView, BAR_HEIGHT, BarStatus, CardState, CiCardState, Rect, RowState, SidebarHit,
-        SidebarLayout, SidebarState, TooltipRow, WorkspaceView,
+        self, AgentView, BAR_HEIGHT, BarStatus, CardState, ChecksSummary, CiCardState, Rect,
+        RowState, SidebarHit, SidebarLayout, SidebarState, TooltipRow, WorkspaceView,
     },
     feature::Stage,
     geometry::{Logical, Point},
@@ -252,6 +252,124 @@ impl Gerdr {
             let project = self.project.as_deref()?;
             self.projects.record(project, &ws.record)?.folded
         })
+    }
+
+    /// Whether workspace `w`'s Checks group shows its checks, as its
+    /// record keeps it: folded unless unfolded by hand.
+    pub(crate) fn checks_open(&self, w: usize) -> bool {
+        let (Some(ws), Some(project)) = (self.workspaces.get(w), self.project.as_deref()) else {
+            return false;
+        };
+        (self.projects.record(project, &ws.record)).is_some_and(|r| r.checks_open)
+    }
+
+    /// Fold workspace `w`'s Checks group if it shows its checks, else
+    /// unfold it; kept in its record, apart from the workspace's own fold.
+    pub(crate) fn fold_checks(&mut self, w: usize) {
+        let open = !self.checks_open(w);
+        let Some(id) = self.workspaces.get(w).map(|ws| ws.record.clone()) else {
+            return;
+        };
+        if let Some(project) = self.project.clone()
+            && let Some(record) = self.projects.record_mut(&project, &id)
+        {
+            record.checks_open = open;
+            self.projects.save();
+        }
+        self.refresh_checks_menu(w);
+    }
+
+    /// The cards of workspace `w`'s Checks group, as the config lists
+    /// them.
+    fn check_cards(&self, w: usize) -> Vec<AgentView> {
+        let cards = self.agent_views().into_iter().nth(w).unwrap_or_default();
+        cards.into_iter().filter(|card| card.check).collect()
+    }
+
+    /// The menu of workspace `w`'s Checks group: fold or unfold it, a row
+    /// per check (a click shows its pane, its "×" or Del dismisses it),
+    /// and Dismiss all (Shift+Del). None without checks.
+    fn checks_menu_items(&self, w: usize) -> Option<Vec<MenuItem>> {
+        let checks = self.check_cards(w);
+        if checks.is_empty() {
+            return None;
+        }
+        let fold = match self.checks_open(w) {
+            true => "Fold",
+            false => "Unfold",
+        };
+        let mut items = vec![MenuItem::new(fold, MenuAction::FoldChecks(w))];
+        items.extend(checks.into_iter().map(|card| {
+            let label = match card.title() {
+                Some(on) => format!("{} \u{b7} {on}", card.heading()),
+                None => card.heading().to_owned(),
+            };
+            MenuItem::new(&label, MenuAction::FocusAgent(card.key.clone()))
+                .removes(MenuAction::DismissCheck(w, card.key))
+        }));
+        items.push(MenuItem::separator());
+        items.push(MenuItem::new("Dismiss all", MenuAction::DismissChecks(w)).removes_all());
+        Some(items)
+    }
+
+    /// Open workspace `w`'s Checks group's menu at `anchor`; whether it
+    /// has one.
+    pub(crate) fn open_checks_menu(&mut self, w: usize, anchor: Rect) -> bool {
+        let Some(items) = self.checks_menu_items(w) else {
+            return false;
+        };
+        self.open_menu(MenuSpec { anchor, items });
+        true
+    }
+
+    /// Open the active workspace's Checks group's menu, at its row (else
+    /// at its header): the key's way to it. Without checks, a toast says
+    /// so.
+    pub(crate) fn checks_menu_key(&mut self) {
+        let w = self.active_workspace;
+        let layout = self.sidebar_drawn().cloned();
+        let anchor = layout.as_ref().and_then(|l| {
+            let row = l.checks.get(w).copied().flatten();
+            row.or_else(|| Some(l.rows.get(w)?.rect))
+        });
+        let anchor = anchor.unwrap_or_else(|| Rect::new((0, 0).into(), (0, 0).into()));
+        if !self.open_checks_menu(w, anchor) {
+            self.toast("No checks here".into(), crate::ui::toast::Level::Info);
+        }
+    }
+
+    /// Show workspace `w`'s Checks group's menu as it is now, if it is
+    /// open: closed once no check is left.
+    fn refresh_checks_menu(&mut self, w: usize) {
+        let ours = |a: &MenuAction| matches!(a, MenuAction::FoldChecks(i) if *i == w);
+        let open = (self.ui.overlays.context_menu.as_ref())
+            .is_some_and(|m| m.spec.items.first().is_some_and(|item| ours(&item.action)));
+        if !open {
+            return;
+        }
+        match self.checks_menu_items(w) {
+            Some(items) => {
+                if let Some(menu) = self.ui.overlays.context_menu.as_mut() {
+                    menu.replace(items);
+                }
+            }
+            None => self.close_menu(),
+        }
+    }
+
+    /// Dismiss check `key` of workspace `w`'s Checks group, from its menu:
+    /// as its card's "×" does, its menu staying open; one still running
+    /// asks first, its menu closed.
+    pub(crate) fn dismiss_check(&mut self, w: usize, key: &AgentKey) {
+        let running = self
+            .check_cards(w)
+            .iter()
+            .any(|c| c.key == *key && c.running());
+        if running {
+            self.close_menu();
+        }
+        self.close_agent(key);
+        self.refresh_checks_menu(w);
     }
 
     /// The venv new shells of workspace `w` activate, as its record keeps
@@ -799,6 +917,12 @@ impl Gerdr {
             (SidebarHit::Errors(i), BTN_LEFT) => {
                 self.show_workspace_service_error(i);
             }
+            (SidebarHit::ChecksFold(i), BTN_LEFT) => self.fold_checks(i),
+            (SidebarHit::Checks(i), BTN_LEFT) => {
+                if let Some(row) = layout.checks.get(i).copied().flatten() {
+                    self.open_checks_menu(i, row);
+                }
+            }
             (SidebarHit::More(i), BTN_LEFT) => {
                 if let Some(line) = layout.more.get(i).copied().flatten() {
                     self.open_menu(self.more_agents_menu(i, line));
@@ -1133,6 +1257,22 @@ impl Gerdr {
                 let rect = layout.subagents[i].iter().find(|l| (l.0, l.1) == (k, j))?.2;
                 Some(Tooltip::new(task, rect))
             }
+            SidebarHit::Checks(i) => {
+                let checks = ChecksSummary::of(agents.get(i)?)?;
+                let counts: Vec<String> = checks.parts(true).into_iter().map(|p| p.0).collect();
+                let text = format!("Verify's checks: {}", counts.join(" · "));
+                let tip = Tooltip::new(&text, layout.checks.get(i).copied().flatten()?);
+                let help = self.ui.keys.keymap.help();
+                Some(match help.key_of(Action::ChecksMenu, 0) {
+                    Some(key) => tip.key(&format!("click or {key} for the list")),
+                    None => tip.key("click for the list"),
+                })
+            }
+            SidebarHit::ChecksFold(i) => {
+                let rect = chrome::checks_fold(layout.checks.get(i).copied().flatten()?);
+                let open = workspaces.get(i)?.0.checks_open;
+                Some(Tooltip::new(if open { "Fold" } else { "Unfold" }, rect))
+            }
             SidebarHit::More(i) => {
                 let names = &workspaces.get(i)?.0.more_agents;
                 let text = format!("Also kept: {}", names.join(" · "));
@@ -1228,6 +1368,11 @@ impl Gerdr {
         let at = Rect::new((pos.x as i32, pos.y as i32).into(), (0, 0).into());
         match layout.hit(pos)? {
             SidebarHit::Plus => Some(self.ui.keys.sidebar_plus_menu(layout)),
+            SidebarHit::Checks(i) | SidebarHit::ChecksFold(i) => {
+                let row = layout.checks.get(i).copied().flatten()?;
+                let items = self.checks_menu_items(i)?;
+                Some(MenuSpec { anchor: row, items })
+            }
             SidebarHit::Header => Some(MenuSpec {
                 anchor: at,
                 items: vec![

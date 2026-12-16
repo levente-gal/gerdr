@@ -566,6 +566,10 @@ sidebar_agents dark 1 0x200e269b10d1684f
 sidebar_agents dark 2 0x9d8ea6013455e1f6
 sidebar_agents light 1 0xb9f735319044e0d3
 sidebar_agents light 2 0x43d6331f570ea91a
+sidebar_checks dark 1 0xafe1d40623e0ffc6
+sidebar_checks dark 2 0xc1003b98f6426f5a
+sidebar_checks light 1 0x1f3f80c4f82316ad
+sidebar_checks light 2 0x33f97d7f481ae47f
 sidebar_feature_workspace dark 1 0x8b774840526562fb
 sidebar_feature_workspace dark 2 0x067c7417ffa1f415
 sidebar_feature_workspace light 1 0x774b2806fe493025

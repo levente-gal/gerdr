@@ -378,6 +378,14 @@ pub enum MenuAction {
     /// Fold every workspace in the sidebar (`Some(true)`), unfold every
     /// one (`Some(false)`), or leave each to fold while quiet (`None`).
     FoldAll(Option<bool>),
+    /// Fold workspace `.0`'s Checks group, or unfold it.
+    FoldChecks(usize),
+    /// Dismiss every check of workspace `.0`'s Checks group (see
+    /// `Gerdr::dismiss_checks`).
+    DismissChecks(usize),
+    /// Dismiss check `.1` of workspace `.0`'s Checks group, as its card's
+    /// "×" does: its menu stays open (see `Gerdr::dismiss_check`).
+    DismissCheck(usize, crate::agents::AgentKey),
 }
 
 /// One row of a menu.
@@ -392,6 +400,11 @@ pub struct MenuItem {
     pub note: bool,
     /// It loses something: drawn in the error colour (see `danger`).
     pub danger: bool,
+    /// What its "×" at the right does, as Del on it does: the menu stays
+    /// open (see `removes`).
+    pub remove: Option<MenuAction>,
+    /// Shift+Del picks it, wherever the pick is (see `removes_all`).
+    pub all: bool,
 }
 
 impl MenuItem {
@@ -403,7 +416,22 @@ impl MenuItem {
             enabled: true,
             note: false,
             danger: false,
+            remove: None,
+            all: false,
         }
+    }
+
+    /// A row with a "×" at its right doing `action`, as Del does on it,
+    /// the menu staying open.
+    pub fn removes(mut self, action: MenuAction) -> Self {
+        self.remove = Some(action);
+        self
+    }
+
+    /// The row taking everything away, which Shift+Del picks.
+    pub fn removes_all(mut self) -> Self {
+        self.all = true;
+        self.hint("Shift+Del")
     }
 
     /// A row that loses something (Abandon), in the error colour.
@@ -475,7 +503,8 @@ impl ContextMenu {
             .iter()
             .map(|item| MenuRow {
                 label: item.label.clone(),
-                hint: item.hint.clone(),
+                // A row's "×" goes where a key would.
+                hint: (item.hint.clone()).or_else(|| item.remove.as_ref().map(|_| "×".into())),
                 enabled: item.enabled,
                 note: item.note,
                 danger: item.danger,
@@ -526,6 +555,39 @@ impl ContextMenu {
         let item = self.items().get(self.hover?)?;
         item.enabled.then(|| item.action.clone())
     }
+
+    /// What Del does: the "×" of the row picked, if it has one.
+    pub fn remove(&self) -> Option<MenuAction> {
+        let item = self.items().get(self.hover?)?;
+        item.remove.clone().filter(|_| item.enabled)
+    }
+
+    /// What Shift+Del does: the row taking everything away, if any.
+    pub fn remove_all(&self) -> Option<MenuAction> {
+        let item = self.items().iter().find(|item| item.all && item.enabled)?;
+        Some(item.action.clone())
+    }
+
+    /// Show `items` in place of its own, the pick kept on the same row
+    /// (the last, once fewer; off a rule): after a row's "×", the menu
+    /// stays open.
+    pub fn replace(&mut self, items: Vec<MenuItem>) {
+        self.spec.items = items;
+        let n = self.items().len();
+        self.hover = self.hover.filter(|_| n > 0).map(|at| at.min(n - 1));
+        // On a rule, back to the row before it.
+        if self.hover.is_some_and(|at| !self.items()[at].enabled) {
+            self.step(-1);
+        }
+    }
+}
+
+/// How wide the end of a row with a "×" is that takes a press as its "×".
+pub const REMOVE_SLOT: i32 = 28;
+
+/// Whether `pos` is on the "×" end of the row at `item`.
+pub fn on_remove(item: Rect, pos: Point<f64, Logical>) -> bool {
+    pos.x >= (item.loc.x + item.size.w - REMOVE_SLOT) as f64
 }
 
 /// Which of the menu's `items` is at `pos`, if any.
@@ -566,6 +628,44 @@ mod tests {
             },
             (800, 600).into(),
         )
+    }
+
+    #[test]
+    fn del_takes_the_picked_rows_x_and_shift_del_the_all_row() {
+        let row = |n: usize| {
+            MenuItem::new("check", MenuAction::FocusAgent(test_key(n)))
+                .removes(MenuAction::DismissCheck(0, test_key(n)))
+        };
+        let all = MenuItem::new("Dismiss all", MenuAction::DismissChecks(0)).removes_all();
+        let mut open = ContextMenu::new(
+            MenuSpec {
+                anchor: Rect::new((10, 10).into(), (20, 20).into()),
+                items: vec![row(0), row(1), MenuItem::separator(), all.clone()],
+            },
+            (800, 600).into(),
+        );
+        assert_eq!(open.remove(), None);
+        assert_eq!(open.remove_all(), Some(MenuAction::DismissChecks(0)));
+        open.hover = Some(1);
+        assert_eq!(
+            open.remove(),
+            Some(MenuAction::DismissCheck(0, test_key(1)))
+        );
+        assert_eq!(open.view().rows[1].hint.as_deref(), Some("×"));
+        assert_eq!(open.view().rows[3].hint.as_deref(), Some("Shift+Del"));
+        // The last check gone, the pick goes back to the one before.
+        open.replace(vec![row(0), MenuItem::separator(), all]);
+        assert_eq!(open.hover, Some(0));
+        open.replace(vec![row(0)]);
+        assert_eq!(open.hover, Some(0));
+        // A press on a row's right end is on its "×".
+        let item = Rect::new((0, 0).into(), (200, 24).into());
+        assert!(super::on_remove(item, (190.0, 5.0).into()));
+        assert!(!super::on_remove(item, (100.0, 5.0).into()));
+    }
+
+    fn test_key(n: usize) -> crate::agents::AgentKey {
+        crate::agents::AgentKey::Test(format!("p{n}"))
     }
 
     #[test]

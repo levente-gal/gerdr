@@ -473,6 +473,7 @@ mod tests {
             side: None,
             restart_choices: Vec::new(),
             unopened: false,
+            checks_open: false,
         }
     }
 

@@ -31,6 +31,7 @@ pub(super) fn workspaces() -> Vec<WorkspaceView> {
             errors: 0,
             feature: None,
             side: false,
+            checks_open: false,
         },
         WorkspaceView {
             name: "~".into(),
@@ -49,6 +50,7 @@ pub(super) fn workspaces() -> Vec<WorkspaceView> {
             errors: 0,
             feature: None,
             side: false,
+            checks_open: false,
         },
     ]
 }
@@ -74,6 +76,7 @@ pub(super) fn agents() -> Vec<Vec<AgentView>> {
             icon: crate::agents::icons::AgentIcon::Claude,
             paused: false,
             turn: false,
+            check: false,
         }],
         vec![],
     ]
@@ -884,6 +887,42 @@ pub(super) fn sidebar_agents() -> SidebarView {
     }
 }
 
+/// Verify's checks under their Checks group: folded on the first
+/// workspace (one failed), unfolded on the second (one still running).
+pub(super) fn sidebar_checks() -> SidebarView {
+    use crate::github::ci::CiState;
+    let base = agents().remove(0).remove(0);
+    let check = |command: &str, status, test| AgentView {
+        key: crate::agents::AgentKey::Test(command.into()),
+        kind: command.into(),
+        name: None,
+        status,
+        test: Some(test),
+        icon: crate::agents::icons::AgentIcon::Test,
+        lines: Vec::new(),
+        closable: true,
+        check: true,
+        ..base.clone()
+    };
+    let mut workspaces = workspaces();
+    workspaces[1].checks_open = true;
+    let first = vec![
+        base.clone(),
+        check("pytest", AgentStatus::Idle, CiState::Passed),
+        check("nx lint", AgentStatus::Done, CiState::Failed),
+        check("vitest", AgentStatus::Idle, CiState::Passed),
+    ];
+    let second = vec![
+        check("cargo test", AgentStatus::Working, CiState::Running),
+        check("cargo clippy", AgentStatus::Idle, CiState::Passed),
+    ];
+    SidebarView {
+        workspaces,
+        agents: vec![first, second],
+        ..sidebar_agents()
+    }
+}
+
 /// A header under the pointer, on its git marks: lit, as they open the
 /// repositories panel.
 pub(super) fn sidebar_git_marks() -> SidebarView {
@@ -1097,6 +1136,7 @@ pub(super) fn overlay_cases() -> Vec<Case> {
         ("sidebar_git_marks", sidebar_git_marks),
         ("sidebar_hover", sidebar_hover),
         ("sidebar_agent_strip", sidebar_agent_strip),
+        ("sidebar_checks", sidebar_checks),
     ] {
         cases.push(case(name, move |painter, theme, scale| {
             let buffer = painter.sidebar_view(&view(), (260, 520).into(), scale, theme.palette());

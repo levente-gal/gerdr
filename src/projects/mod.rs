@@ -620,6 +620,10 @@ pub struct WorkspaceRecord {
     /// project does.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unopened: bool,
+    /// Whether its Checks group was unfolded in the sidebar: it starts
+    /// folded. The user's alone: never shared.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub checks_open: bool,
 }
 
 /// Whether restarting a workspace runs `command` again.
@@ -2368,6 +2372,7 @@ fn record(herdr_id: String, label: String, kind: Kind, dir: PathBuf) -> Workspac
         side: None,
         restart_choices: Vec::new(),
         unopened: false,
+        checks_open: false,
     }
 }
 
@@ -2621,6 +2626,7 @@ mod tests {
                     side: None,
                     restart_choices: Vec::new(),
                     unopened: false,
+                    checks_open: false,
                 }],
                 before_start: "docker compose up -d".into(),
                 after_stop: "docker compose down".into(),

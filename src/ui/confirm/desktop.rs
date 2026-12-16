@@ -38,6 +38,24 @@ impl Gerdr {
         );
     }
 
+    /// Dismiss every check of workspace `w`'s Checks group, as each card's
+    /// "×" would: at once, or, while any still runs, asking once first
+    /// (their panes close).
+    pub fn dismiss_checks(&mut self, w: usize) {
+        let cards = self.agent_views().into_iter().nth(w).unwrap_or_default();
+        let checks: Vec<AgentView> = cards.into_iter().filter(|c| c.check).collect();
+        let running: Vec<String> = (checks.iter())
+            .filter(|c| c.running())
+            .map(|c| c.heading().to_owned())
+            .collect();
+        if running.is_empty() {
+            return checks.iter().for_each(|card| self.close_agent_now(card));
+        }
+        let (title, body) = dismiss_checks_question(checks.len(), &running);
+        let keys = checks.into_iter().map(|c| c.key).collect();
+        self.ask(title, body, "Dismiss all", Then::DismissChecks(keys));
+    }
+
     /// Ask before closing pane `id` of the active tab, where `what` runs.
     pub fn ask_close_pane(&mut self, id: u32, what: String) {
         let (title, body) = close_pane_question(&what);
@@ -410,6 +428,13 @@ impl Gerdr {
             Then::CloseAgent(key) => {
                 if let Some(card) = self.agent_card(&key) {
                     self.close_agent_now(&card);
+                }
+            }
+            Then::DismissChecks(keys) => {
+                for key in keys {
+                    if let Some(card) = self.agent_card(&key) {
+                        self.close_agent_now(&card);
+                    }
                 }
             }
             Then::ClosePane(id) => self.close_pane_now(id),

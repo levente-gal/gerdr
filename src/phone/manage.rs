@@ -243,6 +243,7 @@ pub(super) fn unopened(id: String, dir: &Path) -> WorkspaceRecord {
         side: None,
         restart_choices: Vec::new(),
         unopened: true,
+        checks_open: false,
     }
 }
 

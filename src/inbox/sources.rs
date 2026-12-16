@@ -1125,6 +1125,7 @@ mod tests {
             icon: crate::agents::icons::AgentIcon::Claude,
             paused: false,
             turn: false,
+            check: false,
         }
     }
 

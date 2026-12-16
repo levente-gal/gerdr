@@ -409,6 +409,12 @@ const ACTIONS: &[(&str, Action, &str, &str)] = &[
         "e",
     ),
     (
+        "checks-menu",
+        Action::ChecksMenu,
+        "Open the workspace's Checks menu",
+        "Alt+Shift+V",
+    ),
+    (
         "reload-projects",
         Action::ReloadProjects,
         "Reload the project files",
