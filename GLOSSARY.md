@@ -132,10 +132,10 @@ _Avoid_: Grok CLI as a name for xAI's own CLI, Cursor (for a chat Grok ran).
 
 **Last command**: the last command a terminal pane ran (`PaneRecord::last`), kept after it ends and after a gerdr restart until the pane closes. The pane's Restart button reruns it. Agents and full-screen programs (editors, pagers) don't count. See ADR 0028.
 
-**Run command**: a command of a project's settings (`workflow.run`), by repository. A sandbox runs them from a feature's worktrees; the flow daemon runs them from the main worktrees, each in a console of its own, asked by a window or a browser. See ADR 0025.
+**Run command**: a command of a project's settings (`workflow.run`), by repository. A sandbox runs them from a feature's worktrees; the flow daemon runs them from the main worktrees, each in its pane, asked by a window or a browser. See ADR 0025 and ADR 0029.
 
-**Run workspace**: the herdr workspace "Run" where the flow daemon runs a project's run commands, one console each. Both the desktop and the web start and stop them there.
-_Avoid_: project run (an agent's work for a team).
+**Its pane** (of a run command): the pane of the project's own workspaces a run command runs in and sticks to: where it ran last, else its shared leaf's pane, else a new tab of its own in its repository's workspace. It goes with the pane when the user moves it. See ADR 0029.
+_Avoid_: console, Run workspace (before ADR 0029 the commands ran in a workspace "Run"), project run (an agent's work for a team).
 
 **Project run**: an agent's work for a team's project, of no one feature: the retro across features (the team's feature records since the last one) or the architecture review (the whole codebase, every so many days, nudging only its owner). It writes proposals; approved, they become issues on the team's tracker, or features, one per proposal.
 _Avoid_: team retro, scheduled run (nothing starts on its own).

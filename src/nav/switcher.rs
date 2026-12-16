@@ -1181,7 +1181,7 @@ pub(crate) fn run_rows(project: &str, standing: &serde_json::Value) -> Vec<Item>
         items.push(Item::new(
             ItemIcon::Command,
             "Start all run commands",
-            "those not turned off with #, in the Run workspace",
+            "those not turned off with #, each in its pane",
             Target::RunAll {
                 project: project.to_owned(),
                 start: true,
@@ -1192,7 +1192,7 @@ pub(crate) fn run_rows(project: &str, standing: &serde_json::Value) -> Vec<Item>
         items.push(Item::new(
             ItemIcon::Command,
             "Stop all run commands",
-            "Ctrl+C in each console",
+            "Ctrl+C in each pane",
             Target::RunAll {
                 project: project.to_owned(),
                 start: false,
@@ -1391,8 +1391,8 @@ mod tests {
             [
                 "make api · running",
                 "make api · ended with code 2",
-                "Start all run commands those not turned off with #, in the Run workspace",
-                "Stop all run commands Ctrl+C in each console",
+                "Start all run commands those not turned off with #, each in its pane",
+                "Stop all run commands Ctrl+C in each pane",
             ]
         );
         // Typed by hand, or turned off: Start all would start none.

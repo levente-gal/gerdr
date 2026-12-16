@@ -179,7 +179,7 @@ impl Gerdr {
         let Some(project) = self.settings_project() else {
             return;
         };
-        // A run command: the flow daemon runs it, in the Run workspace.
+        // A run command: the flow daemon runs it, in its pane (ADR 0029).
         if let Some(id) = rows::run_command_of(project, &item) {
             let project = project.id.clone();
             self.close_project_settings();

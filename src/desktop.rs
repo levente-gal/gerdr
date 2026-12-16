@@ -1938,6 +1938,9 @@ impl Gerdr {
                 .ok()
                 .flatten()
         });
+        // The flow daemon runs these (ADR 0025), each in its pane (ADR
+        // 0029): a command's pane comes back as it is, for the daemon.
+        let booked = self.run_panes();
         let Some(herdr) = self.session.herdr.as_mut() else {
             return;
         };
@@ -1947,12 +1950,9 @@ impl Gerdr {
             .as_deref()
             .and_then(|id| self.projects.project(id));
         let mut preps = Vec::new();
-        // The flow daemon runs these now (ADR 0025): a terminal that ran
-        // one comes back as a shell.
         let runs = (project.filter(|p| !p.workflow.run.is_empty()))
             .map(projects::run_commands::mains)
             .unwrap_or_default();
-        let mut left_out = false;
         let mut extras = Vec::new();
         for ws in workspaces {
             let order = herdr.tab_list(&ws.workspace_id).unwrap_or_default();
@@ -1987,7 +1987,7 @@ impl Gerdr {
                 let reboot = found.map_or(Reboot::Nothing, |r| {
                     projects::reboot::after_reboot(r, shared.as_deref())
                 });
-                let mut command = match reboot {
+                let command = match reboot {
                     Reboot::Runs { command, shared } => {
                         // The file's line, typed as a person would there.
                         if shared {
@@ -2002,15 +2002,21 @@ impl Gerdr {
                     }
                     Reboot::Skipped(_) | Reboot::Nothing => None,
                 };
+                let mut its_pane = booked.contains(&pane.pane_id);
                 if let Some(line) = &command {
                     let at = cd.as_ref().unwrap_or(&pane_cwd);
                     let at = crate::sys::fs::canonical(at).unwrap_or_else(|_| at.clone());
-                    if (runs.iter()).any(|(main, run)| {
-                        *main == at && projects::run_commands::is_command(line, run)
-                    }) {
-                        command = None;
-                        left_out = true;
-                    }
+                    let script = project.and_then(|p| {
+                        projects::run_commands::console_command(&p.id, &p.workflow.run, line)
+                    });
+                    its_pane |= script.is_some()
+                        || (runs.iter()).any(|(main, run)| {
+                            *main == at && projects::run_commands::is_command(line, run)
+                        });
+                }
+                if its_pane {
+                    // Not even its venv: the daemon's line would cross it.
+                    continue;
                 }
                 preps.push(panes::prepare::Prep {
                     pane_id: pane.pane_id.clone(),
@@ -2044,11 +2050,6 @@ impl Gerdr {
             }
         }
         panes::prepare::spawn_prepare(socket, preps);
-        if left_out && let Some(name) = project.map(|p| p.name.clone()) {
-            self.show_notice(format!(
-                "{name}'s run commands now run in the Run workspace"
-            ));
-        }
         for (name, commands) in extras {
             self.show_notice(extra_notice(&name, &commands));
         }
@@ -2074,6 +2075,7 @@ impl Gerdr {
                 previous_pane_id,
                 pane,
             } => {
+                self.run_pane_moved(&previous_pane_id, &pane.pane_id);
                 // herdr keeps the pane's id on a move. One gerdr moved
                 // itself (see `pane_moves`) shows in its new tab already.
                 let shown = self
@@ -5830,6 +5832,8 @@ impl Gerdr {
         if !self.show_project(id, pick) {
             return;
         }
+        // Which panes are its commands' (`run_command_of`).
+        self.runs_look();
         if cold {
             // Its start commands ran here already.
             let ask = projects::run_commands::Ask::Start {

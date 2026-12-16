@@ -273,10 +273,13 @@ impl Gerdr {
                 }
             }
         }
-        let prompt = (self.ui.overlays.switcher.as_ref()).is_some_and(|s| s.run);
-        if prompt && self.project.as_deref() == Some(project) {
+        // Kept fresh for the run prompt and the workspace card's restart
+        // (`run_command_of`).
+        if self.project.as_deref() == Some(project) {
             self.runs_look();
-            self.refresh_run_prompt();
+            if (self.ui.overlays.switcher.as_ref()).is_some_and(|s| s.run) {
+                self.refresh_run_prompt();
+            }
         }
     }
 

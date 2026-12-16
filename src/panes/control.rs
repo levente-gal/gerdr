@@ -766,7 +766,7 @@ impl Gerdr {
         );
         let agent = pane.filter(|p| p.agent.is_some()).map(|p| p.agent_status);
         content.status = status_with_agent(content.status, agent);
-        // A console of the Run workspace: its leader is the daemon's script.
+        // A command's pane: its leader is the daemon's script.
         let project = self.project.as_deref();
         let run = project
             .and_then(|id| self.projects.project(id))
@@ -1143,10 +1143,6 @@ impl Gerdr {
     /// page again.
     pub fn restart_focused_pane(&mut self) {
         if let Some(pane_id) = self.focused_terminal() {
-            // A run command's console: the flow daemon restarts it.
-            if self.run_console_key(&pane_id, true) {
-                return;
-            }
             return self.restart_pane(&pane_id);
         }
         let page = self.tab().and_then(|tab| {
@@ -1166,7 +1162,6 @@ impl Gerdr {
 
     pub fn stop_focused_pane(&mut self) {
         match self.focused_terminal() {
-            Some(pane_id) if self.run_console_key(&pane_id, false) => {}
             Some(pane_id) => self.stop_pane(&pane_id),
             None => self.show_notice("Not a terminal pane".into()),
         }
@@ -1175,6 +1170,10 @@ impl Gerdr {
     /// Stop what runs in herdr pane `pane_id` and run its last command
     /// again; while it is being stopped, have it run again after all.
     pub fn restart_pane(&mut self, pane_id: &str) {
+        // A run command's pane: the flow daemon restarts it (ADR 0029).
+        if self.run_console_key(pane_id, true) {
+            return;
+        }
         let content = self.pane_bar_content(pane_id);
         if let Some(job) = self.session.pane_jobs.get(pane_id) {
             if content.can_restart {
@@ -1234,6 +1233,15 @@ impl Gerdr {
         tabs.iter()
             .flat_map(Tab::herdr_panes)
             .filter_map(move |pane| {
+                // A command's pane: the daemon restarts it (ADR 0029).
+                if let Some(command) = self.run_command_of(&pane.pane_id) {
+                    let captured = Captured {
+                        command,
+                        cwd: None,
+                        env: Vec::new(),
+                    };
+                    return Some((pane.pane_id.clone(), captured));
+                }
                 let content = self.pane_bar_content(&pane.pane_id);
                 if matches!(content.status, BarStatus::Running | BarStatus::Agent(_))
                     && !content.can_restart
@@ -1283,6 +1291,9 @@ impl Gerdr {
         let count = restarts.len();
         let now = Instant::now();
         for (pane_id, captured) in restarts {
+            if self.run_console_key(&pane_id, true) {
+                continue;
+            }
             // A service from now on, crashing again or not.
             match self.session.last_commands.get_mut(&pane_id) {
                 Some(r) if r.captured.command == captured.command => r.long = true,
@@ -1310,6 +1321,9 @@ impl Gerdr {
     /// Stop what runs in herdr pane `pane_id`; while it is being restarted,
     /// leave it stopped.
     pub fn stop_pane(&mut self, pane_id: &str) {
+        if self.run_console_key(pane_id, false) {
+            return;
+        }
         let content = self.pane_bar_content(pane_id);
         if let Some(job) = self.session.pane_jobs.get(pane_id) {
             if content.can_stop {

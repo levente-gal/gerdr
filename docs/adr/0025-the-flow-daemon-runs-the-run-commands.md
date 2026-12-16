@@ -1,6 +1,6 @@
 # 0025: The flow daemon runs a project's run commands
 
-Status: accepted
+Status: accepted. Where the commands run: replaced by ADR 0029, each in its own pane.
 
 ## Context
 
