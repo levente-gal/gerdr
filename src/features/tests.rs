@@ -386,6 +386,7 @@ fn planned(command: &str, skipped: bool, own: bool) -> PlannedCheck {
         command: command.into(),
         skipped,
         own,
+        shared: false,
     }
 }
 
@@ -483,4 +484,29 @@ fn reviewing(states: &[FindingState], ready: bool) -> Feature {
         ..AiReview::default()
     });
     f
+}
+
+#[test]
+fn verify_names_the_repositories_whose_checks_the_shared_file_gives() {
+    let check = |repo: &str, shared: bool, own: bool| PlannedCheck {
+        repo: repo.into(),
+        shared,
+        ..planned("make test", false, own)
+    };
+    assert_eq!(
+        super::cards::checks_from(&[check("api", false, false)]),
+        None
+    );
+    let plan = [
+        check("api", true, false),
+        check("api", true, false),
+        check("web", false, false),
+        check("_feature", true, false),
+        // Its own isn't borrowed from anywhere.
+        check("docs", false, true),
+    ];
+    assert_eq!(
+        super::cards::checks_from(&plan).as_deref(),
+        Some("checks from the shared file: api, feature folder; from the project's settings: web")
+    );
 }

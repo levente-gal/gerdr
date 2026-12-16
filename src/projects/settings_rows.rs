@@ -772,6 +772,7 @@ impl Search {
 /// What the panel knows past the project: the agents that run stages, the
 /// skills of the config file, the machines saved, the repositories found
 /// (none while they are looked for) and what differs from the shared file.
+#[derive(Clone)]
 pub struct Known<'a> {
     pub agents: &'a [crate::agents::cli::CliAgent],
     pub skills: &'a skills::Settings,
@@ -789,6 +790,60 @@ pub struct Known<'a> {
     pub shared_file: bool,
     /// The user's home, for a folder written from `~`.
     pub home: Option<PathBuf>,
+    /// The workflow of the shared file in the project's home, if it has one
+    /// that reads: features read its `shared::LIVE` keys over the
+    /// project's (ADR 0030), so those show here, and only the file changes
+    /// them.
+    pub file: Option<crate::projects::shared::SharedWorkflow>,
+}
+
+/// The lines of `list` for `repo` the shared file gives (`Known::file`),
+/// which features run in place of the project's: none where it gives none.
+fn file_lines(known: &Known, list: List, repo: &str) -> Option<Vec<String>> {
+    let file = known.file.as_ref()?;
+    let of = match list {
+        List::Checks => &file.verify,
+        List::Setup => &file.setup,
+        List::Prepare => &file.prepare,
+        List::Cleanup => &file.cleanup,
+        List::Run | List::Copy => return None,
+    };
+    of.get(repo).cloned()
+}
+
+/// The Shared file column of what the shared file gives (`file_lines`).
+const FROM_FILE: &str = "shared file";
+
+/// The time limit of a check the shared file sets (`Known::file`).
+fn file_timeout(known: &Known) -> Option<u64> {
+    known.file.as_ref()?.verify_timeout
+}
+
+/// The menu of an item the shared file sets (`file_lines`, `file_timeout`).
+fn file_menu(item: &Item, known: &Known) -> Option<Vec<MenuItem>> {
+    let from_file = match item {
+        Item::Line(list, repo, _) => file_lines(known, *list, repo).is_some(),
+        Item::Timeout => file_timeout(known).is_some(),
+        _ => false,
+    };
+    from_file.then(|| {
+        vec![MenuItem::note(
+            "From the shared file: edit .gerdr/project.toml",
+        )]
+    })
+}
+
+/// A row of what the shared file gives, `text`, marked `mark`: said, as
+/// nothing here changes it.
+fn file_row(item: Item, text: &str, mark: &str) -> Row {
+    Row {
+        item,
+        cells: vec![text.replace('\n', " "), String::new(), mark.into()],
+        removable: false,
+        runs: false,
+        on: 0,
+        icon: None,
+    }
 }
 
 /// A row of the panel: what it is, its cells, and whether Del takes what it
@@ -829,7 +884,12 @@ fn chosen(project: &Project, item: &Item) -> usize {
 pub(crate) fn rows(tab: usize, project: &Project, known: &Known) -> Vec<Row> {
     let w = &project.workflow;
     let row = |item: Item, mut cells: Vec<String>| {
-        cells.push(shared_cell(w, known, &item));
+        // A line of the shared file's says so itself.
+        let shared = match item {
+            Item::Note => cells.pop().unwrap_or_default(),
+            _ => shared_cell(w, known, &item),
+        };
+        cells.push(shared);
         Row {
             removable: removed(project, &item).is_some(),
             runs: false,
@@ -860,10 +920,18 @@ pub(crate) fn rows(tab: usize, project: &Project, known: &Known) -> Vec<Row> {
                 };
                 let cells = vec![label, base, changes.into()];
                 rows.push(row(Item::Repo(name.clone()), cells));
-                rows.extend(line_items(w, &name).map(|(item, cells)| row(item, cells)));
+                rows.extend(
+                    line_items(w, known, &name)
+                        .into_iter()
+                        .map(|(i, c)| row(i, c)),
+                );
             }
             if !rows.is_empty() || w.verify.contains_key(FEATURE_KEY) {
-                rows.extend(line_items(w, FEATURE_KEY).map(|(item, cells)| row(item, cells)));
+                rows.extend(
+                    line_items(w, known, FEATURE_KEY)
+                        .into_iter()
+                        .map(|(i, c)| row(i, c)),
+                );
             }
             rows
         }
@@ -872,9 +940,10 @@ pub(crate) fn rows(tab: usize, project: &Project, known: &Known) -> Vec<Row> {
                 Some(mode) => ship_word(mode).to_owned(),
                 None => "Pull request on GitHub, else a squash (default)".to_owned(),
             };
-            let timeout = match w.verify_timeout {
-                Some(s) => time_word(s),
-                None => format!("{} (default)", time_word(verify::TIMEOUT.as_secs())),
+            let timeout = match (file_timeout(known), w.verify_timeout) {
+                (Some(s), _) => format!("{} (shared file)", time_word(s)),
+                (None, Some(s)) => time_word(s),
+                (None, None) => format!("{} (default)", time_word(verify::TIMEOUT.as_secs())),
             };
             let same = match w.allow_same_reviewer {
                 true => "Yes",
@@ -1111,10 +1180,7 @@ fn shared_menu(key: &str, known: &Known) -> Vec<MenuItem> {
 /// It only advises.
 pub(crate) fn advice(m: &SharedMark, machines: &[String]) -> &'static str {
     if m.mark == Mark::SharedChanged {
-        return match crate::projects::shared_sync::UNSEEN.contains(&m.key.as_str()) {
-            true => "runs on its own: read it first",
-            false => "",
-        };
+        return "";
     }
     let text = m.mine.as_ref().map_or_else(String::new, Value::to_string);
     let lower = text.to_lowercase();
@@ -1293,6 +1359,11 @@ fn repo_rows(name: &str, project: &Project, known: &Known) -> Vec<Row> {
         }
     }
     for list in lists(name) {
+        if let Some(lines) = file_lines(known, *list, name) {
+            out.push(file_row(Item::Heading, list.title(), FROM_FILE));
+            out.extend(lines.iter().map(|line| file_row(Item::Note, line, "")));
+            continue;
+        }
         let lines = lines(w, *list, name);
         let none = match lines.is_empty() {
             true => format!("none, {}", list.purpose()),
@@ -1369,15 +1440,26 @@ fn lists(repo: &str) -> &'static [List] {
     }
 }
 
-/// The rows of `repo`'s lines, then the one adding a line.
-fn line_items(w: &Workflow, repo: &str) -> impl Iterator<Item = (Item, Vec<String>)> {
+/// The rows of `repo`'s lines, then the one adding a line. Those the
+/// shared file gives are said, as only the file changes them.
+fn line_items(w: &Workflow, known: &Known, repo: &str) -> Vec<(Item, Vec<String>)> {
     let mut out = Vec::new();
     for list in lists(repo) {
+        let label = format!("{}: {}", place(repo), list.word());
+        if let Some(lines) = file_lines(known, *list, repo) {
+            out.extend(lines.iter().map(|line| {
+                let text = format!("{label} \u{2014} {}", line.replace('\n', " "));
+                (
+                    Item::Note,
+                    vec![text, String::new(), String::new(), FROM_FILE.into()],
+                )
+            }));
+            continue;
+        }
         for (i, line) in lines(w, *list, repo).into_iter().enumerate() {
-            let label = format!("{}: {}", place(repo), list.word());
             out.push((
                 Item::Line(*list, repo.to_owned(), Some(i)),
-                vec![label, line.replace('\n', " "), String::new()],
+                vec![label.clone(), line.replace('\n', " "), String::new()],
             ));
         }
     }
@@ -1393,7 +1475,7 @@ fn line_items(w: &Workflow, repo: &str) -> impl Iterator<Item = (Item, Vec<Strin
             String::new(),
         ],
     ));
-    out.into_iter()
+    out
 }
 
 /// `seconds` as the panel says them, and `time_of` reads them.
@@ -1556,6 +1638,7 @@ fn shared_cell(w: &Workflow, known: &Known, item: &Item) -> String {
 /// A Shared file column's `cell` where no column title says what it is of.
 pub(crate) fn shared_said(cell: &str) -> String {
     match cell {
+        FROM_FILE => "from shared file".into(),
         "" | "never shared" => cell.to_owned(),
         "same" => "same as shared".into(),
         "not in file" => "not in shared file".into(),
@@ -1723,6 +1806,12 @@ pub(crate) fn typed(
 ) -> Result<Option<Setting>, String> {
     let text = text.trim();
     let w = &project.workflow;
+    if file_menu(item, known).is_some() {
+        return Err(format!(
+            "Only the shared file changes it: edit {}",
+            super::shared::FILE
+        ));
+    }
     if text.is_empty() {
         return Ok(removed(project, item));
     }
@@ -1882,6 +1971,9 @@ fn tick(project: &Project, label: &str, on: bool, to: Setting, reopen: bool) -> 
 /// what puts it and the shared file together.
 pub(crate) fn menu(project: &Project, item: &Item, known: &Known) -> Vec<MenuItem> {
     let w = &project.workflow;
+    if let Some(items) = file_menu(item, known) {
+        return items;
+    }
     match item {
         Item::Shared(key) => return shared_menu(key, known),
         Item::Share => {
@@ -1961,6 +2053,9 @@ pub(crate) fn menu(project: &Project, item: &Item, known: &Known) -> Vec<MenuIte
             let mut items = Vec::new();
             let found = known.repos.iter().find(|r| r.name == *repo);
             for list in lists(repo) {
+                if file_lines(known, *list, repo).is_some() {
+                    continue;
+                }
                 let add = format!("Add a {}\u{2026}", list.word());
                 let item = Item::Line(*list, repo.clone(), None);
                 items.push(MenuItem::new(&add, MenuAction::EditSetting(item)));
@@ -2318,6 +2413,7 @@ mod tests {
             shown: true,
             shared_file: true,
             home: Some("/home/me".into()),
+            file: None,
         }
     }
 
@@ -2365,6 +2461,51 @@ mod tests {
 
     fn nothing() -> skills::Settings {
         skills::Settings::default()
+    }
+
+    #[test]
+    fn a_list_the_shared_file_gives_shows_and_only_the_file_changes_it() {
+        let skills = nothing();
+        let mut file = crate::projects::shared::SharedWorkflow::default();
+        file.verify.insert("api".into(), vec!["make test".into()]);
+        file.verify_timeout = Some(600);
+        let known = Known {
+            file: Some(file),
+            ..known(&[], &skills)
+        };
+        let mut p = project();
+        p.workflow.verify.insert("api".into(), vec!["old".into()]);
+        p.workflow.setup.insert("api".into(), vec!["npm ci".into()]);
+        let page = sheet_rows(&Sheet::Repo("api".into()), &p, &known);
+        let at = |text: &str| {
+            page.iter()
+                .position(|r| r.cells[0] == text || r.cells[1] == text)
+        };
+        let checks = at("Checks").unwrap();
+        assert_eq!(
+            (&page[checks].item, page[checks].cells[2].as_str()),
+            (&Item::Heading, FROM_FILE)
+        );
+        assert_eq!(page[checks + 1].item, Item::Note);
+        assert_eq!(at("make test"), Some(checks + 1));
+        assert_eq!(shared_said(FROM_FILE), "from shared file");
+        assert!(at("old").is_none());
+        // Setup isn't in the file: the project's, changed here.
+        let setup = &page[at("npm ci").unwrap()];
+        assert_eq!(setup.item, Item::Line(List::Setup, "api".into(), Some(0)));
+        let checks = Item::Line(List::Checks, "api".into(), None);
+        assert!(typed(&p, &checks, "x", &known).is_err());
+        assert!(typed(&p, &Item::Timeout, "5 minutes", &known).is_err());
+        assert_eq!(menu(&p, &checks, &known).len(), 1);
+        let overview = rows(REPOS, &p, &known);
+        assert!(
+            overview
+                .iter()
+                .any(|r| r.cells[0] == "api: check \u{2014} make test")
+        );
+        let timeout = rows(FEATURES, &p, &known);
+        let timeout = timeout.iter().find(|r| r.item == Item::Timeout).unwrap();
+        assert_eq!(timeout.cells[1], "10 minutes (shared file)");
     }
 
     #[test]
@@ -2860,7 +3001,7 @@ mod tests {
             said,
             [
                 ("Team changed this: take it?", ""),
-                ("Checks", "runs on its own: read it first"),
+                ("Checks", ""),
                 ("You changed this: share it?", ""),
                 ("Start commands", "safe to share"),
                 ("Only you have this", ""),

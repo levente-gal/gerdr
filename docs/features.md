@@ -217,7 +217,9 @@ to build in: Build's button reads **Add repository…**, and opens its form
 gerdr runs the project's checks in the worktrees: `workflow.verify`, by
 repository folder name, or `_feature` for the feature folder as a whole.
 Each check may run `workflow.verify_timeout` seconds, an hour by default.
-What they show goes into `evidence.md`. The checks run at once, each in a
+A shared file in the feature's folder sets both over the project's, per
+repository (ADR 0030); Verify's page names the repositories whose checks
+come from it. What they show goes into `evidence.md`. The checks run at once, each in a
 terminal of the feature's workspace. Run checks runs them all; Run failed
 (Alt+R) runs those that failed and those of repositories whose code
 moved; Stop all (Shift+S) stops them. On a check, `r` runs it again, `s`
@@ -570,11 +572,13 @@ file's `name` and `[[repo]]` entries are not items. What only the team
 changed is taken at once and a notice names it: a new workspace or tab
 opens, and a tab the team dropped closes unless something runs in it. A
 workspace the team dropped is never closed unasked: it is marked Shared
-changed. So are the setup, cleanup and sandbox preparation commands and
-the checks: features run them on their own, so a team change to them
-waits for you to take it, and until then features run yours. A project
-made from a shared file (opened, cloned or added) starts without them, so
-they wait the same way; cloning a missing repository runs the setup
+changed. The setup, cleanup and sandbox preparation commands, the checks
+and their time limit are never taken nor marked: a feature reads them from
+the shared file in its own folder each time it runs them, so a branch
+brings its own (ADR 0030). A repository the file has no list for keeps
+yours; a file that doesn't read fails Verify and setup with its error.
+Settings shows the file's lists for the repositories it covers, read-only:
+edit the file to change them. Cloning a missing repository runs the setup
 commands its question shows. A project you had before its file came
 takes from the file what you hadn't set, as a new one does. What you changed stays yours, marked Changed (Only yours when the
 file never had it). A shared workspace you closed stays closed, unmarked.

@@ -97,6 +97,8 @@ impl Seen {
             // No tab here to run a command in.
             shown: false,
             home: crate::home_dir(),
+            file: crate::projects::home::of(&self.project)
+                .and_then(|home| crate::projects::shared::workflow_in(&home).ok().flatten()),
         }
     }
 

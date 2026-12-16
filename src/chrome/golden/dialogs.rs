@@ -525,6 +525,7 @@ pub(super) fn stats_cases() -> Vec<Case> {
         "settings_rail",
         "settings_compare",
         "settings_shared",
+        "settings_repo_shared_file",
     ];
     (names.into_iter().enumerate())
         .map(|(i, name)| {

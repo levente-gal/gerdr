@@ -28,3 +28,4 @@ A project's home folder may hold `.gerdr/project.toml`, in git: the **shared pro
 - The "workflow settings stay each user's own" rule is now: the portable keys are shared, the rest stay each user's own.
 - Later increments add the user's own changes kept against the file (Take shared, Port to shared), sides as a sidebar group, and cloning missing repositories.
 - A project whose workspaces were spread with a side in `~` now runs its start and stop commands in its repository, not in `~`.
+- Amended by ADR 0030: features read `setup`, `verify`, `verify_timeout`, `cleanup` and `prepare` from the file in their own feature folder each time they run them, over the user's own. For these keys the file is the source, not a starting base.

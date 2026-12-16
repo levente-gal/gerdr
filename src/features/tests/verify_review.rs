@@ -1038,6 +1038,7 @@ fn s_stops_a_check_still_running_only() {
         command: "lint".into(),
         skipped: false,
         own: true,
+        shared: false,
     }];
     let mut panel = FeaturePanel {
         focus: TabArea::Findings,

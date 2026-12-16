@@ -1032,8 +1032,9 @@ pub(crate) mod fixtures {
 
     /// Its Repositories section, its Features one armed for Del, and its Project
     /// one with a line being edited; its Sandbox one, and a search; then its
-    /// Stages, and the page of a repository, and of one being added to.
-    pub(crate) fn views() -> [StatsView; 10] {
+    /// Stages, and the page of a repository, and of one being added to;
+    /// last, a repository whose checks the shared file gives.
+    pub(crate) fn views() -> [StatsView; 11] {
         let project: crate::projects::Project = serde_json::from_value(serde_json::json!({
             "id": "app", "name": "app", "session": "app", "created": 0, "last_used": 0,
             "before_start": "docker compose up -d",
@@ -1100,6 +1101,7 @@ pub(crate) mod fixtures {
             shown: true,
             shared_file: true,
             home: Some("/home/me".into()),
+            file: None,
         };
         let repo = |name: &str| Sheet::Repo(name.to_owned());
         let section = Sheet::Section;
@@ -1114,6 +1116,7 @@ pub(crate) mod fixtures {
             (repo("docs"), ""),
             (section(FEATURES), ""),
             (section(rows::SHARED), ""),
+            (repo("web"), ""),
         ]
         .into_iter()
         .enumerate()
@@ -1126,7 +1129,18 @@ pub(crate) mod fixtures {
                 repos: repos.clone(),
                 pages: Vec::new(),
             }));
-            let rows = panel.rows(&project, &known);
+            let mut file = crate::projects::shared::SharedWorkflow::default();
+            file.verify
+                .insert("web".into(), vec!["npm test".into(), "npm run lint".into()]);
+            let with_file = Known {
+                file: Some(file),
+                ..known.clone()
+            };
+            let known = match i {
+                10 => &with_file,
+                _ => &known,
+            };
+            let rows = panel.rows(&project, known);
             match &panel.sheet {
                 // How features end, under the stages.
                 Sheet::Section(FEATURES) if i == 1 => {
@@ -1153,7 +1167,7 @@ pub(crate) mod fixtures {
                 }
                 _ => {}
             }
-            panel.view("app", rows, &rows::sheets(&project, &known))
+            panel.view("app", rows, &rows::sheets(&project, known))
         })
         .collect::<Vec<_>>()
         .try_into()
