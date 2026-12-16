@@ -312,6 +312,22 @@ impl Gerdr {
         Some(items)
     }
 
+    /// The menu row dismissing all of workspace `w`'s checks at once, as
+    /// its Checks group's "×" does: "…" when it asks first (one still
+    /// runs), off when there are none.
+    fn dismiss_checks_item(&self, w: usize) -> MenuItem {
+        let checks = self.check_cards(w);
+        let label = match (checks.len(), checks.iter().any(|c| c.running())) {
+            (0, _) => "Dismiss checks".to_owned(),
+            (1, false) => "Dismiss 1 check".to_owned(),
+            (1, true) => "Dismiss 1 check\u{2026}".to_owned(),
+            (n, false) => format!("Dismiss {n} checks"),
+            (n, true) => format!("Dismiss {n} checks\u{2026}"),
+        };
+        let item = MenuItem::new(&label, MenuAction::DismissChecks(w));
+        item.enabled(!checks.is_empty())
+    }
+
     /// Open workspace `w`'s Checks group's menu at `anchor`; whether it
     /// has one.
     pub(crate) fn open_checks_menu(&mut self, w: usize, anchor: Rect) -> bool {
@@ -608,6 +624,13 @@ impl Gerdr {
                 others: quantize(hover.alpha(SidebarHit::CiPrs(i), now)),
             })
             .collect();
+        let checks = (0..workspaces.len())
+            .map(|i| CardState {
+                hover: quantize(hover.alpha(SidebarHit::Checks(i), now)),
+                close: hit == Some(SidebarHit::ChecksClose(i)),
+                ..CardState::default()
+            })
+            .collect();
         let feature_dot = match hit {
             Some(SidebarHit::FeatureDot(n, k)) => Some((n, k)),
             _ => None,
@@ -637,6 +660,7 @@ impl Gerdr {
             rows,
             cards,
             ci,
+            checks,
             inbox,
             features,
             feature_dot,
@@ -918,6 +942,7 @@ impl Gerdr {
                 self.show_workspace_service_error(i);
             }
             (SidebarHit::ChecksFold(i), BTN_LEFT) => self.fold_checks(i),
+            (SidebarHit::ChecksClose(i), BTN_LEFT) => self.dismiss_checks(i),
             (SidebarHit::Checks(i), BTN_LEFT) => {
                 if let Some(row) = layout.checks.get(i).copied().flatten() {
                     self.open_checks_menu(i, row);
@@ -1268,6 +1293,10 @@ impl Gerdr {
                     None => tip.key("click for the list"),
                 })
             }
+            SidebarHit::ChecksClose(i) => {
+                let rect = chrome::checks_close(layout.checks.get(i).copied().flatten()?);
+                Some(Tooltip::new("Dismiss all checks", rect))
+            }
             SidebarHit::ChecksFold(i) => {
                 let rect = chrome::checks_fold(layout.checks.get(i).copied().flatten()?);
                 let open = workspaces.get(i)?.0.checks_open;
@@ -1368,7 +1397,7 @@ impl Gerdr {
         let at = Rect::new((pos.x as i32, pos.y as i32).into(), (0, 0).into());
         match layout.hit(pos)? {
             SidebarHit::Plus => Some(self.ui.keys.sidebar_plus_menu(layout)),
-            SidebarHit::Checks(i) | SidebarHit::ChecksFold(i) => {
+            SidebarHit::Checks(i) | SidebarHit::ChecksFold(i) | SidebarHit::ChecksClose(i) => {
                 let row = layout.checks.get(i).copied().flatten()?;
                 let items = self.checks_menu_items(i)?;
                 Some(MenuSpec { anchor: row, items })
@@ -1479,11 +1508,14 @@ impl Gerdr {
                 let shown = self.project.as_deref();
                 let link = f.links.iter().find(|l| Some(l.project.as_str()) == shown);
                 let dir = link.map_or(&f.dir, |l| &l.dir).clone();
-                let items = vec![
+                let mut items = vec![
                     MenuItem::new("Open", open),
                     MenuItem::new("Copy path", MenuAction::CopyPath(dir)),
                     MenuItem::new("New feature\u{2026}", MenuAction::NewFeature(None)),
                 ];
+                if let Some(w) = self.feature_workspace(&f.project, &f.slug) {
+                    items.push(self.dismiss_checks_item(w));
+                }
                 Some(MenuSpec { anchor: at, items })
             }
             hit => {
@@ -1561,6 +1593,7 @@ impl Gerdr {
                     };
                     let item = MenuItem::new(&label, MenuAction::CloseOldAgentTabs(i));
                     items.push(item.enabled(n > 0));
+                    items.push(self.dismiss_checks_item(i));
                 }
                 items.push(hinted(
                     MenuItem::new("Close workspace", MenuAction::CloseWorkspace(i)),

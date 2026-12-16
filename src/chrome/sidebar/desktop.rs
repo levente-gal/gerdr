@@ -1263,7 +1263,9 @@ impl Painter {
             );
         }
         if let (Some(Some(row)), Some(checks)) = (layout.checks.get(i), ChecksSummary::of(cards)) {
-            self.checks_row(c, &checks, ws.checks_open, *row, density, scale, p);
+            let row_state = state.checks(i);
+            let open = ws.checks_open;
+            self.checks_row(c, &checks, open, *row, row_state, under, density, scale, p);
         }
         if let Some(Some(line)) = layout.more.get(i) {
             // Muted rather than faint: a click lists them.
@@ -1838,7 +1840,8 @@ impl Painter {
     /// check runs, composed as theirs is), "Checks", then its counts:
     /// the total muted, those that ran in the success colour, those that
     /// failed in the error colour. Where they don't fit with their words
-    /// ("12 ran"), the numbers go alone.
+    /// ("12 ran"), the numbers go alone. Under the pointer it lightens and
+    /// shows its "×" at the right, as an agent row does.
     #[allow(clippy::too_many_arguments)]
     fn checks_row(
         &self,
@@ -1846,12 +1849,23 @@ impl Painter {
         checks: &ChecksSummary,
         open: bool,
         rect: Rect,
+        state: CardState,
+        under: Rgb,
         density: Density,
         scale: f64,
         p: &Palette,
     ) {
         let px = |v: i32| (v as f64 * scale).round() as i32;
         let s = scale as f32;
+        let hover = alpha(state.hover);
+        let surface = match hover > 0.0 {
+            true => mix(under, p.element, hover),
+            false => under,
+        };
+        if hover > 0.0 {
+            let (x, y, w, h) = rect_px(rect, scale);
+            c.rounded(x, y, w, h, ROW_RADIUS * s, surface);
+        }
         let line_band = band(blocked_band(rect, density), scale);
         let icon = agent_icon_rect(rect, density);
         match open {
@@ -1861,7 +1875,16 @@ impl Painter {
         let dot = agent_dot(rect, density);
         status_dot(c, dot, Dot::of_ci(checks.mark), scale, p);
         let text_x = px(rect.loc.x + CHILD_TEXT_X - CHILD_X) as f32;
-        let right = px(rect.loc.x + rect.size.w - CHILD_PAD) as f32;
+        let mut right = px(rect.loc.x + rect.size.w - CHILD_PAD) as f32;
+        if hover > 0.0 {
+            let close = checks_close(rect);
+            let color = match state.close {
+                true => p.text,
+                false => mix(surface, p.placeholder, hover),
+            };
+            icon_sdf(c, close, scale, color, |x, y| cross(x, y, 0.8 * s));
+            right = px(close.loc.x) as f32;
+        }
         let (label, count) = (small_font_size(), detail_font_size());
         let x = self.text(
             c,
@@ -2611,6 +2634,7 @@ impl SidebarLayers {
                 row: state.row(i),
                 states: state.cards.get(i).cloned().unwrap_or_default(),
                 ci: state.ci(i),
+                checks: state.checks(i),
                 rename: (state.rename.as_ref())
                     .filter(|(w, _)| *w == i)
                     .map(|(_, line)| line.clone()),
@@ -3803,6 +3827,11 @@ mod tests {
         let fold = super::checks_fold(row);
         assert_eq!(layout.hit(mid(fold)), Some(SidebarHit::ChecksFold(0)));
         assert_eq!(SidebarHit::ChecksFold(0).pill(), SidebarHit::Checks(0));
+        // Its "×" at the right end, where an agent row's is.
+        let close = super::checks_close(row);
+        assert_eq!(close.loc.x + close.size.w, row.loc.x + row.size.w);
+        assert_eq!(layout.hit(mid(close)), Some(SidebarHit::ChecksClose(0)));
+        assert_eq!(SidebarHit::ChecksClose(0).pill(), SidebarHit::Checks(0));
         // Scrolled, and as a block's own buffer draws it: with the rest.
         let moved = layout.clone().shifted(10).checks[0].unwrap();
         assert_eq!(moved.loc.y, row.loc.y - 10);
