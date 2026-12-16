@@ -104,6 +104,7 @@ impl WorkspaceView {
             errors: 0,
             feature: None,
             side: false,
+            checks_open: false,
         }
     }
 
@@ -380,7 +381,7 @@ fn status_extent(ws: &WorkspaceView, cards: &[AgentView]) -> Option<i32> {
         return Some(pill_extent(blocked));
     }
     ws.status.filter(|_| ws.folded)?;
-    Some(match cards.len() {
+    Some(match row_count(cards) {
         0 => STATUS_SLOT,
         n => STATUS_SLOT + COUNT_GAP + text_extent(&n.to_string(), tiny_font_size()),
     })
@@ -429,6 +430,7 @@ pub fn sidebar_layout_at(
 
     let (mut rows, mut card_rects, mut blocks) = (Vec::new(), Vec::new(), Vec::new());
     let (mut card_closes, mut more, mut ci) = (Vec::new(), Vec::new(), Vec::new());
+    let mut checks = Vec::new();
     let mut subagents = Vec::new();
     let first_feature = features_from(workspaces);
     let first_side = workspaces.iter().position(|ws| ws.side);
@@ -591,21 +593,26 @@ pub fn sidebar_layout_at(
         });
         y += h;
 
-        // What is under it, unless folded: the agent rows, the "+N more"
-        // line, the GitHub section.
+        // What is under it, unless folded: the agent rows with the Checks
+        // group's among them, the "+N more" line, the GitHub section.
         let start = y;
-        let ws_cards: Vec<(usize, Rect)> = if folded {
-            Vec::new()
-        } else {
-            card_order(cards)
-                .into_iter()
-                .map(|k| {
-                    let row = child(y, cards[k].height(density));
-                    y += row.size.h + CHILD_GAP;
-                    (k, row)
-                })
-                .collect()
-        };
+        let (mut ws_cards, mut ws_checks) = (Vec::new(), None);
+        for line in child_rows(cards, ws.checks_open)
+            .into_iter()
+            .filter(|_| !folded)
+        {
+            let h = match line {
+                ChildRow::Card(k) => cards[k].height(density),
+                ChildRow::Checks => agent_row(density),
+            };
+            let row = child(y, h);
+            y += row.size.h + CHILD_GAP;
+            match line {
+                ChildRow::Card(k) => ws_cards.push((k, row)),
+                ChildRow::Checks => ws_checks = Some(row),
+            }
+        }
+        checks.push(ws_checks);
         card_closes.push(
             ws_cards
                 .iter()
@@ -667,6 +674,7 @@ pub fn sidebar_layout_at(
         card_closes,
         subagents,
         more,
+        checks,
         ci,
         blocks,
         block_gap: block_gap(density),
@@ -1253,6 +1261,9 @@ impl Painter {
                 c, &cards[*k], *rect, card_state, under, None, density, scale, p,
             );
         }
+        if let (Some(Some(row)), Some(checks)) = (layout.checks.get(i), ChecksSummary::of(cards)) {
+            self.checks_row(c, &checks, ws.checks_open, *row, density, scale, p);
+        }
         if let Some(Some(line)) = layout.more.get(i) {
             // Muted rather than faint: a click lists them.
             let n = ws.more_agents.len();
@@ -1819,6 +1830,80 @@ impl Painter {
             scale,
             p,
         );
+    }
+
+    /// A Checks group's row at `rect`: its chevron where an agent row's
+    /// icon is, its mark where an agent row's status is (blinking while a
+    /// check runs, composed as theirs is), "Checks", then its counts:
+    /// the total muted, those that ran in the success colour, those that
+    /// failed in the error colour. Where they don't fit with their words
+    /// ("12 ran"), the numbers go alone.
+    #[allow(clippy::too_many_arguments)]
+    fn checks_row(
+        &self,
+        c: &mut Canvas,
+        checks: &ChecksSummary,
+        open: bool,
+        rect: Rect,
+        density: Density,
+        scale: f64,
+        p: &Palette,
+    ) {
+        let px = |v: i32| (v as f64 * scale).round() as i32;
+        let s = scale as f32;
+        let line_band = band(blocked_band(rect, density), scale);
+        let icon = agent_icon_rect(rect, density);
+        match open {
+            true => icon_sdf(c, icon, scale, p.muted, |x, y| chevron_down(x, y, s)),
+            false => icon_sdf(c, icon, scale, p.muted, |x, y| chevron_right(x, y, s)),
+        }
+        let dot = agent_dot(rect, density);
+        status_dot(c, dot, Dot::of_ci(checks.mark), scale, p);
+        let text_x = px(rect.loc.x + CHILD_TEXT_X - CHILD_X) as f32;
+        let right = px(rect.loc.x + rect.size.w - CHILD_PAD) as f32;
+        let (label, count) = (small_font_size(), detail_font_size());
+        let x = self.text(
+            c,
+            CHECKS_LABEL,
+            label,
+            text_x,
+            right,
+            line_band,
+            scale,
+            p.text,
+        );
+        let x = x + px(TITLE_GAP) as f32;
+        let width = |parts: &[(String, ChecksPart)]| {
+            let sep = self.text_width(CHECKS_SEP, count, scale);
+            let texts = parts.iter().map(|(t, _)| self.text_width(t, count, scale));
+            texts.sum::<f32>() + sep * parts.len().saturating_sub(1) as f32
+        };
+        let wordy = checks.parts(true);
+        let parts = match x + width(&wordy) <= right {
+            true => wordy,
+            false => checks.parts(false),
+        };
+        let mut x = x;
+        for (n, (text, part)) in parts.iter().enumerate() {
+            if n > 0 {
+                x = self.text(
+                    c,
+                    CHECKS_SEP,
+                    count,
+                    x,
+                    right,
+                    line_band,
+                    scale,
+                    p.placeholder,
+                );
+            }
+            let color = match part {
+                ChecksPart::Total => p.muted,
+                ChecksPart::Ran => p.success,
+                ChecksPart::Failed => p.error,
+            };
+            x = self.text(c, text, count, x, right, line_band, scale, color);
+        }
     }
 
     /// An agent row on `under`: its status mark, its name or kind and what
@@ -2676,6 +2761,7 @@ mod tests {
             errors: 0,
             feature: None,
             side: false,
+            checks_open: false,
         }
     }
 
@@ -2720,6 +2806,7 @@ mod tests {
             icon: crate::agents::icons::AgentIcon::Claude,
             paused: false,
             turn: false,
+            check: false,
         }
     }
 
@@ -3630,6 +3717,97 @@ mod tests {
         assert!(more.loc.y + more.size.h <= layout.rows[1].rect.loc.y);
         assert_eq!(layout.hit(mid(more)), Some(SidebarHit::More(0)));
         assert_eq!(layout.more[1], None);
+    }
+
+    /// A Verify check's card at `state`: running with none, else finished
+    /// (seen, so idle).
+    fn check(pane: &str, state: Option<CiState>) -> AgentView {
+        let status = match state {
+            None => AgentStatus::Working,
+            Some(_) => AgentStatus::Idle,
+        };
+        AgentView {
+            key: crate::agents::AgentKey::Test(pane.into()),
+            test: Some(state.unwrap_or(CiState::Running)),
+            closable: true,
+            check: true,
+            ..agent(pane, status, None)
+        }
+    }
+
+    #[test]
+    fn checks_fold_under_one_row_that_counts_them() {
+        use super::{ChecksPart, ChecksSummary, ChildRow, child_rows, row_count};
+        let (pass, fail) = (Some(CiState::Passed), Some(CiState::Failed));
+        let cards = vec![
+            check("c1", pass),
+            agent("a", AgentStatus::Working, None),
+            check("c2", fail),
+            check("c3", Some(CiState::Unknown)),
+            agent("b", AgentStatus::Idle, None),
+        ];
+        let sum = ChecksSummary::of(&cards).unwrap();
+        // The interrupted one counts in the total only.
+        assert_eq!((sum.total, sum.ran, sum.failed), (3, 2, 1));
+        assert_eq!(sum.mark, CiState::Failed);
+        assert_eq!(
+            sum.parts(true),
+            [
+                ("3".to_owned(), ChecksPart::Total),
+                ("2 ran".to_owned(), ChecksPart::Ran),
+                ("1 failed".to_owned(), ChecksPart::Failed),
+            ]
+        );
+        assert_eq!(sum.parts(false)[1].0, "2");
+        // Folded, one row among the agents', by its most pressing check,
+        // after the rows as pressing.
+        assert_eq!(
+            child_rows(&cards, false),
+            [ChildRow::Card(1), ChildRow::Card(4), ChildRow::Checks]
+        );
+        assert_eq!(row_count(&cards), 3);
+        // Open, its checks follow it as given.
+        let open = child_rows(&cards, true);
+        assert_eq!(
+            open[2..],
+            [
+                ChildRow::Checks,
+                ChildRow::Card(0),
+                ChildRow::Card(2),
+                ChildRow::Card(3)
+            ]
+        );
+        // A check running puts it with the working ones, spinning.
+        let mut running = cards.clone();
+        running[0] = check("c1", None);
+        let sum = ChecksSummary::of(&running).unwrap();
+        assert_eq!(
+            (sum.mark, sum.status),
+            (CiState::Running, AgentStatus::Working)
+        );
+        assert_eq!(child_rows(&running, false)[1], ChildRow::Checks);
+        assert_eq!(sum.parts(true).len(), 3);
+        // All passed: no failed part.
+        let green = vec![check("c1", pass)];
+        let sum = ChecksSummary::of(&green).unwrap();
+        assert_eq!((sum.mark, sum.parts(true).len()), (CiState::Passed, 2));
+        assert_eq!(ChecksSummary::of(&cards[1..2]), None);
+
+        let workspaces = vec![workspace("gerdr", None, None), workspace("~", None, None)];
+        let layout = sidebar_layout(&workspaces, std::slice::from_ref(&cards), 240);
+        let row = layout.checks[0].unwrap();
+        assert_eq!(layout.checks[1], None);
+        assert_eq!(layout.cards[0].len(), 2);
+        assert_eq!(layout.hit(mid(row)), Some(SidebarHit::Checks(0)));
+        let fold = super::checks_fold(row);
+        assert_eq!(layout.hit(mid(fold)), Some(SidebarHit::ChecksFold(0)));
+        assert_eq!(SidebarHit::ChecksFold(0).pill(), SidebarHit::Checks(0));
+        let mut open = workspaces.clone();
+        open[0].checks_open = true;
+        let layout = sidebar_layout(&open, &[cards], 240);
+        assert_eq!(layout.cards[0].len(), 5);
+        let (_, first) = layout.cards[0].iter().find(|(k, _)| *k == 0).unwrap();
+        assert!(first.loc.y > layout.checks[0].unwrap().loc.y);
     }
 
     #[test]

@@ -339,6 +339,9 @@ pub enum Action {
     /// The focused agent pane shown as a chat, or its screen again (see
     /// `chat`).
     ToggleChat,
+    /// Open the menu of the active workspace's Checks group (see
+    /// `Gerdr::checks_menu_key`).
+    ChecksMenu,
     /// Open the stats panel on the features' AI work, or close it again.
     AiStats,
     /// Open the shown project's settings panel, or close it again (see

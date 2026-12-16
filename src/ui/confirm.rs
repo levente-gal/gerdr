@@ -51,6 +51,9 @@ pub enum Then {
     FreshOnMachine(String, String, crate::feature::Stage),
     /// Close the agent of this card (see `Gerdr::close_agent`).
     CloseAgent(AgentKey),
+    /// Dismiss these checks' cards, closing the panes of those still
+    /// running (see `Gerdr::dismiss_checks`).
+    DismissChecks(Vec<AgentKey>),
     /// Close this pane of the active tab (see `Gerdr::close_pane`).
     ClosePane(u32),
     /// Close the tab of the active workspace holding these panes (see
@@ -439,6 +442,23 @@ fn close_question(card: &AgentView) -> (String, String) {
     (title, body.to_owned())
 }
 
+/// What a confirm dialog about dismissing a Checks group's `total` checks,
+/// of which `running` still run, says: its title and the line under it.
+fn dismiss_checks_question(total: usize, running: &[String]) -> (String, String) {
+    let title = match total {
+        1 => "Dismiss the check?".to_owned(),
+        n => format!("Dismiss all {n} checks?"),
+    };
+    let body = match running {
+        [one] => format!("\u{201c}{one}\u{201d} is still running: dismissing it closes its pane"),
+        _ => format!(
+            "{} checks are still running: dismissing them closes their panes",
+            running.len()
+        ),
+    };
+    (title, body)
+}
+
 /// What the old agent tabs dialog calls the unnamed tab of `card`: its
 /// agent and what it was on ("claude · Fix dark mode toggle").
 fn unnamed_agent_tab(card: &AgentView) -> String {
@@ -680,6 +700,7 @@ mod tests {
             icon: crate::agents::icons::AgentIcon::Claude,
             paused: false,
             turn: false,
+            check: false,
         };
         let (title, body) = close_question(&card);
         assert_eq!(title, "Close \u{201c}claude\u{201d}?");

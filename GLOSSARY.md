@@ -104,6 +104,9 @@ _Avoid_: project config, workflow settings.
 **Side**: a workspace a user opens beside a project that isn't the project's: gerdr's own repository, `~`, the Cursor app, anything else of the user's. Shown under the sidebar's Sides heading: one the user moved there (Move to sides), else, when the home holds a shared file, the Cursor app or one whose folder is outside the home; Move to project keeps one out. Never in the shared project file.
 _Avoid_: extra workspace, scratch workspace.
 
+**Checks group**: the sidebar row holding a workspace's Verify check cards, folded by default: "Checks", then how many there are, how many ran (green) and failed (red), with a spinner while any runs or waits. Its chevron folds it (kept in the workspace's record); a click, or Prefix then Alt+Shift+V, opens its menu: each check to show or dismiss, and Dismiss all. Cards of test commands the user ran stay loose. `chrome::sidebar::ChecksSummary` counts it.
+_Avoid_: check run list, test group, verify group.
+
 **Clone missing repos**: cloning the shared project file's `[[repo]]` entries not yet under the home, each in a terminal of a Clone tab, then running the project's `workflow.setup` commands for that folder; once all are done, the workspaces in the cloned folders open. Offered by Share and by the warning naming a workspace whose folder is missing, and for a project cloned from its home's url; it always asks first, listing each repo's url and setup commands, and asks again if they changed before the yes.
 _Avoid_: fetch repos, checkout.
 

@@ -1739,6 +1739,7 @@ impl Gerdr {
             side: None,
             restart_choices: Vec::new(),
             unopened: false,
+            checks_open: false,
         });
         self.projects.save();
         id
@@ -4350,6 +4351,7 @@ impl Gerdr {
             Action::Scrollback if self.is_open(Overlay::Scrollback) => self.close_scrollback(),
             Action::Scrollback => self.open_focused_scrollback(),
             Action::ToggleChat => self.toggle_chat(),
+            Action::ChecksMenu => self.checks_menu_key(),
             Action::AiStats => self.toggle_ai_stats(),
             Action::ProjectSettings => self.toggle_project_settings(None),
             Action::Criteria => self.toggle_criteria_keys(),
@@ -5741,6 +5743,7 @@ impl Gerdr {
                 view.folded = self
                     .workspace_folded(w)
                     .unwrap_or_else(|| w != self.active_workspace && view.is_quiet());
+                view.checks_open = self.checks_open(w);
                 (view, tabs)
             })
             .collect()

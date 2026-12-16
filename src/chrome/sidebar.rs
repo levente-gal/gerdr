@@ -9,7 +9,8 @@
 //! is blocked. Under it, unless folded: a line per worktree that needs a
 //! look (a few at most), a flat row per agent (the most pressing first:
 //! its status mark, its name or kind, what it is on, a line per subagent
-//! that runs), a "+N more" line listing the chats it counts when clicked,
+//! that runs; Verify's checks under one Checks group row among them, see
+//! `ChecksSummary`), a "+N more" line listing the chats it counts when clicked,
 //! then the CI and pull requests of its folder's repository, green or
 //! not: a line per group, each a label and a chip per branch or pull
 //! request, and a count of the other pull requests. Folded, the CI is one
@@ -184,6 +185,9 @@ fn section_title() -> i32 {
     line(small_font_size(), 13)
 }
 const FEATURES_LABEL: &str = "Features";
+/// What a Checks group's row is called, and what goes between its counts.
+pub const CHECKS_LABEL: &str = "Checks";
+const CHECKS_SEP: &str = " · ";
 const SIDES_LABEL: &str = "Sides";
 /// How big the "+" on the rule is, the room the rule leaves it each side,
 /// and how far past it each way a click still lands on it.
@@ -305,7 +309,8 @@ fn header_status_mark(slot: Rect) -> Rect {
 
 /// Where the blinking dots of `view` go, laid out (and scrolled) as
 /// `layout` on a sidebar `height` high: one per agent row at work (in a
-/// workspace or the "Needs you" list), per running CI chip, per header
+/// workspace or the "Needs you" list), per Checks group with a check
+/// running or waiting, per running CI chip, per header
 /// whose CI runs or whose status is working. None on a row scrolled
 /// under the header or past the bottom.
 pub fn sidebar_blinkers(view: &SidebarView, layout: &SidebarLayout, height: i32) -> Vec<Rect> {
@@ -337,6 +342,11 @@ pub fn sidebar_blinkers(view: &SidebarView, layout: &SidebarLayout, height: i32)
             dots.push(centred_dot(header_ci_icon(mark)));
         }
         let cards = view.agents.get(i).map_or(&[][..], |cards| cards.as_slice());
+        if let Some(Some(group)) = layout.checks.get(i)
+            && ChecksSummary::of(cards).is_some_and(|c| c.mark == CiState::Running)
+        {
+            dots.push(agent_dot(*group, view.state.density));
+        }
         if let Some(slot) = row.chip
             && ws.status == Some(AgentStatus::Working)
             && blocked_count(cards) == 0
@@ -424,6 +434,9 @@ pub struct AgentView {
     /// A stage or retro agent whose turn is the user's, as its card says:
     /// shown as blocked, but nothing was asked (see `stage_turn_at`).
     pub turn: bool,
+    /// A Verify check's card: it goes under its workspace's Checks group
+    /// (see `ChecksSummary`), not among the agent rows.
+    pub check: bool,
 }
 
 /// A subagent on its parent's row: what it is on, and the agent a click
@@ -504,6 +517,7 @@ impl AgentView {
             icon: AgentIcon::from_info(info),
             paused: false,
             turn: false,
+            check: false,
         }
     }
 
@@ -566,6 +580,7 @@ impl AgentView {
             icon: AgentIcon::Cursor,
             paused: false,
             turn: false,
+            check: false,
         }
     }
 
@@ -796,6 +811,8 @@ pub struct WorkspaceView {
     pub feature: Option<super::FeatureCard>,
     /// Whether it is one of the project's sides: under the Sides heading.
     pub side: bool,
+    /// Whether its Checks group shows its checks (unfolded by hand).
+    pub checks_open: bool,
 }
 
 impl WorkspaceView {
@@ -912,6 +929,112 @@ pub fn card_order(cards: &[AgentView]) -> Vec<usize> {
     let mut order: Vec<usize> = (0..cards.len()).collect();
     order.sort_by_key(|i| std::cmp::Reverse(urgency(cards[*i].status)));
     order
+}
+
+/// What a workspace's Checks group says of its Verify checks (the cards
+/// marked `check`): how many it holds, how many ran (passed or failed;
+/// an interrupted one is in the total only) and failed, its mark, and the
+/// most pressing status among them, which it sorts by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ChecksSummary {
+    pub total: usize,
+    pub ran: usize,
+    pub failed: usize,
+    /// Running while any of them runs or waits; else failed, interrupted
+    /// (unknown), passed: the worst there.
+    pub mark: CiState,
+    pub status: AgentStatus,
+}
+
+impl ChecksSummary {
+    /// That of `cards`, while any is a check.
+    pub fn of(cards: &[AgentView]) -> Option<Self> {
+        let checks: Vec<&AgentView> = cards.iter().filter(|c| c.check).collect();
+        let status = checks
+            .iter()
+            .map(|c| c.status)
+            .max_by_key(|s| urgency(*s))?;
+        let count = |s: CiState| checks.iter().filter(|c| c.test == Some(s)).count();
+        let (passed, failed) = (count(CiState::Passed), count(CiState::Failed));
+        let mark = if checks.iter().any(|c| c.status == AgentStatus::Working) {
+            CiState::Running
+        } else if failed > 0 {
+            CiState::Failed
+        } else if passed < checks.len() {
+            CiState::Unknown
+        } else {
+            CiState::Passed
+        };
+        Some(Self {
+            total: checks.len(),
+            ran: passed + failed,
+            failed,
+            mark,
+            status,
+        })
+    }
+
+    /// What its row says after "Checks", as (text, how it is coloured)
+    /// parts: `wordy` with "ran" and "failed", else the numbers alone.
+    pub fn parts(&self, wordy: bool) -> Vec<(String, ChecksPart)> {
+        let word = |n: usize, w: &str| match wordy {
+            true => format!("{n} {w}"),
+            false => n.to_string(),
+        };
+        let mut parts = vec![
+            (self.total.to_string(), ChecksPart::Total),
+            (word(self.ran, "ran"), ChecksPart::Ran),
+        ];
+        if self.failed > 0 {
+            parts.push((word(self.failed, "failed"), ChecksPart::Failed));
+        }
+        parts
+    }
+}
+
+/// A part of a Checks group's counts, by its colour: muted, the success
+/// colour, the error colour.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChecksPart {
+    Total,
+    Ran,
+    Failed,
+}
+
+/// A row under a workspace's header.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChildRow {
+    /// Agent `k` as the data lists them.
+    Card(usize),
+    /// The Checks group's own row.
+    Checks,
+}
+
+/// The rows under a workspace's header showing `cards`: the agent rows as
+/// `card_order` has them, its checks' cards left out; the Checks group's
+/// row among them by its most pressing check (after the rows as pressing),
+/// and while `open` its checks after it, as `cards` lists them.
+pub fn child_rows(cards: &[AgentView], open: bool) -> Vec<ChildRow> {
+    let loose = card_order(cards).into_iter().filter(|k| !cards[*k].check);
+    let mut rows: Vec<ChildRow> = loose.map(ChildRow::Card).collect();
+    let Some(checks) = ChecksSummary::of(cards) else {
+        return rows;
+    };
+    let at = rows
+        .iter()
+        .position(|r| matches!(r, ChildRow::Card(k) if urgency(cards[*k].status) < urgency(checks.status)))
+        .unwrap_or(rows.len());
+    let members = (0..cards.len()).filter(|k| open && cards[*k].check);
+    let group = std::iter::once(ChildRow::Checks).chain(members.map(ChildRow::Card));
+    rows.splice(at..at, group);
+    rows
+}
+
+/// How many rows `cards` take under a folded workspace's header, as its
+/// count says: the Checks group counts as one.
+pub fn row_count(cards: &[AgentView]) -> usize {
+    let loose = cards.iter().filter(|c| !c.check).count();
+    loose + usize::from(loose < cards.len())
 }
 
 /// How many of `cards` are blocked.
@@ -1286,6 +1409,9 @@ pub struct SidebarLayout {
     /// Per workspace, the "+N more" line after its agent rows, if it has
     /// one.
     pub more: Vec<Option<Rect>>,
+    /// Per workspace, its Checks group's row, if it has checks and shows
+    /// what is under its header.
+    pub checks: Vec<Option<Rect>>,
     /// Per workspace, its GitHub section, if it shows one.
     pub ci: Vec<Option<CiLayout>>,
     /// Per workspace, all it takes: its header, what is under it and the
@@ -1317,6 +1443,12 @@ pub fn card_close(row: Rect, density: Density) -> Rect {
         (row.loc.x + row.size.w - CLOSE_SLOT, row.loc.y).into(),
         (CLOSE_SLOT, agent_row(density)).into(),
     )
+}
+
+/// Where the chevron folding a Checks group's row at `row` sits: where
+/// an agent row's icon is, from the row's start.
+pub fn checks_fold(row: Rect) -> Rect {
+    Rectangle::new(row.loc, (AGENT_ICON_X + AGENT_ICON, row.size.h).into())
 }
 
 /// What is under a point of the sidebar.
@@ -1362,6 +1494,10 @@ pub enum SidebarHit {
     Inbox(usize, usize),
     /// The "+N more" line after workspace `i`'s agent rows.
     More(usize),
+    /// Workspace `i`'s Checks group: its row off its chevron (its menu),
+    /// and its chevron (folds it).
+    Checks(usize),
+    ChecksFold(usize),
     /// The "Features" heading: it opens the feature panel.
     FeaturesTitle,
     /// The "+" on the Features section's rule: it starts a feature.
@@ -1415,6 +1551,7 @@ impl SidebarHit {
             (Some(i), _) => Self::Row(i),
             (None, Self::CardClose(i, k)) => Self::Card(i, k),
             (None, Self::FeatureDot(n, _)) => Self::Feature(n),
+            (None, Self::ChecksFold(i)) => Self::Checks(i),
             (None, _) => self,
         }
     }
@@ -1484,6 +1621,14 @@ impl SidebarLayout {
             if let Some((k, _)) = cards.iter().find(|(_, rect)| inside(*rect)) {
                 return Some(SidebarHit::Card(i, *k));
             }
+        }
+        if let Some((i, row)) =
+            (self.checks.iter().enumerate()).find_map(|(i, r)| Some((i, r.filter(|r| inside(*r))?)))
+        {
+            return Some(match inside(checks_fold(row)) {
+                true => SidebarHit::ChecksFold(i),
+                false => SidebarHit::Checks(i),
+            });
         }
         if let Some(i) = self.more.iter().position(|m| m.is_some_and(inside)) {
             return Some(SidebarHit::More(i));

@@ -46,6 +46,7 @@ pub(crate) fn project(dirs: &[&Path]) -> Project {
             side: None,
             restart_choices: Vec::new(),
             unopened: false,
+            checks_open: false,
         })
         .collect();
     Project {

@@ -31,13 +31,19 @@ impl Gerdr {
     }
 
     /// Any press at `pos` while the menu is open: an enabled item runs,
-    /// anything else just closes the menu. The press goes no further.
+    /// its "×" end its "×" (the menu staying open), anything else just
+    /// closes the menu. The press goes no further.
     pub fn menu_press(&mut self, pos: Point<f64, Logical>) {
         let at = self.menu_item_at(pos);
-        let picked = self.ui.overlays.context_menu.as_ref().and_then(|menu| {
-            let item = menu.items().get(at?)?;
-            item.enabled.then(|| item.action.clone())
-        });
+        let rect = at.and_then(|at| self.menu_drawn()?.1.get(at).copied());
+        let item = (self.ui.overlays.context_menu.as_ref())
+            .and_then(|menu| menu.items().get(at?).filter(|item| item.enabled).cloned());
+        if let (Some(remove), Some(rect)) = (item.as_ref().and_then(|i| i.remove.clone()), rect)
+            && on_remove(rect, pos)
+        {
+            return self.menu_action(remove);
+        }
+        let picked = item.map(|item| item.action);
         self.close_menu();
         if let Some(action) = picked {
             self.menu_action(action);
@@ -45,10 +51,12 @@ impl Gerdr {
     }
 
     /// A key while the menu is open: the arrows, Home and End walk it,
-    /// Enter picks, Esc closes. Whether the key was the menu's: with one
-    /// open every key is, and any other only closes it, so a key meant
-    /// for the menu never reaches the app under it.
-    pub fn menu_key(&mut self, sym: Keysym) -> bool {
+    /// Enter picks, Del does the picked row's "×" (the menu stays open),
+    /// Shift+Del picks the row taking everything away, Esc closes.
+    /// Whether the key was the menu's: with one open every key is, and
+    /// any other only closes it, so a key meant for the menu never
+    /// reaches the app under it.
+    pub fn menu_key(&mut self, shift: bool, sym: Keysym) -> bool {
         let Some(menu) = self.ui.overlays.context_menu.as_mut() else {
             return false;
         };
@@ -65,6 +73,17 @@ impl Gerdr {
                 let picked = menu.pick();
                 self.close_menu();
                 if let Some(action) = picked {
+                    self.menu_action(action);
+                }
+            }
+            Keysym::Delete | Keysym::KP_Delete if shift => {
+                if let Some(action) = menu.remove_all() {
+                    self.close_menu();
+                    self.menu_action(action);
+                }
+            }
+            Keysym::Delete | Keysym::KP_Delete => {
+                if let Some(action) = menu.remove() {
                     self.menu_action(action);
                 }
             }
@@ -189,6 +208,9 @@ impl Gerdr {
                 self.fix_ship_problem(&project, &slug, true);
             }
             MenuAction::FoldAll(folded) => self.fold_all(folded),
+            MenuAction::FoldChecks(w) => self.fold_checks(w),
+            MenuAction::DismissChecks(w) => self.dismiss_checks(w),
+            MenuAction::DismissCheck(w, key) => self.dismiss_check(w, &key),
             MenuAction::SwitchTab(w, t) => {
                 self.switch_workspace(w);
                 self.switch_tab(t);
@@ -396,11 +418,11 @@ impl crate::overlay::Popup for MenuPopup {
     fn key(
         &self,
         g: &mut Gerdr,
-        _mods: &crate::keys::ModifiersState,
+        mods: &crate::keys::ModifiersState,
         sym: Keysym,
         _typed: Keysym,
     ) -> Option<crate::overlay::Later> {
-        g.menu_key(sym);
+        g.menu_key(mods.shift, sym);
         None
     }
 

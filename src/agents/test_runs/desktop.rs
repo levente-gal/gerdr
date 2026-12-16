@@ -44,7 +44,8 @@ impl Gerdr {
                 .is_some_and(|(w, t)| self.is_visible(w, t))
     }
 
-    /// The cards of the test runs in workspace `ws`, by tab.
+    /// The cards of the test runs in workspace `ws`, by tab; Verify's
+    /// checks last, as the config lists them.
     pub(crate) fn test_cards(&self, ws: &Workspace) -> Vec<AgentView> {
         let Some(id) = ws.herdr_id() else {
             return Vec::new();
@@ -60,7 +61,10 @@ impl Gerdr {
             .filter(|r| r.workspace_id == id)
             .map(|r| (tab_of(&r.pane_id), r))
             .collect();
-        runs.sort_by_key(|(tab, _)| tab.unwrap_or(usize::MAX));
+        runs.sort_by_key(|(tab, r)| match r.check {
+            Some(_) => (true, 0),
+            None => (false, tab.unwrap_or(usize::MAX)),
+        });
         runs.into_iter().map(|(_, r)| r.view()).collect()
     }
 
@@ -208,5 +212,15 @@ impl Gerdr {
                 None => self.test_runs.push(run),
             }
         }
+        // The Checks group lists them as the config does; the user's own
+        // runs keep their order, after them.
+        let rank = |r: &TestRun| {
+            let pane = Some(r.pane_id.as_str());
+            (r.check.is_some())
+                .then(|| rows.iter().position(|(_, row)| row.pane.as_deref() == pane))
+                .flatten()
+                .unwrap_or(usize::MAX)
+        };
+        self.test_runs.sort_by_cached_key(rank);
     }
 }
