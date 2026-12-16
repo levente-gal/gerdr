@@ -190,6 +190,16 @@ struct Listed {
 /// A command, and how it does if it was started.
 type Standing = (Listed, Option<(Run, Now)>);
 
+/// What to say of the commands a start of `only`, or of all Start starts,
+/// leaves be because a terminal of their own runs them.
+fn in_terminals(all: &[Standing], only: Option<&str>) -> Vec<String> {
+    (all.iter())
+        .filter(|(l, _)| l.elsewhere && only.map_or(l.on, |id| l.id == id))
+        .map(|(l, _)| &l.command)
+        .map(|c| format!("{c} runs in a terminal already: stop it there first"))
+        .collect()
+}
+
 fn listed(run: &BTreeMap<String, Vec<String>>) -> Vec<Listed> {
     let mut all: Vec<Listed> = Vec::new();
     for (repo, commands) in run {
@@ -778,12 +788,13 @@ impl Worker {
             .filter(|s| !up(s) && only.map_or(s.0.on, |id| s.0.id == id))
             .map(|(l, _)| l)
             .collect();
-        // Asked by name, one a terminal runs isn't passed over in silence.
-        if let Some((l, _)) = (all.iter()).find(|(l, _)| l.elsewhere && only == Some(l.id.as_str())) {
-            return Err(format!("{} runs in a terminal already: stop it there first", l.command));
-        }
+        // Ones a terminal runs aren't passed over in silence.
+        let mut problems = in_terminals(&all, only);
         if wanted.is_empty() {
-            return Ok(());
+            return match problems.is_empty() {
+                true => Ok(()),
+                false => Err(problems.join(" · ")),
+            };
         }
         // The commands a yes trusted, not ones changed since it.
         if !super::trust::trusted(&project) {
@@ -800,7 +811,6 @@ impl Worker {
             .map_err(|why| format!("The start commands failed: {why}"))?;
         }
         let repos = crate::features::project_root(&project)?;
-        let mut problems = Vec::new();
         let mut preps = Vec::new();
         let mut consoles = Consoles::open(&project.session, &display)?;
         for l in wanted {
@@ -1276,6 +1286,20 @@ mod tests {
             on: true,
             elsewhere: false,
         }
+    }
+
+    #[test]
+    fn a_start_names_the_asked_commands_a_terminal_runs() {
+        let mut api = one("api", "./runlocal.sh");
+        api.elsewhere = true;
+        let mut off = one("api", "make docs");
+        (off.on, off.elsewhere) = (false, true);
+        let web = one("web", "npm start");
+        let all = vec![(api.clone(), None), (off.clone(), None), (web.clone(), None)];
+        let said = |only| super::in_terminals(&all, only);
+        assert_eq!(said(None), ["./runlocal.sh runs in a terminal already: stop it there first"]);
+        assert_eq!(said(Some(&off.id)), ["make docs runs in a terminal already: stop it there first"]);
+        assert!(said(Some(&web.id)).is_empty());
     }
 
     #[test]
