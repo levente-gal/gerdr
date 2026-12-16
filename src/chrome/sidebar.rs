@@ -1130,6 +1130,9 @@ pub struct SidebarState {
     pub cards: Vec<Vec<CardState>>,
     /// Per workspace, its GitHub section.
     pub ci: Vec<CiCardState>,
+    /// Per workspace, its Checks group's row: its hover and whether the
+    /// pointer is on its "×".
+    pub checks: Vec<CardState>,
     /// The hover alpha of each row of the "Needs you" list, as
     /// `inbox_order` lists them.
     pub inbox: Vec<u8>,
@@ -1183,6 +1186,10 @@ impl SidebarState {
 
     fn ci(&self, i: usize) -> CiCardState {
         self.ci.get(i).cloned().unwrap_or_default()
+    }
+
+    fn checks(&self, i: usize) -> CardState {
+        self.checks.get(i).copied().unwrap_or_default()
     }
 
     fn inbox(&self, n: usize) -> u8 {
@@ -1445,6 +1452,15 @@ pub fn card_close(row: Rect, density: Density) -> Rect {
     )
 }
 
+/// Where the "×" dismissing a Checks group's checks sits on its row at
+/// `row`: where an agent row's is.
+pub fn checks_close(row: Rect) -> Rect {
+    Rectangle::new(
+        (row.loc.x + row.size.w - CLOSE_SLOT, row.loc.y).into(),
+        (CLOSE_SLOT, row.size.h).into(),
+    )
+}
+
 /// Where the chevron folding a Checks group's row at `row` sits: where
 /// an agent row's icon is, from the row's start.
 pub fn checks_fold(row: Rect) -> Rect {
@@ -1494,10 +1510,11 @@ pub enum SidebarHit {
     Inbox(usize, usize),
     /// The "+N more" line after workspace `i`'s agent rows.
     More(usize),
-    /// Workspace `i`'s Checks group: its row off its chevron (its menu),
-    /// and its chevron (folds it).
+    /// Workspace `i`'s Checks group: its row off its chevron and "×" (its
+    /// menu), its chevron (folds it) and its "×" (dismisses them all).
     Checks(usize),
     ChecksFold(usize),
+    ChecksClose(usize),
     /// The "Features" heading: it opens the feature panel.
     FeaturesTitle,
     /// The "+" on the Features section's rule: it starts a feature.
@@ -1551,7 +1568,7 @@ impl SidebarHit {
             (Some(i), _) => Self::Row(i),
             (None, Self::CardClose(i, k)) => Self::Card(i, k),
             (None, Self::FeatureDot(n, _)) => Self::Feature(n),
-            (None, Self::ChecksFold(i)) => Self::Checks(i),
+            (None, Self::ChecksFold(i) | Self::ChecksClose(i)) => Self::Checks(i),
             (None, _) => self,
         }
     }
@@ -1625,9 +1642,10 @@ impl SidebarLayout {
         if let Some((i, row)) =
             (self.checks.iter().enumerate()).find_map(|(i, r)| Some((i, r.filter(|r| inside(*r))?)))
         {
-            return Some(match inside(checks_fold(row)) {
-                true => SidebarHit::ChecksFold(i),
-                false => SidebarHit::Checks(i),
+            return Some(match (inside(checks_fold(row)), inside(checks_close(row))) {
+                (true, _) => SidebarHit::ChecksFold(i),
+                (_, true) => SidebarHit::ChecksClose(i),
+                _ => SidebarHit::Checks(i),
             });
         }
         if let Some(i) = self.more.iter().position(|m| m.is_some_and(inside)) {
@@ -2021,6 +2039,7 @@ struct BlockKey {
     row: RowState,
     states: Vec<CardState>,
     ci: CiCardState,
+    checks: CardState,
     rename: Option<Line>,
     density: Density,
     width: i32,
@@ -2043,6 +2062,7 @@ impl BlockKey {
                 rows: vec![self.row],
                 cards: vec![self.states.clone()],
                 ci: vec![self.ci.clone()],
+                checks: vec![self.checks],
                 rename: self.rename.clone().map(|line| (0, line)),
                 ..SidebarState::default()
             },

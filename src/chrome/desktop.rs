@@ -1328,7 +1328,9 @@ pub(super) fn hit_rects(
         }
         base.extend(sidebar.cards.iter().flatten().map(|(_, rect)| *rect));
         let checks = sidebar.checks.iter().flatten();
-        base.extend(checks.flat_map(|row| [*row, super::checks_fold(*row)]));
+        base.extend(checks.flat_map(|row| {
+            [*row, super::checks_fold(*row), super::checks_close(*row)]
+        }));
         base.extend(sidebar.inbox_title);
         base.extend(sidebar.inbox.iter().map(|(_, _, rect)| *rect));
         base.extend(sidebar.features_title);
