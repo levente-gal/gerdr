@@ -1456,6 +1456,7 @@ impl crate::flow::view::View {
             PanelOutcome::MakeFindingFixes => vec![Act::FindingsGo { unplanned: true }],
             PanelOutcome::ResendFixes => vec![Act::FixesGo {
                 go: crate::features::stages::fix::Go::Again,
+                fresh: None,
             }],
             PanelOutcome::MakeFixes => match self.fixes_refusal(project, slug) {
                 Some(why) => return WebPress::Refused(why),

@@ -115,6 +115,8 @@ pub enum Go {
 /// Why a round's work starts a fresh Build agent rather than going to the
 /// one there, for the log.
 const NEW_ROUND: &str = "each fix round gets a fresh Build agent";
+/// The same, when the user picked a fresh one for the fixes of a plan.
+const PICKED_FRESH: &str = "the user picked a fresh agent for the fixes";
 
 /// Whether fixes go to `feature`'s Build agent as it is: one open while the
 /// user keeps the agent (`fresh_fixes` off), else only the one its open or
@@ -1010,8 +1012,9 @@ impl crate::flow::engine::Engine {
 
     /// Tell the Build agent of feature `slug`, or a fresh one, to make the
     /// fixes of its plan: the log says `why` and which of them got them.
+    /// `fresh`: a fresh one, as the user picked (`ask_fixes_agent`).
     /// Whether it went; if not it said why and changed nothing.
-    pub(crate) fn send_fixes(&mut self, project: &str, slug: &str, why: &str) -> bool {
+    pub(crate) fn send_fixes(&mut self, project: &str, slug: &str, why: &str, fresh: bool) -> bool {
         let Some(feature) = self.feature(project, slug).cloned() else {
             return false;
         };
@@ -1048,12 +1051,12 @@ impl crate::flow::engine::Engine {
         if round.is_some_and(|r| r.trail.unplanned) {
             values.insert("fixes.unplanned".into(), "yes".into());
         }
-        let sent = if own_agent(&feature) {
-            prompts::render_builtin("fix-go", &values)
+        let sent = match (fresh, own_agent(&feature)) {
+            (true, _) => Err(PICKED_FRESH.into()),
+            (false, true) => prompts::render_builtin("fix-go", &values)
                 .map_err(|e| e.to_string())
-                .and_then(|line| self.tell_build_agent(&feature, SendKind::FixGo, line.trim()))
-        } else {
-            Err(NEW_ROUND.into())
+                .and_then(|line| self.tell_build_agent(&feature, SendKind::FixGo, line.trim())),
+            (false, false) => Err(NEW_ROUND.into()),
         };
         let mut to = "the Build agent";
         if let Err(why) = sent {
@@ -1118,7 +1121,17 @@ impl crate::flow::engine::Engine {
         true
     }
 
-    pub(crate) fn fixes_go(&mut self, project: &str, slug: &str, go: Go) -> bool {
+    /// Send the fixes of feature `slug`'s round as `go` says. `fresh`: to a
+    /// fresh Build agent (`Some(true)`), as set (`Some(false)`), or as set
+    /// once the user is asked when the agent's context is full (`None`,
+    /// `ask_fixes_agent`). Whether they went; asking, they didn't yet.
+    pub(crate) fn fixes_go(
+        &mut self,
+        project: &str,
+        slug: &str,
+        go: Go,
+        fresh: Option<bool>,
+    ) -> bool {
         let Some(feature) = self.feature(project, slug).cloned() else {
             return false;
         };
@@ -1185,7 +1198,10 @@ impl crate::flow::engine::Engine {
             Go::Stopped | Go::Continue => "Fixes asked for again".to_owned(),
             Go::Again => format!("Fix round {n} sent again"),
         };
-        let went = self.send_fixes(project, slug, &why);
+        if fresh.is_none() && self.ask_fixes_agent(&feature, go) {
+            return false;
+        }
+        let went = self.send_fixes(project, slug, &why, fresh == Some(true));
         if went {
             self.fixes_went(project, slug, go);
         }
@@ -1290,20 +1306,61 @@ impl crate::flow::engine::Engine {
     /// of its last round again: the round's own agent makes them, or a fresh
     /// one. Whether it went; a refusal says why and changes nothing.
     pub(crate) fn make_fixes(&mut self, project: &str, slug: &str) -> bool {
-        self.fixes_go(project, slug, Go::Approved)
+        self.fixes_go(project, slug, Go::Approved, None)
     }
 
     /// The same for a round with no plan to approve, the one gerdr wrote
     /// waiting (`start_unplanned_fix_round`).
     pub(crate) fn make_unplanned_fixes(&mut self, project: &str, slug: &str) -> bool {
-        self.fixes_go(project, slug, Go::Unplanned)
+        // Its round just started, and asked then (`ask_fix_agent`).
+        self.fixes_go(project, slug, Go::Unplanned, Some(false))
     }
 
     /// Go on with the fixes of feature `slug`'s last round, from Build's
     /// Continue: what the agent wrote in as milestones goes as that round,
-    /// its ticks as they are.
-    pub(crate) fn continue_fixes(&mut self, project: &str, slug: &str) -> bool {
-        self.fixes_go(project, slug, Go::Continue)
+    /// its ticks as they are. `asked`: the user said so, and is asked if its
+    /// context is full; else it goes as set.
+    pub(crate) fn continue_fixes(&mut self, project: &str, slug: &str, asked: bool) -> bool {
+        let fresh = (!asked).then_some(false);
+        self.fixes_go(project, slug, Go::Continue, fresh)
+    }
+
+    /// Before the fixes of a plan go to `feature`'s Build agent that wrote it
+    /// (`go`), when its context is past `[fixes] fresh_above`, ask whether a
+    /// fresh one makes them: its plan is on disk. Whether it asked.
+    fn ask_fixes_agent(&mut self, feature: &Feature, go: Go) -> bool {
+        if !own_agent(feature) {
+            return false;
+        }
+        let context = (self.last_probe(&feature.project, &feature.slug))
+            .and_then(|p| p.context_of(feature, Stage::Build));
+        let limits = self.view.fixes;
+        // Kept or not for the rounds, the agent that planned makes the fixes.
+        let Some(AgentHint::Full(c)) = fix_round::agent_hint(false, context, limits) else {
+            return false;
+        };
+        let short = crate::ai_work::context::short;
+        let then = |fresh| {
+            let act = crate::flow::Act::FixesGo {
+                go,
+                fresh: Some(fresh),
+            };
+            crate::flow::button::Button::act(&feature.project, &feature.slug, act)
+        };
+        let ask = crate::flow::engine::AskUser {
+            title: "Make the fixes with a fresh agent?".to_owned(),
+            body: format!(
+                "The Build agent is at {}, past the {} set for fixes: a fresh one starts clean with the plan",
+                c.said(),
+                short(limits.fresh_above)
+            ),
+            other: Some(("Keep this agent".to_owned(), then(false))),
+            go: "Fresh agent".to_owned(),
+            then: then(true),
+        };
+        self.out
+            .push(crate::flow::engine::Effect::Ask(Box::new(ask)));
+        true
     }
 }
 
@@ -1436,7 +1493,7 @@ impl crate::flow::engine::Engine {
                         self.ask_fix_plan(project, slug);
                     }
                     Compact::Go => {
-                        if !self.send_fixes(project, slug, "Chat compacted") {
+                        if !self.send_fixes(project, slug, "Chat compacted", false) {
                             // It said why: they can go again from the plan.
                             self.fix_plan_waits_again(project, slug);
                         }
@@ -1646,6 +1703,56 @@ mod tests {
         assert!(own_agent(&f));
         f.last_fix_round = None;
         assert!(!own_agent(&f));
+    }
+
+    #[test]
+    #[cfg(feature = "desktop")]
+    fn a_full_agent_is_asked_before_it_makes_the_fixes_of_its_plan() {
+        use crate::{
+            ai_work::context::Context,
+            features::fixtures::{feature, in_round, repo},
+            flow::engine::{Effect, Engine, Fake},
+        };
+        let mut f = in_round(
+            feature("a", vec![repo("api", true)], 3),
+            Stage::Verify,
+            FixPhase::Ready,
+        );
+        let open = feature::agents::StageRun {
+            n: 4,
+            pane: Some("p1".into()),
+            ..Default::default()
+        };
+        f.runs.insert(Stage::Build, open);
+        let asks = |f: &Feature, used| {
+            let mut engine = Engine::new(Box::new(Fake::default()));
+            let key = (f.project.clone(), f.slug.clone());
+            (engine.view.features.all).insert(f.project.clone(), vec![f.clone()]);
+            let mut probe = crate::features::tests::probe(None);
+            let context = Context {
+                used,
+                window: Some(200_000),
+            };
+            probe.contexts.insert(Stage::Build, (4, context));
+            engine.view.features.took_probe(&key, probe);
+            let asked = engine.ask_fixes_agent(f, Go::Approved);
+            let ask = engine.out.iter().find_map(|e| match e {
+                Effect::Ask(ask) => Some(ask.title.clone()),
+                _ => None,
+            });
+            assert_eq!(asked, ask.is_some());
+            asked
+        };
+        // The plan grew it past 150k: asked; under, not.
+        assert!(asks(&f, 166_000));
+        assert!(!asks(&f, 149_999));
+        // Fresh agents each round: the round's own one planned, asked too.
+        f.fresh_fixes = true;
+        f.fix_round.as_mut().unwrap().trail.build_run = Some(4);
+        assert!(asks(&f, 166_000));
+        // The fixes go to a fresh one anyway: nothing to ask.
+        f.fix_round.as_mut().unwrap().trail.build_run = None;
+        assert!(!asks(&f, 166_000));
     }
 
     #[test]

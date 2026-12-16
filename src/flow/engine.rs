@@ -1137,7 +1137,7 @@ impl Engine {
             Act::MakeVerifyFixes => self.make_verify_fixes(p, s),
             Act::MakeFixes => return json!(self.make_fixes(p, s)),
             Act::FixPlanSendBack { comments } => self.fix_plan_send_back(p, s, comments),
-            Act::FixesGo { go } => return json!(self.fixes_go(p, s, go)),
+            Act::FixesGo { go, fresh } => return json!(self.fixes_go(p, s, go, fresh)),
             Act::DropFixPlan => self.drop_fix_plan(p, s),
             Act::AskFixPlan => self.ask_fix_plan(p, s),
             Act::KeepComments => return json!(self.keep_comments(p, s)),

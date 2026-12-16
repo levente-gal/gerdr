@@ -210,7 +210,7 @@ fn sent(id: &str, path: &str, text: &str) -> Comment {
     }
 }
 
-fn probe(ship: Option<ShipCheck>) -> Probe {
+pub(crate) fn probe(ship: Option<ShipCheck>) -> Probe {
     Probe {
         reading: Ok(Reading {
             patch: "p1".into(),

@@ -972,7 +972,7 @@ impl crate::flow::engine::Engine {
             && feature.last_fix_round.is_some()
             && planned_milestones(&values).is_some_and(|n| stop.done as usize >= n)
         {
-            self.continue_fixes(project, slug);
+            self.continue_fixes(project, slug, asked);
             return;
         }
         let alive = run.agent_key().is_some() && self.stage_run_state(project, &run).1;
