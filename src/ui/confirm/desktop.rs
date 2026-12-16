@@ -604,6 +604,12 @@ impl Gerdr {
                 fresh,
                 again,
             } => self.fix_agent_picked(&project, &slug, fresh, again),
+            Then::FixesGo {
+                project,
+                slug,
+                go,
+                fresh,
+            } => self.fixes_agent_picked(&project, &slug, go, fresh),
             Then::AllowChatPlan { pane_id, item_id } => {
                 self.allow_chat_plan_now(&pane_id, &item_id)
             }

@@ -222,6 +222,14 @@ pub enum Then {
         fresh: bool,
         again: crate::features::stages::fix::FixStart,
     },
+    /// Send this feature's fixes as `go` says, to a fresh Build agent or to
+    /// the one that planned them (`fresh`) (see `Gerdr::fixes_agent_picked`).
+    FixesGo {
+        project: String,
+        slug: String,
+        go: crate::features::stages::fix::Go,
+        fresh: bool,
+    },
     /// Allow the plan of this chat item its pane's agent waits on, its
     /// review comments deleted unsent (see `Gerdr::allow_chat_plan_now`).
     AllowChatPlan { pane_id: String, item_id: String },
@@ -331,6 +339,7 @@ impl Then {
                 | Then::FixHere { .. }
                 | Then::MakeFixes { .. }
                 | Then::FixAgent { .. }
+                | Then::FixesGo { .. }
                 | Then::ApproveStage { .. }
                 | Then::AllowChatPlan { .. }
                 | Then::ReopenStage { .. }

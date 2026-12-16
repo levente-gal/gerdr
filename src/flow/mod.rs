@@ -299,9 +299,11 @@ pub enum Act {
     FixPlanSendBack {
         comments: String,
     },
-    /// Answers whether they went.
+    /// Answers whether they went. `fresh`: see `Engine::fixes_go`.
     FixesGo {
         go: Go,
+        #[serde(default)]
+        fresh: Option<bool>,
     },
     DropFixPlan,
     AskFixPlan,

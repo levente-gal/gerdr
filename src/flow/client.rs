@@ -625,7 +625,7 @@ fn menu_action(button: super::button::Button) -> Option<MenuAction> {
 }
 
 /// What a flow ask's button does on this desktop: none but the fix
-/// agent's pick is asked.
+/// agent's picks are asked.
 fn ask_then(button: super::button::Button) -> Option<crate::ui::confirm::Then> {
     match button {
         super::button::Button::FixAgent {
@@ -638,6 +638,20 @@ fn ask_then(button: super::button::Button) -> Option<crate::ui::confirm::Then> {
             slug,
             fresh,
             again,
+        }),
+        super::button::Button::Act {
+            project,
+            slug,
+            act:
+                super::Act::FixesGo {
+                    go,
+                    fresh: Some(fresh),
+                },
+        } => Some(crate::ui::confirm::Then::FixesGo {
+            project,
+            slug,
+            go,
+            fresh,
         }),
         other => {
             tracing::warn!("flow: asking {other:?} isn't done here");
