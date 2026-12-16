@@ -38,10 +38,10 @@ impl Gerdr {
         (!project.workflow.run.is_empty()).then_some(id)
     }
 
-    /// The command whose pane is herdr pane `pane`: the project and the
-    /// command's id. The pane it ran in last, else the one the shared file
-    /// gives it.
-    pub(crate) fn run_of_pane(&mut self, pane: &str) -> Option<(String, String)> {
+    /// The command whose pane is herdr pane `pane`: the project, the
+    /// command's id and whether it runs. The pane it ran in last, else the
+    /// one the shared file gives it.
+    pub(crate) fn run_of_pane(&mut self, pane: &str) -> Option<(String, String, bool)> {
         let project = self.runs_project()?;
         let recorded = self.projects.project(&project).and_then(|p| {
             (p.workspaces.iter()).find_map(|ws| {
@@ -54,7 +54,9 @@ impl Gerdr {
         let booked = (all.iter().find(|c| c["pane"] == pane))
             .and_then(|c| c["id"].as_str())
             .map(str::to_owned);
-        Some((project, booked.or(recorded)?))
+        let id = booked.or(recorded)?;
+        let runs = (all.iter()).any(|c| c["id"] == id.as_str() && c["pane"] == pane && up(c));
+        Some((project, id, runs))
     }
 
     /// The command that runs, or ran last, in herdr pane `pane`, as the
@@ -82,10 +84,14 @@ impl Gerdr {
 
     /// Prefix S or A, or a pane bar's Stop or Restart, on a command's pane:
     /// the daemon stops or restarts its command. Whether the pane was one.
+    /// A Stop while the command doesn't run there stops what does.
     pub(crate) fn run_console_key(&mut self, pane: &str, restart: bool) -> bool {
-        let Some((project, id)) = self.run_of_pane(pane) else {
+        let Some((project, id, runs)) = self.run_of_pane(pane) else {
             return false;
         };
+        if !restart && !runs {
+            return false;
+        }
         let ask = match restart {
             true => Ask::Restart { only: id },
             false => Ask::Stop { only: Some(id) },

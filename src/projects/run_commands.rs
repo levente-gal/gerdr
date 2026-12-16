@@ -81,6 +81,10 @@ pub enum Ask {
     Restart {
         only: String,
     },
+    /// Restart each of `only`, as a workspace card's restart does.
+    Restarts {
+        only: Vec<String>,
+    },
     /// Stop the project's whole session, its agents too.
     StopProject,
     /// A window closes herdr pane `pane`: what ran in it stopped on
@@ -574,18 +578,17 @@ impl Daemon {
         if let Some(doing) = self.runs().doing.get(project) {
             return Err(format!("Wait until this is done: {doing}"));
         }
-        let only = match &ask {
-            Ask::Start { only, .. } | Ask::Stop { only } => only.as_ref(),
-            Ask::Restart { only } => Some(only),
+        let only: Vec<&String> = match &ask {
+            Ask::Start { only, .. } | Ask::Stop { only } => only.iter().collect(),
+            Ask::Restart { only } => vec![only],
+            Ask::Restarts { only } => only.iter().collect(),
             Ask::Standing
             | Ask::Console { .. }
             | Ask::StopProject
             | Ask::Closing { .. }
-            | Ask::Moved { .. } => None,
+            | Ask::Moved { .. } => Vec::new(),
         };
-        if let Some(id) = only
-            && !all.iter().any(|(l, _)| l.id == *id)
-        {
+        if (only.iter()).any(|id| !all.iter().any(|(l, _)| l.id == **id)) {
             return Err("That command is gone: look again".into());
         }
         let daemon = (self.homes().daemon.upgrade()).ok_or("The flow daemon isn't up yet")?;
@@ -595,7 +598,7 @@ impl Daemon {
         };
         let doing = match &ask {
             Ask::Start { .. } => "Starting…",
-            Ask::Restart { .. } => "Restarting…",
+            Ask::Restart { .. } | Ask::Restarts { .. } => "Restarting…",
             Ask::StopProject => "Stopping the project…",
             Ask::Stop { .. }
             | Ask::Standing
@@ -609,7 +612,8 @@ impl Daemon {
                 let end = match ask {
                     Ask::Start { only, hook } => worker.start(only.as_deref(), hook),
                     Ask::Stop { only } => worker.stop(only.as_deref()),
-                    Ask::Restart { only } => worker.restart(&only),
+                    Ask::Restart { only } => worker.restart(&[only]),
+                    Ask::Restarts { only } => worker.restart(&only),
                     Ask::StopProject => worker.stop_project(),
                     Ask::Standing
                     | Ask::Console { .. }
@@ -896,12 +900,33 @@ impl Worker {
         }
     }
 
-    fn restart(&self, only: &str) -> Result<(), String> {
-        self.stop(Some(only))?;
-        if !self.stopped(Some(only), STOP_WAIT) {
-            return Err("It didn't stop, so it wasn't started again".into());
+    /// Stop each of `only`, then start each that stopped.
+    fn restart(&self, only: &[String]) -> Result<(), String> {
+        let mut problems = Vec::new();
+        for id in only {
+            if let Err(why) = self.stop(Some(id)) {
+                problems.push(why);
+            }
         }
-        self.start(Some(only), false)
+        for id in only {
+            let done = match self.stopped(Some(id), STOP_WAIT) {
+                true => self.start(Some(id), false),
+                false => Err(format!("{} didn't stop, so it wasn't started again", self.named(id))),
+            };
+            if let Err(why) = done {
+                problems.push(why);
+            }
+        }
+        match problems.is_empty() {
+            true => Ok(()),
+            false => Err(problems.join(" · ")),
+        }
+    }
+
+    /// Command `id`'s words, for a message.
+    fn named(&self, id: &str) -> String {
+        let all = self.with(|d| d.runs_of(&self.project, true)).unwrap_or_default();
+        (all.into_iter().find(|(l, _)| l.id == id)).map_or_else(|| "It".into(), |(l, _)| l.command)
     }
 
     /// Stop the project's session: its commands first, as they may have

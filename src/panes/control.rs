@@ -1290,8 +1290,11 @@ impl Gerdr {
     pub fn restart_commands(&mut self, restarts: Vec<(String, Captured)>) {
         let count = restarts.len();
         let now = Instant::now();
+        // Run commands' panes: the flow daemon restarts them, all in one ask.
+        let mut runs: Vec<(String, String)> = Vec::new();
         for (pane_id, captured) in restarts {
-            if self.run_console_key(&pane_id, true) {
+            if let Some((project, id, _)) = self.run_of_pane(&pane_id) {
+                runs.push((project, id));
                 continue;
             }
             // A service from now on, crashing again or not.
@@ -1311,6 +1314,11 @@ impl Gerdr {
             let label =
                 chrome::command_line(&captured.command).unwrap_or_else(|| captured.command.clone());
             self.start_job(&pane_id, label, Some(&captured), true);
+        }
+        if let Some((project, _)) = runs.first() {
+            let project = project.clone();
+            let only = runs.into_iter().map(|(_, id)| id).collect();
+            self.flow_runs(&project, crate::projects::run_commands::Ask::Restarts { only });
         }
         self.show_notice(match count {
             1 => "Restarting 1 command".to_owned(),
