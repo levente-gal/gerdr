@@ -1,8 +1,9 @@
 //! What a window does with the run commands the flow daemon runs (ADR
 //! 0025): it starts, stops and shows them by asking the daemon, as a
-//! browser does, so both see and control the same ones.
+//! browser does, so both see and control the same ones. Each runs in its
+//! pane, in the project's own workspaces (ADR 0029).
 
-use std::time::Instant;
+use std::{path::Path, time::Instant};
 
 use calloop::timer::{TimeoutAction, Timer};
 use serde_json::Value;
@@ -24,30 +25,73 @@ impl Gerdr {
         self.life.runs = id.and_then(|id| Some((id.clone(), self.flow_runs(&id, Ask::Standing)?)));
     }
 
-    /// Whether workspace `w` is the one the daemon's consoles are in.
+    /// Whether workspace `w` is the "Run" workspace the daemon's consoles
+    /// were in before ADR 0029.
     pub(crate) fn runs_workspace(&self, w: usize) -> bool {
         (self.workspaces.get(w)).is_some_and(|ws| ws.record.starts_with("run:"))
     }
 
-    /// The command whose console is herdr pane `pane`, of the shown
-    /// project's Run workspace: the project and the command's id.
-    fn run_of_pane(&mut self, pane: &str) -> Option<(String, String)> {
-        if !self.runs_workspace(self.active_workspace) {
-            return None;
-        }
-        let project = self.project.clone()?;
-        let standing = self.flow_runs(&project, Ask::Standing)?;
-        let all = standing["commands"].as_array()?;
-        let id = all.iter().find(|c| c["pane"] == pane)?["id"].as_str()?;
-        Some((project, id.to_owned()))
+    /// The shown project's id, if it lists run commands.
+    fn runs_project(&self) -> Option<String> {
+        let id = self.project.clone()?;
+        let project = self.projects.project(&id)?;
+        (!project.workflow.run.is_empty()).then_some(id)
     }
 
-    /// Prefix S or A on a console of the Run workspace: the daemon stops or
-    /// restarts its command. Whether the pane was one.
+    /// The command whose pane is herdr pane `pane`: the project, the
+    /// command's id and whether it runs. The pane it ran in last, else the
+    /// one the shared file gives it.
+    pub(crate) fn run_of_pane(&mut self, pane: &str) -> Option<(String, String, bool)> {
+        let project = self.runs_project()?;
+        let recorded = self.projects.project(&project).and_then(|p| {
+            (p.workspaces.iter()).find_map(|ws| {
+                let record = ws.panes.iter().find(|r| r.pane_id == pane)?;
+                super::bound_id(p, ws, record)
+            })
+        });
+        let standing = self.flow_runs(&project, Ask::Standing)?;
+        let all = standing["commands"].as_array()?;
+        let booked = (all.iter().find(|c| c["pane"] == pane))
+            .and_then(|c| c["id"].as_str())
+            .map(str::to_owned);
+        let id = booked.or(recorded)?;
+        let runs = (all.iter()).any(|c| c["id"] == id.as_str() && c["pane"] == pane && up(c));
+        Some((project, id, runs))
+    }
+
+    /// The command that runs, or ran last, in herdr pane `pane`, as the
+    /// daemon last told: asked every frame, so of what it told.
+    pub(crate) fn run_command_of(&self, pane: &str) -> Option<String> {
+        let (of, standing) = self.life.runs.as_ref()?;
+        (self.project.as_deref() == Some(of.as_str())).then_some(())?;
+        let all = standing["commands"].as_array()?;
+        let command = all.iter().find(|c| c["pane"] == pane)?;
+        command["command"].as_str().map(str::to_owned)
+    }
+
+    /// The herdr panes of the shown project's commands: they come back from
+    /// a reboot as they are, for the daemon to start them in.
+    pub(crate) fn run_panes(&mut self) -> Vec<String> {
+        let Some(project) = self.runs_project() else {
+            return Vec::new();
+        };
+        let standing = self.flow_runs(&project, Ask::Standing);
+        let all = standing.as_ref().and_then(|s| s["commands"].as_array());
+        (all.into_iter().flatten())
+            .filter_map(|c| c["pane"].as_str().map(str::to_owned))
+            .collect()
+    }
+
+    /// Prefix S or A, or a pane bar's Stop or Restart, on a command's pane:
+    /// the daemon stops or restarts its command. Whether the pane was one.
+    /// A Stop while the command doesn't run there stops what does.
     pub(crate) fn run_console_key(&mut self, pane: &str, restart: bool) -> bool {
-        let Some((project, id)) = self.run_of_pane(pane) else {
+        let Some((project, id, runs)) = self.run_of_pane(pane) else {
             return false;
         };
+        if !restart && !runs {
+            return false;
+        }
         let ask = match restart {
             true => Ask::Restart { only: id },
             false => Ask::Stop { only: Some(id) },
@@ -56,16 +100,23 @@ impl Gerdr {
         true
     }
 
-    /// Herdr pane `pane` closes: one of the Run workspace's consoles, what
-    /// ran in it stopped on purpose (no ended notice).
+    /// Herdr pane `pane` closes: if a command's, what ran in it stopped
+    /// on purpose (no ended notice), and the command has no pane now.
     pub(crate) fn run_console_closing(&mut self, pane: &str) {
-        let console = (self.workspaces.iter())
-            .filter(|ws| ws.record.starts_with("run:"))
-            .flat_map(|ws| &ws.tabs)
-            .any(|tab| tab.herdr_panes().any(|p| p.pane_id == pane));
-        if let Some(project) = self.project.clone().filter(|_| console) {
+        if let Some(project) = self.runs_project() {
             let pane = pane.to_owned();
             self.flow_runs(&project, Ask::Closing { pane });
+        }
+    }
+
+    /// Herdr pane `from` moved to another workspace as `to`: a command
+    /// whose pane it is goes with it.
+    pub(crate) fn run_pane_moved(&mut self, from: &str, to: &str) {
+        if from != to
+            && let Some(project) = self.runs_project()
+        {
+            let (from, to) = (from.to_owned(), to.to_owned());
+            self.flow_runs(&project, Ask::Moved { from, to });
         }
     }
 
@@ -94,7 +145,6 @@ impl Gerdr {
         }
         let pane = command["pane"].as_str().unwrap_or_default();
         let found = (self.workspaces.iter().enumerate())
-            .filter(|(w, _)| self.runs_workspace(*w))
             .find_map(|(w, ws)| {
                 let t = (ws.tabs.iter())
                     .position(|tab| tab.herdr_panes().any(|p| p.pane_id == pane))?;
@@ -105,8 +155,35 @@ impl Gerdr {
                 self.workspaces[w].active_tab = t;
                 self.switch_workspace(w);
             }
-            None => self.show_notice("Its console isn't shown yet".into()),
+            None => self.show_notice("Its pane isn't shown yet".into()),
         }
+    }
+
+    /// Ask the daemon to start project `project`'s run commands once what
+    /// is being opened now is laid out: their panes are made first.
+    pub(crate) fn runs_start_soon(&mut self, project: &str) {
+        if self.life.runs_soon.replace(project.to_owned()).is_some() {
+            return;
+        }
+        self.loop_handle.insert_idle(|gerdr| {
+            if let Some(project) = gerdr.life.runs_soon.take() {
+                gerdr.run_start(&project, None);
+            }
+        });
+    }
+
+    /// Whether `command`, of a shared file's tab on `dir`, is one of the
+    /// shown project's run commands there: the daemon runs it in its pane.
+    pub(crate) fn is_run_command_in(&self, dir: &Path, command: &str) -> bool {
+        let Some(project) = (self.project.as_deref()).and_then(|id| self.projects.project(id))
+        else {
+            return false;
+        };
+        if project.workflow.run.is_empty() {
+            return false;
+        }
+        let dir = crate::sys::fs::canonical(dir).unwrap_or_else(|_| dir.to_path_buf());
+        (super::mains(project).iter()).any(|(main, run)| *main == dir && run == command.trim())
     }
 
     /// Ask the daemon to start project `project`'s run command `only`, or

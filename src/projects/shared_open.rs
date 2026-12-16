@@ -201,6 +201,7 @@ impl Gerdr {
         let t = ws.tabs.len() - 1;
         let mut zed = false;
         let mut pins = Vec::new();
+        let mut runs = false;
         for ((leaf, &id), text) in leaves.iter().zip(&ids).zip(&texts) {
             match leaf {
                 Leaf::Zed => {
@@ -215,6 +216,11 @@ impl Gerdr {
                     self.launch_into(w, t, Some(id), url);
                 }
                 Leaf::Terminal(command) => {
+                    // A run command: its pane waits as a shell, for the
+                    // daemon to run it there (ADR 0029).
+                    let ours = command.filter(|c| pin && self.is_run_command_in(dir, c));
+                    runs |= ours.is_some();
+                    let command = command.filter(|_| ours.is_none());
                     let run = Some((dir.to_path_buf(), command.map(str::to_owned)));
                     match self.start_terminal_running(w, Some(t), Dir::Right, run) {
                         Some((pid, herdr)) => {
@@ -236,6 +242,9 @@ impl Gerdr {
             }
         }
         self.pin_panes(w, pins);
+        if runs && let Some(project) = self.project.clone() {
+            self.runs_start_soon(&project);
+        }
         zed
     }
 

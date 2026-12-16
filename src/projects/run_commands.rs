@@ -1,8 +1,8 @@
 //! A project's run commands (`workflow.run`), run from its repositories'
 //! main worktrees by the flow daemon, for a browser (ADR 0025). Each runs in
-//! a pane of its own, in a herdr workspace called "Run" of the project's
-//! session, through a small script that keeps its process id and its exit
-//! code: what runs is read from those, with no herdr to ask.
+//! its pane, a pane of its repository's workspace that the command sticks
+//! to (ADR 0029), through a small script that keeps its process id and its
+//! exit code: what runs is read from those, with no herdr to ask.
 
 use std::{
     collections::BTreeMap,
@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use super::{
-    Project, RunState, WorkspaceRecord, hooks,
+    PaneRecord, Project, RunState, WorkspaceRecord, hooks,
     hooks::Hook,
     keeper::{Kept, Save},
     write_atomic,
@@ -38,9 +38,13 @@ use crate::{
 #[cfg(feature = "desktop")]
 pub(crate) mod desktop;
 
-/// The herdr workspace holding the consoles, by its label: a window shows
-/// it and keeps no record of it.
+/// The herdr workspace that held the consoles before ADR 0029, by its
+/// label: a window shows it and keeps no record of it, and the daemon
+/// closes it once nothing of it runs.
 pub const WORKSPACE: &str = "Run";
+/// How long a command's pane may take to come back, its workspace brought
+/// back by a herdr that just started.
+const COMES_BACK: Duration = Duration::from_secs(10);
 /// How long a command may take to start: its shell comes up first.
 const STARTS: u64 = 15;
 /// How long a command asked to stop for a restart may take.
@@ -77,12 +81,21 @@ pub enum Ask {
     Restart {
         only: String,
     },
+    /// Restart each of `only`, as a workspace card's restart does.
+    Restarts {
+        only: Vec<String>,
+    },
     /// Stop the project's whole session, its agents too.
     StopProject,
-    /// A window closes the console of herdr pane `pane`: what ran in it
-    /// stopped on purpose, so its end is not told.
+    /// A window closes herdr pane `pane`: what ran in it stopped on
+    /// purpose, so its end is not told, and its command has no pane now.
     Closing {
         pane: String,
+    },
+    /// herdr pane `from` is `to` now, moved to another workspace.
+    Moved {
+        from: String,
+        to: String,
     },
 }
 
@@ -106,7 +119,9 @@ struct Run {
 /// What was started of a project.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 struct Book {
-    /// The herdr workspace of the consoles.
+    /// The "Run" workspace of the consoles before ADR 0029, while it is
+    /// open.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     workspace: Option<String>,
     /// By command id.
     runs: BTreeMap<String, Run>,
@@ -347,6 +362,10 @@ impl Daemon {
                 self.runs_closing(project, &pane);
                 Ok(Value::Null)
             }
+            Ask::Moved { from, to } => {
+                self.runs_moved(project, &from, &to);
+                Ok(Value::Null)
+            }
             ask => self.runs_ask(project, ask).map(|()| Value::Null),
         };
         match done {
@@ -518,11 +537,9 @@ impl Daemon {
                 })
             })
             .collect();
-        let workspace = self.book(project).workspace.clone();
         let runs = self.runs();
         Ok(json!({
             "commands": commands,
-            "workspace": workspace,
             "doing": runs.doing.get(project),
             "failed": runs.failed.get(project),
         }))
@@ -537,12 +554,12 @@ impl Daemon {
         let mut page = (all.and_then(|all| all.iter().find(|c| c["id"] == only).cloned()))
             .ok_or("No such command")?;
         let session = self.runs_held(project)?.session;
-        let read = match (standing["workspace"].as_str(), page["pane"].as_str()) {
+        let read = match page["pane"].as_str() {
             _ if page["state"] == "elsewhere" => {
                 Err("gerdr didn't start it: its output is in the terminal it runs in".to_owned())
             }
-            (Some(workspace), Some(pane)) => console(&session, workspace, pane, CONSOLE_LINES),
-            _ => Err("It wasn't started yet".to_owned()),
+            Some(pane) => console(&session, pane, CONSOLE_LINES),
+            None => Err("It wasn't started yet".to_owned()),
         };
         match read {
             Ok(text) => page["text"] = json!(text),
@@ -561,14 +578,17 @@ impl Daemon {
         if let Some(doing) = self.runs().doing.get(project) {
             return Err(format!("Wait until this is done: {doing}"));
         }
-        let only = match &ask {
-            Ask::Start { only, .. } | Ask::Stop { only } => only.as_ref(),
-            Ask::Restart { only } => Some(only),
-            Ask::Standing | Ask::Console { .. } | Ask::StopProject | Ask::Closing { .. } => None,
+        let only: Vec<&String> = match &ask {
+            Ask::Start { only, .. } | Ask::Stop { only } => only.iter().collect(),
+            Ask::Restart { only } => vec![only],
+            Ask::Restarts { only } => only.iter().collect(),
+            Ask::Standing
+            | Ask::Console { .. }
+            | Ask::StopProject
+            | Ask::Closing { .. }
+            | Ask::Moved { .. } => Vec::new(),
         };
-        if let Some(id) = only
-            && !all.iter().any(|(l, _)| l.id == *id)
-        {
+        if (only.iter()).any(|id| !all.iter().any(|(l, _)| l.id == **id)) {
             return Err("That command is gone: look again".into());
         }
         let daemon = (self.homes().daemon.upgrade()).ok_or("The flow daemon isn't up yet")?;
@@ -578,11 +598,13 @@ impl Daemon {
         };
         let doing = match &ask {
             Ask::Start { .. } => "Starting…",
-            Ask::Restart { .. } => "Restarting…",
+            Ask::Restart { .. } | Ask::Restarts { .. } => "Restarting…",
             Ask::StopProject => "Stopping the project…",
-            Ask::Stop { .. } | Ask::Standing | Ask::Console { .. } | Ask::Closing { .. } => {
-                "Stopping…"
-            }
+            Ask::Stop { .. }
+            | Ask::Standing
+            | Ask::Console { .. }
+            | Ask::Closing { .. }
+            | Ask::Moved { .. } => "Stopping…",
         };
         std::thread::Builder::new()
             .name("run commands".into())
@@ -590,9 +612,13 @@ impl Daemon {
                 let end = match ask {
                     Ask::Start { only, hook } => worker.start(only.as_deref(), hook),
                     Ask::Stop { only } => worker.stop(only.as_deref()),
-                    Ask::Restart { only } => worker.restart(&only),
+                    Ask::Restart { only } => worker.restart(&[only]),
+                    Ask::Restarts { only } => worker.restart(&only),
                     Ask::StopProject => worker.stop_project(),
-                    Ask::Standing | Ask::Console { .. } | Ask::Closing { .. } => Ok(()),
+                    Ask::Standing
+                    | Ask::Console { .. }
+                    | Ask::Closing { .. }
+                    | Ask::Moved { .. } => Ok(()),
                 };
                 worker.with(|daemon| {
                     let project = &worker.project;
@@ -613,14 +639,20 @@ impl Daemon {
         Ok(())
     }
 
-    /// The console of herdr pane `pane` closes: what ran in it ends quiet.
+    /// Herdr pane `pane` closes: what ran in it ends untold, and its
+    /// command gets a pane anew when it starts again.
     fn runs_closing(&mut self, project: &str, pane: &str) {
-        let closing =
-            (self.book(project).runs.iter()).any(|(_, run)| run.pane == pane && !run.quiet);
-        if closing {
+        if (self.book(project).runs.values()).any(|run| run.pane == pane) {
+            self.book_change(project, |book| book.runs.retain(|_, run| run.pane != pane));
+        }
+    }
+
+    /// Herdr pane `from` is `to` now: its command goes with it.
+    fn runs_moved(&mut self, project: &str, from: &str, to: &str) {
+        if (self.book(project).runs.values()).any(|run| run.pane == from) {
             self.book_change(project, |book| {
-                for run in book.runs.values_mut().filter(|run| run.pane == pane) {
-                    run.quiet = true;
+                for run in book.runs.values_mut().filter(|run| run.pane == from) {
+                    run.pane = to.to_owned();
                 }
             });
         }
@@ -672,11 +704,38 @@ impl Daemon {
                     }
                 });
             }
+            if let Some(old) = &book.workspace {
+                let of_old = format!("{old}:");
+                let up = (book.runs.values().zip(&states))
+                    .any(|(run, now)| now.up() && run.pane.starts_with(&of_old));
+                if !up {
+                    self.runs_close_old(&project, old);
+                }
+            }
             if self.runs().told.get(&project) != Some(&states) {
                 self.runs().told.insert(project.clone(), states);
                 self.runs_tell(&project);
             }
         }
+    }
+
+    /// Close project `project`'s "Run" workspace `old` of before ADR 0029,
+    /// nothing of it running now.
+    fn runs_close_old(&mut self, project: &str, old: &str) {
+        let session = self.runs_held(project).map(|p| p.session);
+        if let Ok(session) = session.as_deref()
+            && herdr::is_running(session)
+        {
+            let mut herdr = Herdr::on_socket(herdr::socket_path(session));
+            if is_consoles(&mut herdr, old) {
+                for pane in herdr.pane_list(old).unwrap_or_default() {
+                    if let Err(why) = herdr.pane_close(&pane.pane_id) {
+                        tracing::warn!("closing the Run workspace of {project}: {why}");
+                    }
+                }
+            }
+        }
+        self.book_change(project, |book| book.workspace = None);
     }
 }
 
@@ -738,7 +797,7 @@ impl Worker {
                 problems.push(format!("No repository {} here: {}", l.repo, l.command));
                 continue;
             };
-            match self.ready(&mut consoles, l, main, &tab_name(l, several)) {
+            match self.ready(&mut consoles, &project, l, main, &tab_name(l, several)) {
                 Ok(pane) => preps.push(prep(&project.workspaces, pane, main, &self.dir(), l)),
                 Err(why) => problems.push(format!("Couldn't start {}: {why}", l.command)),
             }
@@ -750,30 +809,35 @@ impl Worker {
         }
     }
 
-    /// A pane for command `l` in `main`, and its script: noted as started.
+    /// Command `l`'s pane, its repository's main worktree `main`, with
+    /// its script: noted as started.
     fn ready(
         &self,
         consoles: &mut Consoles,
+        project: &Project,
         l: &Listed,
         main: &Path,
         tab: &str,
     ) -> Result<String, String> {
-        let (workspace, was) = self.with(|d| {
+        let was = self.with(|d| {
             let book = d.book(&self.project);
-            let was = book.runs.get(&l.id).map(|run| run.pane.clone());
-            (book.workspace.clone(), was)
+            book.runs.get(&l.id).map(|run| run.pane.clone())
         });
         let dir = self.dir();
+        let script = script_path(&dir, &l.id);
+        let found = consoles.its_pane(project, l, main, was.as_deref(), &script)?;
+        let pane = match found {
+            Some(pane) => pane,
+            None => consoles.new_tab(project, l, main, tab)?,
+        };
         std::fs::create_dir_all(&dir).map_err(|err| err.to_string())?;
         for ext in ["pid", "exit"] {
             let _ = std::fs::remove_file(dir.join(format!("{}.{ext}", l.id)));
         }
-        let script = script(&dir, &l.id, &l.command);
-        std::fs::write(script_path(&dir, &l.id), script).map_err(|err| err.to_string())?;
-        let (workspace, pane) = consoles.pane(workspace.as_deref(), was.as_deref(), main, tab)?;
+        std::fs::write(&script, self::script(&dir, &l.id, &l.command))
+            .map_err(|err| err.to_string())?;
         self.with(|d| {
             d.book_change(&self.project, |book| {
-                book.workspace = Some(workspace);
                 let run = Run {
                     repo: l.repo.clone(),
                     command: l.command.clone(),
@@ -836,12 +900,33 @@ impl Worker {
         }
     }
 
-    fn restart(&self, only: &str) -> Result<(), String> {
-        self.stop(Some(only))?;
-        if !self.stopped(Some(only), STOP_WAIT) {
-            return Err("It didn't stop, so it wasn't started again".into());
+    /// Stop each of `only`, then start each that stopped.
+    fn restart(&self, only: &[String]) -> Result<(), String> {
+        let mut problems = Vec::new();
+        for id in only {
+            if let Err(why) = self.stop(Some(id)) {
+                problems.push(why);
+            }
         }
-        self.start(Some(only), false)
+        for id in only {
+            let done = match self.stopped(Some(id), STOP_WAIT) {
+                true => self.start(Some(id), false),
+                false => Err(format!("{} didn't stop, so it wasn't started again", self.named(id))),
+            };
+            if let Err(why) = done {
+                problems.push(why);
+            }
+        }
+        match problems.is_empty() {
+            true => Ok(()),
+            false => Err(problems.join(" · ")),
+        }
+    }
+
+    /// Command `id`'s words, for a message.
+    fn named(&self, id: &str) -> String {
+        let all = self.with(|d| d.runs_of(&self.project, true)).unwrap_or_default();
+        (all.into_iter().find(|(l, _)| l.id == id)).map_or_else(|| "It".into(), |(l, _)| l.command)
     }
 
     /// Stop the project's session: its commands first, as they may have
@@ -913,10 +998,13 @@ fn prep(workspaces: &[WorkspaceRecord], pane: String, main: &Path, dir: &Path, l
     )
 }
 
-/// The consoles' workspace in a project's session.
+/// The panes of a project's session the commands run in.
 struct Consoles {
     herdr: Herdr,
     env: Value,
+    /// Waiting for a workspace herdr brings back gave up once: it doesn't
+    /// wait again.
+    waited: bool,
 }
 
 impl Consoles {
@@ -930,40 +1018,210 @@ impl Consoles {
         let x = display.x.as_ref().map(std::ffi::OsString::from);
         let (herdr, _) = Herdr::connect_or_start(session, &wayland, x.as_deref(), theme)?;
         let env = herdr.pane_env(&wayland, x.as_deref(), theme);
-        Ok(Self { herdr, env })
+        Ok(Self {
+            herdr,
+            env,
+            waited: false,
+        })
     }
 
-    /// The workspace and pane a command runs in: `was`, its last one, if
-    /// its shell waits there, else a new tab.
-    fn pane(
+    /// Command `l`'s pane, at its shell: the one it ran in last (`was`),
+    /// else the one the window's record gives it (see `bound_record`).
+    /// `None` when it has none; why not, when something else runs there.
+    fn its_pane(
         &mut self,
-        workspace: Option<&str>,
+        project: &Project,
+        l: &Listed,
+        main: &Path,
         was: Option<&str>,
-        cwd: &Path,
-        tab: &str,
-    ) -> Result<(String, String), String> {
-        // herdr may have given the ids to another workspace since.
-        let there = workspace.filter(|id| is_consoles(&mut self.herdr, id));
-        let Some(workspace) = there else {
-            // With no metadata of gerdr's: its folder is no workspace's.
-            let params = json!({ "cwd": cwd, "label": WORKSPACE, "env": self.env });
-            let made = self.herdr.call("workspace.create", params)?;
-            let pane: herdr::PaneInfo = serde_json::from_value(made["root_pane"].clone())
-                .map_err(|err| format!("workspace.create: {err}"))?;
-            if let Err(why) = self.herdr.tab_rename(&pane.tab_id, tab) {
-                tracing::warn!("naming a console's tab: {why}");
-            }
-            return Ok((pane.workspace_id, pane.pane_id));
+        script: &Path,
+    ) -> Result<Option<String>, String> {
+        let found = match was.and_then(|was| self.booked(project, l, was)) {
+            Some(pane) => Some(pane),
+            None => self.recorded(project, l, main, script),
         };
-        if let Some(was) = was
-            && (self.herdr.pane_list(workspace)?.iter()).any(|p| p.pane_id == was)
-            && prepare::step(&self.herdr.process_info(was)) == Step::Send
-        {
-            return Ok((workspace.to_owned(), was.to_owned()));
+        let Some(pane) = found else {
+            return Ok(None);
+        };
+        let info = self.herdr.process_info(&pane);
+        match prepare::step(&info) {
+            Step::Send | Step::Wait => Ok(Some(pane)),
+            Step::Drop => Ok(None),
+            Step::Busy => Err(format!("its pane runs {}", busy_with(&info))),
         }
-        let pane = (self.herdr).tab_create(workspace, cwd, Some(tab), &self.env)?;
-        Ok((workspace.to_owned(), pane.pane_id))
     }
+
+    /// Pane `was`, where command `l` ran last, if it is still one of
+    /// project `project`'s. One in the "Run" workspace of before ADR 0029
+    /// closes: the command goes to a pane of its own.
+    fn booked(&mut self, project: &Project, l: &Listed, was: &str) -> Option<String> {
+        // A herdr that just started may bring its workspace back late: a
+        // pane's id leads with its workspace's.
+        let mut pane = self.herdr.pane_info(was);
+        if pane.is_err()
+            && let Some((ws, _)) = was.split_once(':')
+            && self.comes_back(ws)
+        {
+            pane = self.herdr.pane_info(was);
+        }
+        let pane = pane.ok()?;
+        if is_consoles(&mut self.herdr, &pane.workspace_id) {
+            if prepare::step(&self.herdr.process_info(was)) == Step::Send
+                && let Err(why) = self.herdr.pane_close(was)
+            {
+                tracing::warn!("closing a console of the Run workspace: {why}");
+            }
+            return None;
+        }
+        // herdr may have given the id to a pane of no project of gerdr's.
+        // shortcut: a workspace of the project the window hasn't recorded
+        // yet is known only by the repository's name as its label.
+        let ws = pane.workspace_id.as_str();
+        let ours = (project.workspaces.iter()).any(|w| w.herdr_id.as_deref() == Some(ws))
+            || self.herdr.workspace_get(ws).is_ok_and(|w| w.label == l.repo);
+        ours.then_some(pane.pane_id)
+    }
+
+    /// The pane the window's record of `project` gives command `l` (see
+    /// `bound_record`), by its id, else by its place.
+    fn recorded(
+        &mut self,
+        project: &Project,
+        l: &Listed,
+        main: &Path,
+        script: &Path,
+    ) -> Option<String> {
+        let (ws, record) = bound_record(&project.workspaces, main, script, l)?;
+        let id = ws.herdr_id.as_deref()?;
+        if !self.comes_back(id) {
+            return None;
+        }
+        let panes = self.herdr.pane_list(id).ok()?;
+        if panes.iter().any(|p| p.pane_id == record.pane_id) {
+            return Some(record.pane_id.clone());
+        }
+        let tab = self.herdr.tab_list(id).ok()?.get(record.tab)?.clone();
+        let taken = |id: &str| ws.panes.iter().any(|r| r.pane_id == id);
+        (panes.iter().filter(|p| p.tab_id == tab))
+            .nth(record.index)
+            .filter(|p| !taken(&p.pane_id))
+            .map(|p| p.pane_id.clone())
+    }
+
+    /// Whether herdr workspace `id` is there, waiting a while for a herdr
+    /// that just started to bring it back.
+    fn comes_back(&mut self, id: &str) -> bool {
+        let deadline = Instant::now() + COMES_BACK;
+        loop {
+            if self.herdr.workspace_get(id).is_ok() {
+                return true;
+            }
+            if self.waited || Instant::now() >= deadline {
+                self.waited = true;
+                return false;
+            }
+            std::thread::sleep(POLL);
+        }
+    }
+
+    /// A new tab named `tab` for command `l`, in its repository's
+    /// workspace, else the project's home one, else a workspace on its
+    /// folder (one made before for another command, or a new one named by
+    /// the repository).
+    fn new_tab(
+        &mut self,
+        project: &Project,
+        l: &Listed,
+        main: &Path,
+        tab: &str,
+    ) -> Result<String, String> {
+        let home = super::home::dir(project);
+        let mut target = None;
+        for dir in [main, home.as_path()] {
+            let ws = (project.workspaces.iter())
+                .find(|w| same_dir(&w.dir, dir))
+                .and_then(|w| w.herdr_id.clone());
+            if let Some(id) = ws.filter(|id| self.comes_back(id)) {
+                target = Some(id);
+                break;
+            }
+        }
+        if target.is_none() {
+            let all = self.herdr.workspace_list().unwrap_or_default();
+            target = (all.into_iter())
+                .find(|w| w.label != WORKSPACE && w.dir().is_some_and(|dir| same_dir(&dir, main)))
+                .map(|w| w.workspace_id);
+        }
+        if let Some(ws) = target {
+            let pane = (self.herdr).tab_create(&ws, main, Some(tab), &self.env)?;
+            return Ok(pane.pane_id);
+        }
+        // Marked as a project's, on its folder: a window shows it as one.
+        let pane = (self.herdr).workspace_create(main, &l.repo, true, &self.env)?;
+        if let Err(why) = self.herdr.tab_rename(&pane.tab_id, tab) {
+            tracing::warn!("naming a command's tab: {why}");
+        }
+        Ok(pane.pane_id)
+    }
+}
+
+/// What runs in a pane in front of its shell, by its name.
+fn busy_with(info: &Result<herdr::ProcessInfo, String>) -> String {
+    (info.as_ref().ok())
+        .and_then(|info| {
+            let group = info.foreground_process_group_id?;
+            info.foreground_processes.iter().find(|p| p.pid == group)
+        })
+        .map_or_else(|| "something else".to_owned(), |p| p.name.clone())
+}
+
+/// Whether folders `a` and `b` are one, links followed.
+fn same_dir(a: &Path, b: &Path) -> bool {
+    let canonical = |p: &Path| crate::sys::fs::canonical(p).unwrap_or_else(|_| p.to_path_buf());
+    a == b || canonical(a) == canonical(b)
+}
+
+/// The workspace record and the pane record that command `l` sticks to by
+/// the window's record: in the workspace of its main worktree `main`, the
+/// pane the shared file gives it; else any pane that ran its `script`.
+fn bound_record<'a>(
+    workspaces: &'a [WorkspaceRecord],
+    main: &Path,
+    script: &Path,
+    l: &Listed,
+) -> Option<(&'a WorkspaceRecord, &'a PaneRecord)> {
+    let shared = (workspaces.iter())
+        .filter(|w| same_dir(&w.dir, main))
+        .find_map(|w| {
+            let pane = (w.panes.iter()).find(|p| p.shared.as_deref() == Some(&l.command))?;
+            Some((w, pane))
+        });
+    let script = script.to_string_lossy();
+    let ran = |p: &PaneRecord| {
+        let last = p.last.as_ref().map(|c| c.command.as_str());
+        [p.command.as_deref(), last]
+            .into_iter()
+            .flatten()
+            .any(|c| c.contains(&*script))
+    };
+    shared.or_else(|| {
+        workspaces
+            .iter()
+            .find_map(|w| Some((w, w.panes.iter().find(|p| ran(p))?)))
+    })
+}
+
+/// The command of project `project` that the window's record of herdr pane
+/// `pane`, in workspace record `ws`, gives it (see `bound_record`): its id.
+#[cfg(feature = "desktop")]
+pub(crate) fn bound_id(project: &Project, ws: &WorkspaceRecord, pane: &PaneRecord) -> Option<String> {
+    let repos = crate::features::project_root(project).ok()?;
+    let dir = root().join(&project.id);
+    (listed(&project.workflow.run).into_iter()).find_map(|l| {
+        let repo = (repos.repos.iter().chain(&repos.home)).find(|r| r.name == l.repo)?;
+        let found = bound_record(std::slice::from_ref(ws), &repo.main, &script_path(&dir, &l.id), &l)?;
+        (found.1.pane_id == pane.pane_id).then_some(l.id)
+    })
 }
 
 /// Whether herdr workspace `id` is the consoles'.
@@ -973,14 +1231,12 @@ fn is_consoles(herdr: &mut Herdr, id: &str) -> bool {
         .is_ok_and(|ws| ws.label == WORKSPACE)
 }
 
-/// The last lines of console `pane`, with their colours: only of a pane in
-/// the consoles' workspace `workspace`, as a page may read no other.
-fn console(session: &str, workspace: &str, pane: &str, lines: usize) -> Result<String, String> {
+/// The last lines of command pane `pane`, with their colours: a page asks
+/// only of the pane a command's book gives.
+fn console(session: &str, pane: &str, lines: usize) -> Result<String, String> {
     let mut herdr = Herdr::on_socket(herdr::socket_path(session));
-    let mine = is_consoles(&mut herdr, workspace)
-        && (herdr.pane_info(pane)).is_ok_and(|p| p.workspace_id == workspace);
-    if !mine {
-        return Err("Its console is gone".into());
+    if herdr.pane_info(pane).is_err() {
+        return Err("Its pane is gone".into());
     }
     let text = herdr.pane_styled(pane, lines)?;
     match text.trim().is_empty() {
@@ -992,6 +1248,75 @@ fn console(session: &str, workspace: &str, pane: &str, lines: usize) -> Result<S
 
 #[cfg(test)]
 mod tests {
+    fn workspace(dir: &str, panes: serde_json::Value) -> super::WorkspaceRecord {
+        let record = serde_json::json!({
+            "id": dir, "herdr_id": dir, "label": dir, "kind": "project",
+            "dir": dir, "venv": "auto", "tabs": [], "panes": panes,
+        });
+        serde_json::from_value(record).expect("a workspace record")
+    }
+
+    fn one(repo: &str, command: &str) -> super::Listed {
+        super::Listed {
+            id: super::id_of(repo, command),
+            repo: repo.into(),
+            command: command.into(),
+            on: true,
+            elsewhere: false,
+        }
+    }
+
+    #[test]
+    fn a_command_sticks_to_the_pane_the_shared_file_gives_it_in_its_workspace() {
+        use std::path::Path;
+        let api = workspace(
+            "/w/api",
+            serde_json::json!([
+                { "pane_id": "w3:p1", "shared": "shell" },
+                { "pane_id": "w3:p2", "shared": "./runlocal.sh" },
+            ]),
+        );
+        let other = workspace(
+            "/w/web",
+            serde_json::json!([{ "pane_id": "w5:p1", "shared": "./runlocal.sh" }]),
+        );
+        let all = [other, api];
+        let script = Path::new("/state/runs/p/x.sh");
+        let l = one("api", "./runlocal.sh");
+        let (ws, pane) = super::bound_record(&all, Path::new("/w/api"), script, &l).unwrap();
+        assert_eq!((ws.id.as_str(), pane.pane_id.as_str()), ("/w/api", "w3:p2"));
+        let beat = one("api", "./run_celery_beat.sh");
+        assert!(super::bound_record(&all, Path::new("/w/api"), script, &beat).is_none());
+    }
+
+    #[test]
+    fn a_command_sticks_to_a_pane_that_ran_its_script_wherever_it_went() {
+        use std::path::Path;
+        let moved = workspace(
+            "/w/home",
+            serde_json::json!([
+                { "pane_id": "w1:p1", "command": "zsh" },
+                { "pane_id": "w1:p4", "command": "sh /state/runs/p/x.sh" },
+            ]),
+        );
+        let stopped = workspace(
+            "/w/api",
+            serde_json::json!([{
+                "pane_id": "w3:p9",
+                "last": { "command": "sh /state/runs/p/y.sh", "cwd": null, "env": [] },
+            }]),
+        );
+        let all = [moved, stopped];
+        let l = one("api", "./runlocal.sh");
+        let at = |script: &str| {
+            super::bound_record(&all, Path::new("/w/api"), Path::new(script), &l)
+                .map(|(_, pane)| pane.pane_id.clone())
+        };
+        assert_eq!(at("/state/runs/p/x.sh").as_deref(), Some("w1:p4"));
+        assert_eq!(at("/state/runs/p/y.sh").as_deref(), Some("w3:p9"));
+        assert_eq!(at("/state/runs/p/z.sh"), None);
+    }
+
     #[test]
     fn a_command_runs_elsewhere_in_its_folder_after_a_programs_path() {
         let main = Path::new("/w/api");
