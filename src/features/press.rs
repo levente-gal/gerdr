@@ -82,6 +82,13 @@ pub enum HereStep {
     /// Open the feature's workspace, for the tab the commands open: none
     /// opened, the press ends.
     OpenWorkspace,
+    /// Note the review card the keyboard goes to after: past finding
+    /// `decided`, left to decide; else the one selected.
+    NoteCard { decided: Option<String> },
+    /// Go to the card noted (`NoteCard`): past the one `decided`, in view.
+    SelectCard { decided: bool },
+    /// Show what the findings are now in the open diff.
+    FindingsChanged,
     /// Say `text`, with an Undo button sending `act`.
     Undo {
         text: String,
@@ -179,7 +186,24 @@ fn here_steps(
     press: &Press,
     feature: Option<&Feature>,
 ) -> (Vec<HereStep>, Vec<HereStep>) {
+    // A finding decided moves among the decided: the keyboard goes on to
+    // what is left, found before the list changes.
+    let decided = |id: &str, decision: &Decision| {
+        let open = (feature.and_then(|f| f.review.as_ref()?.finding(id)))
+            .is_some_and(|f| f.state == FindingState::Open);
+        open && !matches!(decision, Decision::Reopen)
+    };
+    let dismissed = Decision::Dismiss(String::new());
     let before = match outcome {
+        PanelOutcome::DecideFinding(id, _) | PanelOutcome::AskDismiss(id) => {
+            let decision = match outcome {
+                PanelOutcome::DecideFinding(_, decision) => decision,
+                _ => &dismissed,
+            };
+            let decided = decided(id, decision).then(|| id.clone());
+            vec![HereStep::NoteCard { decided }]
+        }
+        PanelOutcome::DeleteOwnFinding(_) => vec![HereStep::NoteCard { decided: None }],
         // A toast's button can come while the open diff has comments unsaved.
         PanelOutcome::SendFixes | PanelOutcome::MakeFindingFixes => vec![HereStep::SaveReview],
         // Its agent's tab opens there.
@@ -197,6 +221,33 @@ fn here_steps(
         }
         PanelOutcome::StartOver(Stage::CodeReview) => vec![HereStep::ForgetCodeReview],
         PanelOutcome::ResendFixes => vec![HereStep::ShowBuildAgent],
+        PanelOutcome::DecideFinding(id, decision) => vec![HereStep::SelectCard {
+            decided: decided(id, decision),
+        }],
+        PanelOutcome::AskDismiss(id) => vec![HereStep::SelectCard {
+            decided: decided(id, &dismissed),
+        }],
+        PanelOutcome::DeleteOwnFinding(_) => vec![
+            HereStep::FindingsChanged,
+            HereStep::SelectCard { decided: false },
+        ],
+        // Brought back by its toast's Undo (checklist C4).
+        PanelOutcome::DeleteFindingComment(id) => {
+            let note = (feature.and_then(|f| f.review.as_ref()?.finding(id)))
+                .map(|f| f.note.clone())
+                .filter(|note| !note.is_empty());
+            let Some(note) = note else {
+                return (before, Vec::new());
+            };
+            let change = crate::features::stages::review::ReviewChange::Note {
+                id: id.clone(),
+                note,
+            };
+            vec![HereStep::Undo {
+                text: format!("Comment on {id} deleted"),
+                act: Box::new(crate::flow::Act::Review { change }),
+            }]
+        }
         PanelOutcome::SkipCheck {
             repo,
             command,
@@ -256,12 +307,34 @@ fn decide(
     }
     let review = |change| Act::Review { change };
     let ship = |run| Act::ShipRun { run: Box::new(run) };
-    // A decision on a finding, then what comes of it, `done` saying which.
+    let findings = feature.review.as_ref();
+    let finding = |id: &str| findings.and_then(|r| r.finding(id));
+    // Undo of what was done to a finding, on the toast saying it.
+    let undo = |act| {
+        Some(Box::new(crate::flow::button::Button::Act {
+            project: project.to_owned(),
+            slug: slug.to_owned(),
+            act,
+        }))
+    };
+    // A decision on a finding, then what comes of it, `done` saying which:
+    // Undo while others are left to decide, as once none is, its toast
+    // offers what comes next instead.
     let decided = |id: &str, decision: Decision, done: String| {
         let id = id.to_owned();
+        let was_open = finding(&id).is_some_and(|f| f.state == FindingState::Open);
+        let open = findings.map_or(0, |r| r.count(FindingState::Open));
+        let reopen = matches!(decision, Decision::Reopen);
+        let undo = match was_open && !reopen && open > 1 {
+            true => undo(review(ReviewChange::Decide {
+                id: id.clone(),
+                decision: Decision::Reopen,
+            })),
+            false => None,
+        };
         vec![
             review(ReviewChange::Decide { id, decision }),
-            Act::AfterDecision { done },
+            Act::AfterDecision { done, undo },
         ]
     };
     // Whose tab is there, as the flow daemon last saw it.
@@ -532,12 +605,20 @@ fn decide(
             let why = Decision::Dismiss(text.to_owned());
             decided(id, why, format!("Finding {id} dismissed"))
         }
-        PanelOutcome::FixAllFindings => vec![
-            review(ReviewChange::FixAll),
-            Act::AfterDecision {
-                done: "Open findings marked to fix".into(),
-            },
-        ],
+        PanelOutcome::FixAllFindings => {
+            let marked = findings.map_or(0, |r| r.count(FindingState::Open));
+            let word = match feature.posts_review() {
+                true => "marked to comment on GitHub",
+                false => "marked to fix",
+            };
+            vec![
+                review(ReviewChange::FixAll),
+                Act::AfterDecision {
+                    done: format!("{} {word}", plural(marked, "finding")),
+                    undo: None,
+                },
+            ]
+        }
         PanelOutcome::CommentFinding(id) => vec![review(ReviewChange::Note {
             id: id.clone(),
             note: text.to_owned(),
@@ -546,12 +627,22 @@ fn decide(
             id: id.clone(),
             note: String::new(),
         })],
-        PanelOutcome::DeleteOwnFinding(id) => vec![
-            review(ReviewChange::DeleteOwn { id: id.clone() }),
-            Act::AfterDecision {
-                done: format!("Comment {id} deleted"),
-            },
-        ],
+        // Brought back where it was by its toast's Undo (checklist C4).
+        PanelOutcome::DeleteOwnFinding(id) => {
+            let all = findings.map(|r| &r.findings[..]).unwrap_or_default();
+            let at = (all.iter().enumerate()).find(|(_, f)| f.id == *id && f.yours);
+            let back = at.map(|(at, f)| ReviewChange::RestoreOwn {
+                at,
+                finding: Box::new(f.clone()),
+            });
+            vec![
+                review(ReviewChange::DeleteOwn { id: id.clone() }),
+                Act::AfterDecision {
+                    done: format!("Comment {id} deleted"),
+                    undo: back.and_then(|back| undo(review(back))),
+                },
+            ]
+        }
         PanelOutcome::AddComment => match feature.current() {
             Some(Stage::PlanReview) => {
                 let change = crate::features::stages::plan_review::PlanChange::Add {

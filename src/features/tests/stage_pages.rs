@@ -3629,7 +3629,10 @@ fn a_phone_press_is_the_command_a_desktop_sends() {
                     decision,
                 },
             },
-            Act::AfterDecision { done: done.into() },
+            Act::AfterDecision {
+                done: done.into(),
+                undo: None,
+            },
         ])
     };
     assert_eq!(

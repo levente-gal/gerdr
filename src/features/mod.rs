@@ -271,6 +271,8 @@ pub struct Features {
 /// never the daemon's (ADR 0016).
 #[derive(Default)]
 pub struct Desktop {
+    /// The review card to go to after a press (`HereStep::NoteCard`).
+    pub(crate) press_card: Option<CardId>,
     /// Cursor's models, for the picker of a stage's model.
     pub listed_models: crate::features::stages::models::ListedModels,
     /// The project roots `layout::free_for_cursor` went over this run.

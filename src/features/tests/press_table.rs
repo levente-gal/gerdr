@@ -375,3 +375,50 @@ fn every_outcome_has_one_press() {
     let got = rows.join("\n");
     assert_eq!(got.trim(), TABLE.trim(), "\n{got}\n");
 }
+
+/// A finding decided while others are left to decide says so with Undo,
+/// which opens it again; the last one decided goes on to what comes next.
+#[test]
+fn a_decided_finding_can_be_undone_while_others_wait() {
+    use crate::features::stages::review::ReviewChange;
+    use crate::flow::{Act, button::Button};
+    let press_on = |states: &[FindingState]| {
+        let f = carded(states);
+        let (project, slug) = (f.project.clone(), f.slug.clone());
+        let id = f.review.as_ref().unwrap().findings[0].id.clone();
+        let mut web = View::default();
+        web.features.all.insert(project.clone(), vec![f]);
+        let outcome = PanelOutcome::DecideFinding(id.clone(), Decision::Fix);
+        let projects = crate::projects::Store::default();
+        let plan = web.web_press(&projects, &project, &slug, &outcome, "");
+        (plan, project, slug, id)
+    };
+    let (plan, project, slug, id) = press_on(&[FindingState::Open, FindingState::Open]);
+    let reopen = Act::Review {
+        change: ReviewChange::Decide {
+            id: id.clone(),
+            decision: Decision::Reopen,
+        },
+    };
+    let undo = Button::Act {
+        project,
+        slug,
+        act: reopen,
+    };
+    match plan {
+        crate::features::Press::Acts(acts) => assert_eq!(
+            acts[1],
+            Act::AfterDecision {
+                done: format!("Finding {id} marked to fix"),
+                undo: Some(Box::new(undo)),
+            }
+        ),
+        other => panic!("{other:?}"),
+    }
+    let (plan, ..) = press_on(&[FindingState::Open, FindingState::Fix]);
+    assert!(
+        matches!(&plan, crate::features::Press::Acts(acts)
+            if matches!(&acts[1], Act::AfterDecision { undo: None, .. })),
+        "{plan:?}"
+    );
+}

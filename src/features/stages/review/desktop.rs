@@ -3,7 +3,7 @@
 use super::*;
 use crate::{
     Gerdr,
-    features::CardNote,
+    features::{CardNote, PanelOutcome},
     ui::{menu::MenuAction, text_field::TextField},
 };
 
@@ -14,83 +14,13 @@ impl Gerdr {
     /// finding, an empty reason). Once no finding holds up, AI review is
     /// marked done on the code as it is.
     pub fn decide_finding(&mut self, project: &str, slug: &str, id: &str, decision: Decision) {
-        let was_open = (self.feature(project, slug))
-            .and_then(|f| f.review.as_ref()?.finding(id))
-            .is_some_and(|f| f.state == FindingState::Open);
-        let reopen = matches!(decision, Decision::Reopen);
-        // The card moves among the decided: the keys go on to what is left,
-        // found before the list changes.
-        let next = match was_open && !reopen {
-            true => self.after_decided_card(crate::feature::review_items::ItemOf::Finding, id),
-            false => self.selected_review_card(),
-        };
-        let change = ReviewChange::Decide {
-            id: id.to_owned(),
-            decision: decision.clone(),
-        };
-        if !self.review_change::<bool>(project, slug, change) {
-            return;
-        }
-        let Some(f) = self.feature(project, slug) else {
-            return;
-        };
-        let posts = f.posts_review();
-        // Undo while others are left to decide: once none is, the toast
-        // offers what comes next instead.
-        let left = f.review.as_ref().map_or(0, |r| r.count(FindingState::Open));
-        let undo = (was_open && !reopen && left > 0).then(|| MenuAction::ReopenItem {
-            project: project.to_owned(),
-            slug: slug.to_owned(),
-            of: crate::feature::review_items::ItemOf::Finding,
-            id: id.to_owned(),
-        });
-        match was_open && !reopen {
-            true => self.go_to_decided_card(next),
-            false => self.reselect_review_card(next),
-        }
-        let word = match decision {
-            Decision::Fix if posts => "marked to comment on GitHub",
-            Decision::Fix => "marked to fix",
-            Decision::Dismiss(_) => "dismissed",
-            Decision::Reopen => "reopened",
-        };
-        self.decided(project, slug, format!("Finding {id} {word}"), undo);
-    }
-
-    /// After a decision on a finding of feature `slug`, `done` saying which:
-    /// with `undo`, its toast is this desktop's, and the review reads on
-    /// once no finding is left open; without, the flow's `after_decision`.
-    fn decided(&mut self, project: &str, slug: &str, done: String, undo: Option<MenuAction>) {
-        let Some(undo) = undo else {
-            return self.flow_act(project, slug, crate::flow::Act::AfterDecision { done });
-        };
-        let Some(review) = self.feature(project, slug).and_then(|f| f.review.as_ref()) else {
-            return;
-        };
-        let open = review.open();
-        self.toast_with(done, Level::Success, Some(("Undo".to_owned(), undo)));
-        if open == 0 {
-            let act = crate::flow::Act::ReadAndTick {
-                stage: Stage::AiReview,
-            };
-            self.flow_act::<()>(project, slug, act);
-        }
+        let decide = PanelOutcome::DecideFinding(id.to_owned(), decision);
+        self.press_planned(project, slug, &decide, "");
     }
 
     /// Mark every undecided finding of feature `slug`'s AI review to fix.
     pub(crate) fn fix_all_findings(&mut self, project: &str, slug: &str) {
-        let marked = self.review_change::<Option<usize>>(project, slug, ReviewChange::FixAll);
-        if let Some(marked) = marked {
-            let posts = self
-                .feature(project, slug)
-                .is_some_and(Feature::posts_review);
-            if posts {
-                let text = format!("{} marked to comment on GitHub", plural(marked, "finding"));
-                return self.decided(project, slug, text, None);
-            }
-            let text = format!("{} marked to fix", plural(marked, "finding"));
-            self.flow_act::<()>(project, slug, crate::flow::Act::OfferFixes { text });
-        }
+        self.press_planned(project, slug, &PanelOutcome::FixAllFindings, "");
     }
 
     /// Have the flow make `change` to feature `slug`'s AI review: what it
@@ -122,46 +52,15 @@ impl Gerdr {
     /// Delete the user's comment on finding `id`: the toast can bring it back
     /// (checklist C4).
     pub(crate) fn delete_finding_comment(&mut self, project: &str, slug: &str, id: &str) {
-        let review = self.feature(project, slug).and_then(|f| f.review.as_ref());
-        let note = review.and_then(|r| r.finding(id)).map(|f| f.note.clone());
-        let Some(note) = note.filter(|note| !note.is_empty()) else {
-            return;
-        };
-        if !self.note_finding(project, slug, id, "") {
-            return;
-        }
-        let undo = MenuAction::RestoreItemComment {
-            project: project.to_owned(),
-            slug: slug.to_owned(),
-            of: crate::feature::review_items::ItemOf::Finding,
-            id: id.to_owned(),
-            note,
-        };
-        self.toast_with(
-            format!("Comment on {id} deleted"),
-            Level::Success,
-            Some(("Undo".to_owned(), undo)),
-        );
+        let delete = PanelOutcome::DeleteFindingComment(id.to_owned());
+        self.press_planned(project, slug, &delete, "");
     }
 
     /// Delete item `id` of the user's own from feature `slug`'s AI review: it
     /// goes for good, not dismissed. The toast can bring it back (checklist C4).
     pub(crate) fn delete_own_finding(&mut self, project: &str, slug: &str, id: &str) {
-        let selected = self.selected_review_card();
-        let change = ReviewChange::DeleteOwn { id: id.to_owned() };
-        let gone = self.review_change::<Option<(usize, Finding)>>(project, slug, change);
-        let Some((at, finding)) = gone else {
-            return;
-        };
-        self.feature_findings_changed(project, slug);
-        self.reselect_review_card(selected);
-        let undo = MenuAction::RestoreOwnFinding {
-            project: project.to_owned(),
-            slug: slug.to_owned(),
-            at,
-            finding: Box::new(finding),
-        };
-        self.decided(project, slug, format!("Comment {id} deleted"), Some(undo));
+        let delete = PanelOutcome::DeleteOwnFinding(id.to_owned());
+        self.press_planned(project, slug, &delete, "");
     }
 
     /// Undo `delete_own_finding`. Past AI review `change_review` refuses, and

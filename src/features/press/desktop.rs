@@ -175,6 +175,21 @@ impl Gerdr {
             HereStep::DocDone(file) => self.doc_done(project, slug, file),
             HereStep::CloseDocTabs(file) => self.close_done_doc_tabs(project, slug, |f| f == file),
             HereStep::ShowBuildAgent => self.show_build_agent(project, slug),
+            HereStep::NoteCard { decided } => {
+                let of = crate::feature::review_items::ItemOf::Finding;
+                self.desktop.press_card = match decided {
+                    Some(id) => self.after_decided_card(of, &id),
+                    None => self.selected_review_card(),
+                };
+            }
+            HereStep::SelectCard { decided } => {
+                let next = self.desktop.press_card.take();
+                match decided {
+                    true => self.go_to_decided_card(next),
+                    false => self.reselect_review_card(next),
+                }
+            }
+            HereStep::FindingsChanged => self.feature_findings_changed(project, slug),
             HereStep::OpenWorkspace => {
                 return self.ensure_feature_workspace(project, slug).is_some();
             }
