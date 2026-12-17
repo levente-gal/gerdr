@@ -146,11 +146,11 @@ pub(crate) struct Watch {
     pub(crate) log: Option<Stamp>,
     /// When it first looked done, for an agent on another machine: what it
     /// did by then has to come back first.
-    seen_done: Option<Instant>,
+    pub(crate) seen_done: Option<Instant>,
     /// The file the user was told can't be read: told once until it changes.
-    told_bad: Option<Stamp>,
+    pub(crate) told_bad: Option<Stamp>,
     /// Since when herdr sees no agent in its tab, past its start.
-    left: Option<Instant>,
+    pub(crate) left: Option<Instant>,
     /// Writing a fix plan: its stamp when its check last refused it.
     pub(crate) refused: Option<Stamp>,
     /// Making fixes: how many were left when it was last told, or first seen.
@@ -251,7 +251,7 @@ pub(crate) enum File {
 
 impl File {
     /// Its stamp, when it counts as the run's work so far.
-    fn finished(&self) -> Option<Stamp> {
+    pub(crate) fn finished(&self) -> Option<Stamp> {
         match self {
             Self::Good(stamp) | Self::Partial(stamp, ..) | Self::Blocked(stamp, _) => Some(*stamp),
             _ => None,
@@ -388,7 +388,7 @@ pub(crate) fn conflicts_done(r: &feature::Resolving, data: &Path, took_in: bool)
 /// What comes of a Build agent resting with `done` of `total` milestones
 /// ticked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum AtRest {
+pub(crate) enum AtRest {
     /// It goes on by itself: nobody checks between milestones.
     GoOn,
     /// It won't: the milestone gate is the user's.
@@ -399,7 +399,13 @@ enum AtRest {
 
 /// `alive`: its tab is there. `stop`: the gate open now, `went_on`: how many
 /// were ticked when it was last told to go on.
-fn at_rest(alive: bool, stop: Option<Stop>, went_on: Option<u32>, done: u32, total: u32) -> AtRest {
+pub(crate) fn at_rest(
+    alive: bool,
+    stop: Option<Stop>,
+    went_on: Option<u32>,
+    done: u32,
+    total: u32,
+) -> AtRest {
     match () {
         () if !stop_is_new(stop, done, total) => AtRest::Waits,
         () if !alive || went_on == Some(done) => AtRest::Gate,
@@ -412,7 +418,7 @@ fn at_rest(alive: bool, stop: Option<Stop>, went_on: Option<u32>, done: u32, tot
 /// `REST` from then: it may be waiting on something. One herdr can't read was
 /// quiet `MILESTONE_QUIET` already, and one told to do a milestone and stop
 /// (`fresh`) is through.
-fn rested_enough(
+pub(crate) fn rested_enough(
     watch: &mut Watch,
     fresh: bool,
     status: Option<AgentStatus>,
@@ -1559,7 +1565,7 @@ pub(crate) fn gerdr_reads(watch: Option<&WatchView>, run: &StageRun) -> bool {
 
 /// Whether `run`'s agent left its tab: herdr sees no agent in it, past the
 /// time it takes one to start (see `GONE_AFTER`).
-fn exited(run: &StageRun, now: u64) -> bool {
+pub(crate) fn exited(run: &StageRun, now: u64) -> bool {
     now >= run.started + GONE_AFTER
 }
 
@@ -1632,7 +1638,7 @@ fn checks_list(checks: &[verify::Check]) -> String {
 /// How the watch finds `feature`'s `stage` file at `path`, written at or
 /// after `after` to count. A build log with some milestones ticked but not
 /// all is `Partial`.
-fn read_file(feature: &Feature, stage: Stage, path: &Path, after: u64) -> File {
+pub(crate) fn read_file(feature: &Feature, stage: Stage, path: &Path, after: u64) -> File {
     let Some(stamp) = stamp(path) else {
         return File::Absent;
     };
@@ -1824,7 +1830,7 @@ fn sent_text(agent: &str, stage: Stage, model: Option<&str>) -> String {
 
 /// The run of `f` the agent watch follows: its current stage's, unless it
 /// is at its gate. A Build run marked done before is back: its code changed.
-fn watched_run(f: &Feature) -> Option<(Stage, &StageRun)> {
+pub(crate) fn watched_run(f: &Feature) -> Option<(Stage, &StageRun)> {
     if f.status != Status::Open {
         return None;
     }
@@ -1863,7 +1869,7 @@ fn held_in<'a>(
 
 /// Whether the tab of an agent waiting for its prompt is gone: not there
 /// for `STABLE`, as herdr may only be coming back.
-fn held_tab_gone(watch: &mut Watch, alive: bool, now: Instant) -> bool {
+pub(crate) fn held_tab_gone(watch: &mut Watch, alive: bool, now: Instant) -> bool {
     let seen = Seen {
         status: None,
         alive,
@@ -1940,7 +1946,7 @@ impl crate::flow::engine::Engine {
     /// Note in feature `slug`'s history, once, that run `n` of `stage`'s agent
     /// left its tab: where AI work's stats end the run, not when the next
     /// thing happens.
-    fn log_exited(&mut self, project: &str, slug: &str, stage: Stage, n: u32) {
+    pub(crate) fn log_exited(&mut self, project: &str, slug: &str, stage: Stage, n: u32) {
         let line = crate::ai_work::exited_line(stage, n);
         let Some(f) = self.feature_mut(project, slug) else {
             return;
@@ -2054,7 +2060,7 @@ impl crate::flow::engine::Engine {
     /// The agent waiting on `stage` of feature `slug` wrote the stage's file,
     /// told by the user in its tab: its prompt isn't needed, and from here it
     /// is watched like any other.
-    fn held_agent_wrote(&mut self, project: &str, slug: &str, stage: Stage) {
+    pub(crate) fn held_agent_wrote(&mut self, project: &str, slug: &str, stage: Stage) {
         let Some(f) = self.feature_mut(project, slug) else {
             return;
         };
@@ -2084,7 +2090,13 @@ impl crate::flow::engine::Engine {
 
     /// `stage`'s agent left a file that can't be read and won't be told again:
     /// the page shows nothing new, so the user is told what it lacks.
-    fn tell_bad_file(&mut self, project: &str, slug: &str, stage: Stage, lacks: &[String]) {
+    pub(crate) fn tell_bad_file(
+        &mut self,
+        project: &str,
+        slug: &str,
+        stage: Stage,
+        lacks: &[String],
+    ) {
         let label = stage.label();
         let why = lacks.join("; ");
         let title = (self.feature(project, slug)).map_or_else(String::new, |f| f.title.clone());
@@ -2203,7 +2215,14 @@ impl crate::flow::engine::Engine {
     /// `total` milestones ticked, and telling it to go on didn't get it
     /// further: the milestone gate waits, and the user is told. The same stop
     /// again is nothing new.
-    fn milestone_stop(&mut self, project: &str, slug: &str, n: u32, done: u32, total: u32) {
+    pub(crate) fn milestone_stop(
+        &mut self,
+        project: &str,
+        slug: &str,
+        n: u32,
+        done: u32,
+        total: u32,
+    ) {
         // A fresh agent waits on the setup to take over from this one: its
         // stop is over (see `setup_before_build`).
         let key = (project.to_owned(), slug.to_owned());
@@ -2240,7 +2259,7 @@ impl crate::flow::engine::Engine {
     /// The Build agent of feature `slug` (run `n`) stopped because the plan
     /// doesn't hold: the gate waits, and the user is told why. The same
     /// reason again is nothing new.
-    fn milestone_blocked(&mut self, project: &str, slug: &str, n: u32, why: String) {
+    pub(crate) fn milestone_blocked(&mut self, project: &str, slug: &str, n: u32, why: String) {
         let at = feature::now();
         let Some(feature) = self.feature_mut(project, slug) else {
             return;
@@ -2737,7 +2756,7 @@ impl crate::flow::engine::Engine {
 
     /// Tell `run`'s agent once that its file isn't there (`absent`) or
     /// lacks `missing`.
-    fn nudge_stage_agent(
+    pub(crate) fn nudge_stage_agent(
         &mut self,
         feature: &Feature,
         stage: Stage,
@@ -3336,7 +3355,14 @@ impl crate::flow::engine::Engine {
 impl crate::flow::engine::Engine {
     /// The Build agent of feature `slug` (run `n`) rests with `done` of
     /// `total` milestones ticked: it goes on, with nobody asked.
-    fn milestone_go_on(&mut self, project: &str, slug: &str, n: u32, done: u32, total: u32) {
+    pub(crate) fn milestone_go_on(
+        &mut self,
+        project: &str,
+        slug: &str,
+        n: u32,
+        done: u32,
+        total: u32,
+    ) {
         // A fresh agent waits on the setup to take over from this one (see
         // `setup_before_build`).
         let key = (project.to_owned(), slug.to_owned());
@@ -3390,6 +3416,9 @@ impl crate::flow::engine::Engine {
                 pane: &|pane| self.pane_seen(project, pane),
                 data: &|slug| store::dir(None, project, slug),
                 probe: &|slug| self.last_probe(project, slug),
+                pulled: &|id, slug, since| {
+                    (self.machines).machine_pulled_since(id, (project, slug), since)
+                },
                 now,
             },
         );
@@ -3408,6 +3437,46 @@ impl crate::flow::engine::Engine {
                 Call::Fixes { slug, fixes } => self.fixes_seen(project, &slug, fixes),
                 Call::FixGone { slug, live } => self.fix_agent_gone(project, &slug, live, now),
                 Call::ConflictsNudge { slug } => self.nudge_conflicts_agent(project, &slug),
+                Call::HeldWrote { slug, stage } => self.held_agent_wrote(project, &slug, stage),
+                Call::Exited { slug, stage, n } => self.log_exited(project, &slug, stage, n),
+                Call::GoOn { slug, stage } => self.run_goes_on(project, &slug, stage),
+                Call::CheckCode {
+                    slug,
+                    stage,
+                    n,
+                    stamp,
+                } => self.check_code(project, &slug, stage, n, stamp),
+                Call::Ready { slug, stage } => self.stage_ready(project, &slug, stage),
+                Call::MilestoneStop {
+                    slug,
+                    n,
+                    done,
+                    total,
+                } => self.milestone_stop(project, &slug, n, done, total),
+                Call::MilestoneGoOn {
+                    slug,
+                    n,
+                    done,
+                    total,
+                } => self.milestone_go_on(project, &slug, n, done, total),
+                Call::MilestoneBlocked { slug, n, why } => {
+                    self.milestone_blocked(project, &slug, n, why);
+                }
+                Call::Nudge {
+                    slug,
+                    stage,
+                    run,
+                    absent,
+                    missing,
+                } => {
+                    if let Some(feature) = self.feature(project, &slug).cloned() {
+                        self.nudge_stage_agent(&feature, stage, &run, absent, missing);
+                    }
+                }
+                Call::TellBad { slug, stage, lacks } => {
+                    self.tell_bad_file(project, &slug, stage, &lacks);
+                }
+                Call::Probe { slug } => self.probe_feature(project, &slug),
                 Call::Forget { slug, stage } => self.forget_pane(project, &slug, stage),
                 Call::OwnGone { slug, n } => self.own_tab_gone(project, &slug, n),
                 Call::RetroWritten { slug, n, pane, at } => {
@@ -3425,247 +3494,23 @@ impl crate::flow::engine::Engine {
 }
 
 impl crate::flow::engine::Engine {
-    /// The flow's part of the tick: fix rounds, conflicts, own and retro
-    /// agents, idle runs, then every running stage agent of `project`.
+    /// The flow's part of the tick at `now`: every watch of `project`, kind by
+    /// kind, each kind's calls done before the next is looked at.
     pub fn flow_tick(&mut self, project: &str, now: Instant) {
-        let project = project.to_owned();
-        self.fix_rounds_tick(&project, now);
-        self.watching_tick(&project, Watches::Conflicts, now);
-        self.watching_tick(&project, Watches::Own, now);
-        self.watching_tick(&project, Watches::Retro, now);
-        self.research_tick(&project, now);
-        self.watching_tick(&project, Watches::Idle, now);
-        let Some(all) = self.view.features.all.get(&project) else {
-            return;
-        };
-        // Watches of features closed or gone, or of conflicts no longer
-        // taken on (Ship runs no agent of its own), have nothing to watch.
-        let open = |slug: &str| (all.iter()).find(|f| f.slug == slug && f.status == Status::Open);
-        (self.watching.agents).retain(|(p, slug, stage), _| {
-            p != &project
-                || open(slug)
-                    .is_some_and(|f| *stage != Stage::Ship || f.shipping.resolving.is_some())
-        });
-        // Slugs, not features: a feature is read where it is needed, and
-        // cloned only for the rare nudge.
-        let runs: Vec<(String, Stage, StageRun)> = all
-            .iter()
-            .filter_map(|f| {
-                let (stage, run) = watched_run(f)?;
-                Some((f.slug.clone(), stage, run.clone()))
-            })
-            .collect();
-        let now = Instant::now();
-        for (slug, stage, run) in runs {
-            let key = (project.clone(), slug.clone(), stage);
-            // Nothing is known of it: what it wrote may not be here yet, and
-            // it is there until a list of its machine's panes says otherwise.
-            if (run.pane.as_deref()).is_some_and(|p| self.pane_out_of_reach(p)) {
-                continue;
-            }
-            // Stopped where it was: nothing it does now says anything.
-            if (run.pane.as_deref()).is_some_and(|p| self.pane_paused(p)) {
-                continue;
-            }
-            if run.unsent() {
-                // No work to judge yet, only a tab to lose, unless the user
-                // told it what to do themselves and its file shows it.
-                let alive = self.stage_run_state(&project, &run).1;
-                let watch = self.watching.entry(key.clone());
-                if held_tab_gone(watch, alive, now) && run.live() {
-                    self.forget_pane(&project, &slug, stage);
-                    continue;
-                }
-                let Some(feature) = self.feature(&project, &slug) else {
-                    continue;
-                };
-                let data = store::dir(None, &project, &slug);
-                let wrote = artifacts::path(&data, stage)
-                    .map(|path| read_file(feature, stage, &path, run.started));
-                // A round's fixes are listed in the build log as this agent
-                // starts: that's gerdr's writing, not its.
-                let listed = stage == Stage::Build
-                    && (feature.fix_round.as_ref()).is_some_and(|r| !r.before_fixing());
-                if alive && !listed && wrote.is_some_and(|file| file.finished().is_some()) {
-                    self.held_agent_wrote(&project, &slug, stage);
-                }
-                continue;
-            }
-            let (status, alive) = self.stage_run_state(&project, &run);
-            // Its agent left its tab, herdr not just missing it for a moment.
-            let left = status.is_none() && alive && exited(&run, feature::now());
-            let watch = self.watching.entry(key.clone());
-            let since = match left {
-                true => *watch.left.get_or_insert(now),
-                false => {
-                    watch.left = None;
-                    now
-                }
-            };
-            if left && now.duration_since(since) >= STABLE {
-                self.log_exited(&project, &slug, stage, run.n);
-            }
-            let Some(feature) = self.feature(&project, &slug) else {
-                continue;
-            };
-            let data = store::dir(None, &project, &slug);
-            let need = run_needs(feature, stage);
-            let Some(path) = need.and_then(|n| n.artifact).map(|name| data.join(name)) else {
-                continue;
-            };
-            let build = stage == Stage::Build;
-            let deciding = crate::features::stages::plan_review::deciding(feature).map(|r| r.stamp);
-            let fixing = build && feature.fix_round.is_some();
-            let fresh_milestones = feature.fresh_milestones;
-            let back = build && run.ready().is_some();
-            let working = crate::feature::watch::working(status);
-            if back || (build && working && (run.stop().is_some() || run.blocked().is_some())) {
-                // Back at Build, or going on past its stop: nothing waits.
-                if let Some(r) = self
-                    .feature_mut(&project, &slug)
-                    .and_then(|f| f.runs.get_mut(&stage))
-                {
-                    r.go_on();
-                    self.save_feature(&project, &slug);
-                }
-            }
-            // While a fix round is open its watch has the Build agent: the
-            // round says when it is over, however its log reads.
-            if fixing {
-                continue;
-            }
-            let watch = self.watching.entry(key.clone());
-            if watch.n != run.n || watch.agent.work() != Work::Stage {
-                // Seen first now: after a restart, a file there already
-                // stands for the work done. A build log of any age counts:
-                // a fresh Build agent goes on from it.
-                *watch = Watch {
-                    n: run.n,
-                    after: if build { 0 } else { run.started },
-                    ..Watch::for_work(Work::Stage, now)
-                };
-                if stamp(&path).is_some_and(|s| s.0 >= run.started) {
-                    watch.agent.set_worked();
-                }
-            }
-            if back {
-                // Its code changed after it was done: read it again once
-                // the agent rests, whatever it did since.
-                watch.agent.set_worked();
-            }
-            if build && working {
-                // What it was told it lacked is its to mend: read anew.
-                watch.check.clear();
-            }
-            // By field, not `self.feature`: `watch` holds `self.watching`.
-            let Some(feature) = (self.view.features.all.get(&project))
-                .and_then(|all| all.iter().find(|f| f.slug == slug))
-            else {
-                continue;
-            };
-            let file = read_file(feature, stage, &path, watch.after);
-            // Build's page ticks them off as they are written.
-            let log = stamp(&path);
-            let log_moved = build && watch.log != log;
-            watch.log = log;
-            // The `Blocked:` line is gone, by the agent's hand or the user's.
-            let unblocked = run.blocked().is_some() && !matches!(file, File::Blocked(..));
-            let verdict = judge(
-                watch,
-                status,
-                alive,
-                &file,
-                Asked {
-                    // Asked about its suggestions, it may only answer: a chat.
-                    chat: stage == Stage::Discover || deciding.is_some(),
-                    nudged: run.nudged(),
-                },
-                now,
-            );
-            // Done on another machine, it is judged on all it did: nothing is
-            // decided until what came back started after it was seen done.
-            if verdict == Verdict::Wait {
-                watch.seen_done = None;
-            } else if let Some(id) = run.machine.as_deref() {
-                let since = *watch.seen_done.get_or_insert(now);
-                if !(self.machines).machine_pulled_since(id, (&project, &slug), since) {
-                    continue;
-                }
-            }
-            match verdict {
-                Verdict::Wait => {}
-                // Read in already: only a rewrite is news.
-                Verdict::Ready(stamp) if deciding.is_some_and(|s| s == Some(stamp)) => {
-                    if !alive && run.live() {
-                        self.forget_pane(&project, &slug, stage);
-                    }
-                }
-                Verdict::Ready(stamp)
-                    if matches!(
-                        stage,
-                        Stage::Plan | Stage::PlanReview | Stage::Build | Stage::AiReview
-                    ) =>
-                {
-                    // A refused file is read again now and then: the
-                    // user may have undone the agent's changes, or
-                    // committed them.
-                    if watch.check.due(stamp, now) {
-                        watch.check.begin(stamp);
-                        self.check_code(&project, &slug, stage, run.n, stamp);
-                    }
-                }
-                Verdict::Ready(_) => self.stage_ready(&project, &slug, stage),
-                Verdict::Stop { done, total } => {
-                    let long = rested_enough(watch, fresh_milestones, status, now);
-                    match at_rest(alive, run.stop(), watch.went_on, done, total) {
-                        AtRest::Waits => {}
-                        AtRest::Gate => {
-                            self.milestone_stop(&project, &slug, run.n, done, total);
-                        }
-                        AtRest::GoOn if long => {
-                            self.milestone_go_on(&project, &slug, run.n, done, total);
-                        }
-                        AtRest::GoOn => {}
-                    }
-                    if !alive && run.live() {
-                        self.forget_pane(&project, &slug, stage);
-                    }
-                }
-                Verdict::Blocked(why) => {
-                    self.milestone_blocked(&project, &slug, run.n, why);
-                    if !alive && run.pane.is_some() {
-                        self.forget_pane(&project, &slug, stage);
-                    }
-                }
-                Verdict::Nudge { absent } => {
-                    let missing = watch.missing.join("; ");
-                    if let Some(feature) = self.feature(&project, &slug).cloned() {
-                        self.nudge_stage_agent(&feature, stage, &run, absent, missing);
-                    }
-                }
-                Verdict::StillBad | Verdict::Gone => {
-                    if let File::Bad(stamp, lacks) = &file
-                        && watch.told_bad != Some(*stamp)
-                    {
-                        watch.told_bad = Some(*stamp);
-                        self.tell_bad_file(&project, &slug, stage, lacks);
-                    }
-                    if verdict == Verdict::Gone && run.live() {
-                        self.forget_pane(&project, &slug, stage);
-                    }
-                }
-            }
-            if log_moved {
-                self.probe_feature(&project, &slug);
-            }
-            if unblocked
-                && let Some(r) = self
-                    .feature_mut(&project, &slug)
-                    .and_then(|f| f.runs.get_mut(&stage))
-            {
-                r.go_on();
-                self.save_feature(&project, &slug);
-            }
+        self.fix_rounds_tick(project, now);
+        self.watching_tick(project, Watches::Conflicts, now);
+        self.watching_tick(project, Watches::Own, now);
+        self.watching_tick(project, Watches::Retro, now);
+        self.research_tick(project, now);
+        self.watching_tick(project, Watches::Idle, now);
+        self.watching_tick(project, Watches::Stage, now);
+    }
+
+    /// Run `stage` of feature `slug` waits on nothing now: it goes on.
+    fn run_goes_on(&mut self, project: &str, slug: &str, stage: Stage) {
+        if let Some(r) = (self.feature_mut(project, slug)).and_then(|f| f.runs.get_mut(&stage)) {
+            r.go_on();
+            self.save_feature(project, slug);
         }
     }
 }

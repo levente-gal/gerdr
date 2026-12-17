@@ -10,13 +10,15 @@ use std::{collections::BTreeMap, path::PathBuf, time::Instant};
 use crate::{
     feature::ship::Probe,
     feature::{
-        Feature, Stage, Status, artifacts,
+        Feature, Stage, Status,
+        agents::StageRun,
+        artifacts,
         fix_round::{self, Compact, FixPhase, FixRound, Plan},
         watch::{AgentWatch, Look, Presence, STABLE, Seen, Work},
     },
     features::retro::{self, RetroAgent},
     features::stages::{
-        agents::{self, Asked, File, Stamp, Verdict, Watch, WatchKey, WatchView, stamp},
+        agents::{self, Asked, AtRest, File, Stamp, Verdict, Watch, WatchKey, WatchView, stamp},
         fix,
     },
 };
@@ -32,6 +34,9 @@ pub(crate) struct Sight<'a> {
     pub(crate) data: &'a dyn Fn(&str) -> PathBuf,
     /// What a feature's repositories were last found to be, by slug.
     pub(crate) probe: &'a dyn Fn(&str) -> Option<&'a Probe>,
+    /// Whether what machine `id` did on a feature (by slug) came back here
+    /// since a time.
+    pub(crate) pulled: &'a dyn Fn(&str, &str, Instant) -> bool,
     pub(crate) now: Instant,
 }
 
@@ -73,6 +78,8 @@ pub(crate) enum Watches {
     Research,
     /// Tabs of runs no agent watch looks at (a done stage's, one at its gate).
     Idle,
+    /// The agent of each open feature's stage at work.
+    Stage,
 }
 
 /// What a watch calls for, in the order it is to be done.
@@ -102,6 +109,57 @@ pub(crate) enum Call {
     /// The agent taking on feature `slug`'s conflicts rests with its work
     /// not done: it is told once.
     ConflictsNudge { slug: String },
+    /// The agent of feature `slug` waiting for its prompt on `stage` wrote
+    /// the stage's file, told by the user in its tab.
+    HeldWrote { slug: String, stage: Stage },
+    /// The agent of run `n` of `stage` left its tab.
+    Exited { slug: String, stage: Stage, n: u32 },
+    /// Run `stage` of feature `slug` waits on nothing now: it goes on.
+    GoOn { slug: String, stage: Stage },
+    /// The code is to be read for run `n` of `stage`, its file at `stamp`.
+    CheckCode {
+        slug: String,
+        stage: Stage,
+        n: u32,
+        stamp: Stamp,
+    },
+    /// `stage` is done with a good file: its gate waits.
+    Ready { slug: String, stage: Stage },
+    /// The Build agent of run `n` rested with `done` of `total` milestones
+    /// ticked, and telling it again won't help: the gate waits.
+    MilestoneStop {
+        slug: String,
+        n: u32,
+        done: u32,
+        total: u32,
+    },
+    /// It rested there, and is to be told to go on.
+    MilestoneGoOn {
+        slug: String,
+        n: u32,
+        done: u32,
+        total: u32,
+    },
+    /// The Build agent of run `n` stopped because the plan doesn't hold: why.
+    MilestoneBlocked { slug: String, n: u32, why: String },
+    /// `stage`'s agent (of `run`) rested without a good file: told once.
+    /// `absent`: there is none; `missing`: what it lacks.
+    Nudge {
+        slug: String,
+        stage: Stage,
+        run: Box<StageRun>,
+        absent: bool,
+        missing: String,
+    },
+    /// `stage`'s file can't be read and its agent won't be told again: the
+    /// user is told what it lacks.
+    TellBad {
+        slug: String,
+        stage: Stage,
+        lacks: Vec<String>,
+    },
+    /// Feature `slug`'s code is to be read again: its build log moved.
+    Probe { slug: String },
     /// Run `stage` of feature `slug` forgets its tab: it is gone.
     Forget { slug: String, stage: Stage },
     /// Own agent `n` of feature `slug` forgets its tab: it is gone.
@@ -149,8 +207,7 @@ pub(crate) struct FixesSeen {
 pub(crate) struct Watching {
     /// Each stage run's watch, a fix round's on Build's, and the conflicts
     /// agent's on Ship's.
-    // shortcut: open to the stage watch's tick until it moves here.
-    pub(crate) agents: BTreeMap<WatchKey, Watch>,
+    agents: BTreeMap<WatchKey, Watch>,
     /// Since when each research agent's tab has looked done or gone, by its
     /// pane: what it means is taken only once it stays so.
     research: BTreeMap<String, Instant>,
@@ -174,6 +231,7 @@ impl Watching {
             Watches::Retro => self.look_retro(sight),
             Watches::Research => self.look_research(sight),
             Watches::Idle => self.look_idle(sight),
+            Watches::Stage => self.look_stages(sight),
         }
     }
 
@@ -416,6 +474,259 @@ impl Watching {
         watch
     }
 
+    /// The agent of each open feature's stage at work: its file read and
+    /// judged as it rests (`agents::judge`). While a fix round is open, the
+    /// round has the Build agent.
+    fn look_stages(&mut self, sight: &Sight) -> Vec<Call> {
+        let (project, all) = (sight.project, sight.features);
+        // Watches of features closed or gone, or of conflicts no longer
+        // taken on (Ship runs no agent of its own), have nothing to watch.
+        let open = |slug: &str| (all.iter()).find(|f| f.slug == slug && f.status == Status::Open);
+        (self.agents).retain(|(p, slug, stage), _| {
+            p != project
+                || open(slug)
+                    .is_some_and(|f| *stage != Stage::Ship || f.shipping.resolving.is_some())
+        });
+        let mut calls = Vec::new();
+        for f in all {
+            if let Some((stage, run)) = agents::watched_run(f) {
+                self.look_stage(sight, f, stage, run, &mut calls);
+            }
+        }
+        calls
+    }
+
+    /// `run` of `stage` of feature `f`: what it calls for goes in `calls`.
+    fn look_stage(
+        &mut self,
+        sight: &Sight,
+        f: &Feature,
+        stage: Stage,
+        run: &StageRun,
+        calls: &mut Vec<Call>,
+    ) {
+        let now = sight.now;
+        let slug = || f.slug.clone();
+        let key = (sight.project.to_owned(), f.slug.clone(), stage);
+        let pane = (run.pane.as_deref()).map(|p| (sight.pane)(p));
+        // Out of reach, nothing is known of it: what it wrote may not be here
+        // yet, and it is there until a list of its machine's panes says
+        // otherwise. Paused, it stopped where it was: nothing it does now
+        // says anything.
+        if pane.is_some_and(|p| p.held()) {
+            return;
+        }
+        let Seen { status, alive } = pane.map_or_else(Seen::default, |p| p.seen);
+        let data = (sight.data)(&f.slug);
+        if run.unsent() {
+            // No work to judge yet, only a tab to lose, unless the user
+            // told it what to do themselves and its file shows it.
+            let watch = self.entry(key);
+            if agents::held_tab_gone(watch, alive, now) && run.live() {
+                calls.push(Call::Forget {
+                    slug: slug(),
+                    stage,
+                });
+                return;
+            }
+            let wrote = artifacts::path(&data, stage)
+                .map(|path| agents::read_file(f, stage, &path, run.started));
+            // A round's fixes are listed in the build log as this agent
+            // starts: that's gerdr's writing, not its.
+            let listed =
+                stage == Stage::Build && (f.fix_round.as_ref()).is_some_and(|r| !r.before_fixing());
+            if alive && !listed && wrote.is_some_and(|file| file.finished().is_some()) {
+                calls.push(Call::HeldWrote {
+                    slug: slug(),
+                    stage,
+                });
+            }
+            return;
+        }
+        // Its agent left its tab, herdr not just missing it for a moment.
+        let left = status.is_none() && alive && agents::exited(run, crate::feature::now());
+        let watch = self.entry(key.clone());
+        let since = match left {
+            true => *watch.left.get_or_insert(now),
+            false => {
+                watch.left = None;
+                now
+            }
+        };
+        if left && now.duration_since(since) >= STABLE {
+            calls.push(Call::Exited {
+                slug: slug(),
+                stage,
+                n: run.n,
+            });
+        }
+        let need = crate::feature::agents::run_needs(f, stage);
+        let Some(path) = need.and_then(|n| n.artifact).map(|name| data.join(name)) else {
+            return;
+        };
+        let build = stage == Stage::Build;
+        let deciding = crate::features::stages::plan_review::deciding(f).map(|r| r.stamp);
+        let working = crate::feature::watch::working(status);
+        let back = build && run.ready().is_some();
+        if back || (build && working && (run.stop().is_some() || run.blocked().is_some())) {
+            // Back at Build, or going on past its stop: nothing waits.
+            calls.push(Call::GoOn {
+                slug: slug(),
+                stage,
+            });
+        }
+        // While a fix round is open its watch has the Build agent: the
+        // round says when it is over, however its log reads.
+        if build && f.fix_round.is_some() {
+            return;
+        }
+        let watch = self.entry(key);
+        if watch.n != run.n || watch.agent.work() != Work::Stage {
+            // Seen first now: after a restart, a file there already
+            // stands for the work done. A build log of any age counts:
+            // a fresh Build agent goes on from it.
+            *watch = Watch::for_work(Work::Stage, now);
+            watch.n = run.n;
+            watch.after = if build { 0 } else { run.started };
+            if stamp(&path).is_some_and(|s| s.0 >= run.started) {
+                watch.agent.set_worked();
+            }
+        }
+        if back {
+            // Its code changed after it was done: read it again once
+            // the agent rests, whatever it did since.
+            watch.agent.set_worked();
+        }
+        if build && working {
+            // What it was told it lacked is its to mend: read anew.
+            watch.check.clear();
+        }
+        let file = agents::read_file(f, stage, &path, watch.after);
+        // Build's page ticks them off as they are written.
+        let log = stamp(&path);
+        let log_moved = build && watch.log != log;
+        watch.log = log;
+        // The `Blocked:` line is gone, by the agent's hand or the user's.
+        let unblocked = run.blocked().is_some() && !matches!(file, File::Blocked(..));
+        let asked = Asked {
+            // Asked about its suggestions, it may only answer: a chat.
+            chat: stage == Stage::Discover || deciding.is_some(),
+            nudged: run.nudged(),
+        };
+        let verdict = agents::judge(watch, status, alive, &file, asked, now);
+        // Done on another machine, it is judged on all it did: nothing is
+        // decided until what came back started after it was seen done.
+        if verdict == Verdict::Wait {
+            watch.seen_done = None;
+        } else if let Some(id) = run.machine.as_deref() {
+            let since = *watch.seen_done.get_or_insert(now);
+            if !(sight.pulled)(id, &f.slug, since) {
+                return;
+            }
+        }
+        let forget = |calls: &mut Vec<Call>| {
+            calls.push(Call::Forget {
+                slug: slug(),
+                stage,
+            });
+        };
+        match verdict {
+            Verdict::Wait => {}
+            // Read in already: only a rewrite is news.
+            Verdict::Ready(stamp) if deciding.is_some_and(|s| s == Some(stamp)) => {
+                if !alive && run.live() {
+                    forget(calls);
+                }
+            }
+            Verdict::Ready(stamp)
+                if matches!(
+                    stage,
+                    Stage::Plan | Stage::PlanReview | Stage::Build | Stage::AiReview
+                ) =>
+            {
+                // A refused file is read again now and then: the user may
+                // have undone the agent's changes, or committed them.
+                if watch.check.due(stamp, now) {
+                    watch.check.begin(stamp);
+                    calls.push(Call::CheckCode {
+                        slug: slug(),
+                        stage,
+                        n: run.n,
+                        stamp,
+                    });
+                }
+            }
+            Verdict::Ready(_) => calls.push(Call::Ready {
+                slug: slug(),
+                stage,
+            }),
+            Verdict::Stop { done, total } => {
+                let long = agents::rested_enough(watch, f.fresh_milestones, status, now);
+                let (slug, n) = (slug(), run.n);
+                match agents::at_rest(alive, run.stop(), watch.went_on, done, total) {
+                    AtRest::Waits => {}
+                    AtRest::Gate => calls.push(Call::MilestoneStop {
+                        slug,
+                        n,
+                        done,
+                        total,
+                    }),
+                    AtRest::GoOn if long => calls.push(Call::MilestoneGoOn {
+                        slug,
+                        n,
+                        done,
+                        total,
+                    }),
+                    AtRest::GoOn => {}
+                }
+                if !alive && run.live() {
+                    forget(calls);
+                }
+            }
+            Verdict::Blocked(why) => {
+                calls.push(Call::MilestoneBlocked {
+                    slug: slug(),
+                    n: run.n,
+                    why,
+                });
+                if !alive && run.pane.is_some() {
+                    forget(calls);
+                }
+            }
+            Verdict::Nudge { absent } => calls.push(Call::Nudge {
+                slug: slug(),
+                stage,
+                run: Box::new(run.clone()),
+                absent,
+                missing: watch.missing.join("; "),
+            }),
+            Verdict::StillBad | Verdict::Gone => {
+                if let File::Bad(stamp, lacks) = &file
+                    && watch.told_bad != Some(*stamp)
+                {
+                    watch.told_bad = Some(*stamp);
+                    calls.push(Call::TellBad {
+                        slug: slug(),
+                        stage,
+                        lacks: lacks.clone(),
+                    });
+                }
+                if verdict == Verdict::Gone && run.live() {
+                    forget(calls);
+                }
+            }
+        }
+        if log_moved {
+            calls.push(Call::Probe { slug: slug() });
+        }
+        if unblocked {
+            calls.push(Call::GoOn {
+                slug: slug(),
+                stage,
+            });
+        }
+    }
+
     /// The watch of `key`, a fresh one if there is none.
     pub(crate) fn entry(&mut self, key: WatchKey) -> &mut Watch {
         self.agents.entry(key).or_default()
@@ -605,7 +916,7 @@ mod tests {
 
     use super::*;
     use crate::feature::fix_round::{FixPhase, Plan};
-    use crate::feature::{agents::StageRun, run::Phase, watch::REST};
+    use crate::feature::{run::Phase, watch::REST};
     use crate::features::fixtures::{feature, repo};
     use crate::panes::herdr::AgentStatus;
     use std::path::Path;
@@ -647,6 +958,7 @@ mod tests {
             pane: &|_| pane,
             data: &|slug| data.join(slug),
             probe: &|_| None,
+            pulled: &|_, _, _| true,
             now,
         };
         w.look(kind, &sight)
@@ -770,11 +1082,14 @@ mod tests {
             id: 2,
             why: "its tab is gone",
         };
-        assert_eq!(look(at(AgentStatus::Idle), t0), [lost.clone()]);
+        assert_eq!(look(at(AgentStatus::Idle), t0), std::slice::from_ref(&lost));
         // At work again: its time answered starts anew.
         let t1 = t0 + Duration::from_secs(3);
-        assert_eq!(look(at(AgentStatus::Working), t1), [lost.clone()]);
-        assert_eq!(look(at(AgentStatus::Done), t1), [lost.clone()]);
+        assert_eq!(
+            look(at(AgentStatus::Working), t1),
+            std::slice::from_ref(&lost)
+        );
+        assert_eq!(look(at(AgentStatus::Done), t1), std::slice::from_ref(&lost));
         let answered = Call::ResearchAnswered {
             slug: "a".into(),
             id: 1,
@@ -886,6 +1201,93 @@ mod tests {
         assert!(resting.probe, "read once it rests after work");
         let again = fixes(look(at(AgentStatus::Idle), t0 + Duration::from_secs(2)));
         assert!(!again.probe, "read once");
+    }
+
+    /// Feature `a` at Plan, its agent at work in tab `s1`, on machine
+    /// `machine` if any.
+    fn planning(machine: Option<&str>) -> Feature {
+        let mut f = feature("a", vec![repo("api", true)], 1);
+        let run = StageRun {
+            pane: Some("s1".into()),
+            n: 1,
+            machine: machine.map(str::to_owned),
+            ..StageRun::default()
+        };
+        f.runs.insert(Stage::Plan, run);
+        f
+    }
+
+    #[test]
+    fn a_stage_agent_resting_with_no_file_is_nudged_once_what_it_did_came_back() {
+        let tmp = crate::projects::fixtures::TempDir::new();
+        let nudge = |f: &Feature| Call::Nudge {
+            slug: "a".into(),
+            stage: Stage::Plan,
+            run: Box::new(f.runs[&Stage::Plan].clone()),
+            absent: true,
+            missing: String::new(),
+        };
+        for (machine, pulled) in [(None, false), (Some("m1"), false), (Some("m1"), true)] {
+            let f = [planning(machine)];
+            let mut w = Watching::default();
+            let t0 = Instant::now();
+            let mut look = |pane, now| {
+                let sight = Sight {
+                    project: "p",
+                    features: &f,
+                    pane: &|_| pane,
+                    data: &|slug| tmp.0.join(slug),
+                    probe: &|_| None,
+                    pulled: &|_, _, _| pulled,
+                    now,
+                };
+                w.look(Watches::Stage, &sight)
+            };
+            assert!(look(at(AgentStatus::Working), t0).is_empty());
+            let t1 = t0 + Duration::from_secs(1);
+            assert!(look(at(AgentStatus::Idle), t1).is_empty());
+            let calls = look(at(AgentStatus::Idle), t1 + REST);
+            match machine.is_none() || pulled {
+                true => assert_eq!(calls, [nudge(&f[0])], "{machine:?}"),
+                false => assert!(calls.is_empty(), "nothing came back from it yet"),
+            }
+        }
+    }
+
+    #[test]
+    fn a_tab_waiting_for_its_prompt_is_forgotten_once_it_stays_gone() {
+        let mut f = planning(None);
+        f.runs.get_mut(&Stage::Plan).unwrap().phase = Phase::Prompt;
+        let f = [f];
+        let mut w = Watching::default();
+        let t0 = Instant::now();
+        assert!(look(&mut w, Watches::Stage, &f, Pane::default(), t0).is_empty());
+        let forget = Call::Forget {
+            slug: "a".into(),
+            stage: Stage::Plan,
+        };
+        assert_eq!(
+            look(&mut w, Watches::Stage, &f, Pane::default(), t0 + STABLE),
+            [forget]
+        );
+    }
+
+    #[test]
+    fn a_closed_features_watch_is_dropped() {
+        let mut f = planning(None);
+        let mut w = Watching::default();
+        let t0 = Instant::now();
+        look(
+            &mut w,
+            Watches::Stage,
+            &[f.clone()],
+            at(AgentStatus::Working),
+            t0,
+        );
+        assert_eq!(w.views().len(), 1);
+        f.status = Status::Done;
+        look(&mut w, Watches::Stage, &[f], at(AgentStatus::Working), t0);
+        assert!(w.views().is_empty());
     }
 
     #[test]
