@@ -683,6 +683,19 @@ pub(super) fn chat_view(i: usize) -> crate::chrome::ChatView {
             auto_approve: Some("on".into()),
             ..v
         },
+        // Codex waiting on a question it asked while it works on: no menu
+        // to read, its screen and the keys, Shift+← (that opens it) hovered.
+        39 => {
+            let ansi = "• Working (2m 06s • esc to interrupt)\n\n• Queued follow-up inputs\n  ? \x1b[36m1 question\x1b[0m\n    \x1b[1mshift+←\x1b[0m to answer\n\n› Ask Codex to do anything\n";
+            crate::chrome::ChatView {
+                status: AgentStatus::Blocked,
+                waiting: Some(std::sync::Arc::new(crate::chat::screen::Waiting::of(
+                    crate::panes::scrollback::parse_ansi(ansi),
+                ))),
+                hover: Some(ChatHit::Key(WaitKey::ShiftLeft)),
+                ..v
+            }
+        }
         // A shorter pane, for the list to scroll.
         _ => crate::chrome::ChatView {
             rect: crate::chrome::Rect::new(v.rect.loc, (v.rect.size.w, 460).into()),
@@ -706,7 +719,8 @@ pub(super) fn chat_view(i: usize) -> crate::chrome::ChatView {
 /// user's words kept on top of a list scrolled up past them, and an
 /// agent's own model menu in the waiting panel's place, a row hovered, and
 /// the agent's tables in a wide pane: one as wide as its words, one
-/// reaching out of the column.
+/// reaching out of the column, and Codex's question asked while it works
+/// on, waiting with no menu to read.
 pub(super) fn chat_cases() -> Vec<Case> {
     let names = [
         "chat_finding",
@@ -748,6 +762,7 @@ pub(super) fn chat_cases() -> Vec<Case> {
         "chat_acp_choices",
         "chat_acp_choices_wide",
         "chat_auto_approve_on",
+        "chat_waiting_queued",
     ];
     (names.into_iter().enumerate())
         .map(|(i, name)| {

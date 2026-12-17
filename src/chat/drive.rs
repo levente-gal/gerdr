@@ -800,6 +800,7 @@ pub(crate) fn key_named(name: &str) -> Option<WaitKey> {
         "Left" => WaitKey::Left,
         "Right" => WaitKey::Right,
         "Enter" => WaitKey::Enter,
+        "shift+left" => WaitKey::ShiftLeft,
         _ => WaitKey::Digit(name.parse().ok().filter(|d| *d <= 9)?),
     })
 }
@@ -813,6 +814,7 @@ fn wait_key_name(key: WaitKey) -> String {
         WaitKey::Left => "Left".into(),
         WaitKey::Right => "Right".into(),
         WaitKey::Enter => "Enter".into(),
+        WaitKey::ShiftLeft => "shift+left".into(),
         WaitKey::Digit(d) | WaitKey::Row(d) => d.to_string(),
     }
 }

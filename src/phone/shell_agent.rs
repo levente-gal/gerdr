@@ -18,7 +18,7 @@ use super::{
 
 /// Keys for an agent's menus and prompts: herdr's name, the label, and
 /// the name a screen reader says.
-const KEYS: [(&str, &str, &str); 7] = [
+const KEYS: [(&str, &str, &str); 8] = [
     ("esc", "Esc", "Escape"),
     ("1", "1", "1"),
     ("2", "2", "2"),
@@ -26,6 +26,8 @@ const KEYS: [(&str, &str, &str); 7] = [
     ("Up", "↑", "Up"),
     ("Down", "↓", "Down"),
     ("Enter", "⏎", "Enter"),
+    // Opens a question Codex asked while it works on.
+    ("shift+left", "Shift+←", "Shift Left"),
 ];
 
 /// A menu's search: rows not holding what is typed hide.

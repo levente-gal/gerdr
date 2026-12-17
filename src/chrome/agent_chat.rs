@@ -227,6 +227,9 @@ pub enum WaitKey {
     Left,
     Right,
     Enter,
+    /// Opens the question an agent asked while it works on (Codex's queued
+    /// `request_user_input_async`: "shift+← to answer").
+    ShiftLeft,
     /// A menu choice, 1 to 9.
     Digit(u8),
     /// A row of the agent's model menu, from 1: its arrow moved onto it,
@@ -420,7 +423,7 @@ const KEY_PAD: i32 = 12;
 /// How far a mode's segment sits in from its track's edge.
 const MODE_INSET: i32 = 2;
 /// The waiting panel's keys under the agent's screen rows.
-const WAIT_KEYS: [WaitKey; 7] = [
+const WAIT_KEYS: [WaitKey; 8] = [
     WaitKey::Esc,
     WaitKey::Digit(1),
     WaitKey::Digit(2),
@@ -428,6 +431,7 @@ const WAIT_KEYS: [WaitKey; 7] = [
     WaitKey::Up,
     WaitKey::Down,
     WaitKey::Enter,
+    WaitKey::ShiftLeft,
 ];
 /// The most lines of what an ask would run its card shows unfolded.
 const ASK_LINES: usize = 12;
@@ -553,6 +557,7 @@ fn key_label(key: WaitKey) -> String {
         WaitKey::Left => "←".into(),
         WaitKey::Right => "→".into(),
         WaitKey::Enter => "Enter".into(),
+        WaitKey::ShiftLeft => "Shift+←".into(),
         WaitKey::Digit(d) | WaitKey::Row(d) => d.to_string(),
     }
 }

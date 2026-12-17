@@ -158,6 +158,10 @@ chat_waiting_cursor_question dark 1 0x5bfc9c3e5ad7d9bc
 chat_waiting_cursor_question dark 2 0xf969850262cc8b35
 chat_waiting_cursor_question light 1 0xde66cb824b17687d
 chat_waiting_cursor_question light 2 0x75f392955dc405c2
+chat_waiting_queued dark 1 0x1160807c18269d4e
+chat_waiting_queued dark 2 0xab5cbf8ee9219d2e
+chat_waiting_queued light 1 0x6da1872f43d057ef
+chat_waiting_queued light 2 0xaa06394b3bb9877c
 chat_waiting_rule dark 1 0xa978f1825896b482
 chat_waiting_rule dark 2 0x5c72076db796fa2d
 chat_waiting_rule light 1 0x7afbcbf4971319d4
