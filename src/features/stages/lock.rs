@@ -20,15 +20,22 @@ use crate::{
 /// frees it. The later stage `by` reopens first when it is done, else it
 /// starts over.
 /// Why `stage` of a pull request's review can't change: its author did
-/// it, and the review starts after it (`Feature::stages`).
+/// it, or its CI, and the review starts after it (`Feature::authors`).
 pub(crate) fn authors_stage(feature: &Feature, stage: Stage) -> Option<String> {
     let pull = feature.pull()?;
-    (!feature.stages().contains(&stage)).then(|| {
-        format!(
-            "{} is done in #{} itself: its review starts at Verify",
+    if !feature.authors(stage) {
+        return None;
+    }
+    let n = pull.number;
+    Some(match stage {
+        Stage::Verify => {
+            format!("Verify of #{n} is its CI's: fixes here are off, Alt+W turns them on")
+        }
+        _ => format!(
+            "{} is done in #{n} itself: its review starts at {}",
             stage.label(),
-            pull.number
-        )
+            feature::pr::REVIEW_FROM.label()
+        ),
     })
 }
 
@@ -306,8 +313,13 @@ mod tests {
             number: 12,
             ..Default::default()
         }]);
-        let why = "Build is done in #12 itself: its review starts at Verify";
+        let why = "Build is done in #12 itself: its review starts at AI review";
         assert_eq!(authors_agent(&f, Stage::Build, &[]).as_deref(), Some(why));
+        // Someone else's, fixed on GitHub: its CI is its Verify.
+        let ci = "Verify of #12 is its CI's: fixes here are off, Alt+W turns them on";
+        assert_eq!(authors_stage(&f, Stage::Verify).as_deref(), Some(ci));
+        f.pulls_mut()[0].fix_here = true;
+        assert_eq!(authors_stage(&f, Stage::Verify), None);
         let fixes = [("fixes", "C1".to_owned())];
         assert_eq!(authors_agent(&f, Stage::Build, &fixes), None);
         assert!(authors_agent(&f, Stage::Plan, &fixes).is_some());

@@ -201,9 +201,16 @@ pub(super) fn stage_page(
                 );
                 sections.extend(setup_sections(feature, state, actions));
             }
-            Stage::Verify => {
+            // A review's CI is its Verify until code changes here: then the
+            // checks run here come first (ADR 0031).
+            Stage::Verify if feature.verified_by_ci() => {
                 sections.extend(ci_sections(feature, state.ctx, actions));
                 sections.extend(verify_sections(feature, state, actions, now));
+                sections.extend(setup_sections(feature, state, actions));
+            }
+            Stage::Verify => {
+                sections.extend(verify_sections(feature, state, actions, now));
+                sections.extend(ci_sections(feature, state.ctx, actions));
                 sections.extend(setup_sections(feature, state, actions));
             }
             Stage::CodeReview => {

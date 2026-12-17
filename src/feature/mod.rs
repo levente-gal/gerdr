@@ -1333,17 +1333,26 @@ impl Feature {
             return None;
         }
         let mut stage = self.stale(patch)?;
-        // A pull request's author built it and its CI verified it: those
-        // marks go with the code, and its review goes back no further than
-        // its first stage.
-        let first = self.stages()[0];
-        if self.pull().is_some() && stage < first {
-            for (s, mark) in self.marks.range_mut(..first) {
-                if s.bound() {
-                    mark.patch = Some(patch.to_owned());
+        // A pull request's author built it: Build's mark goes with the code.
+        // Code changed here goes through Verify here (ADR 0031); its CI's
+        // mark holds for code it reads: its head unread yet (the review just
+        // made, or GitHub moved it, see `head_moved`), or code changed where
+        // fixes aren't made here.
+        if self.pull().is_some() {
+            let unread = (self.marks.range(..pr::REVIEW_FROM))
+                .any(|(s, mark)| s.bound() && mark.patch.is_none());
+            let first = match unread || self.posts_review() {
+                true => pr::REVIEW_FROM,
+                false => Stage::Verify,
+            };
+            if stage < first {
+                for (s, mark) in self.marks.range_mut(..first) {
+                    if s.bound() {
+                        mark.patch = Some(patch.to_owned());
+                    }
                 }
+                stage = first;
             }
-            stage = first;
         }
         self.clear_marks_from(stage, now);
         // The code went its own way: what Manual test fixed is gone over again.
@@ -1369,9 +1378,9 @@ impl Feature {
         if !self.is_done(stage) {
             return None;
         }
-        // A pull request's author did it: its review starts after it.
-        if !self.stages().contains(&stage) {
-            return self.stages().first().copied();
+        // A pull request's author did it, or its CI: its review starts after it.
+        if self.authors(stage) {
+            return Some(pr::REVIEW_FROM);
         }
         let next = stage.next()?;
         if self.is_done(next) {
@@ -1655,8 +1664,9 @@ impl Feature {
     }
 
     /// The stages it goes through, in order: all of them for a feature;
-    /// from AI review on for a pull request's review, the others marked when
-    /// it was made (Verify is its CI's).
+    /// from Verify on for a pull request's review, the others marked when
+    /// it was made. Its Verify is too, by its CI: code changed here comes
+    /// back to it (`pr::STAGES`).
     pub fn stages(&self) -> &'static [Stage] {
         match self.kind {
             Kind::Feature => &Stage::ALL,

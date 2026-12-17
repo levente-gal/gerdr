@@ -9,7 +9,7 @@ _Avoid_: creating, pending feature.
 **Stage**: one of a feature's nine steps, in order: Discover, Plan, Plan review, Build, Verify, AI review, Code review, Manual test, Ship.
 _Avoid_: step, phase (a phase is a stage run's), gate (a gate is an inbox item for a stage that waits on you).
 
-**Review** (of a pull request): a feature of kind `PrReview`, reviewing pull requests on GitHub. Its author did Discover to Build and its CI is its Verify, so it goes through AI review, Code review, Manual test and Ship (ADR 0012).
+**Review** (of a pull request): a feature of kind `PrReview`, reviewing pull requests on GitHub. Its author did Discover to Build and its CI is its Verify, so its review starts at AI review and goes through Code review, Manual test and Ship (ADR 0012). Code changed here goes back to Verify, run here, when its fixes are made here (ADR 0031).
 _Avoid_: PR feature.
 
 **Required checks**: the checks of a pull request its repository requires before a merge, or all of its checks when it requires none (`pr::required_ci`). A review is refused, and can't approve, while one failed.

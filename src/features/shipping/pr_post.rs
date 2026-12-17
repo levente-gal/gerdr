@@ -3,7 +3,7 @@
 //! request, and finishing.
 //!
 //! A submitted review leaves it open: once the author pushes again, it
-//! goes over the new code from Verify on (`pr_watch`), what was posted kept
+//! goes over the new code from AI review on (`pr_watch`), what was posted kept
 //! as posted, and a later review posts only what is new.
 
 #[cfg(feature = "desktop")]

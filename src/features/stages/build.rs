@@ -255,6 +255,9 @@ enum DueChecks {
     /// An agent still fixes it.
     Wait,
     Run,
+    /// A pull request's review with no checks set: nothing to run here, it
+    /// passes (ADR 0031).
+    Pass,
     /// Not at Verify any more, run already, or no checks to run.
     Drop,
 }
@@ -264,8 +267,13 @@ enum DueChecks {
 fn due_checks(feature: &Feature, fixing: bool, running: bool, checks: usize) -> DueChecks {
     if feature.fix_round.is_some() || fixing {
         DueChecks::Wait
-    } else if feature.writer.is_none() && verify_refusal(feature, running, checks).is_ok() {
+    } else if feature.writer.is_some() {
+        DueChecks::Drop
+    } else if verify_refusal(feature, running, checks).is_ok() {
         DueChecks::Run
+    } else if feature.pull().is_some() && checks == 0 && verify_refusal(feature, running, 1).is_ok()
+    {
+        DueChecks::Pass
     } else {
         DueChecks::Drop
     }
@@ -695,10 +703,11 @@ impl crate::flow::engine::Engine {
     }
 
     /// The code of feature `slug` was read, a pull request review's
-    /// `changed` since Verify last ran (its author pushed, or fixes landed):
+    /// `changed` here since Verify last passed (fixes landed, or a commit):
     /// Verify's checks due on it run once no agent is fixing it, as
-    /// `build_done` starts them for a feature gerdr built. One sent back to
-    /// Build by its code drops them: `build_done` runs them in time.
+    /// `build_done` starts them for a feature gerdr built; with none set it
+    /// passes. One sent back to Build by its code drops them: `build_done`
+    /// runs them in time.
     pub(crate) fn due_checks_read(&mut self, project: &str, slug: &str, changed: bool) {
         let key = (project.to_owned(), slug.to_owned());
         let Some(feature) = self.feature_mut(project, slug) else {
@@ -721,12 +730,29 @@ impl crate::flow::engine::Engine {
         if now == DueChecks::Wait {
             return;
         }
-        if let Some(f) = self.feature_mut(project, slug) {
-            f.checks_due = false;
-        }
-        self.save_feature(project, slug);
-        if now == DueChecks::Run {
-            self.recheck(project, slug);
+        let Some(f) = self.feature_mut(project, slug) else {
+            return;
+        };
+        f.checks_due = false;
+        match now {
+            DueChecks::Run => {
+                self.save_feature(project, slug);
+                self.recheck(project, slug);
+            }
+            DueChecks::Pass => {
+                let patch = (f.marks.get(&Stage::Build)).and_then(|m| m.patch.clone());
+                f.tick_said(
+                    feature::now(),
+                    "gerdr",
+                    patch.as_deref(),
+                    "done: no checks set",
+                );
+                let title = f.title.clone();
+                self.save_feature(project, slug);
+                self.feature_cursor_to_current_of(project, slug);
+                self.start_reviewer(project, slug, &title);
+            }
+            DueChecks::Wait | DueChecks::Drop => self.save_feature(project, slug),
         }
     }
 
@@ -1412,6 +1438,12 @@ mod tests {
         // Sent back to Build by its fixes' code: Build's end runs them.
         let building = feature("a", vec![repo("api", true)], 3);
         assert_eq!(due_checks(&building, false, false, 2), DueChecks::Drop);
+        // A pull request's review with no checks set passes: nothing to run.
+        let mut review = f.clone();
+        review.kind = crate::feature::Kind::PrReview(vec![crate::feature::pr::PullRef::default()]);
+        assert_eq!(due_checks(&review, false, false, 0), DueChecks::Pass);
+        assert_eq!(due_checks(&review, false, true, 0), DueChecks::Drop);
+        assert_eq!(due_checks(&review, false, false, 2), DueChecks::Run);
     }
 
     #[test]
