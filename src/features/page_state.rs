@@ -49,6 +49,44 @@ pub(super) fn planned_checks(
 }
 
 impl crate::flow::view::View {
+    /// What `stage`'s `StageRun::next` of `feature` is asked with, the page's
+    /// and the press's alike (ADR 0004): its agent's presence by the live
+    /// pane lists, and its chat's lock by the files the latest probe found.
+    pub(crate) fn next_in(&self, feature: &Feature, stage: Stage) -> crate::feature::run::NextIn {
+        let (project, slug) = (&feature.project, &feature.slug);
+        let key = (project.clone(), slug.clone());
+        let docs = (self.features.probes.get(&key))
+            .and_then(|p| p.last.as_ref())
+            .map(|p| &p.docs);
+        let written = |s| docs.is_some_and(|d| d.written.contains(&s));
+        let dirty =
+            (self.features.feature_reading(project, slug)).is_some_and(|r| !r.dirty.is_empty());
+        crate::feature::run::NextIn {
+            agent: (feature.runs.get(&stage)).map_or(crate::feature::run::Agent::Gone, |run| {
+                self.stage_agent(project, run)
+            }),
+            locked: crate::features::stages::lock::chat_locked(feature, stage, written, dirty),
+        }
+    }
+
+    /// Whether `run`'s agent is there, as the live pane lists say.
+    fn stage_agent(
+        &self,
+        project: &str,
+        run: &crate::feature::agents::StageRun,
+    ) -> crate::feature::run::Agent {
+        use crate::feature::run::Agent;
+        let pane = run.pane.as_deref();
+        if pane.is_some_and(|p| self.pane_out_of_reach(p)) {
+            return Agent::Unreachable;
+        }
+        match pane.is_some_and(|p| self.pane_there(project, p)) {
+            true => Agent::Here,
+            false if run.starting.is_some() => Agent::Starting,
+            false => Agent::Gone,
+        }
+    }
+
     /// What the panel's rows need of `feature` besides it, with the comments
     /// of the diff a client has open, and whether it opened the sandbox to
     /// the network.
@@ -68,17 +106,13 @@ impl crate::flow::view::View {
         let last = (self.features.probes.get(&key)).and_then(|p| p.last.as_ref());
         let docs = last.map(|p| &p.docs);
         let written = Stage::ALL.map(|stage| docs.is_some_and(|d| d.written.contains(&stage)));
-        let away = Stage::ALL.map(|stage| {
-            (feature.runs.get(&stage).and_then(|r| r.pane.as_deref()))
-                .is_some_and(|pane| self.pane_out_of_reach(pane))
-        });
         let comments = (docs.map_or(0, |d| d.comments)).max(open_comments);
         RowCtx {
             checks,
             criteria,
             manual,
             written,
-            away,
+            next_in: Stage::ALL.map(|stage| self.next_in(feature, stage)),
             fixing: self.build_agent_fixing(feature),
             sandbox_busy: (self.mirror.sandbox_stops).contains(&key)
                 || (feature.writer.is_some()

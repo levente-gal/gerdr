@@ -9,6 +9,7 @@ mod ai_review;
 mod link_model;
 mod manual_tests;
 mod new_feature;
+mod next_once;
 mod panel_model;
 mod press_table;
 mod removal_model;
@@ -20,6 +21,27 @@ mod stage_pages;
 mod tab_model;
 mod verify_review;
 mod watch;
+
+/// `ctx` with what `View::next_in` would add for `f` had every pane its
+/// runs name been there: a run sent to another machine starting, and the
+/// lock by `ctx`'s files and changes.
+fn panes_there(f: &Feature, ctx: RowCtx) -> RowCtx {
+    use crate::feature::run::{Agent, NextIn};
+    let next_in = Stage::ALL.map(|stage| NextIn {
+        agent: match f.runs.get(&stage) {
+            Some(r) if r.live() => Agent::Here,
+            Some(r) if r.starting.is_some() => Agent::Starting,
+            _ => Agent::Gone,
+        },
+        locked: crate::features::stages::lock::chat_locked(
+            f,
+            stage,
+            |s| ctx.has_file(s),
+            ctx.dirty,
+        ),
+    });
+    RowCtx { next_in, ..ctx }
+}
 
 fn key(sym: Keysym) -> (ModifiersState, Keysym) {
     (ModifiersState::default(), sym)
@@ -39,7 +61,16 @@ fn press(
     (mods, sym): (ModifiersState, Keysym),
 ) -> Option<PanelOutcome> {
     let slugs = vec!["a".to_owned(), "b".to_owned(), "c".to_owned()];
-    panel.key(&mods, sym, f, &slugs, RowCtx::default(), &[], &[], &[])
+    panel.key(
+        &mods,
+        sym,
+        f,
+        &slugs,
+        panes_there(f, RowCtx::default()),
+        &[],
+        &[],
+        &[],
+    )
 }
 
 fn root(names: &[&str]) -> Root {
@@ -157,7 +188,7 @@ fn summary_line(sections: &[PageSection]) -> Option<(String, Vec<CheckLine>)> {
 }
 
 fn page_outcomes(f: &Feature, stage: Stage) -> Vec<PanelOutcome> {
-    let actions = page_actions(f, stage, RowCtx::default());
+    let actions = page_actions(f, stage, panes_there(f, RowCtx::default()));
     actions.into_iter().map(|(_, o)| o).collect()
 }
 
@@ -450,7 +481,11 @@ fn view_of(f: &Feature, state: &PanelState) -> FeatureTabView {
         picked_at: f.current(),
         ..FeaturePanel::default()
     };
-    tab_view(&panel, f, &["r".to_owned()], state, 2_060)
+    let state = PanelState {
+        ctx: panes_there(f, state.ctx),
+        ..state.clone()
+    };
+    tab_view(&panel, f, &["r".to_owned()], &state, 2_060)
 }
 
 fn reviewing(states: &[FindingState], ready: bool) -> Feature {

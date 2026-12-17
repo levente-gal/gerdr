@@ -2,10 +2,7 @@
 //! and the recap of a shipped feature.
 
 use super::*;
-use crate::feature::{
-    agents::StageRun,
-    run::{Agent, Next, Phase},
-};
+use crate::feature::run::{Next, NextIn, Phase};
 
 /// The repositories the feature tab lists, in order: those on the feature's
 /// branch, then those agents only read. Expanded, those it could take
@@ -158,9 +155,9 @@ pub struct RowCtx {
     /// probe found them (see `page::Docs`): an earlier stage locks by
     /// them, and the brief's and the plan's pages offer Review.
     pub written: [bool; Stage::ALL.len()],
-    /// Whether each stage's agent is on a machine that can't be reached
-    /// now: what needs it isn't offered.
-    pub away: [bool; Stage::ALL.len()],
+    /// What each stage's `StageRun::next` is asked with, by `stage_index`
+    /// (`View::next_in`): the press asks the same.
+    pub next_in: [NextIn; Stage::ALL.len()],
     /// The Build agent's dot while it runs again with Build done (see
     /// `Gerdr::build_agent_fixing`).
     pub fixing: Option<Dot>,
@@ -220,9 +217,9 @@ impl RowCtx {
         self.written[stage_index(stage)]
     }
 
-    /// Whether `stage`'s agent is on a machine that can't be reached now.
-    pub(crate) fn away(self, stage: Stage) -> bool {
-        self.away[stage_index(stage)]
+    /// What `stage`'s `StageRun::next` is asked with.
+    pub(crate) fn next_in(self, stage: Stage) -> NextIn {
+        self.next_in[stage_index(stage)]
     }
 
     /// Whether `stage`'s file is there to read on its page: Discover's
@@ -318,24 +315,13 @@ pub(super) fn agent_button(
             open && written_alone(stage, ctx) && stage_mark(feature, stage) == StageMark::Current;
         return first.then_some(("Start agent", PanelOutcome::StartAgent(stage, false)));
     };
-    let locked = chat_locked(feature, stage, ctx);
-    match run.to_agent(presence(run, ctx.away(stage)), locked)? {
+    let at = ctx.next_in(stage);
+    match run.to_agent(at.agent, at.locked)? {
         Next::Show => Some(("Show agent", PanelOutcome::ShowAgent(stage))),
         // Its prompt is still to send, also from a done Build: fixes wait so.
         Next::Start => open.then_some(("Start agent", PanelOutcome::StartAgent(stage, false))),
         Next::Resume => open.then_some(("Resume agent", PanelOutcome::ResumeAgent(stage))),
         _ => None,
-    }
-}
-
-/// Whether `run`'s agent is there, as the page sees it; `away`: its
-/// machine can't be reached.
-fn presence(run: &StageRun, away: bool) -> Agent {
-    match () {
-        _ if away && run.live() => Agent::Unreachable,
-        _ if run.live() => Agent::Here,
-        _ if run.starting.is_some() => Agent::Starting,
-        _ => Agent::Gone,
     }
 }
 
@@ -351,21 +337,6 @@ fn outcome(next: Next, stage: Stage) -> Option<PanelOutcome> {
         Next::Start => PanelOutcome::StartAgent(stage, false),
         Next::Starting | Next::Unreachable => return None,
     })
-}
-
-/// Whether `stage`'s chat of `feature` is kept from going on: a later stage
-/// locks it, or a pull request's author did the stage. A Build agent that
-/// left changes goes on (`build_left_changes`). The page and the press both
-/// ask this.
-pub(crate) fn chat_locked(feature: &Feature, stage: Stage, ctx: RowCtx) -> bool {
-    let author = crate::features::stages::lock::authors_stage(feature, stage).is_some();
-    !build_left_changes(stage, ctx) && (author || ctx.locked_by(feature, stage).is_some())
-}
-
-/// Whether `stage` is Build and its agent left changes not committed: its
-/// chat resumes past the lock, as committing them changes nothing reviewed.
-pub(crate) fn build_left_changes(stage: Stage, ctx: RowCtx) -> bool {
-    stage == Stage::Build && ctx.dirty
 }
 
 /// Where a done Build's agent stands with work sent back to it: fixes,
@@ -570,17 +541,10 @@ pub(super) fn agent_key(
 /// as a retro's brief, is reviewed too: its agent is still a press away.
 /// With no repository to build in, Build's adds one in place of starting.
 fn agent_action(feature: &Feature, stage: Stage, ctx: RowCtx) -> Option<PanelOutcome> {
-    let locked = chat_locked(feature, stage, ctx);
+    let at = ctx.next_in(stage);
     match feature.runs.get(&stage) {
         None if written_alone(stage, ctx) => Some(PanelOutcome::OpenDoc(stage)),
-        Some(run) => outcome(
-            run.next(
-                presence(run, ctx.away(stage)),
-                locked,
-                stage != Stage::Build,
-            ),
-            stage,
-        ),
+        Some(run) => outcome(run.next(at.agent, at.locked, gate_doc(stage)), stage),
         None => Some(PanelOutcome::StartAgent(stage, false)),
     }
     .map(|outcome| match outcome {
@@ -589,6 +553,13 @@ fn agent_action(feature: &Feature, stage: Stage, ctx: RowCtx) -> Option<PanelOut
         }
         outcome => outcome,
     })
+}
+
+/// Whether `stage`'s gate has a file for its row to open (`StageRun::next`):
+/// Build's has none, and AI review's findings show on its page. The page and
+/// the press both ask it.
+pub(crate) fn gate_doc(stage: Stage) -> bool {
+    !matches!(stage, Stage::Build | Stage::AiReview)
 }
 
 /// Whether Discover's or Plan's file is there to review although no agent
@@ -1638,14 +1609,10 @@ pub(super) fn review_action(feature: &Feature, ctx: RowCtx) -> Option<PanelOutco
         // Nothing holds it up, yet it is still current: marking it done
         // was refused (changes not committed, the feature busy). Try again.
         Some(r) if r.open() == 0 => Some(PanelOutcome::Tick),
-        _ => outcome(
-            run.next(
-                presence(run, ctx.away(stage)),
-                chat_locked(feature, stage, ctx),
-                false,
-            ),
-            stage,
-        ),
+        _ => {
+            let at = ctx.next_in(stage);
+            outcome(run.next(at.agent, at.locked, gate_doc(stage)), stage)
+        }
     }
 }
 

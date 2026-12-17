@@ -5,6 +5,7 @@ use crate::feature::run::Phase;
 
 /// What the feature panel shows of a feature besides the feature itself.
 #[derive(Default)]
+#[cfg_attr(test, derive(Clone))]
 pub(super) struct PanelState<'a> {
     /// What the page says of a feature another machine writes: the words, and
     /// whether something is wrong.

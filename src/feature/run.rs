@@ -65,6 +65,24 @@ pub enum Agent {
     Unreachable,
 }
 
+/// What `StageRun::next` is asked with besides the run: its agent's
+/// presence and whether the stage's lock keeps its chat from going on. The
+/// page and the press both read it in one place, `View::next_in` (ADR 0004).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NextIn {
+    pub agent: Agent,
+    pub locked: bool,
+}
+
+impl Default for NextIn {
+    fn default() -> Self {
+        Self {
+            agent: Agent::Gone,
+            locked: false,
+        }
+    }
+}
+
 /// How long a start on another machine is waited for before its run is
 /// told it didn't answer, in seconds.
 pub const START_WAIT: u64 = 120;

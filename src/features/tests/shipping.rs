@@ -1006,7 +1006,7 @@ fn a_running_build_shows_its_agent_then_its_milestones() {
         ..PanelState::default()
     };
     let none = RowCtx::default();
-    let actions = page_actions(&f, Stage::Build, none);
+    let actions = page_actions(&f, Stage::Build, panes_there(&f, none));
     assert_eq!(
         labels(&actions),
         [
@@ -1074,7 +1074,7 @@ fn a_running_build_shows_its_agent_then_its_milestones() {
             total: 3,
             at: 1_900,
         });
-    let actions = page_actions(&f, Stage::Build, none);
+    let actions = page_actions(&f, Stage::Build, panes_there(&f, none));
     assert_eq!(actions[0].1, PanelOutcome::Continue(Stage::Build));
     assert_eq!(actions[1].1, PanelOutcome::ShowAgent(Stage::Build));
     let page = stage_page(&f, Stage::Build, &state, &actions, 2_000);
@@ -1271,7 +1271,7 @@ fn a_plan_ready_asks_for_its_review() {
         agent: Some("Claude Code done \u{b7} plan.md ready".into()),
         ..PanelState::default()
     };
-    let actions = page_actions(&f, Stage::Plan, RowCtx::default());
+    let actions = page_actions(&f, Stage::Plan, panes_there(&f, RowCtx::default()));
     assert_eq!(
         labels(&actions),
         [

@@ -81,17 +81,17 @@ fn ai_review_shows_its_agent_then_its_findings_never_mark_done() {
     let none = RowCtx::default();
     let fresh = feature("r", vec![repo("api", true)], 5);
     assert_eq!(
-        row_action(&fresh, row, none),
+        row_action(&fresh, row, panes_there(&fresh, none)),
         Some(PanelOutcome::StartAgent(Stage::AiReview, false))
     );
     assert_eq!(
-        stage_button(&fresh, Stage::AiReview, none),
+        stage_button(&fresh, Stage::AiReview, panes_there(&fresh, none)),
         Some("Start agent")
     );
     // Running: its tab, whatever the earlier findings.
     let running = reviewing(&[S::Open], false);
     assert_eq!(
-        row_action(&running, row, none),
+        row_action(&running, row, panes_there(&running, none)),
         Some(PanelOutcome::ShowAgent(Stage::AiReview))
     );
     assert_eq!(
@@ -99,10 +99,16 @@ fn ai_review_shows_its_agent_then_its_findings_never_mark_done() {
         Some("Codex reviewing \u{b7} started 2m ago")
     );
     let open = reviewing(&[S::Open, S::Open, S::Fix, S::Dismissed], true);
-    assert_eq!(row_action(&open, row, none), Some(PanelOutcome::Findings));
-    assert_eq!(row_hint(&open, row, none), "review in diff");
     assert_eq!(
-        stage_button(&open, Stage::AiReview, none),
+        row_action(&open, row, panes_there(&open, none)),
+        Some(PanelOutcome::Findings)
+    );
+    assert_eq!(
+        row_hint(&open, row, panes_there(&open, none)),
+        "review in diff"
+    );
+    assert_eq!(
+        stage_button(&open, Stage::AiReview, panes_there(&open, none)),
         Some("Review in diff")
     );
     assert_eq!(
@@ -144,7 +150,7 @@ fn ai_review_shows_its_agent_then_its_findings_never_mark_done() {
     let fix = reviewing(&[S::Fix, S::Dismissed], true);
     let primary = |f: &Feature, ctx| page_enter(f, Stage::AiReview, ctx);
     let style = |label: &str| {
-        (page_actions(&fix, Stage::AiReview, none).into_iter())
+        (page_actions(&fix, Stage::AiReview, panes_there(&fix, none)).into_iter())
             .find(|(b, _)| b.label == label)
             .map(|(b, o)| (b.style, o))
     };
@@ -157,12 +163,15 @@ fn ai_review_shows_its_agent_then_its_findings_never_mark_done() {
         Some((ButtonStyle::Plain, PanelOutcome::MakeFindingFixes))
     );
     // Nothing left to want: greyed, in its place.
-    let all = (page_actions(&fix, Stage::AiReview, none).into_iter())
+    let all = (page_actions(&fix, Stage::AiReview, panes_there(&fix, none)).into_iter())
         .find(|(b, _)| b.label == "Fix all open");
     assert_eq!(all.map(|(b, _)| b.style), Some(ButtonStyle::Off));
-    assert_eq!(row_action(&fix, row, none), Some(PanelOutcome::SendFixes));
+    assert_eq!(
+        row_action(&fix, row, panes_there(&fix, none)),
+        Some(PanelOutcome::SendFixes)
+    );
     assert_eq!(primary(&fix, none), Some(PanelOutcome::SendFixes));
-    assert_eq!(row_hint(&fix, row, none), "plan fixes");
+    assert_eq!(row_hint(&fix, row, panes_there(&fix, none)), "plan fixes");
     // Ctrl+Enter sends them from the cards too, Ctrl+Shift+Enter plans.
     let mut panel = FeaturePanel {
         slug: fix.slug.clone(),
@@ -240,7 +249,7 @@ fn ai_review_shows_its_agent_then_its_findings_never_mark_done() {
     );
     // With no word of the user's, nothing to say.
     let state = PanelState::default();
-    let actions = page_actions(&fix, Stage::AiReview, none);
+    let actions = page_actions(&fix, Stage::AiReview, panes_there(&fix, none));
     let sections = review_page::review_page_sections(
         &fix,
         Stage::AiReview,
@@ -265,7 +274,10 @@ fn ai_review_shows_its_agent_then_its_findings_never_mark_done() {
         Some("all findings fixed or dismissed")
     );
     // Marking it done was refused (changes not committed): Enter tries again.
-    assert_eq!(row_action(&decided, row, none), Some(PanelOutcome::Tick));
+    assert_eq!(
+        row_action(&decided, row, panes_there(&decided, none)),
+        Some(PanelOutcome::Tick)
+    );
     assert_eq!(
         review_line(&reviewing(&[], true), None).as_deref(),
         Some("no findings")
@@ -1311,20 +1323,23 @@ fn changes_not_committed_bring_back_the_build_agent() {
     );
     let resume = PanelOutcome::ResumeAgent(Stage::Build);
     let offers = |ctx: RowCtx| {
-        (page_actions(&f, Stage::AiReview, ctx).into_iter())
+        (page_actions(&f, Stage::AiReview, panes_there(&f, ctx)).into_iter())
             .find(|(_, o)| *o == resume)
             .map(|(b, _)| b.label)
     };
     assert_eq!(offers(RowCtx::default()), None);
     // Locked by AI review's findings without them.
-    assert_eq!(agent_button(&f, Stage::Build, RowCtx::default()), None);
+    assert_eq!(
+        agent_button(&f, Stage::Build, panes_there(&f, RowCtx::default())),
+        None
+    );
     let dirty = RowCtx {
         dirty: true,
         ..RowCtx::default()
     };
     assert_eq!(offers(dirty).as_deref(), Some("Resume Build agent"));
     assert_eq!(
-        agent_button(&f, Stage::Build, dirty),
+        agent_button(&f, Stage::Build, panes_there(&f, dirty)),
         Some(("Resume agent", resume))
     );
 }

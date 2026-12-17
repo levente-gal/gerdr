@@ -1719,7 +1719,7 @@ fn fix_pages_choose_the_open_build_agent_or_a_fresh_one() {
         )
     );
     // Its card shows that agent's tab, as Build's page does.
-    let actions = page_actions(&f, Stage::AiReview, RowCtx::default());
+    let actions = page_actions(&f, Stage::AiReview, panes_there(&f, RowCtx::default()));
     let page = stage_page(&f, Stage::AiReview, &state, &actions, 2_000);
     let held: Vec<&PanelOutcome> = (page.sections.iter())
         .find_map(|s| match s {
@@ -1736,7 +1736,8 @@ fn fix_pages_choose_the_open_build_agent_or_a_fresh_one() {
     let mut v = feature("v", vec![repo("api", true)], stage_index(Stage::Verify));
     v.runs.insert(Stage::Build, agent_run(Some("p1"), None));
     assert_eq!(
-        super::super::rows::agent_key(&v, Stage::Verify, RowCtx::default()).map(|(_, o)| o),
+        super::super::rows::agent_key(&v, Stage::Verify, panes_there(&v, RowCtx::default()))
+            .map(|(_, o)| o),
         Some(PanelOutcome::ShowAgent(Stage::Build))
     );
     let mods = ModifiersState {

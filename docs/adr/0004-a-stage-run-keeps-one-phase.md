@@ -16,7 +16,7 @@ A stage run keeps one phase, `feature::run::Phase`: what it waits for.
 
 Only the transitions in `feature::run` change it (`sent`, `nudge`, `at_gate`, `milestone`, `block`, `go_on`, …). Each names the phases it goes from. A transition asked of any other phase is ignored, with a warning, and returns false. A `debug_assert` catches it in tests. A test fails on a `.phase =` outside `feature/run.rs`, test code aside.
 
-Whether the run's agent is there is not part of the phase. It is read from the live pane lists. What a stage's button offers and what pressing it does both come from one answer, `Next`, worked out from the phase, the agent's presence, the lock and whether the agent resumes.
+Whether the run's agent is there is not part of the phase. It is read from the live pane lists. What a stage's button offers and what pressing it does both come from one answer, `Next`, worked out from the phase, the agent's presence, the lock and whether the agent resumes. Both get Next's inputs from one read, `View::next_in`: the agent's presence from the live pane lists, the lock from the files the latest probe found.
 
 ## Why
 
