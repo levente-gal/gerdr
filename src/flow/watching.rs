@@ -7,14 +7,18 @@
 
 use std::{collections::BTreeMap, path::PathBuf, time::Instant};
 
-use crate::feature::{
-    Feature, Stage,
-    watch::{AgentWatch, Presence, Seen, Work},
+use crate::{
+    feature::{
+        Feature, Stage,
+        watch::{AgentWatch, Presence, Seen, Work},
+    },
+    features::retro::{self, RetroAgent},
 };
 
 /// What a tick knows of a project: its features, its panes, its files and
 /// the time.
 pub(crate) struct Sight<'a> {
+    pub(crate) project: &'a str,
     pub(crate) features: &'a [Feature],
     /// What is known of a pane.
     pub(crate) pane: &'a dyn Fn(&str) -> Pane,
@@ -49,6 +53,8 @@ impl Pane {
 pub(crate) enum Watches {
     /// The tabs of the features' own agents.
     Own,
+    /// Retro agents.
+    Retro,
     /// Tabs of runs no agent watch looks at (a done stage's, one at its gate).
     Idle,
 }
@@ -60,11 +66,21 @@ pub(crate) enum Call {
     Forget { slug: String, stage: Stage },
     /// Own agent `n` of feature `slug` forgets its tab: it is gone.
     OwnGone { slug: String, n: u32 },
+    /// Retro agent `n` of feature `slug`, in tab `pane`, rested with its
+    /// retro written anew (at `at`, Unix seconds): the user is told once.
+    RetroWritten {
+        slug: String,
+        n: u32,
+        pane: String,
+        at: u64,
+    },
 }
 
 /// Every watched agent and tab, of every project.
 #[derive(Default)]
 pub(crate) struct Watching {
+    /// Each retro agent's watch, by project, slug and `OwnRun::n`.
+    retros: BTreeMap<(String, String, u32), RetroWatch>,
     /// The tabs of the features' own agents, by pane, while they are seen
     /// gone: forgotten only once they stay gone.
     own: BTreeMap<String, AgentWatch>,
@@ -78,8 +94,75 @@ impl Watching {
     pub(crate) fn look(&mut self, kind: Watches, sight: &Sight) -> Vec<Call> {
         match kind {
             Watches::Own => self.look_own(sight),
+            Watches::Retro => self.look_retro(sight),
             Watches::Idle => self.look_idle(sight),
         }
+    }
+
+    /// How each retro agent of the features stands (`retro::judge`), one
+    /// paused or on a machine out of reach staying as it was; one that has
+    /// rested with its retro written anew is for the user, once each time.
+    fn look_retro(&mut self, sight: &Sight) -> Vec<Call> {
+        let project = sight.project;
+        let live: Vec<(&str, u32, &str, u64, Option<u64>)> = (sight.features.iter())
+            .filter(|f| f.writer.is_none())
+            .filter_map(|f| {
+                let own = retro::live_retro(f)?;
+                Some((
+                    f.slug.as_str(),
+                    own.n,
+                    own.pane.as_deref()?,
+                    own.started,
+                    own.written,
+                ))
+            })
+            .collect();
+        // A retro agent whose tab is gone has nothing to watch.
+        (self.retros).retain(|(p, slug, n), _| {
+            p != project || live.iter().any(|(s, m, ..)| s == slug && m == n)
+        });
+        let now = sight.now;
+        let mut calls = Vec::new();
+        for (slug, n, pane, started, told) in live {
+            let p = (sight.pane)(pane);
+            if p.held() {
+                continue;
+            }
+            let written = retro::written_at(&(sight.data)(slug)).filter(|at| *at >= started);
+            let watch = (self.retros)
+                .entry((project.to_owned(), slug.to_owned(), n))
+                .or_insert_with(|| RetroWatch {
+                    agent: AgentWatch::new(Work::Retro, now),
+                    stands: RetroAgent::Writing,
+                    written,
+                });
+            if watch.written != written {
+                watch.written = written;
+                watch.agent.touched(now);
+            }
+            let look = watch.agent.look(p.seen, now);
+            watch.stands = retro::judge(&look, written.is_some());
+            let Some(at) = written.filter(|_| watch.stands == RetroAgent::Written) else {
+                continue;
+            };
+            if told.is_some_and(|told| told >= at) {
+                continue;
+            }
+            calls.push(Call::RetroWritten {
+                slug: slug.to_owned(),
+                n,
+                pane: pane.to_owned(),
+                at,
+            });
+        }
+        calls
+    }
+
+    /// How each retro agent stands, as last looked at, for the desktops.
+    pub(crate) fn retro_stands(&self) -> Vec<((String, String, u32), RetroAgent)> {
+        (self.retros.iter())
+            .map(|(k, w)| (k.clone(), w.stands))
+            .collect()
     }
 
     /// The tabs of the features' own agents that stay gone: their records
@@ -132,6 +215,16 @@ impl Watching {
     }
 }
 
+/// What is kept of a retro agent while it is watched; not saved.
+#[derive(Clone, Debug)]
+struct RetroWatch {
+    agent: AgentWatch,
+    /// How it stood when last looked at.
+    stands: RetroAgent,
+    /// When its retro was written, as last looked at.
+    written: Option<u64>,
+}
+
 /// Whether a tab watched only for going is gone at `now`: not there for
 /// `STABLE`, as herdr may only be coming back.
 fn gone(watch: &mut AgentWatch, alive: bool, now: Instant) -> bool {
@@ -147,8 +240,14 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
-    use crate::feature::{agents::StageRun, run::Phase, watch::STABLE};
+    use crate::feature::{
+        agents::StageRun,
+        run::Phase,
+        watch::{REST, STABLE},
+    };
     use crate::features::fixtures::{feature, repo};
+    use crate::panes::herdr::AgentStatus;
+    use std::path::Path;
 
     /// Feature `a` with Discover done, its tab `p1`.
     fn done_discover() -> Feature {
@@ -169,10 +268,23 @@ mod tests {
         pane: Pane,
         now: Instant,
     ) -> Vec<Call> {
+        look_in(w, kind, features, pane, Path::new("/nowhere"), now)
+    }
+
+    /// `look`, with the features' data folders in `data`.
+    fn look_in(
+        w: &mut Watching,
+        kind: Watches,
+        features: &[Feature],
+        pane: Pane,
+        data: &Path,
+        now: Instant,
+    ) -> Vec<Call> {
         let sight = Sight {
+            project: "p",
             features,
             pane: &|_| pane,
-            data: &|slug| PathBuf::from("/nowhere").join(slug),
+            data: &|slug| data.join(slug),
             now,
         };
         w.look(kind, &sight)
@@ -208,6 +320,63 @@ mod tests {
             stage: Stage::Discover,
         };
         assert_eq!(look(&mut w, Watches::Idle, &f, gone, t1 + STABLE), [forget]);
+    }
+
+    /// A pane whose agent herdr says is at `status`.
+    fn at(status: AgentStatus) -> Pane {
+        Pane {
+            there: true,
+            seen: Seen {
+                status: Some(status),
+                alive: true,
+            },
+            ..Pane::default()
+        }
+    }
+
+    #[test]
+    fn a_retro_written_is_told_once_its_agent_rested() {
+        let tmp = crate::projects::fixtures::TempDir::new();
+        let mut f = feature("a", vec![repo("api", true)], 1);
+        f.own_agents = vec![crate::feature::agents::OwnRun {
+            n: 1,
+            pane: Some("p9".into()),
+            task: Some("retro".into()),
+            ..Default::default()
+        }];
+        let data = tmp.0.join("a");
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::write(data.join(retro::FILE), "# Retro\n").unwrap();
+        let at_ = retro::written_at(&data).unwrap();
+        let mut w = Watching::default();
+        let t0 = Instant::now();
+        let mut look =
+            |f: &[Feature], pane, now| look_in(&mut w, Watches::Retro, f, pane, &tmp.0, now);
+        let fs = [f.clone()];
+        assert!(look(&fs, at(AgentStatus::Working), t0).is_empty());
+        let t1 = t0 + Duration::from_secs(1);
+        assert!(look(&fs, at(AgentStatus::Idle), t1).is_empty());
+        // Paused, it stays as it was.
+        let paused = Pane {
+            paused: true,
+            ..Pane::default()
+        };
+        assert!(look(&fs, paused, t1 + REST).is_empty());
+        let written = Call::RetroWritten {
+            slug: "a".into(),
+            n: 1,
+            pane: "p9".into(),
+            at: at_,
+        };
+        assert_eq!(look(&fs, at(AgentStatus::Idle), t1 + REST), [written]);
+        // Told already: nothing new.
+        f.own_agents[0].written = Some(at_);
+        let fs = [f];
+        assert!(look(&fs, at(AgentStatus::Idle), t1 + REST + REST).is_empty());
+        assert_eq!(
+            w.retro_stands(),
+            [(("p".into(), "a".into(), 1), RetroAgent::Written)]
+        );
     }
 
     #[test]

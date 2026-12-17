@@ -3446,6 +3446,7 @@ impl crate::flow::engine::Engine {
         let calls = watching.look(
             kind,
             &Sight {
+                project,
                 features,
                 pane: &|pane| self.pane_seen(project, pane),
                 data: &|slug| store::dir(None, project, slug),
@@ -3457,6 +3458,9 @@ impl crate::flow::engine::Engine {
             match call {
                 Call::Forget { slug, stage } => self.forget_pane(project, &slug, stage),
                 Call::OwnGone { slug, n } => self.own_tab_gone(project, &slug, n),
+                Call::RetroWritten { slug, n, pane, at } => {
+                    self.retro_written(project, &slug, n, pane, at);
+                }
             }
         }
     }
@@ -3470,7 +3474,7 @@ impl crate::flow::engine::Engine {
         self.fix_rounds_tick(&project);
         self.conflicts_agents_tick(&project);
         self.watching_tick(&project, Watches::Own, now);
-        self.retro_agents_tick(&project);
+        self.watching_tick(&project, Watches::Retro, now);
         self.research_tick(&project);
         self.watching_tick(&project, Watches::Idle, now);
         let Some(all) = self.view.features.all.get(&project) else {

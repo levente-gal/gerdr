@@ -611,9 +611,7 @@ impl Engine {
             agents: (jobs.agents.iter())
                 .map(|(k, w)| (k.clone(), w.view()))
                 .collect(),
-            retros: (jobs.retros.iter())
-                .map(|(k, w)| (k.clone(), w.stands))
-                .collect(),
+            retros: self.watching.retro_stands(),
             verifying: jobs.build.verifying.iter().cloned().collect(),
             pending_verify: jobs.build.pending_verify.iter().cloned().collect(),
             setting_up: jobs.build.setting_up.iter().cloned().collect(),
