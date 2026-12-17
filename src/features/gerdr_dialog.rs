@@ -191,7 +191,7 @@ impl crate::flow::engine::Engine {
 }
 
 /// What a new feature's record is made of: its worktrees as made, and what
-/// it was started from (`Act::Create`).
+/// it was started from (`Engine::create_feature`).
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct NewFeature {
     pub title: String,

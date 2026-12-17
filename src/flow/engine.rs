@@ -1272,15 +1272,11 @@ impl Engine {
             Act::CloseParkedReviewer => self.close_parked_reviewer(p, s),
             Act::StartSetup { only } => return json!(self.start_setup_of(p, s, only)),
             Act::SetUpAgain => self.set_up_again(p, s),
-            Act::SandboxSetUpOn { machine } => {
-                return json!(self.sandbox_set_up_on(p, s, &machine));
-            }
             Act::RunVerify => self.run_verify(p, s),
             Act::Recheck => self.recheck(p, s),
             Act::BackToVerify => self.back_to_verify(p, s),
             Act::LoadCriteria => self.view.load_criteria(p, s),
             Act::StopChecks { index } => self.stop_checks(p, s, index),
-            Act::HaltChecks { index } => return json!(self.halt_checks(p, s, index)),
             Act::RerunFailedChecks => self.rerun_failed_checks(p, s),
             Act::RerunCheck { index } => self.rerun_check(p, s, index),
             Act::StartRetro { sent } => self.start_retro(p, s, sent),
@@ -1375,11 +1371,9 @@ impl Engine {
             }
             Act::Record { change } => return self.change_record(p, s, change),
             Act::Pr { change } => return self.change_pr(p, s, *change),
-            Act::CreateReview { feature } => return json!(self.create_review(p, *feature)),
             Act::OwnAgent { command, task } => {
                 return json!(self.start_own_agent(p, s, &command, task.map(|t| *t)));
             }
-            Act::Create { new } => return json!(self.create_feature(p, s, *new)),
             Act::MakeFeature {
                 title,
                 then,
@@ -1392,7 +1386,6 @@ impl Engine {
             }
             Act::Starting { act } => self.starting_act(p, s, act),
             Act::RetroFeature => self.retro_feature(p, s),
-            Act::Linked { made, repos } => return json!(self.link_feature(p, s, made, repos)),
             Act::AddContext { repo } => return json!(self.add_context_repo(p, s, repo)),
             Act::DropContext { key } => return json!(self.drop_context_repo(p, s, &key)),
             Act::RestoreContext { repo } => return json!(self.restore_context_repo(p, s, repo)),
@@ -2660,15 +2653,12 @@ mod tests {
         engine.view.features.all.insert("p".into(), vec![f]);
         let key = ("p".to_owned(), "a".to_owned());
         // No link to the machine: no setup, and nothing waits.
-        let act = Act::SandboxSetUpOn {
-            machine: "box".into(),
-        };
-        assert_eq!(engine.act("p", "a", act.clone()), serde_json::json!(false));
+        assert!(!engine.sandbox_set_up_on("p", "a", "box"));
         assert!(engine.jobs.build.pending_sandbox.is_empty());
         // A setup running: the sandbox starts once it is done.
         engine.jobs.build.setting_up.insert(key.clone());
         engine.publish();
-        assert_eq!(engine.act("p", "a", act), serde_json::json!(true));
+        assert!(engine.sandbox_set_up_on("p", "a", "box"));
         assert!(engine.jobs.build.pending_sandbox.contains(&key));
         let _ = std::fs::remove_dir_all(&root);
     }
