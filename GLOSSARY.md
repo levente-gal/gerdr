@@ -93,7 +93,7 @@ _Avoid_: phone server.
 
 **Mirror**: what the flow daemon tells its clients of what runs: the jobs under way, the stage agents' standing, the retros, the checks, the features being started, other machines' views and load (`flow::engine::Mirror`). Part of the flow view: the daemon keeps it current where the run changes and sends it when it differs.
 
-**Command** (flow): what a gerdr asks the flow daemon's engine to do to a feature (`flow::Act`: start, resume, stop, tell, nudge, ready, approve, send back). Answered `Done`, with what the act answers and the records it changed, or `Refused` with why.
+**Command** (flow): what a gerdr asks the flow daemon's engine to do to a feature (`flow::Act`: start, resume, stop, tell, nudge, ready, approve, send back). Answered `Done`, with what the act answers and the records it changed, or `Refused` with why. Every client reads the reply the same way (`flow::outcome`); an answer that isn't of the type its reader expects is not done, never a default.
 _Avoid_: flow server, state server.
 
 **Workspace record**: what a project remembers of a workspace: its kind, folder, herdr id, tabs and the commands its panes ran, to bring it back. `projects::records` decides when each is forgotten.
