@@ -2120,16 +2120,6 @@ impl crate::flow::engine::Engine {
             false => Agent::Gone,
         }
     }
-
-    /// What herdr says of `run`'s agent now, unless it is paused or on a
-    /// machine out of reach: nothing it shows says anything then, and every
-    /// watch waits.
-    pub(crate) fn run_seen(&self, project: &str, run: &StageRun) -> Option<Seen> {
-        let held =
-            (run.pane.as_deref()).is_some_and(|p| self.pane_out_of_reach(p) || self.pane_paused(p));
-        let (status, alive) = self.stage_run_state(project, run);
-        (!held).then_some(Seen { status, alive })
-    }
 }
 
 impl crate::flow::engine::Engine {
@@ -3379,6 +3369,8 @@ impl crate::flow::engine::Engine {
             paused: self.pane_paused(pane),
             there: self.pane_there(project, pane),
             seen: Seen { status, alive },
+            told: self.machines.machine_line_pending(pane)
+                || self.facts.lines_watched.contains(pane),
         }
     }
 
@@ -3404,6 +3396,17 @@ impl crate::flow::engine::Engine {
         self.watching = watching;
         for call in calls {
             match call {
+                Call::Compact { slug, next, to_fix } => {
+                    self.compact_seen(project, &slug, next, to_fix);
+                }
+                Call::FixPlan {
+                    slug,
+                    next,
+                    at,
+                    refused,
+                } => self.fix_plan_seen(project, &slug, next, at, refused),
+                Call::Fixes { slug, fixes } => self.fixes_seen(project, &slug, fixes),
+                Call::FixGone { slug, live } => self.fix_agent_gone(project, &slug, live, now),
                 Call::ConflictsNudge { slug } => self.nudge_conflicts_agent(project, &slug),
                 Call::Forget { slug, stage } => self.forget_pane(project, &slug, stage),
                 Call::OwnGone { slug, n } => self.own_tab_gone(project, &slug, n),
@@ -3426,7 +3429,7 @@ impl crate::flow::engine::Engine {
     /// agents, idle runs, then every running stage agent of `project`.
     pub fn flow_tick(&mut self, project: &str, now: Instant) {
         let project = project.to_owned();
-        self.fix_rounds_tick(&project);
+        self.fix_rounds_tick(&project, now);
         self.watching_tick(&project, Watches::Conflicts, now);
         self.watching_tick(&project, Watches::Own, now);
         self.watching_tick(&project, Watches::Retro, now);

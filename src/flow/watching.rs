@@ -11,10 +11,14 @@ use crate::{
     feature::ship::Probe,
     feature::{
         Feature, Stage, Status, artifacts,
-        watch::{AgentWatch, Presence, STABLE, Seen, Work},
+        fix_round::{self, Compact, FixPhase, FixRound, Plan},
+        watch::{AgentWatch, Look, Presence, STABLE, Seen, Work},
     },
     features::retro::{self, RetroAgent},
-    features::stages::agents::{self, Asked, File, Verdict, Watch, WatchKey, WatchView, stamp},
+    features::stages::{
+        agents::{self, Asked, File, Stamp, Verdict, Watch, WatchKey, WatchView, stamp},
+        fix,
+    },
 };
 
 /// What a tick knows of a project: its features, its panes, its files and
@@ -42,6 +46,8 @@ pub(crate) struct Pane {
     pub(crate) there: bool,
     /// What herdr says of its agent.
     pub(crate) seen: Seen,
+    /// A line was typed to it, not seen taken yet.
+    pub(crate) told: bool,
 }
 
 impl Pane {
@@ -55,6 +61,8 @@ impl Pane {
 /// are done before the next is looked at.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Watches {
+    /// The Build agents of open fix rounds.
+    Fix,
     /// Agents taking on shipping features' conflicts.
     Conflicts,
     /// The tabs of the features' own agents.
@@ -70,6 +78,27 @@ pub(crate) enum Watches {
 /// What a watch calls for, in the order it is to be done.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Call {
+    /// What feature `slug`'s round's agent told to compact came to; `to_fix`:
+    /// it makes the fixes next, with no plan.
+    Compact {
+        slug: String,
+        next: Compact,
+        to_fix: bool,
+    },
+    /// What feature `slug`'s round's agent writing its plan came to: the
+    /// plan written at `at`, refused when it was at `refused`.
+    FixPlan {
+        slug: String,
+        next: Plan,
+        at: Option<Stamp>,
+        refused: Option<Stamp>,
+    },
+    /// What feature `slug`'s round's agent making its fixes came to.
+    Fixes { slug: String, fixes: FixesSeen },
+    /// Feature `slug`'s round was looked at, its Build run's tab there when
+    /// it was (`live`): one whose agent's watch saw it gone, once its calls
+    /// are done, forgets its tab.
+    FixGone { slug: String, live: bool },
     /// The agent taking on feature `slug`'s conflicts rests with its work
     /// not done: it is told once.
     ConflictsNudge { slug: String },
@@ -100,6 +129,21 @@ pub(crate) enum Call {
     },
 }
 
+/// What a round's agent making its fixes came to, as its build log says it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct FixesSeen {
+    pub(crate) look: Look,
+    /// The round's fixes not ticked yet.
+    pub(crate) left: Vec<String>,
+    /// Those it changed nothing for, and said why.
+    pub(crate) kept: Vec<String>,
+    /// Why it stopped, when it says it is blocked.
+    pub(crate) blocked: Option<String>,
+    /// Its code is to be read now: it rested or is gone, or showed no work
+    /// in time.
+    pub(crate) probe: bool,
+}
+
 /// Every watched agent and tab, of every project.
 #[derive(Default)]
 pub(crate) struct Watching {
@@ -124,6 +168,7 @@ impl Watching {
     /// Look at the watches of `kind` as `sight` sees them: what they call for.
     pub(crate) fn look(&mut self, kind: Watches, sight: &Sight) -> Vec<Call> {
         match kind {
+            Watches::Fix => self.look_fix(sight),
             Watches::Conflicts => self.look_conflicts(sight),
             Watches::Own => self.look_own(sight),
             Watches::Retro => self.look_retro(sight),
@@ -243,6 +288,132 @@ impl Watching {
             }
         }
         calls
+    }
+
+    /// The Build agents of the open fix rounds, by their round's phase. A
+    /// fix round's work starts the agent's watch over (`fix_watch`).
+    fn look_fix(&mut self, sight: &Sight) -> Vec<Call> {
+        let now = sight.now;
+        let mut calls = Vec::new();
+        for f in sight.features {
+            let Some(round) = f.fix_round.as_ref() else {
+                continue;
+            };
+            let key = (sight.project.to_owned(), f.slug.clone(), Stage::Build);
+            let run = f.runs.get(&Stage::Build);
+            let pane = (run.and_then(|r| r.pane.as_deref())).map(|p| (sight.pane)(p));
+            // Paused, or on a machine out of reach: nothing it shows says anything.
+            if pane.is_some_and(|p| p.held()) {
+                continue;
+            }
+            let seen = pane.map_or_else(Seen::default, |p| p.seen);
+            // A fresh agent's work starts once its prompt goes: picking its
+            // model isn't planning.
+            let unsent = run.is_some_and(|r| r.unsent());
+            let slug = f.slug.clone();
+            match round.phase {
+                FixPhase::Ready => {}
+                FixPhase::Fixing | FixPhase::Planning if unsent => {
+                    let work = match round.phase {
+                        FixPhase::Fixing => Work::Fixes,
+                        _ => Work::PlanFixes,
+                    };
+                    self.fix_watch(key, work, now).agent.hold(now);
+                }
+                FixPhase::Fixing => {
+                    let data = (sight.data)(&f.slug);
+                    let fixes = self.look_fixes(key, round, &data, seen, pane, now);
+                    calls.push(Call::Fixes { slug, fixes });
+                }
+                // Only a round saved before each round got a fresh agent is
+                // told to compact: it goes on from there.
+                FixPhase::Compacting | FixPhase::CompactingToFix => {
+                    let watch = self.fix_watch(key, Work::Compact, now);
+                    calls.push(Call::Compact {
+                        slug,
+                        next: fix_round::compact_next(watch.agent.look(seen, now)),
+                        to_fix: round.phase == FixPhase::CompactingToFix,
+                    });
+                }
+                FixPhase::Planning => {
+                    let at = stamp(&fix_round::path(&(sight.data)(&f.slug)));
+                    let written = at.is_some_and(|(at, _)| at >= round.asked);
+                    let watch = self.fix_watch(key, Work::PlanFixes, now);
+                    let look = watch.agent.look(seen, now);
+                    calls.push(Call::FixPlan {
+                        slug,
+                        next: fix_round::plan_next(look, written),
+                        at,
+                        refused: watch.refused,
+                    });
+                }
+            }
+            calls.push(Call::FixGone {
+                slug: f.slug.clone(),
+                live: run.is_some_and(|r| r.live()),
+            });
+        }
+        calls
+    }
+
+    /// The agent making `round`'s fixes, watched at `key`, its build log in
+    /// `data`: it touched its log, or got on with its fixes, or was told a
+    /// line it hasn't taken yet.
+    fn look_fixes(
+        &mut self,
+        key: WatchKey,
+        round: &FixRound,
+        data: &std::path::Path,
+        seen: Seen,
+        pane: Option<Pane>,
+        now: Instant,
+    ) -> FixesSeen {
+        let path = fix::build_log(data);
+        let log = match std::fs::read_to_string(&path) {
+            Ok(log) => log,
+            Err(err) => {
+                tracing::warn!("reading {}: {err}", path.display());
+                String::new()
+            }
+        };
+        let left = fix_round::left(&log, round.n, &round.items);
+        let at = stamp(&path);
+        // Its line isn't seen taken yet: it hasn't rested on it.
+        let told_now = pane.is_some_and(|p| p.told);
+        let watch = self.fix_watch(key, Work::Fixes, now);
+        if watch.log != at || told_now {
+            watch.log = at;
+            watch.agent.touched(now);
+        }
+        if watch.fixes_left.is_none_or(|was| left.len() < was) {
+            watch.fixes_left = Some(left.len());
+            watch.agent.got_on();
+        }
+        let look = watch.agent.look(seen, now);
+        // Its code is read once it rests or is gone, or shows no work in
+        // time (too quick to see, or it never took the line): Verify's page
+        // and its checks due wait on that, not on the patch watch's round.
+        let rests = look.worked && (look.resting() || !look.alive());
+        let lost = !look.worked && look.since >= Work::Fixes.starts();
+        let probe = !watch.probed && (rests || lost);
+        watch.probed |= probe;
+        FixesSeen {
+            look,
+            kept: fix_round::kept(&log, round.n, &round.items),
+            blocked: crate::feature::artifacts::blocked(&log),
+            left,
+            probe,
+        }
+    }
+
+    /// The watch of the Build agent at `key` given `work` by its fix round
+    /// at `now`: a fresh one when it had other work.
+    pub(crate) fn fix_watch(&mut self, key: WatchKey, work: Work, now: Instant) -> &mut Watch {
+        let watch = self.entry(key);
+        if watch.agent.work() != work {
+            *watch = Watch::for_work(work, now);
+        }
+        watch
     }
 
     /// The watch of `key`, a fresh one if there is none.
@@ -433,6 +604,7 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
+    use crate::feature::fix_round::{FixPhase, Plan};
     use crate::feature::{agents::StageRun, run::Phase, watch::REST};
     use crate::features::fixtures::{feature, repo};
     use crate::panes::herdr::AgentStatus;
@@ -635,6 +807,85 @@ mod tests {
         // Nudged, it is left alone; a local tab only, and not one paused.
         f.shipping.resolving.as_mut().unwrap().nudged = true;
         assert!(look(&[f.clone()], at(AgentStatus::Idle), t1 + REST + REST).is_empty());
+    }
+
+    /// Feature `a` at Build, its agent in tab `b1`, in a round at `phase`.
+    fn in_round(phase: FixPhase, items: &[&str]) -> Feature {
+        let mut f = feature("a", vec![repo("api", true)], 3);
+        let run = StageRun {
+            pane: Some("b1".into()),
+            n: 1,
+            ..StageRun::default()
+        };
+        f.runs.insert(Stage::Build, run);
+        let mut f = crate::features::fixtures::in_round(f, Stage::Verify, phase);
+        let round = f.fix_round.as_mut().unwrap();
+        round.items = items.iter().map(|i| (*i).to_owned()).collect();
+        round.asked = 0;
+        f
+    }
+
+    #[test]
+    fn a_round_plan_is_read_once_written_and_a_held_agent_is_not_looked_at() {
+        let tmp = crate::projects::fixtures::TempDir::new();
+        let data = tmp.0.join("a");
+        std::fs::create_dir_all(&data).unwrap();
+        let f = [in_round(FixPhase::Planning, &[])];
+        let mut w = Watching::default();
+        let t0 = Instant::now();
+        let mut look = |pane, now| look_in(&mut w, Watches::Fix, &f, pane, &tmp.0, now);
+        let paused = Pane {
+            paused: true,
+            ..Pane::default()
+        };
+        assert!(look(paused, t0).is_empty());
+        let plan = |next, at| Call::FixPlan {
+            slug: "a".into(),
+            next,
+            at,
+            refused: None,
+        };
+        let gone = Call::FixGone {
+            slug: "a".into(),
+            live: true,
+        };
+        assert_eq!(
+            look(at(AgentStatus::Working), t0),
+            [plan(Plan::Worked, None), gone.clone()]
+        );
+        std::fs::write(fix_round::path(&data), "# Fix plan\n").unwrap();
+        let at_ = stamp(&fix_round::path(&data));
+        assert_eq!(
+            look(at(AgentStatus::Idle), t0),
+            [plan(Plan::Read, at_), gone]
+        );
+    }
+
+    #[test]
+    fn a_rounds_fixes_say_what_is_left_and_its_code_is_read_once_it_rests() {
+        let tmp = crate::projects::fixtures::TempDir::new();
+        let data = tmp.0.join("a");
+        std::fs::create_dir_all(&data).unwrap();
+        let items = ["Fix the login", "Fix the logout"];
+        let f = [in_round(FixPhase::Fixing, &items)];
+        let round = f[0].fix_round.as_ref().unwrap();
+        let log = fix_round::with_items("# Build\n", round.n, &round.items);
+        let log = log.replacen("- [ ] Fix the login", "- [x] Fix the login", 1);
+        std::fs::write(fix::build_log(&data), log).unwrap();
+        let mut w = Watching::default();
+        let t0 = Instant::now();
+        let mut look = |pane, now| look_in(&mut w, Watches::Fix, &f, pane, &tmp.0, now);
+        let fixes = |calls: Vec<Call>| match &calls[..] {
+            [Call::Fixes { fixes, .. }, Call::FixGone { .. }] => fixes.clone(),
+            other => panic!("{other:?}"),
+        };
+        let at_work = fixes(look(at(AgentStatus::Working), t0));
+        assert_eq!(at_work.left, ["Fix the logout"]);
+        assert!(!at_work.probe);
+        let resting = fixes(look(at(AgentStatus::Idle), t0 + Duration::from_secs(1)));
+        assert!(resting.probe, "read once it rests after work");
+        let again = fixes(look(at(AgentStatus::Idle), t0 + Duration::from_secs(2)));
+        assert!(!again.probe, "read once");
     }
 
     #[test]

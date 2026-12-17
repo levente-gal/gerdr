@@ -23,17 +23,18 @@ use crate::{
             self, AgentHint, Asked, Compact, FixPhase, FixRound, Fixes, GiveBack, Plan, VerifyFix,
         },
         store,
-        watch::{Seen, Work},
+        watch::Work,
     },
     features::{
         page_actions::stage_works,
         prompts,
         stages::{
-            agents::{Watch, WatchKey, stamp, vars, write_prompt},
+            agents::{Stamp, Watch, WatchKey, vars, write_prompt},
             build::FRESH_BUILD_AGENT,
             doc_review::DocFile,
         },
     },
+    flow::watching::{FixesSeen, Watches},
     git::repos::review,
 };
 
@@ -73,7 +74,7 @@ impl FixStart {
 }
 
 /// Where feature data dir `data` has its build log.
-fn build_log(data: &Path) -> PathBuf {
+pub(crate) fn build_log(data: &Path) -> PathBuf {
     data.join(feature::artifacts::name(Stage::Build).unwrap_or("build.md"))
 }
 
@@ -167,12 +168,7 @@ impl crate::flow::engine::Engine {
     /// The watch of feature `slug`'s Build agent, given `work` by its fix
     /// round: a fresh one when it had other work.
     fn fix_watch(&mut self, project: &str, slug: &str, work: Work) -> &mut Watch {
-        let now = Instant::now();
-        let watch = self.watching.entry(build_key(project, slug));
-        if watch.agent.work() != work {
-            *watch = Watch::for_work(work, now);
-        }
-        watch
+        (self.watching).fix_watch(build_key(project, slug), work, Instant::now())
     }
 
     /// Feature `slug`'s Build agent was told something new by its fix
@@ -502,16 +498,6 @@ impl crate::flow::engine::Engine {
         self.show_warning(why);
     }
 
-    /// What herdr says of the fix round's agent, Build's `run`: none while
-    /// it is paused or on a machine out of reach.
-    fn fix_agent_seen(
-        &self,
-        project: &str,
-        run: Option<&feature::agents::StageRun>,
-    ) -> Option<Seen> {
-        run.map_or(Some(Seen::default()), |run| self.run_seen(project, run))
-    }
-
     /// Put Code review's comments kept at `copy` back with the ones there:
     /// in its file, and in its review if it is open.
     fn comments_back(&mut self, project: &str, slug: &str, copy: &Path) {
@@ -735,56 +721,30 @@ impl crate::flow::engine::Engine {
         self.save_feature(project, slug);
     }
 
-    /// Look at the agent making the fixes of `round`: it goes on until
-    /// every one is ticked in the build log, whatever it stops for on the
-    /// way, and the round ends then. One that won't is the user's to settle.
-    fn fixes_tick(&mut self, feature: &Feature, round: &FixRound, seen: Seen) {
-        let (project, slug) = (feature.project.as_str(), feature.slug.as_str());
-        let run = feature.runs.get(&Stage::Build);
-        let now = Instant::now();
-        // A fresh agent's work starts once its prompt goes.
-        if run.is_some_and(|r| r.unsent()) {
-            self.fix_watch(project, slug, Work::Fixes).agent.hold(now);
+    /// What the agent making the fixes of feature `slug`'s round came to
+    /// (`fixes`): it goes on until every one is ticked in the build log,
+    /// whatever it stops for on the way, and the round ends then. One that
+    /// won't is the user's to settle.
+    pub(crate) fn fixes_seen(&mut self, project: &str, slug: &str, fixes: FixesSeen) {
+        let Some(feature) = self.feature(project, slug).cloned() else {
             return;
-        }
-        let path = build_log(&store::dir(None, project, slug));
-        let log = match std::fs::read_to_string(&path) {
-            Ok(log) => log,
-            Err(err) => {
-                tracing::warn!("reading {}: {err}", path.display());
-                String::new()
-            }
         };
-        let left = fix_round::left(&log, round.n, &round.items);
-        let blocked = feature::artifacts::blocked(&log);
-        let at = stamp(&path);
-        // Its line isn't seen taken yet: it hasn't rested on it.
-        let told_now = (run.and_then(|r| r.pane.as_deref())).is_some_and(|pane| {
-            self.machines.machine_line_pending(pane) || self.facts.lines_watched.contains(pane)
-        });
-        let watch = self.fix_watch(project, slug, Work::Fixes);
-        if watch.log != at || told_now {
-            watch.log = at;
-            watch.agent.touched(now);
-        }
-        if watch.fixes_left.is_none_or(|was| left.len() < was) {
-            watch.fixes_left = Some(left.len());
-            watch.agent.got_on();
-        }
-        let look = watch.agent.look(seen, now);
-        // Its code is read once it rests or is gone, or shows no work in
-        // time (too quick to see, or it never took the line): Verify's page
-        // and its checks due wait on that, not on the patch watch's round.
-        let rests = look.worked && (look.resting() || !look.alive());
-        let lost = !look.worked && look.since >= Work::Fixes.starts();
-        let probe = !watch.probed && (rests || lost);
-        watch.probed |= probe;
+        let Some(round) = feature.fix_round.clone() else {
+            return;
+        };
+        let (feature, round) = (&feature, &round);
+        let FixesSeen {
+            look,
+            left,
+            kept,
+            blocked,
+            probe,
+        } = fixes;
         if probe {
             self.probe_feature(project, slug);
         }
         let done = u32::try_from(round.items.len() - left.len()).unwrap_or(u32::MAX);
         // AI review's page says which of its findings are made by now.
-        let kept = fix_round::kept(&log, round.n, &round.items);
         let made = (self.feature_mut(project, slug))
             .and_then(|f| f.review.as_mut())
             .is_some_and(|review| fix_round::mark_made(review, round, &left, &kept));
@@ -1422,9 +1382,9 @@ impl crate::flow::engine::Engine {
 }
 
 impl crate::flow::engine::Engine {
-    /// Look at the open fix rounds of `project`. Called after each read of
-    /// herdr's agents.
-    pub(crate) fn fix_rounds_tick(&mut self, project: &str) {
+    /// Look at the open fix rounds of `project` at `now`: those of features
+    /// closed, or left before their fixes, end; the rest are watched.
+    pub(crate) fn fix_rounds_tick(&mut self, project: &str, now: Instant) {
         let Some(all) = self.view.features.all.get(project) else {
             return;
         };
@@ -1433,11 +1393,13 @@ impl crate::flow::engine::Engine {
             .cloned()
             .collect();
         for feature in open {
-            self.fix_round_tick(&feature);
+            self.fix_round_lives(&feature);
         }
+        self.watching_tick(project, Watches::Fix, now);
     }
 
-    fn fix_round_tick(&mut self, feature: &Feature) {
+    /// End `feature`'s round if it has nothing more to do.
+    fn fix_round_lives(&mut self, feature: &Feature) {
         let (project, slug) = (feature.project.as_str(), feature.slug.as_str());
         let Some(round) = feature.fix_round.as_ref() else {
             return;
@@ -1450,101 +1412,84 @@ impl crate::flow::engine::Engine {
             self.show_warning(format!(
                 "\u{201c}{title}\u{201d} left {stage}, so its fix plan was dropped"
             ));
-            return self.end_fix_round(project, slug, true);
-        }
-        let run = feature.runs.get(&Stage::Build);
-        // Paused, or on a machine out of reach: nothing it shows says anything.
-        let Some(seen) = self.fix_agent_seen(project, run) else {
-            return;
-        };
-        let now = Instant::now();
-        self.fix_round_phase_tick(feature, round, run, seen, now);
-        // Its pane gone for good, the run forgets it, so Build's card and its
-        // buttons see it gone too: the stage watch leaves it to the round.
-        let key = build_key(project, slug);
-        let gone = (self.watching.watch(&key))
-            .is_some_and(|w| w.agent.work() != Work::Stage && w.agent.gone(now));
-        if gone && run.is_some_and(|r| r.live()) {
-            self.forget_pane(project, slug, Stage::Build);
+            self.end_fix_round(project, slug, true);
         }
     }
 
-    fn fix_round_phase_tick(
+    /// What the agent told to compact before feature `slug`'s round came to
+    /// (`next`); `to_fix`: it makes the fixes next, with no plan.
+    pub(crate) fn compact_seen(&mut self, project: &str, slug: &str, next: Compact, to_fix: bool) {
+        match next {
+            Compact::Wait | Compact::Worked => {}
+            Compact::Go if !to_fix => self.ask_fix_plan(project, slug),
+            Compact::Go => {
+                if !self.send_fixes(project, slug, "Chat compacted", false) {
+                    // It said why: they can go again from the plan.
+                    self.fix_plan_waits_again(project, slug);
+                }
+            }
+        }
+    }
+
+    /// What the agent writing feature `slug`'s fix plan came to (`next`),
+    /// the plan written at `at`, refused when it was at `refused`.
+    pub(crate) fn fix_plan_seen(
         &mut self,
-        feature: &Feature,
-        round: &FixRound,
-        run: Option<&feature::agents::StageRun>,
-        seen: Seen,
-        now: Instant,
+        project: &str,
+        slug: &str,
+        next: Plan,
+        at: Option<Stamp>,
+        refused: Option<Stamp>,
     ) {
-        let (project, slug) = (feature.project.as_str(), feature.slug.as_str());
-        match round.phase {
-            FixPhase::Ready => {}
-            FixPhase::Fixing => self.fixes_tick(feature, round, seen),
-            // Only a round saved before each round got a fresh agent is told
-            // to compact: it goes on from there.
-            FixPhase::Compacting | FixPhase::CompactingToFix => {
-                let watch = self.fix_watch(project, slug, Work::Compact);
-                match fix_round::compact_next(watch.agent.look(seen, now)) {
-                    Compact::Wait | Compact::Worked => {}
-                    Compact::Go if round.phase == FixPhase::Compacting => {
-                        self.ask_fix_plan(project, slug);
-                    }
-                    Compact::Go => {
-                        if !self.send_fixes(project, slug, "Chat compacted", false) {
-                            // It said why: they can go again from the plan.
-                            self.fix_plan_waits_again(project, slug);
-                        }
-                    }
+        let Some(feature) = self.feature(project, slug).cloned() else {
+            return;
+        };
+        let Some(round) = feature.fix_round.as_ref() else {
+            return;
+        };
+        let title = &feature.title;
+        match next {
+            Plan::Wait => {}
+            Plan::Worked => {
+                if round.stalled.is_some() {
+                    self.fix_round_going(project, slug);
                 }
             }
-            FixPhase::Planning => {
-                // Not at work yet: picking its model isn't planning.
-                if run.is_some_and(|r| r.unsent()) {
-                    self.fix_watch(project, slug, Work::PlanFixes)
-                        .agent
-                        .hold(now);
-                    return;
-                }
-                let data = store::dir(None, project, slug);
-                let path = fix_round::path(&data);
-                let at = stamp(&path);
-                let written = at.is_some_and(|(at, _)| at >= round.asked);
-                let watch = self.fix_watch(project, slug, Work::PlanFixes);
-                let look = watch.agent.look(seen, now);
-                let refused = watch.refused;
-                match fix_round::plan_next(look, written) {
-                    Plan::Wait => {}
-                    Plan::Worked => {
-                        if round.stalled.is_some() {
-                            self.fix_round_going(project, slug);
-                        }
-                    }
-                    Plan::Read if at != refused => self.fix_plan_read(feature, &path, at),
-                    Plan::Read => {}
-                    Plan::Stopped if round.stalled.is_none() => {
-                        let title = &feature.title;
-                        self.fix_round_stalled(
-                            project,
-                            slug,
-                            format!(
-                                "The Build agent of \u{201c}{title}\u{201d} stopped without writing its fix plan"
-                            ),
-                        );
-                    }
-                    Plan::Gone if round.stalled.is_none() => {
-                        let title = &feature.title;
-                        self.fix_round_stalled(
-                            project,
-                            slug,
-                            format!(
-                                "The Build agent of \u{201c}{title}\u{201d} is gone before writing its fix plan"
-                            ),
-                        );
-                    }
-                    Plan::Stopped | Plan::Gone => {}
-                }
+            Plan::Read if at != refused => {
+                let path = fix_round::path(&store::dir(None, project, slug));
+                self.fix_plan_read(&feature, &path, at);
             }
+            Plan::Read => {}
+            Plan::Stopped if round.stalled.is_none() => {
+                self.fix_round_stalled(
+                    project,
+                    slug,
+                    format!(
+                        "The Build agent of \u{201c}{title}\u{201d} stopped without writing its fix plan"
+                    ),
+                );
+            }
+            Plan::Gone if round.stalled.is_none() => {
+                self.fix_round_stalled(
+                    project,
+                    slug,
+                    format!(
+                        "The Build agent of \u{201c}{title}\u{201d} is gone before writing its fix plan"
+                    ),
+                );
+            }
+            Plan::Stopped | Plan::Gone => {}
+        }
+    }
+
+    /// Feature `slug`'s round was looked at, its Build run's tab there when
+    /// it was (`live`): gone for good, the run forgets it, so Build's card and
+    /// its buttons see it gone too: the stage watch leaves it to the round.
+    pub(crate) fn fix_agent_gone(&mut self, project: &str, slug: &str, live: bool, now: Instant) {
+        let gone = (self.watching.watch(&build_key(project, slug)))
+            .is_some_and(|w| w.agent.work() != Work::Stage && w.agent.gone(now));
+        if gone && live {
+            self.forget_pane(project, slug, Stage::Build);
         }
     }
 
