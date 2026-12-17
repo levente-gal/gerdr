@@ -2546,4 +2546,509 @@ mod tests {
         assert!(engine.jobs.running.busy.is_empty());
         let _ = std::fs::remove_dir_all(&root);
     }
+
+    /// One of each effect (both kinds of `Doc` and `RemoveAfterShip`), with
+    /// whom it is for: `daemon`, `every` desktop, the caller's `eyes` or the
+    /// `runner`; with no runner, done by the `daemon`, `waits` or `dropped`;
+    /// and the level of the toast a web page shows of it.
+    fn every_effect() -> Vec<(Effect, &'static str, &'static str, Option<&'static str>)> {
+        use crate::{feature::Stage, features::stages::doc_review::DocFile, ui::toast::Level};
+        let (p, s) = (|| "p".to_owned(), || "s".to_owned());
+        vec![
+            (
+                Effect::Say {
+                    text: "t".into(),
+                    level: Level::Warning,
+                    button: Some(("b".into(), super::super::button::Button::PauseAgents)),
+                },
+                "eyes",
+                "waits",
+                Some("warning"),
+            ),
+            (
+                Effect::Focus(crate::agents::AgentKey::Herdr("1".into())),
+                "eyes",
+                "dropped",
+                None,
+            ),
+            (
+                Effect::Notify {
+                    project: p(),
+                    slug: s(),
+                    pane: None,
+                    summary: "x".into(),
+                },
+                "runner",
+                "daemon",
+                None,
+            ),
+            (
+                Effect::CursorToCurrent {
+                    project: p(),
+                    slug: s(),
+                },
+                "eyes",
+                "dropped",
+                None,
+            ),
+            (
+                Effect::Drive {
+                    pane: "1".into(),
+                    act: crate::chat::drive::Act::Line("l".into()),
+                    then: crate::chat::LineFor::Chat,
+                },
+                "runner",
+                "daemon",
+                None,
+            ),
+            (
+                Effect::Chat {
+                    pane: "1".into(),
+                    op: super::super::ChatOp::Drive(crate::chat::drive::Act::Line("l".into())),
+                },
+                "runner",
+                "dropped",
+                None,
+            ),
+            (Effect::ClosePane("1".into()), "runner", "daemon", None),
+            (
+                Effect::CloseDoneDocs {
+                    project: p(),
+                    slug: s(),
+                    stage: Stage::Plan,
+                },
+                "runner",
+                "dropped",
+                None,
+            ),
+            (
+                Effect::DropToasts(super::super::button::Button::PauseAgents),
+                "eyes",
+                "dropped",
+                None,
+            ),
+            (Effect::CheckCards, "runner", "dropped", None),
+            (
+                Effect::ShowStagePage {
+                    project: p(),
+                    slug: s(),
+                },
+                "eyes",
+                "dropped",
+                None,
+            ),
+            (
+                Effect::FindingsChanged {
+                    project: p(),
+                    slug: s(),
+                },
+                "runner",
+                "dropped",
+                None,
+            ),
+            (
+                Effect::FixPlanDone {
+                    project: p(),
+                    slug: s(),
+                    code_review: true,
+                },
+                "runner",
+                "dropped",
+                None,
+            ),
+            (
+                Effect::CommentsBack {
+                    project: p(),
+                    slug: s(),
+                    back: Vec::new(),
+                    own: 0,
+                },
+                "runner",
+                "dropped",
+                None,
+            ),
+            (
+                Effect::CodeComments {
+                    project: p(),
+                    slug: s(),
+                },
+                "every",
+                "",
+                None,
+            ),
+            (
+                Effect::Doc {
+                    project: p(),
+                    slug: s(),
+                    file: DocFile::Stage(Stage::Plan),
+                    done: false,
+                },
+                "every",
+                "",
+                None,
+            ),
+            (
+                Effect::Doc {
+                    project: p(),
+                    slug: s(),
+                    file: DocFile::Stage(Stage::Plan),
+                    done: true,
+                },
+                "runner",
+                "dropped",
+                None,
+            ),
+            (
+                Effect::ShowMachinePane("m/1".into()),
+                "eyes",
+                "dropped",
+                None,
+            ),
+            (
+                Effect::Ask(Box::new(AskUser {
+                    title: "t".into(),
+                    body: "b".into(),
+                    other: None,
+                    go: "g".into(),
+                    then: super::super::button::Button::PauseAgents,
+                })),
+                "eyes",
+                "dropped",
+                None,
+            ),
+            (
+                Effect::ShowBuildAgent {
+                    project: p(),
+                    slug: s(),
+                },
+                "eyes",
+                "dropped",
+                None,
+            ),
+            (
+                Effect::FindingsSent {
+                    project: p(),
+                    slug: s(),
+                    comments: true,
+                },
+                "runner",
+                "dropped",
+                None,
+            ),
+            (
+                Effect::ForgetDocs {
+                    project: p(),
+                    slug: s(),
+                    stage: Stage::Plan,
+                },
+                "runner",
+                "dropped",
+                None,
+            ),
+            (
+                Effect::DiffChanged {
+                    project: p(),
+                    slug: s(),
+                },
+                "runner",
+                "dropped",
+                None,
+            ),
+            (
+                Effect::CloseFeatureTabs {
+                    project: p(),
+                    slug: s(),
+                },
+                "runner",
+                "dropped",
+                None,
+            ),
+            (
+                Effect::RemoveAfterShip {
+                    project: p(),
+                    slug: s(),
+                    losses: Vec::new(),
+                },
+                "runner",
+                "daemon",
+                None,
+            ),
+            (
+                Effect::RemoveAfterShip {
+                    project: p(),
+                    slug: s(),
+                    losses: vec!["a".into()],
+                },
+                "runner",
+                "daemon",
+                None,
+            ),
+            (
+                Effect::RemoveFeature {
+                    project: p(),
+                    slug: s(),
+                    how: crate::features::FeatureRemoval {
+                        abandon: false,
+                        force: false,
+                    },
+                },
+                "runner",
+                "daemon",
+                None,
+            ),
+            (
+                Effect::FeatureRemoved {
+                    project: p(),
+                    slug: s(),
+                    title: "t".into(),
+                    text: "x".into(),
+                    abandoned: false,
+                },
+                "runner",
+                "waits",
+                Some("success"),
+            ),
+            (
+                Effect::SquashDraft {
+                    project: p(),
+                    slug: s(),
+                    message: "m".into(),
+                },
+                "runner",
+                "dropped",
+                None,
+            ),
+            (Effect::RefreshGit, "every", "", None),
+            (
+                Effect::SelectRepo {
+                    project: p(),
+                    slug: s(),
+                    key: "k".into(),
+                },
+                "runner",
+                "dropped",
+                None,
+            ),
+            (
+                Effect::ReviewPosted {
+                    project: p(),
+                    slug: s(),
+                    text: "x".into(),
+                    url: "u".into(),
+                },
+                "eyes",
+                "dropped",
+                Some("success"),
+            ),
+            (
+                Effect::OpenReview {
+                    project: p(),
+                    slug: s(),
+                },
+                "runner",
+                "dropped",
+                None,
+            ),
+            (
+                Effect::DropRepos {
+                    project: p(),
+                    slug: s(),
+                    keys: Vec::new(),
+                },
+                "runner",
+                "waits",
+                None,
+            ),
+            (
+                Effect::ReviewRetitled {
+                    slug: s(),
+                    old: "o".into(),
+                    title: "t".into(),
+                },
+                "every",
+                "",
+                None,
+            ),
+            (
+                Effect::WorktreesBack {
+                    project: p(),
+                    slug: s(),
+                    dirs: Vec::new(),
+                    text: "x".into(),
+                },
+                "runner",
+                "dropped",
+                Some("success"),
+            ),
+            (
+                Effect::Shipped {
+                    project: p(),
+                    slug: s(),
+                    text: "x".into(),
+                },
+                "eyes",
+                "dropped",
+                Some("success"),
+            ),
+            (
+                Effect::ShipFailed {
+                    project: p(),
+                    slug: s(),
+                    text: "x".into(),
+                },
+                "eyes",
+                "dropped",
+                Some("error"),
+            ),
+            (
+                Effect::AskShip {
+                    project: p(),
+                    slug: s(),
+                    waited: false,
+                },
+                "eyes",
+                "dropped",
+                None,
+            ),
+            (
+                Effect::OpenStarting {
+                    project: p(),
+                    slug: s(),
+                    title: "t".into(),
+                    focus: true,
+                },
+                "runner",
+                "dropped",
+                None,
+            ),
+            (Effect::EndStarting { slug: s() }, "every", "", None),
+            (
+                Effect::StartingRekeyed {
+                    project: p(),
+                    old: "o".into(),
+                    new: "n".into(),
+                    title: "t".into(),
+                },
+                "every",
+                "",
+                None,
+            ),
+            (
+                Effect::StartingMade {
+                    project: p(),
+                    slug: s(),
+                    text: "x".into(),
+                },
+                "every",
+                "",
+                None,
+            ),
+            (
+                Effect::SeededMade {
+                    project: p(),
+                    slug: s(),
+                    seed: Default::default(),
+                },
+                "eyes",
+                "dropped",
+                None,
+            ),
+            (
+                Effect::IssueRead {
+                    project: p(),
+                    slug: s(),
+                    from: None,
+                    title: "t".into(),
+                    seed: Default::default(),
+                },
+                "eyes",
+                "dropped",
+                None,
+            ),
+            (
+                Effect::StartingRenamed {
+                    slug: s(),
+                    title: "t".into(),
+                },
+                "every",
+                "",
+                None,
+            ),
+            (
+                Effect::StartFailed {
+                    project: p(),
+                    slug: s(),
+                },
+                "eyes",
+                "dropped",
+                None,
+            ),
+            (
+                Effect::DropToastsSaying("x".into()),
+                "eyes",
+                "dropped",
+                None,
+            ),
+            (
+                Effect::Save {
+                    project: p(),
+                    slug: s(),
+                },
+                "daemon",
+                "",
+                None,
+            ),
+            (
+                Effect::Gone {
+                    project: p(),
+                    slug: s(),
+                },
+                "daemon",
+                "",
+                None,
+            ),
+            (
+                Effect::LeftHere {
+                    project: p(),
+                    slug: s(),
+                    running: "r".into(),
+                    closed: "c".into(),
+                },
+                "every",
+                "",
+                None,
+            ),
+            (
+                Effect::TakeEnded {
+                    project: p(),
+                    slug: s(),
+                    end: crate::machines::lease::TakeOutcome::Over,
+                },
+                "every",
+                "",
+                None,
+            ),
+        ]
+    }
+
+    /// Each effect is for whom the table says, and a web page shows what
+    /// it says. With no runner, what is done is `Daemon::route`'s for now.
+    #[test]
+    fn every_effect_says_whom_once() {
+        for (effect, whom, _alone, level) in every_effect() {
+            let got = if matches!(effect, Effect::Save { .. } | Effect::Gone { .. }) {
+                "daemon"
+            } else if effect.to_every_desktop() {
+                "every"
+            } else if effect.for_caller() {
+                "eyes"
+            } else {
+                "runner"
+            };
+            assert_eq!(got, whom, "{effect:?}");
+            let said = crate::phone::said_json(effect.clone());
+            let said = said.map(|v| v["level"].as_str().unwrap_or_default().to_owned());
+            assert_eq!(said.as_deref(), level, "{effect:?}");
+        }
+    }
 }
