@@ -41,6 +41,8 @@ _Avoid_: action (a row's action is any outcome, of any row).
 **Outcome facts**: what gerdr knows of a panel outcome (`PanelOutcome`, what a feature page's button or key does) beside what it does: its key hint's words, whether Verify's page offers it while the checks go, and how the phone may press it (not at all, after a confirm, at once, or after asking for text). One match in `features::outcome_facts` names every outcome, so a new one does not build until its facts are written.
 _Avoid_: action table, outcome flags.
 
+**Press plan**: what a press of a feature page's outcome does, decided once for every client (`features::press`): refused and why, commands to send, a question to ask first (red when it loses something), the Ship sheet, pull requests' checks to read first, or the client's own (`Here`: what shows or opens something, only a desktop's). A client says what it sees that the flow view doesn't (`Sees`: an agent at work in its tab, a draft open, what runs in the workspace) and carries the plan out: the desktop with its dialogs, a browser with its sheets.
+
 **Code check**: gerdr reading a feature's code once a Plan, Build, AI review or Plan review agent rests with its file written, to take the file or refuse it: Plan and the reviews may only read the code, and Build must have committed every milestone. A refusal is said once until its reason changes, and the code is read again every 10 s. Owned by `features::stages::code_check`.
 _Avoid_: file check, verify (Verify runs the project's checks).
 
