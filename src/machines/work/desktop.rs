@@ -246,29 +246,7 @@ impl Gerdr {
     /// is least busy, then here again (Ctrl+Shift+W, the button on its agent
     /// card). One that runs goes on where it is.
     pub(crate) fn cycle_stage_machine(&mut self, project: &str, slug: &str, stage: Stage) {
-        let Some(feature) = self.feature(project, slug) else {
-            return;
-        };
-        if let Some(why) = self.view.next_place_refusal(&self.projects, feature, stage) {
-            return self.show_warning(why);
-        }
-        let running = (feature.runs.get(&stage))
-            .filter(|r| r.live())
-            .map(|r| r.machine.clone().unwrap_or_else(|| HERE.to_owned()));
-        let next = crate::flow::Act::NextPlace { stage };
-        let Some(next) = self.flow_act::<Option<String>>(project, slug, next) else {
-            return;
-        };
-        let name = self.machines.machine_name(&next);
-        if running.is_some_and(|on| on != next) {
-            let place = match next.as_str() {
-                HERE => "here".to_owned(),
-                LEAST_BUSY => "on the least busy".to_owned(),
-                _ => format!("on {name}"),
-            };
-            self.show_warning(format!(
-                "The agent already open stays where it is: the next one runs {place}"
-            ));
-        }
+        let cycle = crate::features::PanelOutcome::CycleMachine(stage);
+        self.press_planned(project, slug, &cycle, "");
     }
 }
