@@ -131,7 +131,7 @@ pub(crate) use self::{
     page_actions::*,
     page_view::*,
     phone_page::{SANDBOX_LOG, WebNew, begun, clear_ask, starting_press},
-    press::{Press, Sees, WebSees, press},
+    press::{HereStep, Press, WebSees, press, stopped, why_not},
     rows::*,
     texts::*,
 };
@@ -707,12 +707,13 @@ pub(crate) enum Done {
         repo: RepoKey,
         result: Result<Vec<feature::pr::OpenPull>, String>,
     },
-    /// The checks of review `slug`'s pull requests were read before
-    /// reopening its `stage`: `refusal` when one failed.
-    ReopenChecked {
+    /// The checks of feature `slug`'s pull requests were read before
+    /// press plan `then` (`Press::CiFirst`): `refusal` when one failed.
+    PressChecked {
         project: String,
         slug: String,
-        stage: Stage,
+        then: Box<Press>,
+        after: Vec<HereStep>,
         refusal: Option<String>,
     },
     /// A pull request's review was made, or not (see `pr_review`).

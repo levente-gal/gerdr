@@ -248,27 +248,6 @@ impl Gerdr {
         self.flow_act::<()>(project, slug, stop);
     }
 
-    /// Whether a fresh start of `stage`'s agent would end an agent at work,
-    /// here or on another machine (nothing here shows that one, or could).
-    /// Then it asks, and it starts if told to (`Then::FreshOnMachine`).
-    pub(crate) fn asks_before_fresh(&mut self, project: &str, slug: &str, stage: Stage) -> bool {
-        let Some(run) = self.feature(project, slug).and_then(|f| f.runs.get(&stage)) else {
-            return false;
-        };
-        let live = run.pane.as_deref().is_some_and(|p| self.pane_there(p));
-        let Some((title, body)) = (self.view).fresh_ask(&self.projects, project, slug, stage, live)
-        else {
-            return false;
-        };
-        self.ask(
-            title,
-            body,
-            "Start fresh",
-            Then::FreshOnMachine(project.to_owned(), slug.to_owned(), stage),
-        );
-        true
-    }
-
     /// Look after what this desktop shows of other machines: who reached
     /// this one, and the sandboxes there.
     pub(crate) fn machine_work_tick(&mut self) {

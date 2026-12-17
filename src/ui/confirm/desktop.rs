@@ -364,7 +364,7 @@ impl Gerdr {
 
     /// Open the confirm dialog: `title`, `body` under it, and the `go`
     /// button doing `then`. Cancel is selected.
-    pub(crate) fn ask(&mut self, title: String, body: String, go: &'static str, then: Then) {
+    pub(crate) fn ask(&mut self, title: String, body: String, go: impl Into<String>, then: Then) {
         self.ask_or(title, body, None, go, then);
     }
 
@@ -375,14 +375,14 @@ impl Gerdr {
         title: String,
         body: String,
         other: Option<(&'static str, Then)>,
-        go: &'static str,
+        go: impl Into<String>,
         then: Then,
     ) {
         self.ui.overlays.context_menu = None;
         self.ui.overlays.confirm = Some(ConfirmDialog {
             title,
             body,
-            go,
+            go: go.into(),
             then,
             other,
             selected: CANCEL,
@@ -424,6 +424,13 @@ impl Gerdr {
             (Outcome::Cancel, _) => return,
         };
         match then {
+            Then::Acts {
+                project,
+                slug,
+                acts,
+                after,
+                ..
+            } => self.acts_then(&project, &slug, acts, after),
             // As it is now: it may have stopped running since.
             Then::CloseAgent(key) => {
                 if let Some(card) = self.agent_card(&key) {
@@ -447,13 +454,6 @@ impl Gerdr {
                 self.flow_act::<()>(&project, &slug, crate::flow::Act::Starting { act });
             }
             Then::OpenSandboxLan(project, slug) => self.open_sandbox_lan(&project, &slug),
-            Then::FreshOnMachine(project, slug, stage) => {
-                self.flow_act::<()>(
-                    &project,
-                    &slug,
-                    crate::flow::Act::Start { stage, fresh: true },
-                );
-            }
             Then::RaiseInotifyLimit => self.raise_inotify_limit(),
             Then::TrustStart { id, enter, seen } => {
                 // Changed since it asked: not trusted, so going on asks again.
@@ -618,16 +618,6 @@ impl Gerdr {
                 slug,
                 stage,
             } => self.approve_doc_now(&project, &slug, stage),
-            Then::ReopenStage {
-                project,
-                slug,
-                stage,
-            } => self.reopen_stage_now(&project, &slug, stage),
-            Then::StartOverStage {
-                project,
-                slug,
-                stage,
-            } => self.start_over_now(&project, &slug, stage),
             Then::SkipPlanReview { project, slug } => {
                 self.flow_act::<()>(&project, &slug, crate::flow::Act::SkipPlanReview)
             }

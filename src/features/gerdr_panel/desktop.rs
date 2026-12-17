@@ -642,8 +642,8 @@ impl Gerdr {
             PanelOutcome::Untick(stage) => self.reopen_stage(&project, &slug, stage),
             PanelOutcome::GoToCurrent => self.feature_cursor_to_current_of(&project, &slug),
             PanelOutcome::StartOver(stage) => self.ask_start_over(&project, &slug, stage),
-            PanelOutcome::NotYet(first) => {
-                self.show_warning(format!("Mark {} done first", first.label()));
+            PanelOutcome::NotYet(_) => {
+                self.press_planned(&project, &slug, &outcome, "");
             }
             PanelOutcome::RemoveRepo(key) => {
                 let keys = vec![key];

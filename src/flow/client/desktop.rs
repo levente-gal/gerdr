@@ -647,6 +647,38 @@ impl Gerdr {
         slug: &str,
         act: Act,
     ) -> Result<T, Unsent> {
+        let (value, said) = self.flow_answer(project, slug, act)?;
+        self.desktop.said.extend(said);
+        Ok(serde_json::from_value(value).unwrap_or_default())
+    }
+
+    /// Send the commands of a press (`features::press`), in turn, until one
+    /// `stopped` it: whether all were done. What each says is done here.
+    pub(crate) fn send_acts(&mut self, project: &str, slug: &str, acts: Vec<Act>) -> bool {
+        for act in acts {
+            let Ok((value, said)) = self.flow_answer(project, slug, act.clone()) else {
+                return false;
+            };
+            let stop = crate::features::stopped(&act, &value, &said);
+            if let Some(why) = crate::features::why_not(&act, &value) {
+                self.show_warning(why.to_owned());
+            }
+            self.desktop.said.extend(said);
+            if stop {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// `flow_try`'s answer as the daemon sent it: its value, and what the
+    /// flow says of it, not done yet.
+    fn flow_answer(
+        &mut self,
+        project: &str,
+        slug: &str,
+        act: Act,
+    ) -> Result<(serde_json::Value, Vec<super::super::engine::Effect>), Unsent> {
         let request = Request::Command {
             project: project.to_owned(),
             slug: slug.to_owned(),
@@ -662,8 +694,7 @@ impl Gerdr {
                 for held in changed {
                     self.flow_take(held, None);
                 }
-                self.desktop.said.extend(said);
-                Ok(serde_json::from_value(value).unwrap_or_default())
+                Ok((value, said))
             }
             Ok(Reply::Refused { why, level }) => {
                 tracing::debug!("flow: refused {request:?}: {why}");

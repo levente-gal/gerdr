@@ -1014,19 +1014,10 @@ pub(crate) fn encode(text: &str) -> String {
 /// answered by its button, Go or `other`, as the phone asked the user
 /// first), or why not.
 fn run_acts(project: &str, slug: &str, acts: Vec<crate::flow::Act>, confirm: Option<bool>) -> Went {
-    use crate::flow::{Act, Reply as Flow, engine::Effect};
+    use crate::flow::{Reply as Flow, engine::Effect};
     let mut out = Went::default();
     for act in acts {
-        // These answer why not, if not.
-        let answers_why = matches!(
-            act,
-            Act::Research { .. }
-                | Act::StopResearch { .. }
-                | Act::DocComment { .. }
-                | Act::CodeComment { .. }
-                | Act::CodeReviewFixes { .. }
-        );
-        let (said, value) = match flow_link::command(project, slug, act) {
+        let (said, value) = match flow_link::command(project, slug, act.clone()) {
             Ok(Flow::Done { said, value, .. }) => (said, value),
             Ok(Flow::Refused { why, level }) => {
                 let level = match level {
@@ -1048,10 +1039,9 @@ fn run_acts(project: &str, slug: &str, acts: Vec<crate::flow::Act>, confirm: Opt
                 return out;
             }
         };
-        let mut stop = value == Value::Bool(false);
-        if answers_why && let Some(why) = value.as_str() {
+        let stop = crate::features::stopped(&act, &value, &said);
+        if let Some(why) = crate::features::why_not(&act, &value) {
             out.said.push(json!({ "text": why, "level": "warning" }));
-            stop = true;
         }
         for effect in said {
             let effect = match effect {
@@ -1081,8 +1071,6 @@ fn run_acts(project: &str, slug: &str, acts: Vec<crate::flow::Act>, confirm: Opt
             let Some(line) = said_json(effect) else {
                 continue;
             };
-            // Not done, as it says: what comes after it isn't either.
-            stop |= matches!(line["level"].as_str(), Some("warning" | "error"));
             out.said.push(line);
         }
         if stop {

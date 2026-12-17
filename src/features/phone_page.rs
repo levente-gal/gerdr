@@ -1272,7 +1272,7 @@ impl crate::flow::view::View {
             project,
             slug,
         };
-        press(self, projects, project, slug, outcome, text, &sees)
+        press(self, projects, project, slug, outcome, text, &sees).press
     }
 
     /// What a web client sends to send feature `slug`'s file waiting for

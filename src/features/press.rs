@@ -2,6 +2,9 @@
 //! same on every client. A client says what it sees (`Sees`), and carries
 //! the plan out: the desktop with its dialogs, a browser with its sheets.
 
+#[cfg(feature = "desktop")]
+mod desktop;
+
 use super::phone_page::{busy_text, checking_text, doc_comments, sandbox_runs};
 use super::*;
 use crate::features::stages::{agents::PickKind, manual_test::ManualChange};
@@ -48,6 +51,27 @@ pub(crate) enum Press {
     Here,
 }
 
+/// A press plan: the press, and what a desktop does before and after it
+/// (after only once its commands were all done). A browser does the press
+/// alone.
+#[derive(Debug, PartialEq)]
+pub(crate) struct Plan {
+    pub press: Press,
+    pub before: Vec<HereStep>,
+    pub after: Vec<HereStep>,
+}
+
+/// What a desktop does around a press's commands, of its own tabs and
+/// dialogs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HereStep {
+    /// Say what a new pick of `stage`'s agent, model or effort does to
+    /// the one open (`View::picked_notice`).
+    PickedNotice(Stage),
+    /// Forget Code review's diff and close it: its stage started over.
+    ForgetCodeReview,
+}
+
 /// What a client sees that the flow daemon's view doesn't say.
 pub(crate) trait Sees {
     /// Whether `stage`'s agent is at work in its tab.
@@ -56,6 +80,35 @@ pub(crate) trait Sees {
     fn draft_open(&self) -> bool;
     /// What runs in the feature's workspace, that finishing stops.
     fn running(&self) -> Vec<String>;
+}
+
+/// Why `act` wasn't done, for a command that answers it (its value a
+/// string); none for any other.
+pub(crate) fn why_not<'a>(act: &crate::flow::Act, value: &'a serde_json::Value) -> Option<&'a str> {
+    use crate::flow::Act;
+    let answers = matches!(
+        act,
+        Act::Research { .. }
+            | Act::StopResearch { .. }
+            | Act::DocComment { .. }
+            | Act::CodeComment { .. }
+            | Act::CodeReviewFixes { .. }
+    );
+    answers.then(|| value.as_str()).flatten()
+}
+
+/// Whether what came of `act` stops the commands of a press after it, on
+/// every client: not done (`false`), why not (`why_not`), or a warning or
+/// an error said of it.
+pub(crate) fn stopped(
+    act: &crate::flow::Act,
+    value: &serde_json::Value,
+    said: &[crate::flow::engine::Effect],
+) -> bool {
+    use crate::ui::toast::Level;
+    let warned = (said.iter().filter_map(|e| e.words()))
+        .any(|w| matches!(w.level, Level::Warning | Level::Error));
+    *value == serde_json::Value::Bool(false) || why_not(act, value).is_some() || warned
 }
 
 /// What a browser sees of feature `slug`: its agents as the flow daemon
@@ -82,10 +135,48 @@ impl Sees for WebSees<'_> {
     }
 }
 
+/// What pressing `outcome` on feature `slug`'s page does, `text` written
+/// for it if it asks (`PhoneButton::asks`), as a client that `sees` what it
+/// does: the press, and what a desktop does around it.
+pub(crate) fn press(
+    view: &View,
+    projects: &crate::projects::Store,
+    project: &str,
+    slug: &str,
+    outcome: &PanelOutcome,
+    text: &str,
+    sees: &dyn Sees,
+) -> Plan {
+    let press = decide(view, projects, project, slug, outcome, text, sees);
+    let (before, after) = here_steps(outcome, &press);
+    Plan {
+        press,
+        before,
+        after,
+    }
+}
+
+/// What a desktop does before and after `press` of `outcome`.
+fn here_steps(outcome: &PanelOutcome, press: &Press) -> (Vec<HereStep>, Vec<HereStep>) {
+    let after = match outcome {
+        // A pick that restarts nothing says what it does to the one open.
+        PanelOutcome::PickAgent(stage, _)
+        | PanelOutcome::PickModel(stage)
+        | PanelOutcome::PickEffort(stage)
+            if matches!(press, Press::Acts(acts) if acts.len() == 1) =>
+        {
+            vec![HereStep::PickedNotice(*stage)]
+        }
+        PanelOutcome::StartOver(Stage::CodeReview) => vec![HereStep::ForgetCodeReview],
+        _ => Vec::new(),
+    };
+    (Vec::new(), after)
+}
+
 /// What a web client does for `outcome` pressed on feature `slug`'s
 /// page, `text` written for it if it asks (`PhoneButton::asks`): the
 /// commands a desktop sends for it, what a desktop's confirm asks first.
-pub(crate) fn press(
+fn decide(
     view: &View,
     projects: &crate::projects::Store,
     project: &str,

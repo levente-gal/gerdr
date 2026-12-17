@@ -21,7 +21,7 @@ pub struct ConfirmView {
     /// steps).
     pub body: String,
     /// The label of the button doing it.
-    pub go: &'static str,
+    pub go: String,
     /// The label of a button doing the other way of it, between Cancel and
     /// `go`, plain (the fix round's "Keep this agent").
     pub other: Option<&'static str>,
@@ -36,10 +36,10 @@ pub struct ConfirmView {
 
 impl ConfirmView {
     /// Its buttons' labels, left to right: Cancel, `other`, `go`.
-    pub fn labels(&self) -> Vec<&'static str> {
+    pub fn labels(&self) -> Vec<&str> {
         std::iter::once("Cancel")
             .chain(self.other)
-            .chain([self.go])
+            .chain([self.go.as_str()])
             .collect()
     }
 }

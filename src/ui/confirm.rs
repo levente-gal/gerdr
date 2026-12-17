@@ -38,6 +38,16 @@ const CANCEL: usize = 0;
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[allow(clippy::enum_variant_names)]
 pub enum Then {
+    /// Send a press plan's commands to feature `slug` (`Press::Ask`): red
+    /// when they lose something.
+    Acts {
+        project: String,
+        slug: String,
+        acts: Vec<crate::flow::Act>,
+        loses: bool,
+        /// What the desktop does once they were all done.
+        after: Vec<crate::features::HereStep>,
+    },
     /// Stop this stage's agent on another machine: project, feature, stage.
     StopOnMachine(String, String, crate::feature::Stage),
     /// Take this feature over from a machine that can't be asked: project, feature.
@@ -46,9 +56,6 @@ pub enum Then {
     EndStarting { project: String, slug: String },
     /// Open this feature's sandbox to the network: project, feature.
     OpenSandboxLan(String, String),
-    /// Start this stage's agent afresh, ending the one at work, here or on
-    /// another machine.
-    FreshOnMachine(String, String, crate::feature::Stage),
     /// Close the agent of this card (see `Gerdr::close_agent`).
     CloseAgent(AgentKey),
     /// Dismiss these checks' cards, closing the panes of those still
@@ -238,24 +245,11 @@ pub enum Then {
         slug: String,
         stage: crate::feature::Stage,
     },
-    /// Reopen this stage of this project's feature, the next stage's agent
-    /// stopped (see `Gerdr::reopen_stage_now`).
-    ReopenStage {
-        project: String,
-        slug: String,
-        stage: crate::feature::Stage,
-    },
-    /// Start this current stage of this project's feature over (see
-    /// `Gerdr::start_over_now`).
+    /// Skip this project's feature's Plan review.
     SkipPlanReview { project: String, slug: String },
     /// Go back from the final plan to the decisions on the suggestions (see
     /// `Gerdr::change_decisions_now`).
     ChangeDecisions { project: String, slug: String },
-    StartOverStage {
-        project: String,
-        slug: String,
-        stage: crate::feature::Stage,
-    },
     /// Finish this project's feature with nothing shipped (see
     /// `Gerdr::finish_unshipped`).
     FinishFeature { project: String, slug: String },
@@ -300,7 +294,7 @@ pub struct ConfirmDialog {
     /// What confirming does, in a line.
     pub body: String,
     /// The label of the button doing it.
-    pub go: &'static str,
+    pub go: String,
     pub then: Then,
     /// A plain button between Cancel and `go`, doing the other way of it.
     pub other: Option<(&'static str, Then)>,
@@ -317,6 +311,9 @@ impl Then {
     /// (ship, approve, finish, change decisions) is not, and gets the
     /// primary button, so red keeps meaning "lost".
     pub fn loses(&self) -> bool {
+        if let Then::Acts { loses, .. } = self {
+            return *loses;
+        }
         !matches!(
             self,
             Then::TakeOver(..)
@@ -342,7 +339,6 @@ impl Then {
                 | Then::FixesGo { .. }
                 | Then::ApproveStage { .. }
                 | Then::AllowChatPlan { .. }
-                | Then::ReopenStage { .. }
                 | Then::SkipPlanReview { .. }
                 | Then::ChangeDecisions { .. }
                 | Then::FinishFeature { .. }
@@ -397,7 +393,7 @@ impl ConfirmDialog {
         ConfirmView {
             title: self.title.clone(),
             body: self.body.clone(),
-            go: self.go,
+            go: self.go.clone(),
             other: self.other.as_ref().map(|(label, _)| *label),
             selected: self.selected,
             hover: self.hover,
@@ -658,7 +654,7 @@ mod tests {
         ConfirmDialog {
             title: String::new(),
             body: String::new(),
-            go: "Close pane",
+            go: "Close pane".into(),
             then: Then::CloseAgent(AgentKey::Herdr("p1".into())),
             other: None,
             selected: CANCEL,

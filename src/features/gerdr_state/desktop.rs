@@ -345,12 +345,13 @@ impl Gerdr {
                 slug,
                 results,
             } => self.push_access_read(&project, &slug, results),
-            Done::ReopenChecked {
+            Done::PressChecked {
                 project,
                 slug,
-                stage,
+                then,
+                after,
                 refusal,
-            } => self.reopen_ci_read(&project, &slug, stage, refusal),
+            } => self.press_ci_read(&project, &slug, *then, after, refusal),
             Done::Losses {
                 project,
                 slug,

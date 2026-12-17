@@ -751,7 +751,7 @@ mod tests {
         crate::ui::confirm::ConfirmDialog {
             title: "Take it over?".into(),
             body: String::new(),
-            go: "Take over",
+            go: "Take over".into(),
             then: crate::ui::confirm::Then::TakeOver("p".into(), "f".into()),
             other: None,
             selected: 0,
