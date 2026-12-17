@@ -120,12 +120,6 @@ pub enum Then {
     /// Close this profile's app, import it, start the app again (see
     /// `Gerdr::import_profile`).
     ImportProfile(Source),
-    /// Stop this project's feature's sandbox (see `feature_sandbox`).
-    StopSandbox {
-        project: String,
-        slug: String,
-        what: crate::features::stages::gerdr_sandbox::StopFor,
-    },
     /// Remove what sandboxes of features that are gone left.
     RemoveSandboxLeftovers(Vec<crate::features::stages::gerdr_sandbox::LeftStack>),
     /// Forget machine `name`, whose sandboxes stay on it.

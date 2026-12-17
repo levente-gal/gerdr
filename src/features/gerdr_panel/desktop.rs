@@ -461,15 +461,13 @@ impl Gerdr {
                 let act = crate::features::stages::gerdr_sandbox::SandboxAct::Shell;
                 self.sandbox_act(&project, &slug, act);
             }
-            PanelOutcome::RestartSandbox => {
-                let what = crate::features::stages::gerdr_sandbox::StopFor::Restart;
-                let act = crate::features::stages::gerdr_sandbox::SandboxAct::Stop { what };
-                self.sandbox_act(&project, &slug, act);
+            PanelOutcome::RestartSandbox
+            | PanelOutcome::ResetSandbox
+            | PanelOutcome::StopSandbox
+            | PanelOutcome::RemoveSandbox
+            | PanelOutcome::FixSandbox => {
+                self.press_planned(&project, &slug, &outcome, "");
             }
-            PanelOutcome::ResetSandbox => self.ask_reset_sandbox(&project, &slug),
-            PanelOutcome::StopSandbox => self.ask_stop_sandbox(&project, &slug),
-            PanelOutcome::RemoveSandbox => self.ask_remove_sandbox(&project, &slug),
-            PanelOutcome::FixSandbox => self.fix_sandbox(&project, &slug),
             PanelOutcome::SandboxLog => self.open_sandbox_log(&project, &slug),
             PanelOutcome::StartAgent(stage, fresh) => {
                 self.start_stage_agent(&project, &slug, stage, fresh)

@@ -79,6 +79,9 @@ pub enum HereStep {
     CloseDocTabs(DocFile),
     /// Show the Build agent's tab if it waits for its prompt.
     ShowBuildAgent,
+    /// Open the feature's workspace, for the tab the commands open: none
+    /// opened, the press ends.
+    OpenWorkspace,
     /// Say `text`, with an Undo button sending `act`.
     Undo {
         text: String,
@@ -179,6 +182,8 @@ fn here_steps(
     let before = match outcome {
         // A toast's button can come while the open diff has comments unsaved.
         PanelOutcome::SendFixes | PanelOutcome::MakeFindingFixes => vec![HereStep::SaveReview],
+        // Its agent's tab opens there.
+        PanelOutcome::FixSandbox => vec![HereStep::OpenWorkspace],
         _ => Vec::new(),
     };
     let after = match outcome {

@@ -175,6 +175,9 @@ impl Gerdr {
             HereStep::DocDone(file) => self.doc_done(project, slug, file),
             HereStep::CloseDocTabs(file) => self.close_done_doc_tabs(project, slug, |f| f == file),
             HereStep::ShowBuildAgent => self.show_build_agent(project, slug),
+            HereStep::OpenWorkspace => {
+                return self.ensure_feature_workspace(project, slug).is_some();
+            }
             HereStep::Undo { text, act } => {
                 let undo = crate::ui::menu::MenuAction::FlowAct {
                     project: project.to_owned(),

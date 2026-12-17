@@ -491,14 +491,6 @@ impl Gerdr {
                 }
             }
             Then::ImportProfile(source) => self.start_import(source, true),
-            Then::StopSandbox {
-                project,
-                slug,
-                what,
-            } => {
-                let act = crate::features::stages::gerdr_sandbox::SandboxAct::Stop { what };
-                self.sandbox_act(&project, &slug, act)
-            }
             Then::RemoveSandboxLeftovers(stacks) => self.remove_sandbox_leftovers(stacks),
             Then::RemoveMachine(name) => self.remove_machine(&name),
             Then::MergeMachines { keep, drop } => self.merge_machines(&keep, &drop),
