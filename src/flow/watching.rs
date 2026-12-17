@@ -9,10 +9,11 @@ use std::{collections::BTreeMap, path::PathBuf, time::Instant};
 
 use crate::{
     feature::{
-        Feature, Stage,
-        watch::{AgentWatch, Presence, Seen, Work},
+        Feature, Stage, Status, artifacts,
+        watch::{AgentWatch, Presence, STABLE, Seen, Work},
     },
     features::retro::{self, RetroAgent},
+    features::stages::agents::stamp,
 };
 
 /// What a tick knows of a project: its features, its panes, its files and
@@ -55,6 +56,8 @@ pub(crate) enum Watches {
     Own,
     /// Retro agents.
     Retro,
+    /// Research agents, of features at Discover written here.
+    Research,
     /// Tabs of runs no agent watch looks at (a done stage's, one at its gate).
     Idle,
 }
@@ -74,11 +77,27 @@ pub(crate) enum Call {
         pane: String,
         at: u64,
     },
+    /// Research `id` of feature `slug` is answered: its tab, if still there,
+    /// is `pane`.
+    ResearchAnswered {
+        slug: String,
+        id: u32,
+        pane: Option<String>,
+    },
+    /// Research `id` of feature `slug` stopped, for `why`.
+    ResearchStopped {
+        slug: String,
+        id: u32,
+        why: &'static str,
+    },
 }
 
 /// Every watched agent and tab, of every project.
 #[derive(Default)]
 pub(crate) struct Watching {
+    /// Since when each research agent's tab has looked done or gone, by its
+    /// pane: what it means is taken only once it stays so.
+    research: BTreeMap<String, Instant>,
     /// Each retro agent's watch, by project, slug and `OwnRun::n`.
     retros: BTreeMap<(String, String, u32), RetroWatch>,
     /// The tabs of the features' own agents, by pane, while they are seen
@@ -95,6 +114,7 @@ impl Watching {
         match kind {
             Watches::Own => self.look_own(sight),
             Watches::Retro => self.look_retro(sight),
+            Watches::Research => self.look_research(sight),
             Watches::Idle => self.look_idle(sight),
         }
     }
@@ -154,6 +174,72 @@ impl Watching {
                 pane: pane.to_owned(),
                 at,
             });
+        }
+        calls
+    }
+
+    /// What the running research agents of the features at Discover came
+    /// to: answered or stopped, once it stays so.
+    fn look_research(&mut self, sight: &Sight) -> Vec<Call> {
+        use crate::features::stages::research::{SETTLE, Seen as Came, seen};
+        let now = sight.now;
+        let mut calls = Vec::new();
+        let features = (sight.features.iter())
+            .filter(|f| f.status == Status::Open && f.current() == Some(Stage::Discover))
+            // Its agent on another machine writes its questions there.
+            .filter(|f| (f.runs.get(&Stage::Discover)).is_some_and(|r| r.machine.is_none()));
+        for f in features {
+            let slug = || f.slug.clone();
+            let data = (sight.data)(&f.slug);
+            // One with no tab left to watch (taken over from another machine)
+            // stops: Run again starts it here.
+            for r in (f.research.iter()).filter(|r| r.running() && r.pane.is_none()) {
+                calls.push(Call::ResearchStopped {
+                    slug: slug(),
+                    id: r.id,
+                    why: "its tab is gone",
+                });
+            }
+            let running = (f.research.iter())
+                .filter(|r| r.running())
+                .filter_map(|r| Some((r.id, r.pane.as_ref()?, r.started?)));
+            for (id, pane, started) in running {
+                let p = (sight.pane)(pane);
+                if p.held() {
+                    continue;
+                }
+                let path = artifacts::research_path(&data, id);
+                let answered = stamp(&path).is_some_and(|(at, _)| at >= started)
+                    && std::fs::read_to_string(&path)
+                        .is_ok_and(|text| artifacts::check_research(&text).is_ok());
+                let Seen { status, alive } = p.seen;
+                let came = seen(answered, alive, status);
+                if came == Came::Going {
+                    self.research.remove(pane);
+                    continue;
+                }
+                let since = *self.research.entry(pane.clone()).or_insert(now);
+                let settle = match came {
+                    Came::Gone => STABLE,
+                    _ => SETTLE,
+                };
+                if now.duration_since(since) < settle {
+                    continue;
+                }
+                self.research.remove(pane);
+                calls.push(match came {
+                    Came::Answered => Call::ResearchAnswered {
+                        slug: slug(),
+                        id,
+                        pane: alive.then(|| pane.clone()),
+                    },
+                    _ => Call::ResearchStopped {
+                        slug: slug(),
+                        id,
+                        why: "its tab closed",
+                    },
+                });
+            }
         }
         calls
     }
@@ -240,11 +326,7 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
-    use crate::feature::{
-        agents::StageRun,
-        run::Phase,
-        watch::{REST, STABLE},
-    };
+    use crate::feature::{agents::StageRun, run::Phase, watch::REST};
     use crate::features::fixtures::{feature, repo};
     use crate::panes::herdr::AgentStatus;
     use std::path::Path;
@@ -377,6 +459,48 @@ mod tests {
             w.retro_stands(),
             [(("p".into(), "a".into(), 1), RetroAgent::Written)]
         );
+    }
+
+    #[test]
+    fn research_is_taken_in_once_it_stays_answered_and_one_with_no_tab_stops() {
+        use crate::feature::agents::ResearchRun;
+        use crate::features::stages::research::SETTLE;
+        let tmp = crate::projects::fixtures::TempDir::new();
+        let mut f = feature("a", vec![repo("api", true)], 1);
+        f.marks.clear();
+        assert_eq!(f.current(), Some(Stage::Discover));
+        f.runs.insert(Stage::Discover, StageRun::default());
+        let run = |id, pane: Option<&str>| ResearchRun {
+            id,
+            pane: pane.map(str::to_owned),
+            started: Some(0),
+            ..ResearchRun::default()
+        };
+        f.research = vec![run(1, Some("r1")), run(2, None)];
+        let data = tmp.0.join("a");
+        std::fs::create_dir_all(&data).unwrap();
+        let answer = "# R1\n\n## Answer\n\nYes.\n\n## Sources\n\n- docs\n";
+        std::fs::write(artifacts::research_path(&data, 1), answer).unwrap();
+        let f = [f];
+        let mut w = Watching::default();
+        let t0 = Instant::now();
+        let mut look = |pane, now| look_in(&mut w, Watches::Research, &f, pane, &tmp.0, now);
+        let lost = Call::ResearchStopped {
+            slug: "a".into(),
+            id: 2,
+            why: "its tab is gone",
+        };
+        assert_eq!(look(at(AgentStatus::Idle), t0), [lost.clone()]);
+        // At work again: its time answered starts anew.
+        let t1 = t0 + Duration::from_secs(3);
+        assert_eq!(look(at(AgentStatus::Working), t1), [lost.clone()]);
+        assert_eq!(look(at(AgentStatus::Done), t1), [lost.clone()]);
+        let answered = Call::ResearchAnswered {
+            slug: "a".into(),
+            id: 1,
+            pane: Some("r1".into()),
+        };
+        assert_eq!(look(at(AgentStatus::Done), t1 + SETTLE), [lost, answered]);
     }
 
     #[test]

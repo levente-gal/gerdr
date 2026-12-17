@@ -3461,6 +3461,12 @@ impl crate::flow::engine::Engine {
                 Call::RetroWritten { slug, n, pane, at } => {
                     self.retro_written(project, &slug, n, pane, at);
                 }
+                Call::ResearchAnswered { slug, id, pane } => {
+                    self.research_answered(project, &slug, id, pane);
+                }
+                Call::ResearchStopped { slug, id, why } => {
+                    self.research_stopped(project, &slug, id, why.into());
+                }
             }
         }
     }
@@ -3475,7 +3481,7 @@ impl crate::flow::engine::Engine {
         self.conflicts_agents_tick(&project);
         self.watching_tick(&project, Watches::Own, now);
         self.watching_tick(&project, Watches::Retro, now);
-        self.research_tick(&project);
+        self.research_tick(&project, now);
         self.watching_tick(&project, Watches::Idle, now);
         let Some(all) = self.view.features.all.get(&project) else {
             return;

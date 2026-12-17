@@ -380,10 +380,6 @@ pub struct FeatureJobs {
     pub(crate) claims: HashMap<(String, String, String), Instant>,
     /// What Build and Verify keep while gerdr runs (see `feature_build`).
     pub(crate) build: crate::features::stages::build::BuildState,
-    /// Since when each research agent's tab has looked done or gone, by its
-    /// pane: what it means is taken only once it stays so
-    /// (`feature_research`).
-    pub(crate) research_seen: HashMap<String, Instant>,
     /// How each feature's `research.md` stood when last read, by project and
     /// slug: it is read again only once it changes.
     pub(crate) research_read: HashMap<(String, String), crate::features::stages::agents::Stamp>,

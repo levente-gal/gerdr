@@ -11,8 +11,9 @@ mod desktop;
 
 use std::time::{Duration, Instant};
 
+use crate::flow::watching::Watches;
+
 use crate::{
-    agents,
     ai_work::SendKind,
     feature::{
         Feature, Stage, Status,
@@ -32,7 +33,7 @@ pub const AT_ONCE: usize = 3;
 
 /// How long a research agent must stay done before gerdr takes it so:
 /// herdr may only be catching up. Gone is `watch::STABLE`, as for any agent.
-const SETTLE: Duration = Duration::from_secs(5);
+pub(crate) const SETTLE: Duration = Duration::from_secs(5);
 
 /// The name a research agent's tab goes by: "Claude Code · Research R1".
 pub(crate) fn tab_label(agent: &str, id: u32) -> String {
@@ -116,7 +117,7 @@ impl crate::flow::engine::Engine {
     /// Look at the research of every open feature of `project` at Discover,
     /// written here: start what was newly asked, as room allows, and take
     /// in what was answered or stopped.
-    pub(crate) fn research_tick(&mut self, project: &str) {
+    pub(crate) fn research_tick(&mut self, project: &str, now: Instant) {
         let Some(all) = self.view.features.all.get(project) else {
             return;
         };
@@ -126,9 +127,11 @@ impl crate::flow::engine::Engine {
             .filter(|f| (f.runs.get(&Stage::Discover)).is_some_and(|r| r.machine.is_none()))
             .map(|f| f.slug.clone())
             .collect();
+        for slug in &slugs {
+            self.research_asked(project, slug);
+        }
+        self.watching_tick(project, Watches::Research, now);
         for slug in slugs {
-            self.research_asked(project, &slug);
-            self.research_watch(project, &slug);
             let starts = self
                 .feature(project, &slug)
                 .map(may_start)
@@ -163,60 +166,15 @@ impl crate::flow::engine::Engine {
         self.research_changed::<bool>(project, slug, ResearchChange::Asked { asks });
     }
 
-    /// Take in what feature `slug`'s running research agents came to.
-    fn research_watch(&mut self, project: &str, slug: &str) {
-        let Some(f) = self.feature(project, slug) else {
-            return;
-        };
-        let data = store::dir(None, project, slug);
-        // One with no tab left to watch (taken over from another machine)
-        // stops: Run again starts it here.
-        let lost: Vec<u32> = (f.research.iter())
-            .filter(|r| r.running() && r.pane.is_none())
-            .map(|r| r.id)
-            .collect();
-        let running: Vec<(u32, String, u64)> = (f.research.iter())
-            .filter(|r| r.running())
-            .filter_map(|r| Some((r.id, r.pane.clone()?, r.started?)))
-            .collect();
-        for id in lost {
-            self.research_stopped(project, slug, id, "its tab is gone".into());
-        }
-        let now = Instant::now();
-        for (id, pane, started) in running {
-            if self.pane_out_of_reach(&pane) || self.pane_paused(&pane) {
-                continue;
-            }
-            let (status, alive) =
-                self.agent_key_state(project, &agents::AgentKey::Herdr(pane.clone()));
-            let path = artifacts::research_path(&data, id);
-            let answered = stamp(&path).is_some_and(|(at, _)| at >= started)
-                && std::fs::read_to_string(&path)
-                    .is_ok_and(|text| artifacts::check_research(&text).is_ok());
-            let came = seen(answered, alive, status);
-            if came == Seen::Going {
-                self.jobs.research_seen.remove(&pane);
-                continue;
-            }
-            let since = *self.jobs.research_seen.entry(pane.clone()).or_insert(now);
-            let settle = match came {
-                Seen::Gone => crate::feature::watch::STABLE,
-                _ => SETTLE,
-            };
-            if now.duration_since(since) < settle {
-                continue;
-            }
-            self.jobs.research_seen.remove(&pane);
-            match came {
-                Seen::Answered => self.research_answered(project, slug, id, alive.then_some(pane)),
-                _ => self.research_stopped(project, slug, id, "its tab closed".into()),
-            }
-        }
-    }
-
     /// Research `id` of feature `slug` is answered: close its tab (`pane`,
     /// if still there), log it, and tell Discover's agent.
-    fn research_answered(&mut self, project: &str, slug: &str, id: u32, pane: Option<String>) {
+    pub(crate) fn research_answered(
+        &mut self,
+        project: &str,
+        slug: &str,
+        id: u32,
+        pane: Option<String>,
+    ) {
         if let Some(pane) = &pane {
             self.close_herdr_pane(pane);
         }
@@ -238,7 +196,7 @@ impl crate::flow::engine::Engine {
     }
 
     /// Research `id` of feature `slug` stopped without an answer: `why`.
-    fn research_stopped(&mut self, project: &str, slug: &str, id: u32, why: String) {
+    pub(crate) fn research_stopped(&mut self, project: &str, slug: &str, id: u32, why: String) {
         self.research_changed::<()>(project, slug, ResearchChange::Stopped { id, why });
     }
 
