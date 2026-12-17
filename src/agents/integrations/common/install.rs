@@ -25,6 +25,8 @@ pub fn dry<T>(f: impl FnOnce() -> T) -> T {
 pub struct Changed {
     pub path: PathBuf,
     pub before: Option<String>,
+    /// Whether gerdr took its hooks out, not put them in.
+    pub took_out: bool,
 }
 
 /// Write `merge(what path holds)` to `path`, unless it holds that already:
@@ -56,6 +58,7 @@ pub fn install(
     Ok(Some(Changed {
         path: path.to_owned(),
         before,
+        took_out: false,
     }))
 }
 

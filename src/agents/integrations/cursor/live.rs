@@ -129,12 +129,7 @@ pub fn merge_hooks(existing: Option<&str>, command: &str) -> Result<String, Stri
             .or_insert_with(|| Value::Array(Vec::new()))
             .as_array_mut()
             .ok_or_else(|| format!("\"{event}\" isn't a list"))?;
-        list.retain(|hook| {
-            !hook
-                .get("command")
-                .and_then(Value::as_str)
-                .is_some_and(|c| is_gerdr_command(c, HOOK_COMMAND))
-        });
+        list.retain(|hook| !is_gerdrs(hook));
         list.push(serde_json::json!({ "command": command, "timeout": HOOK_TIMEOUT }));
     }
     serde_json::to_string_pretty(&root)
@@ -149,6 +144,50 @@ pub fn install_hooks(home: &Path) -> Result<Option<Changed>, String> {
     install::install(&home.join(".cursor/hooks.json"), |text| {
         merge_hooks(text, &command)
     })
+}
+
+/// Whether `hook`, an entry of a hooks.json, is a gerdr's.
+fn is_gerdrs(hook: &Value) -> bool {
+    (hook.get("command").and_then(Value::as_str)).is_some_and(|c| is_gerdr_command(c, HOOK_COMMAND))
+}
+
+/// `existing`, the text of a hooks.json, without any gerdr's hooks; an
+/// event they leave with none goes too. Text with none stays as it is.
+pub fn drop_hooks(existing: &str) -> Result<String, String> {
+    let mut root: Value = serde_json::from_str(existing).map_err(|err| err.to_string())?;
+    let Some(hooks) = root.get_mut("hooks").and_then(Value::as_object_mut) else {
+        return Ok(existing.to_owned());
+    };
+    let mut dropped = false;
+    hooks.retain(|_, list| {
+        let Some(list) = list.as_array_mut() else {
+            return true;
+        };
+        let had = list.len();
+        list.retain(|hook| !is_gerdrs(hook));
+        dropped |= list.len() < had;
+        list.len() == had || !list.is_empty()
+    });
+    if !dropped {
+        return Ok(existing.to_owned());
+    }
+    serde_json::to_string_pretty(&root)
+        .map(|text| text + "\n")
+        .map_err(|err| err.to_string())
+}
+
+/// Take gerdr's hooks out of `~/.cursor/hooks.json`, if it holds any: the
+/// file as it was, if it changed.
+pub fn remove_hooks(home: &Path) -> Result<Option<Changed>, String> {
+    let path = home.join(".cursor/hooks.json");
+    if !path.is_file() {
+        return Ok(None);
+    }
+    let changed = install::install(&path, |text| drop_hooks(text.unwrap_or("{}")))?;
+    Ok(changed.map(|c| Changed {
+        took_out: true,
+        ..c
+    }))
 }
 
 #[cfg(test)]
@@ -176,6 +215,24 @@ mod tests {
         assert_eq!(merge_hooks(Some(&merged), command).unwrap(), merged);
         assert!(merge_hooks(Some("{oops"), command).is_err());
         assert!(merge_hooks(Some("[]"), command).is_err());
+    }
+
+    #[test]
+    fn gerdrs_hooks_come_out_alone() {
+        let theirs = r#"{"version":1,"hooks":{"stop":[{"command":"notify-send done"},
+            {"command":"'/old/gerdr' cursor-hook"}],"sessionEnd":[{"command":"/x/gerdr cursor-hook"}],
+            "empty":[]},"x":2}"#;
+        let value: Value = serde_json::from_str(&drop_hooks(theirs).unwrap()).unwrap();
+        let hooks = value["hooks"].as_object().unwrap();
+        assert_eq!(hooks["stop"].as_array().unwrap().len(), 1);
+        assert_eq!(hooks["stop"][0]["command"], "notify-send done");
+        assert!(!hooks.contains_key("sessionEnd"));
+        assert!(hooks["empty"].as_array().unwrap().is_empty());
+        assert_eq!(value["x"], 2);
+        // A file without gerdr's hooks keeps its text, spacing and all.
+        let clean = r#"{ "hooks": {"stop": [{"command": "fmt"}]} }"#;
+        assert_eq!(drop_hooks(clean).unwrap(), clean);
+        assert!(drop_hooks("{oops").is_err());
     }
 
     fn cli_fixture(name: &str) -> Value {

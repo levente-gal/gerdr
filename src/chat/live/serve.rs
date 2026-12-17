@@ -320,14 +320,27 @@ impl Gerdr {
         if changed.is_empty() {
             return;
         }
-        let names: Vec<String> = (changed.iter())
-            .map(|c| crate::sys::paths::tilde(&c.path, Some(&home)))
-            .collect();
-        self.toast_with(
-            format!(
-                "Agent chats now hear their agents at once: gerdr added its hooks to {}",
-                names.join(", ")
+        let names = |took_out: bool| -> String {
+            (changed.iter().filter(|c| c.took_out == took_out))
+                .map(|c| crate::sys::paths::tilde(&c.path, Some(&home)))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let (added, took_out) = (names(false), names(true));
+        let text = match (added.is_empty(), took_out.is_empty()) {
+            (false, true) => {
+                format!(
+                    "Agent chats now hear their agents at once: gerdr added its hooks to {added}"
+                )
+            }
+            (true, false) => format!("gerdr took its old hooks out of {took_out}"),
+            _ => format!(
+                "Agent chats now hear their agents at once: gerdr added its hooks to {added} \
+                 and took its old ones out of {took_out}"
             ),
+        };
+        self.toast_with(
+            text,
             crate::ui::toast::Level::Info,
             Some(("Undo".into(), MenuAction::UndoLiveHooks(changed))),
         );

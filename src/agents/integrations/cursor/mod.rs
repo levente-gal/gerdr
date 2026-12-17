@@ -153,8 +153,14 @@ impl Integration for Cursor {
         live::run_hook();
     }
 
-    /// Cursor's CLI runs the hooks Cursor's IDE does.
+    /// Cursor's CLI runs the hooks Cursor's IDE does. Grok, which Cursor's
+    /// update put in the CLI's place, reads them too, warns of each as one it
+    /// won't run, and has gerdr's own (`grok::live`): with Grok here, gerdr's
+    /// come out, and the IDE's chats are told by its database alone.
     fn install_live(&self, home: &Path) -> Vec<Result<Option<Changed>, String>> {
+        if home.join(".grok").is_dir() {
+            return vec![live::remove_hooks(home)];
+        }
         if !home.join(".cursor").is_dir() {
             return Vec::new();
         }
