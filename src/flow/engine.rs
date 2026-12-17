@@ -517,6 +517,8 @@ pub struct Engine {
     pub out: Vec<Effect>,
     /// What the desktop running the flow knows of the panes.
     pub facts: PaneFacts,
+    /// Every watched agent and tab (`watching_tick`).
+    pub(crate) watching: super::watching::Watching,
 }
 
 /// The engine reads through its flow view: each query is written once, on
@@ -657,6 +659,7 @@ impl Engine {
             opened: Vec::new(),
             out: Vec::new(),
             facts: PaneFacts::default(),
+            watching: Default::default(),
         }
     }
 

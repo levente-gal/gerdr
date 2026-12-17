@@ -380,14 +380,8 @@ pub struct FeatureJobs {
     pub(crate) claims: HashMap<(String, String, String), Instant>,
     /// What Build and Verify keep while gerdr runs (see `feature_build`).
     pub(crate) build: crate::features::stages::build::BuildState,
-    /// When the tab of each of the features' own agents was first seen gone,
-    /// by its pane: it forgets the tab only once it stays gone.
-    pub(crate) own_gone: HashMap<String, Instant>,
     /// Each retro agent's watch, by project, slug and `OwnRun::n`.
     pub(crate) retros: HashMap<(String, String, u32), retro::RetroWatch>,
-    /// Since when each pane of a run the agent watch skips (a done stage's,
-    /// one at its gate) was seen gone (see `idle_runs_tick`).
-    pub(crate) idle_gone: BTreeMap<String, std::time::Instant>,
     /// Since when each research agent's tab has looked done or gone, by its
     /// pane: what it means is taken only once it stays so
     /// (`feature_research`).

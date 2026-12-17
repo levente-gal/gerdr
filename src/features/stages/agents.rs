@@ -49,6 +49,7 @@ use crate::{
         prompts::{self, render::Vars},
         stages::code_check::CodeCheck,
     },
+    flow::watching::{Call, Pane, Sight, Watches},
     machines::work::{Placed, StartKind},
     panes::herdr::AgentStatus,
     projects::Workflow,
@@ -1846,7 +1847,7 @@ fn watched_run(f: &Feature) -> Option<(Stage, &StageRun)> {
 }
 
 /// The tabs of the runs in `all` the agent watch skips, by slug and stage.
-fn idle_panes(all: &[Feature]) -> Vec<(String, Stage, String)> {
+pub(crate) fn idle_panes(all: &[Feature]) -> Vec<(String, Stage, String)> {
     (all.iter())
         .flat_map(|f| {
             let skip = watched_run(f).map(|(stage, _)| stage);
@@ -2204,78 +2205,19 @@ impl crate::flow::engine::Engine {
 }
 
 impl crate::flow::engine::Engine {
-    /// The tabs of the features' own agents of `project` that stay gone: their
-    /// records forget them, and their pages stop showing them.
-    fn own_agents_tick(&mut self, project: &str) {
-        let Some(all) = self.view.features.all.get(project) else {
+    /// Own agent `n` of feature `slug` stayed gone: its record forgets its
+    /// tab, and its page stops showing it.
+    fn own_tab_gone(&mut self, project: &str, slug: &str, n: u32) {
+        let Some(f) = self.feature_mut(project, slug) else {
             return;
         };
-        let panes: Vec<(String, u32, String)> = (all.iter())
-            .flat_map(|f| {
-                (f.own_agents.iter()).filter_map(|a| Some((f.slug.clone(), a.n, a.pane.clone()?)))
-            })
-            .collect();
-        let now = Instant::now();
-        let mut gone = Vec::new();
-        for (slug, n, pane) in panes {
-            // Paused, or on a machine out of reach: not gone.
-            if self.pane_out_of_reach(&pane) || self.pane_paused(&pane) {
-                self.jobs.own_gone.remove(&pane);
-                continue;
-            }
-            let alive = self
-                .agent_key_state(project, &agents::AgentKey::Herdr(pane.clone()))
-                .1;
-            if alive {
-                self.jobs.own_gone.remove(&pane);
-                continue;
-            }
-            // herdr may only be coming back.
-            let since = *self.jobs.own_gone.entry(pane.clone()).or_insert(now);
-            if now.duration_since(since) >= STABLE {
-                self.jobs.own_gone.remove(&pane);
-                gone.push((slug, n));
-            }
-        }
-        for (slug, n) in gone {
-            let Some(f) = self.feature_mut(project, &slug) else {
-                continue;
-            };
-            let Some(own) = f.own_agents.iter_mut().find(|a| a.n == n) else {
-                continue;
-            };
-            own.pane = None;
-            let what = format!("Own agent's tab closed: {} (agent {n})", own.agent);
-            f.log(feature::now(), what);
-            self.save_feature(project, &slug);
-        }
-    }
-
-    /// The runs of `project` the agent watch skips forget their tab once it
-    /// is gone for `STABLE`, so the page and the press see it gone alike.
-    /// One on a machine out of reach, or paused, is left as it is.
-    fn idle_runs_tick(&mut self, project: &str) {
-        let Some(all) = self.view.features.all.get(project) else {
+        let Some(own) = f.own_agents.iter_mut().find(|a| a.n == n) else {
             return;
         };
-        let idle = idle_panes(all);
-        let now = Instant::now();
-        let mut seen = BTreeMap::new();
-        for (slug, stage, pane) in idle {
-            if self.pane_out_of_reach(&pane)
-                || self.pane_paused(&pane)
-                || self.pane_there(project, &pane)
-            {
-                continue;
-            }
-            let since = self.jobs.idle_gone.get(&pane).copied().unwrap_or(now);
-            if now.duration_since(since) >= STABLE {
-                self.forget_pane(project, &slug, stage);
-            } else {
-                seen.insert(pane, since);
-            }
-        }
-        self.jobs.idle_gone = seen;
+        own.pane = None;
+        let what = format!("Own agent's tab closed: {} (agent {n})", own.agent);
+        f.log(feature::now(), what);
+        self.save_feature(project, slug);
     }
 
     /// The Build agent of feature `slug` (run `n`) stopped with `done` of
@@ -3481,16 +3423,56 @@ impl crate::flow::engine::Engine {
 }
 
 impl crate::flow::engine::Engine {
+    /// What a tick of `project` sees at `now`, for `Watching`.
+    fn pane_seen(&self, project: &str, pane: &str) -> Pane {
+        let (status, alive) =
+            self.agent_key_state(project, &agents::AgentKey::Herdr(pane.to_owned()));
+        Pane {
+            out_of_reach: self.pane_out_of_reach(pane),
+            paused: self.pane_paused(pane),
+            there: self.pane_there(project, pane),
+            seen: Seen { status, alive },
+        }
+    }
+
+    /// Look at the watches of `kind` of `project` at `now`, and do what
+    /// they call for, in order.
+    pub(crate) fn watching_tick(&mut self, project: &str, kind: Watches, now: Instant) {
+        let Some(features) = self.view.features.all.get(project) else {
+            return;
+        };
+        // Out while it looks: what it sees borrows the engine.
+        let mut watching = std::mem::take(&mut self.watching);
+        let calls = watching.look(
+            kind,
+            &Sight {
+                features,
+                pane: &|pane| self.pane_seen(project, pane),
+                data: &|slug| store::dir(None, project, slug),
+                now,
+            },
+        );
+        self.watching = watching;
+        for call in calls {
+            match call {
+                Call::Forget { slug, stage } => self.forget_pane(project, &slug, stage),
+                Call::OwnGone { slug, n } => self.own_tab_gone(project, &slug, n),
+            }
+        }
+    }
+}
+
+impl crate::flow::engine::Engine {
     /// The flow's part of the tick: fix rounds, conflicts, own and retro
     /// agents, idle runs, then every running stage agent of `project`.
-    pub fn flow_tick(&mut self, project: &str) {
+    pub fn flow_tick(&mut self, project: &str, now: Instant) {
         let project = project.to_owned();
         self.fix_rounds_tick(&project);
         self.conflicts_agents_tick(&project);
-        self.own_agents_tick(&project);
+        self.watching_tick(&project, Watches::Own, now);
         self.retro_agents_tick(&project);
         self.research_tick(&project);
-        self.idle_runs_tick(&project);
+        self.watching_tick(&project, Watches::Idle, now);
         let Some(all) = self.view.features.all.get(&project) else {
             return;
         };
