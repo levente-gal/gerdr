@@ -29,3 +29,4 @@ One agent watch, `feature::watch`, keeps what herdr showed of an agent over time
 - Verify's fixing watch is gone. Its job (read the code once the fixing agent rests, or once it shows no work for 30 s) is done by the fix round's fixes work (`Watch::probed`). The Build card's "working" dot and the wait of Verify's checks read the same watch.
 - A research agent blocked on a permission no longer counts as answered.
 - There is no port with adapters. herdr is the only source of agent status, so `Seen` is a plain struct.
+- Every watch is held and looked at in one place, `flow::watching::Watching` (2026-12-17). It says what each watch calls for, and the flow does it.
