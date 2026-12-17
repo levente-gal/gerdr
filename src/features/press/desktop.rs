@@ -29,7 +29,7 @@ impl Sees for DeskSees<'_> {
     }
 
     fn running(&self) -> Vec<String> {
-        Vec::new()
+        self.gerdr.ending_running(self.project, self.slug)
     }
 }
 

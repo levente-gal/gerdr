@@ -4,14 +4,11 @@
 //! its record (`PullRef::remote`) and told once: new commits or another
 //! base raise the `NewHead` gate, and the review moves to them only when
 //! the user says so (`update_pr_head`); a merged or closed one raises
-//! `PrEnded`, and the review can be finished (`finish_pr_review`).
+//! `PrEnded`, and the review can be finished (its press plan, `features::press`).
 //!
 //! Its checks on the head reviewed are kept too: its CI is its Verify, so
 //! the card and Ship's page show how they stand (`pr::required_ci` gates
 //! starting, reopening, updating and approving it).
-
-#[cfg(feature = "desktop")]
-mod desktop;
 
 use std::{path::PathBuf, time::Duration};
 

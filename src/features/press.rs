@@ -988,9 +988,11 @@ fn decide(
             };
         }
         PanelOutcome::FinishReview => {
-            // Its other tabs are a desktop's: the web says what the flow ends.
-            let ending = (view.retro_due(projects, project, slug))
-                .then(|| super::workspace::capitalized(&super::workspace::ending_text(true, &[])));
+            // What ending it stops in its workspace, as the client sees it.
+            let ending = (view.retro_due(projects, project, slug)).then(|| {
+                let running = sees.running();
+                super::workspace::capitalized(&super::workspace::ending_text(true, &running))
+            });
             return match view.finish_review_ask(project, slug, ending) {
                 Err(why) => Press::Refused(why),
                 Ok((title, body)) => Press::Ask {

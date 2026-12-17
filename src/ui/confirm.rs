@@ -185,20 +185,6 @@ pub enum Then {
     },
     /// Install the skills a run works by, by these lines.
     InstallSkills(Vec<String>),
-    /// Submit this project's pull request review to GitHub as `event` (see
-    /// `pr_post`).
-    SubmitReview {
-        project: String,
-        slug: String,
-        event: crate::feature::pr_submit::Event,
-    },
-    /// Push the user's own pull request review's commits to GitHub: only
-    /// repository `only`'s, when given.
-    PushPr {
-        project: String,
-        slug: String,
-        only: Option<String>,
-    },
     /// Fix someone else's pull requests here, each pushing to its
     /// `head_repos` entry (its `PullRef::repo`, the repository on GitHub).
     FixHere {
@@ -231,9 +217,6 @@ pub enum Then {
     /// Finish this project's feature with nothing shipped (see
     /// `Gerdr::finish_unshipped`).
     FinishFeature { project: String, slug: String },
-    /// Finish this project's pull request review, its pull request ended
-    /// (see `Gerdr::finish_pr_review`).
-    FinishPrReview { project: String, slug: String },
     /// Undo this step shipping ran for this repository of this project's
     /// feature (see `Gerdr::undo_ship`).
     UndoShip {
@@ -298,15 +281,12 @@ impl Then {
                 | Then::StartRetro { .. }
                 | Then::StartStage { .. }
                 | Then::InstallSkills(_)
-                | Then::SubmitReview { .. }
-                | Then::PushPr { .. }
                 | Then::FixHere { .. }
                 | Then::MakeFixes { .. }
                 | Then::FixAgent { .. }
                 | Then::FixesGo { .. }
                 | Then::AllowChatPlan { .. }
                 | Then::FinishFeature { .. }
-                | Then::FinishPrReview { .. }
                 | Then::PullBase { .. }
         )
     }

@@ -590,11 +590,14 @@ impl Gerdr {
             }
             PanelOutcome::OpenPr(url) => self.open_feature_page(&project, &slug, url),
             PanelOutcome::OpenRepos(key) => self.open_feature_repos(&project, &slug, &key),
-            PanelOutcome::SubmitReview(event) => self.ask_submit_review(&project, &slug, event),
-            PanelOutcome::PushPr(only) => self.ask_push_pr(&project, &slug, only.as_deref()),
+            PanelOutcome::SubmitReview(_) | PanelOutcome::PushPr(_) => {
+                self.press_planned(&project, &slug, &outcome, "");
+            }
             PanelOutcome::FixHere => self.toggle_fix_here(&project, &slug),
             PanelOutcome::EditPulls => self.open_review_edit(&project, &slug),
-            PanelOutcome::FinishReview => self.ask_finish_pr_review(&project, &slug),
+            PanelOutcome::FinishReview => {
+                self.press_planned(&project, &slug, &outcome, "");
+            }
             PanelOutcome::CheckShip => self.check_ship_again(&project, &slug),
             PanelOutcome::UndoShip(repo, step) => self.ask_undo_ship(&project, &slug, &repo, step),
             PanelOutcome::UndoAfter(step) => self.undo_after_ship(&project, &slug, step),

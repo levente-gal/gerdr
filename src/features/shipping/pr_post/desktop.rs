@@ -4,39 +4,6 @@ use super::*;
 use crate::{Gerdr, ui::confirm::Then};
 
 impl Gerdr {
-    /// Ask before submitting review `slug` as `event` (`View::submit_ask`).
-    pub(crate) fn ask_submit_review(&mut self, project: &str, slug: &str, event: Event) {
-        match self.view.submit_ask(&self.projects, project, slug, event) {
-            Err(why) => self.show_warning(why),
-            Ok((title, body)) => {
-                let then = Then::SubmitReview {
-                    project: project.to_owned(),
-                    slug: slug.to_owned(),
-                    event,
-                };
-                self.ask(title, body, "Submit", then);
-            }
-        }
-    }
-
-    /// Ask before pushing the fixes of the user's own pull request review
-    /// `slug` (`View::push_ask`).
-    pub(crate) fn ask_push_pr(&mut self, project: &str, slug: &str, only: Option<&str>) {
-        match self.view.push_ask(project, slug, only) {
-            Err(why) => self.show_warning(why),
-            Ok((title, body)) => {
-                let then = Then::PushPr {
-                    project: project.to_owned(),
-                    slug: slug.to_owned(),
-                    only: only.map(str::to_owned),
-                };
-                self.ask(title, body, "Push", then);
-            }
-        }
-    }
-}
-
-impl Gerdr {
     /// Fix review `slug`, of someone else's pull request, here, or go back
     /// to commenting. Fixing asks first, once gerdr read off the thread
     /// that the user can push to its branch; going back is refused while

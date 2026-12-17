@@ -526,23 +526,12 @@ impl Gerdr {
                 },
             ),
             Then::InstallSkills(lines) => self.type_install_lines(lines),
-            Then::SubmitReview {
-                project,
-                slug,
-                event,
-            } => self.ship_run(&project, &slug, ShipRun::SubmitReview { event }),
-            Then::PushPr {
-                project,
-                slug,
-                only,
-            } => self.ship_run(&project, &slug, ShipRun::PushPr { only }),
             Then::FixHere {
                 project,
                 slug,
                 head_repos,
             } => self.set_fix_here(&project, &slug, Some(head_repos)),
             Then::FinishFeature { project, slug } => self.finish_unshipped(&project, &slug),
-            Then::FinishPrReview { project, slug } => self.finish_pr_review(&project, &slug),
             Then::UndoShip {
                 project,
                 slug,
