@@ -891,10 +891,29 @@ fn decide(
                 false => then,
             };
         }
-        PanelOutcome::UpdateAllBases => vec![ship(ShipRun::UpdateBase {
-            repos: Vec::new(),
-            way: crate::feature::UpdateWay::Merge,
-        })],
+        // Asked first, saying what follows.
+        PanelOutcome::UpdateAllBases | PanelOutcome::UpdateBase(..) => {
+            use crate::features::shipping::update::{behind_clean, update_base_ask};
+            let (repos, way) = match outcome {
+                PanelOutcome::UpdateBase(repo, way) => (vec![repo.clone()], *way),
+                _ => {
+                    let probe = view.features.last_probe(project, slug);
+                    (behind_clean(probe), crate::feature::UpdateWay::Merge)
+                }
+            };
+            let busy = view.feature_busy(project, slug);
+            return match update_base_ask(feature, busy, &repos, way) {
+                Err(why) => Press::Refused(why),
+                Ok((title, body, go)) => Press::Ask {
+                    title,
+                    body,
+                    go: go.into(),
+                    loses: false,
+                    acts: vec![ship(ShipRun::UpdateBase { repos, way })],
+                    first: Vec::new(),
+                },
+            };
+        }
         PanelOutcome::StopResolving(_) => vec![ship(ShipRun::StopResolving)],
         PanelOutcome::FixShipProblem(planning) => {
             vec![ship(ShipRun::FixProblem {
@@ -1043,8 +1062,7 @@ fn decide(
         | PanelOutcome::Stats
         | PanelOutcome::TakeOver
         | PanelOutcome::UndoAfter(..)
-        | PanelOutcome::UndoShip(..)
-        | PanelOutcome::UpdateBase(..) => return Press::Here,
+        | PanelOutcome::UndoShip(..) => return Press::Here,
     };
     Press::Acts(acts)
 }

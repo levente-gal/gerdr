@@ -596,9 +596,7 @@ impl Gerdr {
             PanelOutcome::CheckShip => self.check_ship_again(&project, &slug),
             PanelOutcome::UndoShip(repo, step) => self.ask_undo_ship(&project, &slug, &repo, step),
             PanelOutcome::UndoAfter(step) => self.undo_after_ship(&project, &slug, step),
-            PanelOutcome::UpdateBase(repo, way) => {
-                self.ask_update_base(&project, &slug, vec![repo], way)
-            }
+            PanelOutcome::UpdateBase(repo, way) => self.ask_update_base(&project, &slug, repo, way),
             PanelOutcome::UpdateAllBases => self.ask_update_all_bases(&project, &slug),
             PanelOutcome::CloseShipped => self.ask_close_shipped(&project, &slug),
             PanelOutcome::ReviewConflictPlan(_) => self.review_conflict_plan(&project, &slug),

@@ -568,12 +568,6 @@ impl Gerdr {
                 repo,
                 step,
             } => self.ship_run(&project, &slug, ShipRun::Undo { repo, step }),
-            Then::UpdateBase {
-                project,
-                slug,
-                repos,
-                way,
-            } => self.ship_run(&project, &slug, ShipRun::UpdateBase { repos, way }),
             Then::PullBase {
                 project,
                 slug,

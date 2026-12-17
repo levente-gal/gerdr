@@ -254,14 +254,6 @@ pub enum Then {
     /// Stop the conflicts this project's feature's agent takes on (see
     /// `Gerdr::stop_resolving`).
     StopResolving { project: String, slug: String },
-    /// Take these repositories' bases into this project's feature's
-    /// branch (see `Gerdr::update_base`).
-    UpdateBase {
-        project: String,
-        slug: String,
-        repos: Vec<String>,
-        way: crate::feature::UpdateWay,
-    },
     /// Move this repository's base on to origin's, which this project's
     /// feature's branch took in (see `Gerdr::pull_base`).
     PullBase {
@@ -328,7 +320,6 @@ impl Then {
                 | Then::AllowChatPlan { .. }
                 | Then::FinishFeature { .. }
                 | Then::FinishPrReview { .. }
-                | Then::UpdateBase { .. }
                 | Then::PullBase { .. }
         )
     }
