@@ -287,9 +287,12 @@ pub enum Act {
     OfferFixes {
         text: String,
     },
-    /// After a decision on a finding, `done` saying which.
+    /// After a decision on a finding, `done` saying which, its toast with
+    /// `undo`.
     AfterDecision {
         done: String,
+        #[serde(default)]
+        undo: Option<Box<button::Button>>,
     },
     VerifyFixesGo {
         unplanned: bool,

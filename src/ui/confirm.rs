@@ -38,17 +38,22 @@ const CANCEL: usize = 0;
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[allow(clippy::enum_variant_names)]
 pub enum Then {
-    /// Stop this stage's agent on another machine: project, feature, stage.
-    StopOnMachine(String, String, crate::feature::Stage),
+    /// Send a press plan's commands to feature `slug` (`Press::Ask`): red
+    /// when they lose something.
+    Acts {
+        project: String,
+        slug: String,
+        acts: Vec<crate::flow::Act>,
+        loses: bool,
+        /// What the desktop does once they were all done.
+        after: Vec<crate::features::HereStep>,
+    },
     /// Take this feature over from a machine that can't be asked: project, feature.
     TakeOver(String, String),
     /// Stop or discard the start of a feature being made: project, slug.
     EndStarting { project: String, slug: String },
     /// Open this feature's sandbox to the network: project, feature.
     OpenSandboxLan(String, String),
-    /// Start this stage's agent afresh, ending the one at work, here or on
-    /// another machine.
-    FreshOnMachine(String, String, crate::feature::Stage),
     /// Close the agent of this card (see `Gerdr::close_agent`).
     CloseAgent(AgentKey),
     /// Dismiss these checks' cards, closing the panes of those still
@@ -113,12 +118,6 @@ pub enum Then {
     /// Close this profile's app, import it, start the app again (see
     /// `Gerdr::import_profile`).
     ImportProfile(Source),
-    /// Stop this project's feature's sandbox (see `feature_sandbox`).
-    StopSandbox {
-        project: String,
-        slug: String,
-        what: crate::features::stages::gerdr_sandbox::StopFor,
-    },
     /// Remove what sandboxes of features that are gone left.
     RemoveSandboxLeftovers(Vec<crate::features::stages::gerdr_sandbox::LeftStack>),
     /// Forget machine `name`, whose sandboxes stay on it.
@@ -186,20 +185,6 @@ pub enum Then {
     },
     /// Install the skills a run works by, by these lines.
     InstallSkills(Vec<String>),
-    /// Submit this project's pull request review to GitHub as `event` (see
-    /// `pr_post`).
-    SubmitReview {
-        project: String,
-        slug: String,
-        event: crate::feature::pr_submit::Event,
-    },
-    /// Push the user's own pull request review's commits to GitHub: only
-    /// repository `only`'s, when given.
-    PushPr {
-        project: String,
-        slug: String,
-        only: Option<String>,
-    },
     /// Fix someone else's pull requests here, each pushing to its
     /// `head_repos` entry (its `PullRef::repo`, the repository on GitHub).
     FixHere {
@@ -207,13 +192,9 @@ pub enum Then {
         slug: String,
         head_repos: Vec<(String, String)>,
     },
-    /// Approve this stage of this project's feature, its review comments
-    /// deleted unsent (see `Gerdr::approve_doc_now`).
     /// Make the fixes of this feature's plan, its comments unsent (see
     /// `Gerdr::make_fixes_now`).
     MakeFixes { project: String, slug: String },
-    /// Drop this feature's open fix plan (see `Gerdr::drop_fix_plan`).
-    DropFixPlan { project: String, slug: String },
     /// Send this feature's fixes to a fresh Build agent or to the open one
     /// (`fresh`), and start them again (see `Gerdr::fix_agent_picked`).
     FixAgent {
@@ -233,35 +214,6 @@ pub enum Then {
     /// Allow the plan of this chat item its pane's agent waits on, its
     /// review comments deleted unsent (see `Gerdr::allow_chat_plan_now`).
     AllowChatPlan { pane_id: String, item_id: String },
-    ApproveStage {
-        project: String,
-        slug: String,
-        stage: crate::feature::Stage,
-    },
-    /// Reopen this stage of this project's feature, the next stage's agent
-    /// stopped (see `Gerdr::reopen_stage_now`).
-    ReopenStage {
-        project: String,
-        slug: String,
-        stage: crate::feature::Stage,
-    },
-    /// Start this current stage of this project's feature over (see
-    /// `Gerdr::start_over_now`).
-    SkipPlanReview { project: String, slug: String },
-    /// Go back from the final plan to the decisions on the suggestions (see
-    /// `Gerdr::change_decisions_now`).
-    ChangeDecisions { project: String, slug: String },
-    StartOverStage {
-        project: String,
-        slug: String,
-        stage: crate::feature::Stage,
-    },
-    /// Finish this project's feature with nothing shipped (see
-    /// `Gerdr::finish_unshipped`).
-    FinishFeature { project: String, slug: String },
-    /// Finish this project's pull request review, its pull request ended
-    /// (see `Gerdr::finish_pr_review`).
-    FinishPrReview { project: String, slug: String },
     /// Undo this step shipping ran for this repository of this project's
     /// feature (see `Gerdr::undo_ship`).
     UndoShip {
@@ -269,17 +221,6 @@ pub enum Then {
         slug: String,
         repo: String,
         step: crate::feature::ShipStep,
-    },
-    /// Stop the conflicts this project's feature's agent takes on (see
-    /// `Gerdr::stop_resolving`).
-    StopResolving { project: String, slug: String },
-    /// Take these repositories' bases into this project's feature's
-    /// branch (see `Gerdr::update_base`).
-    UpdateBase {
-        project: String,
-        slug: String,
-        repos: Vec<String>,
-        way: crate::feature::UpdateWay,
     },
     /// Move this repository's base on to origin's, which this project's
     /// feature's branch took in (see `Gerdr::pull_base`).
@@ -300,7 +241,7 @@ pub struct ConfirmDialog {
     /// What confirming does, in a line.
     pub body: String,
     /// The label of the button doing it.
-    pub go: &'static str,
+    pub go: String,
     pub then: Then,
     /// A plain button between Cancel and `go`, doing the other way of it.
     pub other: Option<(&'static str, Then)>,
@@ -317,6 +258,9 @@ impl Then {
     /// (ship, approve, finish, change decisions) is not, and gets the
     /// primary button, so red keeps meaning "lost".
     pub fn loses(&self) -> bool {
+        if let Then::Acts { loses, .. } = self {
+            return *loses;
+        }
         !matches!(
             self,
             Then::TakeOver(..)
@@ -334,20 +278,11 @@ impl Then {
                 | Then::StartRetro { .. }
                 | Then::StartStage { .. }
                 | Then::InstallSkills(_)
-                | Then::SubmitReview { .. }
-                | Then::PushPr { .. }
                 | Then::FixHere { .. }
                 | Then::MakeFixes { .. }
                 | Then::FixAgent { .. }
                 | Then::FixesGo { .. }
-                | Then::ApproveStage { .. }
                 | Then::AllowChatPlan { .. }
-                | Then::ReopenStage { .. }
-                | Then::SkipPlanReview { .. }
-                | Then::ChangeDecisions { .. }
-                | Then::FinishFeature { .. }
-                | Then::FinishPrReview { .. }
-                | Then::UpdateBase { .. }
                 | Then::PullBase { .. }
         )
     }
@@ -397,7 +332,7 @@ impl ConfirmDialog {
         ConfirmView {
             title: self.title.clone(),
             body: self.body.clone(),
-            go: self.go,
+            go: self.go.clone(),
             other: self.other.as_ref().map(|(label, _)| *label),
             selected: self.selected,
             hover: self.hover,
@@ -658,7 +593,7 @@ mod tests {
         ConfirmDialog {
             title: String::new(),
             body: String::new(),
-            go: "Close pane",
+            go: "Close pane".into(),
             then: Then::CloseAgent(AgentKey::Herdr("p1".into())),
             other: None,
             selected: CANCEL,

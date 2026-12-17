@@ -3479,7 +3479,7 @@ fn the_phones_page_and_card_come_from_the_flow_view() {
 #[test]
 fn a_browser_stops_research_and_reads_its_answer() {
     use crate::feature::agents::ResearchRun;
-    use crate::features::WebPress;
+    use crate::features::Press;
     use crate::features::page_state::ClientPage;
     use crate::flow::{Act, view::View};
     let mut f = feature("b", vec![repo("api", true)], 0);
@@ -3512,7 +3512,7 @@ fn a_browser_stops_research_and_reads_its_answer() {
     assert_eq!(stop["id"], "StopResearch(1)");
     assert_eq!(card("Research R2")["answer"], "research-R2.md");
     match web.web_press(&projects, "acme", "b", &PanelOutcome::StopResearch(1), "") {
-        WebPress::Asks { go, acts, .. } => {
+        Press::Ask { go, acts, .. } => {
             assert_eq!(
                 (go.as_str(), acts),
                 ("Stop", vec![Act::StopResearch { id: 1 }])
@@ -3528,7 +3528,7 @@ fn a_browser_stops_research_and_reads_its_answer() {
 #[test]
 fn a_phone_press_is_the_command_a_desktop_sends() {
     use crate::agents::{cli::CliAgent, icons::AgentIcon};
-    use crate::features::WebPress;
+    use crate::features::Press;
     use crate::features::stages::{
         agents::PickKind, manual_test::Outcome as Manual, plan_review::PlanChange,
         review::ReviewChange, review_cards::ItemAct,
@@ -3552,15 +3552,15 @@ fn a_phone_press_is_the_command_a_desktop_sends() {
     let press = |web: &View, outcome: PanelOutcome| write(web, outcome, "");
     assert_eq!(
         press(&web, PanelOutcome::RerunCheck(2)),
-        WebPress::Acts(vec![Act::RerunCheck { index: 2 }])
+        Press::Acts(vec![Act::RerunCheck { index: 2 }])
     );
     assert_eq!(
         press(&web, PanelOutcome::AddRepository),
-        WebPress::Refused(feature::layout::NO_REPOSITORY.into())
+        Press::Refused(feature::layout::NO_REPOSITORY.into())
     );
     assert_eq!(
         press(&web, PanelOutcome::StartAgent(Stage::Build, false)),
-        WebPress::Acts(vec![Act::Start {
+        Press::Acts(vec![Act::Start {
             stage: Stage::Build,
             fresh: false
         }])
@@ -3568,24 +3568,24 @@ fn a_phone_press_is_the_command_a_desktop_sends() {
     // A fresh agent with none at work asks nothing.
     assert_eq!(
         press(&web, PanelOutcome::StartAgent(Stage::Build, true)),
-        WebPress::Acts(vec![Act::Start {
+        Press::Acts(vec![Act::Start {
             stage: Stage::Build,
             fresh: true
         }])
     );
     assert_eq!(
         press(&web, PanelOutcome::NotYet(Stage::Plan)),
-        WebPress::Refused("Mark Plan done first".into())
+        Press::Refused("Mark Plan done first".into())
     );
     assert_eq!(
         press(&web, PanelOutcome::SendFixes),
-        WebPress::Acts(vec![Act::FindingsGo { unplanned: false }])
+        Press::Acts(vec![Act::FindingsGo { unplanned: false }])
     );
     // Picks: the agent's chip, its effort typed; the one it runs anyway is
     // no pick, one it can't run refused.
     assert_eq!(
         press(&web, PanelOutcome::PickAgent(Stage::Build, "Grok".into())),
-        WebPress::Acts(vec![Act::PickAgent {
+        Press::Acts(vec![Act::PickAgent {
             stage: Stage::Build,
             name: Some("Grok".into())
         }])
@@ -3595,11 +3595,11 @@ fn a_phone_press_is_the_command_a_desktop_sends() {
             &web,
             PanelOutcome::PickAgent(Stage::Build, "Claude Code".into())
         ),
-        WebPress::Refused(_)
+        Press::Refused(_)
     ));
     assert_eq!(
         write(&web, PanelOutcome::PickEffort(Stage::Build), "HIGH"),
-        WebPress::Acts(vec![Act::StagePick {
+        Press::Acts(vec![Act::StagePick {
             stage: Stage::Build,
             agent: "Claude Code".into(),
             kind: PickKind::Effort,
@@ -3608,28 +3608,31 @@ fn a_phone_press_is_the_command_a_desktop_sends() {
     );
     assert!(matches!(
         write(&web, PanelOutcome::PickEffort(Stage::Build), "loud"),
-        WebPress::Refused(why) if why.starts_with("Claude Code takes none of that")
+        Press::Refused(why) if why.starts_with("Claude Code takes none of that")
     ));
     assert_eq!(
         press(&web, PanelOutcome::RunChecks),
-        WebPress::Acts(vec![Act::RunVerify])
+        Press::Acts(vec![Act::RunVerify])
     );
     // Start over and other confirms of the desk's are asked on the page.
     assert!(matches!(
         press(&web, PanelOutcome::StartOver(Stage::Build)),
-        WebPress::Asks { title, acts, .. }
+        Press::Ask { title, acts, .. }
             if title == "Start Build over?" && acts == [Act::StartOver { stage: Stage::Build }]
     ));
     // A finding's mark, and one asking why: what comes of it after.
     let decided = |decision: Decision, done: &str| {
-        WebPress::Acts(vec![
+        Press::Acts(vec![
             Act::Review {
                 change: ReviewChange::Decide {
                     id: "r1-1".into(),
                     decision,
                 },
             },
-            Act::AfterDecision { done: done.into() },
+            Act::AfterDecision {
+                done: done.into(),
+                undo: None,
+            },
         ])
     };
     assert_eq!(
@@ -3649,7 +3652,7 @@ fn a_phone_press_is_the_command_a_desktop_sends() {
     // Text asked for goes in its command: a comment on the stage it is at.
     assert_eq!(
         write(&web, PanelOutcome::AddComment, "rename it"),
-        WebPress::Acts(vec![Act::Review {
+        Press::Acts(vec![Act::Review {
             change: ReviewChange::Add {
                 text: "rename it".into()
             }
@@ -3657,11 +3660,11 @@ fn a_phone_press_is_the_command_a_desktop_sends() {
     );
     assert_eq!(
         press(&web, PanelOutcome::Manual(Manual::MarkPassed)),
-        WebPress::Acts(vec![Act::ManualPassed])
+        Press::Acts(vec![Act::ManualPassed])
     );
     assert_eq!(
         press(&web, PanelOutcome::AcceptAllSuggestions),
-        WebPress::Acts(vec![Act::PlanReview {
+        Press::Acts(vec![Act::PlanReview {
             change: PlanChange::AcceptAll
         }])
     );
@@ -3671,16 +3674,16 @@ fn a_phone_press_is_the_command_a_desktop_sends() {
             &web,
             PanelOutcome::OnSuggestion("s1-1".into(), ItemAct::DeleteOwn)
         ),
-        WebPress::Refused(_)
+        Press::Refused(_)
     ));
     web.mirror.verifying.push(("acme".into(), "b".into()));
     assert!(matches!(
         press(&web, PanelOutcome::RunChecks),
-        WebPress::Refused(_)
+        Press::Refused(_)
     ));
     assert!(matches!(
         web.web_press(&projects, "acme", "nope", &PanelOutcome::RunFailed, ""),
-        WebPress::Refused(_)
+        Press::Refused(_)
     ));
     // Sent back, the file waiting for review goes with what was written.
     assert!(web.web_send_back("acme", "b", "more").is_err());
@@ -3806,7 +3809,7 @@ fn the_web_says_what_the_desktop_says_after_a_suggestion_is_decided() {
 /// a file not waiting takes none.
 #[test]
 fn a_file_waiting_for_review_has_its_tabs_actions_on_the_web() {
-    use crate::features::WebPress;
+    use crate::features::Press;
     use crate::flow::view::View;
     let mut f = feature("b", vec![repo("api", true)], 0);
     f.runs.insert(Stage::Discover, agent_run(None, Some(1_500)));
@@ -3845,7 +3848,7 @@ fn a_file_waiting_for_review_has_its_tabs_actions_on_the_web() {
     assert!(web.web_doc_review("acme", "b", "plan.md").is_none());
     assert!(matches!(
         web.web_doc_approve(&projects, "acme", "b", "plan.md"),
-        WebPress::Refused(_)
+        Press::Refused(_)
     ));
 }
 
@@ -3853,7 +3856,7 @@ fn a_file_waiting_for_review_has_its_tabs_actions_on_the_web() {
 /// browser, is the daemon's command, as one in the diff is: no desktop.
 #[test]
 fn a_code_review_comment_from_a_browser_is_a_command() {
-    use crate::features::WebPress;
+    use crate::features::Press;
     use crate::features::stages::doc_review::DocCommentChange;
     use crate::flow::{Act, view::View};
     let at = Stage::ALL
@@ -3872,7 +3875,7 @@ fn a_code_review_comment_from_a_browser_is_a_command() {
         &PanelOutcome::AddComment,
         " Split it ",
     ) {
-        WebPress::Acts(acts) => match &acts[..] {
+        Press::Acts(acts) => match &acts[..] {
             [
                 Act::CodeComment {
                     change: DocCommentChange::Insert { comment },
@@ -3921,7 +3924,7 @@ fn web_at_ship(f: Feature, check: Option<ShipCheck>) -> crate::flow::view::View 
 /// desktop's sheet sends, the message as edited.
 #[test]
 fn a_browsers_ship_sheet_sends_what_the_desktops_does() {
-    use crate::features::{WebPress, shipping::run::ShipRun};
+    use crate::features::{Press, shipping::run::ShipRun};
     use crate::flow::Act;
     let mut f = feature("s", vec![repo("api", true)], 8);
     f.project = "acme".into();
@@ -3934,7 +3937,7 @@ fn a_browsers_ship_sheet_sends_what_the_desktops_does() {
     let projects = crate::projects::Store::default();
     let (title, body, message, asked) =
         match web.web_press(&projects, "acme", "s", &PanelOutcome::Ship, "") {
-            WebPress::Ship {
+            Press::Ship {
                 title,
                 body,
                 message,
@@ -3976,7 +3979,6 @@ fn a_browsers_ship_sheet_sends_what_the_desktops_does() {
             .is_err()
     );
     // A page's Ship and Push base are the browser's to press.
-    assert!(PanelOutcome::Ship.facts().phone.quick());
     let push_base = PanelOutcome::PushBase("api".into());
     assert_ne!(
         push_base.facts().phone,
@@ -3989,7 +3991,7 @@ fn a_browsers_ship_sheet_sends_what_the_desktops_does() {
 /// ways press as their rows do.
 #[test]
 fn a_browser_pushes_a_merged_base_and_ticks_ships_rows() {
-    use crate::features::{WebPress, shipping::change::ShipChange};
+    use crate::features::{Press, shipping::change::ShipChange};
     use crate::flow::Act;
     let mut f = feature("s", vec![repo("api", true)], 8);
     f.project = "acme".into();
@@ -4015,7 +4017,7 @@ fn a_browser_pushes_a_merged_base_and_ticks_ships_rows() {
     let projects = crate::projects::Store::default();
     let push = PanelOutcome::PushBase("api".into());
     match web.web_press(&projects, "acme", "s", &push, "") {
-        WebPress::Ship { asked, first, .. } => {
+        Press::Ship { asked, first, .. } => {
             let tick = Act::Ship {
                 change: Box::new(ShipChange::Step {
                     repo: "api".into(),
@@ -4033,7 +4035,7 @@ fn a_browser_pushes_a_merged_base_and_ticks_ships_rows() {
     let route = PanelOutcome::ShipRoute("api".into(), Route::Nothing);
     assert_eq!(
         web.web_press(&projects, "acme", "s", &route, ""),
-        WebPress::Acts(vec![Act::Ship {
+        Press::Acts(vec![Act::Ship {
             change: Box::new(ShipChange::Route {
                 repo: "api".into(),
                 route: Route::Nothing,
@@ -4044,14 +4046,14 @@ fn a_browser_pushes_a_merged_base_and_ticks_ships_rows() {
     let reopen = PanelOutcome::Untick(Stage::ManualTest);
     assert!(matches!(
         web.web_press(&projects, "acme", "s", &reopen, ""),
-        WebPress::Refused(why) if why.contains("locked")
+        Press::Refused(why) if why.contains("locked")
     ));
     let mut fresh = feature("t", vec![repo("api", true)], 8);
     fresh.project = "acme".into();
     let web = web_at_ship(fresh, check(&[], &["api"], &[]));
     assert_eq!(
         web.web_press(&projects, "acme", "t", &reopen, ""),
-        WebPress::Acts(vec![Act::Reopen {
+        Press::Acts(vec![Act::Reopen {
             stage: Stage::ManualTest
         }])
     );
@@ -4062,7 +4064,7 @@ fn a_browser_pushes_a_merged_base_and_ticks_ships_rows() {
 #[test]
 fn a_browser_reads_a_sandbox_log_from_its_folder_and_gets_its_pages() {
     use crate::feature::sandbox_run::{FailedStep, prepare_log};
-    use crate::features::{WebPress, stages::gerdr_sandbox::sandbox_dir};
+    use crate::features::{Press, stages::gerdr_sandbox::sandbox_dir};
     use crate::flow::view::View;
     let at = Stage::ALL
         .iter()
@@ -4120,7 +4122,7 @@ fn a_browser_reads_a_sandbox_log_from_its_folder_and_gets_its_pages() {
     assert_eq!(sandbox["pages"][0]["url"], "https://app.test/", "{offer}");
     assert_eq!(sandbox["pages"][0]["name"], "Open app");
     match web.web_press(&projects, "acme", "m", &PanelOutcome::StopSandbox, "") {
-        WebPress::Asks { go, .. } => assert_eq!(go, "Stop"),
+        Press::Ask { go, .. } => assert_eq!(go, "Stop"),
         other => panic!("{other:?}"),
     }
 }

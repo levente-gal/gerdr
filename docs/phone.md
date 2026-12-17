@@ -50,7 +50,7 @@ From a new feature to Ship, every step can be done on the phone, Code review, Ma
 
 Every text box grows with what is written in it, up to five rows. Past that it scrolls, and a shade along its top or bottom edge shows there is more that way.
 
-The phone asks before a stage button, in a sheet whose button says what it does, and before Close. Picks (an agent, a model, an effort, one agent or a fresh one each milestone) and marks (Pass, Fail, Done) go at once, as they are undone as easily. Start over… is asked by gerdr itself, once. A feature another machine writes shows no buttons: act there. gerdr does the press as the desktop's click would and its messages show on the phone. If gerdr asks for a confirmation, the phone asks you instead.
+A button asks first only what the desktop asks for it, from the same press plan: when something is lost or can't be undone (an agent at work stopped, comments left unsent, a merge aborted), in a sheet whose button says what it does, red when it loses something. Everything else goes at once, picks and marks included, and a decision says what it did with Undo while it can be undone. Close asks too. A feature another machine writes shows no buttons: act there. gerdr does the press as the desktop's click would and its messages show on the phone. If gerdr asks for a confirmation, the phone asks you instead.
 
 Presses go to the flow daemon (see How it is reached), and so does what is typed to an agent: the gerdr on the desktop running the project types it, as its chat would, else the daemon does. What went wrong typing shows on the page's next read.
 

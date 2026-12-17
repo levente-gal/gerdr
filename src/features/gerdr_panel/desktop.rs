@@ -382,23 +382,7 @@ impl Gerdr {
     /// Mark feature `slug`'s current stage done, as its page's Ctrl+Enter
     /// does: a file approved, a stage bound to its output read first.
     pub(crate) fn tick_current(&mut self, project: &str, slug: &str) {
-        match self.feature(project, slug).and_then(Feature::tick_step) {
-            Some(TickStep::ReadAndTick(stage)) => {
-                self.flow_act::<()>(project, slug, crate::flow::Act::ReadAndTick { stage })
-            }
-            Some(TickStep::Approve(stage)) => {
-                self.flow_act::<bool>(project, slug, crate::flow::Act::Approve { stage });
-            }
-            Some(TickStep::Tick) => {
-                let act = crate::flow::Act::Tick {
-                    patch: None,
-                    by: "you".into(),
-                };
-                self.flow_act::<()>(project, slug, act);
-                self.probe_feature(project, slug);
-            }
-            None => self.show_warning("Nothing left to mark done".into()),
-        }
+        self.press_planned(project, slug, &PanelOutcome::Tick, "");
     }
 
     /// Do what the feature panel asked.
@@ -451,7 +435,9 @@ impl Gerdr {
             }
             PanelOutcome::ShipAfter(after) => self.tick_ship_after(&project, &slug, after),
             PanelOutcome::SetupLog => self.open_setup_log(&project, &slug),
-            PanelOutcome::StartSandbox => self.ask_start_sandbox(&project, &slug),
+            PanelOutcome::StartSandbox => {
+                self.press_planned(&project, &slug, &outcome, "");
+            }
             PanelOutcome::OpenSandbox => self.open_sandbox_app(&project, &slug, Some(0)),
             PanelOutcome::OpenSandboxPage(i) => self.open_sandbox_app(&project, &slug, Some(i)),
             PanelOutcome::NextSandboxPage => self.open_sandbox_app(&project, &slug, None),
@@ -461,15 +447,13 @@ impl Gerdr {
                 let act = crate::features::stages::gerdr_sandbox::SandboxAct::Shell;
                 self.sandbox_act(&project, &slug, act);
             }
-            PanelOutcome::RestartSandbox => {
-                let what = crate::features::stages::gerdr_sandbox::StopFor::Restart;
-                let act = crate::features::stages::gerdr_sandbox::SandboxAct::Stop { what };
-                self.sandbox_act(&project, &slug, act);
+            PanelOutcome::RestartSandbox
+            | PanelOutcome::ResetSandbox
+            | PanelOutcome::StopSandbox
+            | PanelOutcome::RemoveSandbox
+            | PanelOutcome::FixSandbox => {
+                self.press_planned(&project, &slug, &outcome, "");
             }
-            PanelOutcome::ResetSandbox => self.ask_reset_sandbox(&project, &slug),
-            PanelOutcome::StopSandbox => self.ask_stop_sandbox(&project, &slug),
-            PanelOutcome::RemoveSandbox => self.ask_remove_sandbox(&project, &slug),
-            PanelOutcome::FixSandbox => self.fix_sandbox(&project, &slug),
             PanelOutcome::SandboxLog => self.open_sandbox_log(&project, &slug),
             PanelOutcome::StartAgent(stage, fresh) => {
                 self.start_stage_agent(&project, &slug, stage, fresh)
@@ -491,20 +475,14 @@ impl Gerdr {
             }
             PanelOutcome::OpenBlocked => self.open_blocked(&project, &slug),
             PanelOutcome::ApproveDoc(stage) => self.approve_doc(&project, &slug, stage),
-            PanelOutcome::RunChecks => match self.feature(&project, &slug) {
-                Some(f) if self.busy_with(&project, &slug, Job::Verify).is_some() => {
-                    let text = format!("The checks of \u{201c}{}\u{201d} run already", f.title);
-                    self.show_warning(text);
-                }
-                Some(_) => self.flow_act::<()>(&project, &slug, crate::flow::Act::RunVerify),
-                None => {}
-            },
+            // Refused while they run, are asked for, or wait on the mirror.
+            PanelOutcome::RunChecks => {
+                self.press_planned(&project, &slug, &outcome, "");
+            }
             PanelOutcome::ShowCheck(index) => self.show_check(&project, &slug, index),
-            PanelOutcome::SkipCheck {
-                repo,
-                command,
-                skip,
-            } => self.set_check_skipped(&project, &slug, &repo, &command, skip),
+            PanelOutcome::SkipCheck { .. } => {
+                self.press_planned(&project, &slug, &outcome, "");
+            }
             PanelOutcome::Evidence => self.open_evidence(&project, &slug),
             PanelOutcome::Decisions => {
                 self.open_doc_tab(&project, &slug, DocFile::Decisions);
@@ -517,12 +495,12 @@ impl Gerdr {
             PanelOutcome::OpenResearch(id) => {
                 self.open_doc_tab(&project, &slug, DocFile::Research(id));
             }
-            PanelOutcome::RerunResearch(id) => self.rerun_research(&project, &slug, id),
-            PanelOutcome::StopResearch(id) => {
-                let act = crate::flow::Act::StopResearch { id };
-                if let Some(why) = self.flow_act::<Option<String>>(&project, &slug, act) {
-                    self.show_warning(why);
-                }
+            PanelOutcome::RerunResearch(_) => {
+                self.press_planned(&project, &slug, &outcome, "");
+            }
+            // Asked first, as its agent's work ends (checklist C2).
+            PanelOutcome::StopResearch(_) => {
+                self.press_planned(&project, &slug, &outcome, "");
             }
             PanelOutcome::Findings => {
                 let first = self
@@ -530,12 +508,14 @@ impl Gerdr {
                     .and_then(|f| Some(f.review.as_ref()?.first_open()?.id.clone()));
                 self.open_feature_diff(&project, &slug, first.as_deref());
             }
-            PanelOutcome::SendFixes => self.send_findings(&project, &slug),
-            PanelOutcome::MakeFindingFixes => self.make_finding_fixes(&project, &slug),
+            PanelOutcome::SendFixes | PanelOutcome::MakeFindingFixes => {
+                self.press_planned(&project, &slug, &outcome, "");
+            }
             PanelOutcome::FixAllFindings => self.fix_all_findings(&project, &slug),
             PanelOutcome::ReviewFixPlan => self.open_doc_tab(&project, &slug, DocFile::FixPlan),
-            PanelOutcome::MakeFixes => self.make_fixes_now(&project, &slug),
-            PanelOutcome::ResendFixes => self.resend_fixes(&project, &slug),
+            PanelOutcome::MakeFixes | PanelOutcome::ResendFixes => {
+                self.press_planned(&project, &slug, &outcome, "");
+            }
             PanelOutcome::OpenRoundPlan(n) => self.open_round_plan(&project, &slug, n),
             PanelOutcome::RoundDiff(n) => self.open_round_diff(&project, &slug, n),
             PanelOutcome::PlanChanges => self.open_doc_tab(&project, &slug, DocFile::PlanChanges),
@@ -605,21 +585,23 @@ impl Gerdr {
             PanelOutcome::AcceptAllSuggestions => {
                 self.accept_all_suggestions(&project, &slug);
             }
-            PanelOutcome::SkipPlanReview => self.ask_skip_plan_review(&project, &slug),
-            PanelOutcome::ChangeDecisions => self.ask_change_decisions(&project, &slug),
+            PanelOutcome::SkipPlanReview | PanelOutcome::ChangeDecisions => {
+                self.press_planned(&project, &slug, &outcome, "");
+            }
             PanelOutcome::OpenPr(url) => self.open_feature_page(&project, &slug, url),
             PanelOutcome::OpenRepos(key) => self.open_feature_repos(&project, &slug, &key),
-            PanelOutcome::SubmitReview(event) => self.ask_submit_review(&project, &slug, event),
-            PanelOutcome::PushPr(only) => self.ask_push_pr(&project, &slug, only.as_deref()),
+            PanelOutcome::SubmitReview(_) | PanelOutcome::PushPr(_) => {
+                self.press_planned(&project, &slug, &outcome, "");
+            }
             PanelOutcome::FixHere => self.toggle_fix_here(&project, &slug),
             PanelOutcome::EditPulls => self.open_review_edit(&project, &slug),
-            PanelOutcome::FinishReview => self.ask_finish_pr_review(&project, &slug),
+            PanelOutcome::FinishReview => {
+                self.press_planned(&project, &slug, &outcome, "");
+            }
             PanelOutcome::CheckShip => self.check_ship_again(&project, &slug),
             PanelOutcome::UndoShip(repo, step) => self.ask_undo_ship(&project, &slug, &repo, step),
             PanelOutcome::UndoAfter(step) => self.undo_after_ship(&project, &slug, step),
-            PanelOutcome::UpdateBase(repo, way) => {
-                self.ask_update_base(&project, &slug, vec![repo], way)
-            }
+            PanelOutcome::UpdateBase(repo, way) => self.ask_update_base(&project, &slug, repo, way),
             PanelOutcome::UpdateAllBases => self.ask_update_all_bases(&project, &slug),
             PanelOutcome::CloseShipped => self.ask_close_shipped(&project, &slug),
             PanelOutcome::ReviewConflictPlan(_) => self.review_conflict_plan(&project, &slug),
@@ -642,8 +624,8 @@ impl Gerdr {
             PanelOutcome::Untick(stage) => self.reopen_stage(&project, &slug, stage),
             PanelOutcome::GoToCurrent => self.feature_cursor_to_current_of(&project, &slug),
             PanelOutcome::StartOver(stage) => self.ask_start_over(&project, &slug, stage),
-            PanelOutcome::NotYet(first) => {
-                self.show_warning(format!("Mark {} done first", first.label()));
+            PanelOutcome::NotYet(_) => {
+                self.press_planned(&project, &slug, &outcome, "");
             }
             PanelOutcome::RemoveRepo(key) => {
                 let keys = vec![key];

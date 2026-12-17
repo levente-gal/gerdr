@@ -406,66 +406,16 @@ impl Gerdr {
     /// the stage's page: asked first when comments on it would go unsent,
     /// refused while its tab has one being written.
     pub(crate) fn approve_doc(&mut self, project: &str, slug: &str, stage: Stage) {
-        let count = match self.doc_comments(project, slug, DocFile::Stage(stage)) {
-            Ok(review) => review.comments.len(),
-            Err(why) => return self.show_warning(why.into()),
-        };
-        // Not ready: said before its comments are asked about.
-        if let Some(why) = self.view.approve_refusal(project, slug, stage) {
-            return self.show_warning(why);
-        }
-        if count > 0 {
-            let name = artifacts::name(stage).unwrap_or("its file");
-            let (project, slug) = (project.to_owned(), slug.to_owned());
-            return self.ask_approve_unsent(project, slug, stage, name, count);
-        }
-        self.approve_doc_now(project, slug, stage);
-    }
-
-    /// The comments on `file` of feature `slug`: its open review's, else
-    /// those saved with it. Refused while its tab has one being written.
-    pub(crate) fn doc_comments(
-        &self,
-        project: &str,
-        slug: &str,
-        file: DocFile,
-    ) -> Result<Review, &'static str> {
-        let is_it = |d: &DocOf| d.project == project && d.slug == slug && d.file == file;
-        let tab = (self.workspaces.iter().flat_map(|ws| &ws.tabs))
-            .filter_map(|tab| tab.review())
-            .map(|r| &r.wd)
-            .find(|wd| wd.doc().is_some_and(is_it));
-        match tab {
-            Some(wd) if wd.diff.editing.is_some() => Err(crate::git::worktrees::diff::DRAFT_OPEN),
-            Some(wd) => Ok(wd.diff.review.clone()),
-            None => {
-                let dir = store::dir(None, project, slug);
-                Ok(review::load_file(&file.comments(&dir)))
-            }
-        }
-    }
-
-    /// Approve `stage` of feature `slug`: the stage marked done, then its
-    /// review comments deleted and its review closed if open. A refused
-    /// approval keeps both.
-    pub(crate) fn approve_doc_now(&mut self, project: &str, slug: &str, stage: Stage) {
-        if self.flow_act::<bool>(project, slug, crate::flow::Act::Approve { stage }) {
-            self.doc_done(project, slug, DocFile::Stage(stage));
-        }
+        let approve = crate::features::PanelOutcome::ApproveDoc(stage);
+        self.press_planned(project, slug, &approve, "");
     }
 
     /// The fix plan of feature `slug` is approved: the fixes go, then its
     /// comments are deleted and its review closed; the agent shows only if
     /// it waits for its prompt (`show_build_agent`). A refusal keeps them all.
     pub(crate) fn make_fixes_now(&mut self, project: &str, slug: &str) {
-        if let Some(why) = self.fixes_refusal(project, slug) {
-            return self.show_warning(why);
-        }
-        if self.flow_act::<bool>(project, slug, crate::flow::Act::MakeFixes) {
-            self.doc_done(project, slug, DocFile::FixPlan);
-            self.close_done_doc_tabs(project, slug, |file| file == DocFile::FixPlan);
-            self.show_build_agent(project, slug);
-        }
+        let make = crate::features::PanelOutcome::MakeFixes;
+        self.press_planned(project, slug, &make, "");
     }
 
     /// See `View::fixes_refusal`.

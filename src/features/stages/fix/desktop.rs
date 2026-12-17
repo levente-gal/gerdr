@@ -1,7 +1,7 @@
 //! What a gerdr with a window adds to `fix`.
 
 use super::*;
-use crate::{Gerdr, ui::confirm::Then};
+use crate::Gerdr;
 
 impl Gerdr {
     /// Start the fix round `start` of feature `slug` again.
@@ -36,20 +36,6 @@ impl Gerdr {
         self.start_fixes(project, slug, again);
     }
 
-    /// Send the fixes of feature `slug`'s last round, over, once more: its
-    /// boxes in the build log are unticked, so it is over only once the agent
-    /// ticks each again. The user asks for it by its name, with nothing new
-    /// to send from where the feature is.
-    pub(crate) fn resend_fixes(&mut self, project: &str, slug: &str) {
-        let again = crate::flow::Act::FixesGo {
-            go: Go::Again,
-            fresh: None,
-        };
-        if self.flow_act::<bool>(project, slug, again) {
-            self.show_build_agent(project, slug);
-        }
-    }
-
     /// The user picked the agent of the fixes of feature `slug`'s plan
     /// (`ask_fixes_agent`): a fresh one or the one that planned them
     /// (`fresh`), and they go as `go` says without asking again.
@@ -69,32 +55,14 @@ impl Gerdr {
         self.show_build_agent(project, slug);
     }
 
-    /// Ask before dropping the open round of feature `slug`.
+    /// Ask before dropping the open round of feature `slug`, as its press
+    /// plan says.
     pub(crate) fn ask_drop_fix_plan(&mut self, project: String, slug: String) {
-        let planned = (self.feature(&project, &slug))
-            .and_then(|f| f.fix_round.as_ref())
-            .is_none_or(FixRound::has_plan);
-        let (question, body, action) = match planned {
-            true => (
-                "Drop this fix plan?",
-                format!(
-                    "What it was to fix comes back where it was, and its agent isn't stopped.\n{} stays in its folder until the next round.",
-                    fix_round::FILE
-                ),
-                "Drop plan",
-            ),
-            false => (
-                "Drop this fix round?",
-                "What it was to fix comes back where it was, and its agent isn't stopped."
-                    .to_owned(),
-                "Drop round",
-            ),
-        };
-        self.ask(
-            question.to_owned(),
-            body,
-            action,
-            Then::DropFixPlan { project, slug },
+        self.press_planned(
+            &project,
+            &slug,
+            &crate::features::PanelOutcome::DropFixPlan,
+            "",
         );
     }
 }

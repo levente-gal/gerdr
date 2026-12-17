@@ -6,9 +6,6 @@
 //! and the agent at rest, gerdr closes its tab, logs it and tells
 //! Discover's agent. The brief cites an answer as `(R1)`.
 
-#[cfg(feature = "desktop")]
-mod desktop;
-
 use std::time::{Duration, Instant};
 
 use crate::flow::watching::Watches;

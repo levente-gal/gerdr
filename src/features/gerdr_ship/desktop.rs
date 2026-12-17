@@ -220,17 +220,6 @@ impl Gerdr {
         );
     }
 
-    /// Finish feature `slug` at Ship (`unshipped`: with nothing shipped,
-    /// its branch and worktrees stay), every step ticked having run.
-    fn finish_ship(&mut self, project: &str, slug: &str, unshipped: bool) {
-        let run = ShipRun::Finish { unshipped };
-        self.flow_act::<()>(
-            project,
-            slug,
-            crate::flow::Act::ShipRun { run: Box::new(run) },
-        );
-    }
-
     pub(crate) fn last_probe(&self, project: &str, slug: &str) -> Option<&Probe> {
         self.view.features.last_probe(project, slug)
     }
@@ -242,103 +231,14 @@ impl Gerdr {
         self.ask_ship_checked(project, slug, false);
     }
 
-    /// `ask_ship_feature`, `waited` for the check it lacked.
+    /// `ask_ship_feature`, `waited` for the check it lacked: as its press
+    /// plan says.
     pub(crate) fn ask_ship_checked(&mut self, project: &str, slug: &str, waited: bool) {
-        let Some(feature) = self.feature(project, slug).cloned() else {
-            return;
-        };
-        let (title, branch) = (feature.title.clone(), feature.branch());
-        if self.feature_busy(project, slug) {
-            return self.show_warning(format!(
-                "\u{201c}{title}\u{201d} is busy; try again once it is done"
-            ));
+        if waited {
+            self.desktop.ship_waited = Some((project.to_owned(), slug.to_owned()));
         }
-        let key = (project.to_owned(), slug.to_owned());
-        let probe = self
-            .view
-            .features
-            .probes
-            .get(&key)
-            .and_then(|p| p.last.as_ref());
-        match ship_ask(&feature, probe) {
-            ShipAsk::Checking if waited => self.show_warning(format!(
-                "Couldn't check \u{201c}{title}\u{201d}; try again in a moment"
-            )),
-            ShipAsk::Checking => {
-                self.desktop.ship_waits.insert(key);
-                self.show_notice(format!(
-                    "Checking \u{201c}{title}\u{201d}: Ship asks once that is done"
-                ));
-                self.probe_feature(project, slug);
-            }
-            // Held up only by a base to pull: that is offered.
-            ShipAsk::Blocked(why) => match pull_first_of(&feature, probe) {
-                Some((repo, base, said)) => {
-                    let then = crate::ui::confirm::Then::PullBase {
-                        project: project.to_owned(),
-                        slug: slug.to_owned(),
-                        repo: repo.clone(),
-                    };
-                    let (question, body) = pull_first_words(&repo, &base, &said);
-                    self.ask(question, body, "Pull", then);
-                }
-                None => self.show_warning(why),
-            },
-            ShipAsk::Finish(dirty) => {
-                let check = probe.and_then(|p| p.ship.as_ref());
-                let removing = feature.ship_plan.remove_worktrees
-                    && check.is_some_and(|c| ship::removable(&feature, c));
-                self.ask_finish(
-                    project.to_owned(),
-                    slug.to_owned(),
-                    (&title, &branch),
-                    (feature.repos.len(), removing),
-                    &dirty,
-                    self.ending_said(project, slug).filter(|_| !removing),
-                );
-            }
-            ShipAsk::AllRan if feature.status == Status::Done => self.show_notice(format!(
-                "Every step ticked of \u{201c}{title}\u{201d} ran already"
-            )),
-            ShipAsk::AllRan => self.finish_ship(project, slug, false),
-            ShipAsk::Ready(asked) => {
-                let check = probe.and_then(|p| p.ship.as_ref());
-                let running = (self.view.retro_due(&self.projects, project, slug))
-                    .then(|| self.ending_running(project, slug));
-                let retro_on = self.projects.retro_setting(&feature) != crate::projects::Retro::Off;
-                let (steps, squashes) =
-                    ship_steps(&feature, &asked, check, running.as_deref(), retro_on);
-                self.ui.overlays.feature_tab.keep_asked(key, asked);
-                if !squashes {
-                    return self.ask_ship(
-                        project.to_owned(),
-                        slug.to_owned(),
-                        &title,
-                        &branch,
-                        &steps,
-                    );
-                }
-                // Its commit message is asked with it: git takes it from there.
-                let (heading, about) = crate::ui::confirm::ship_question(&title, &branch, &steps);
-                let message = ship::squash_message(&feature);
-                let ship = crate::features::stages::finding_dialog::Squash::Ship;
-                self.ask_squash_message(project, slug, "", heading, about, message, ship);
-            }
-        }
-    }
-
-    /// Finish feature `slug` with nothing shipped, once asked: Ship is done,
-    /// its branch and worktrees stay.
-    pub fn finish_unshipped(&mut self, project: &str, slug: &str) {
-        let busy = self.view.feature_busy(project, slug);
-        if !self
-            .view
-            .features
-            .ship_plan_open(&mut ui!(self), busy, project, slug)
-        {
-            return;
-        }
-        self.finish_ship(project, slug, true);
+        self.press_planned(project, slug, &PanelOutcome::Ship, "");
+        self.desktop.ship_waited = None;
     }
 
     /// Send repository `repo` of feature `slug` the way `route` says.
@@ -349,28 +249,15 @@ impl Gerdr {
         repo: &str,
         route: Route,
     ) {
-        let busy = self.view.feature_busy(project, slug);
-        if !self
-            .view
-            .features
-            .ship_plan_open(&mut ui!(self), busy, project, slug)
-        {
-            return;
-        }
-        let repo = repo.to_owned();
-        self.ship_change::<()>(project, slug, ShipChange::Route { repo, route });
+        let set = PanelOutcome::ShipRoute(repo.to_owned(), route);
+        self.press_planned(project, slug, &set, "");
     }
 
     /// Tick pushing the base of repository `repo` of feature `slug`, merged
     /// here only, then ask to ship it as any tick is.
     pub(in crate::features) fn push_merged_base(&mut self, project: &str, slug: &str, repo: &str) {
-        let ticked = (self.feature(project, slug))
-            .and_then(|f| f.ship_plan.repos.get(repo))
-            .is_some_and(|plan| plan.ticked(ShipStep::PushBase));
-        if !ticked {
-            self.tick_ship_step(project, slug, repo, ShipStep::PushBase);
-        }
-        self.ask_ship_feature(project, slug);
+        let push = PanelOutcome::PushBase(repo.to_owned());
+        self.press_planned(project, slug, &push, "");
     }
 
     /// Flip tick `step` of repository `repo` of feature `slug`.
@@ -381,16 +268,8 @@ impl Gerdr {
         repo: &str,
         step: ShipStep,
     ) {
-        let busy = self.view.feature_busy(project, slug);
-        if !self
-            .view
-            .features
-            .ship_plan_open(&mut ui!(self), busy, project, slug)
-        {
-            return;
-        }
-        let repo = repo.to_owned();
-        self.ship_change::<()>(project, slug, ShipChange::Step { repo, step });
+        let tick = PanelOutcome::ShipTick(repo.to_owned(), step);
+        self.press_planned(project, slug, &tick, "");
     }
 
     /// Flip a tick of what follows shipping feature `slug`.
@@ -400,15 +279,7 @@ impl Gerdr {
         slug: &str,
         after: ShipAfter,
     ) {
-        let busy = self.view.feature_busy(project, slug);
-        if !self
-            .view
-            .features
-            .ship_plan_open(&mut ui!(self), busy, project, slug)
-        {
-            return;
-        }
-        self.ship_change::<()>(project, slug, ShipChange::After { after });
+        self.press_planned(project, slug, &PanelOutcome::ShipAfter(after), "");
     }
 
     /// Ask before removing feature `slug`'s worktrees, naming what goes

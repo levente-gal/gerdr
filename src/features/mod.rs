@@ -107,6 +107,7 @@ mod panel_model;
 mod phone_page;
 #[cfg(all(test, feature = "desktop"))]
 mod pr_page_tests;
+mod press;
 mod probed;
 pub(crate) mod project_run;
 mod removal_model;
@@ -129,7 +130,8 @@ pub(crate) use self::{
     cards::*,
     page_actions::*,
     page_view::*,
-    phone_page::{SANDBOX_LOG, WebNew, WebPress, begun, clear_ask, starting_press},
+    phone_page::{SANDBOX_LOG, WebNew, begun, clear_ask, starting_press},
+    press::{HereStep, Press, WebSees, press, stopped, why_not},
     rows::*,
     texts::*,
 };
@@ -269,6 +271,11 @@ pub struct Features {
 /// never the daemon's (ADR 0016).
 #[derive(Default)]
 pub struct Desktop {
+    /// The review card to go to after a press (`HereStep::NoteCard`).
+    pub(crate) press_card: Option<CardId>,
+    /// The feature whose Ship check was waited for, asking Ship again
+    /// (`HereStep::WaitForProbe`).
+    pub(crate) ship_waited: Option<(String, String)>,
     /// Cursor's models, for the picker of a stage's model.
     pub listed_models: crate::features::stages::models::ListedModels,
     /// The project roots `layout::free_for_cursor` went over this run.
@@ -705,12 +712,13 @@ pub(crate) enum Done {
         repo: RepoKey,
         result: Result<Vec<feature::pr::OpenPull>, String>,
     },
-    /// The checks of review `slug`'s pull requests were read before
-    /// reopening its `stage`: `refusal` when one failed.
-    ReopenChecked {
+    /// The checks of feature `slug`'s pull requests were read before
+    /// press plan `then` (`Press::CiFirst`): `refusal` when one failed.
+    PressChecked {
         project: String,
         slug: String,
-        stage: Stage,
+        then: Box<Press>,
+        after: Vec<HereStep>,
         refusal: Option<String>,
     },
     /// A pull request's review was made, or not (see `pr_review`).

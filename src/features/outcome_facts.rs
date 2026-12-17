@@ -26,11 +26,9 @@ pub(crate) struct OutcomeFacts {
 pub(crate) enum Phone {
     /// Not at all: it shows or opens something, which needs the desk.
     Hidden,
+    /// Pressed as its press plan says (`features::press`), which asks
+    /// first only when something is lost, on every client.
     Press {
-        /// Pressed without a confirm: marking a criterion and picking an
-        /// agent or model, undone as easily, and Start over, which gerdr
-        /// confirms itself (its confirm is put to the phone).
-        quick: bool,
         /// The question of the field its desktop opens, asked before the
         /// press; none for one that acts at once.
         asks: Option<&'static str>,
@@ -38,10 +36,6 @@ pub(crate) enum Phone {
 }
 
 impl Phone {
-    pub(crate) fn quick(self) -> bool {
-        matches!(self, Self::Press { quick: true, .. })
-    }
-
     pub(crate) fn asks(self) -> Option<&'static str> {
         match self {
             Self::Press { asks, .. } => asks,
@@ -50,18 +44,10 @@ impl Phone {
     }
 }
 
-const CONFIRM: Phone = Phone::Press {
-    quick: false,
-    asks: None,
-};
-const QUICK: Phone = Phone::Press {
-    quick: true,
-    asks: None,
-};
+const PRESS: Phone = Phone::Press { asks: None };
 
 const fn asks(question: &'static str) -> Phone {
     Phone::Press {
-        quick: false,
         asks: Some(question),
     }
 }
@@ -100,87 +86,81 @@ impl PanelOutcome {
         use PanelOutcome as O;
         use feature::pr_submit::Event;
         match self {
-            O::Tick => phone("mark done", CONFIRM),
-            // The web view asks with its own Ship sheet (`web_press`).
-            O::Ship => phone("ship\u{2026}", QUICK),
-            O::Finish => phone("finish\u{2026}", QUICK),
-            O::ShipRoute(..) | O::ShipTick(..) | O::ShipAfter(_) => phone("", QUICK),
+            O::Tick => phone("mark done", PRESS),
+            // Asked with the Ship sheet (`features::press`).
+            O::Ship => phone("ship\u{2026}", PRESS),
+            O::Finish => phone("finish\u{2026}", PRESS),
+            O::ShipRoute(..) | O::ShipTick(..) | O::ShipAfter(_) => phone("", PRESS),
 
             // Agents.
-            O::StartAgent(..) => phone("start agent", CONFIRM),
+            O::StartAgent(..) => phone("start agent", PRESS),
             // The web view says why instead (`web_press`).
-            O::AddRepository => phone("add repository", QUICK),
-            O::SendPrompt(_) => phone("send prompt", CONFIRM),
+            O::AddRepository => phone("add repository", PRESS),
+            O::SendPrompt(_) => phone("send prompt", PRESS),
             O::ShowAgent(_) | O::ShowOwnAgent(_) | O::ShowResolvingAgent => {
                 desk("show agent").during()
             }
             O::ShowResearch(_) => desk("show agent"),
-            O::ResumeAgent(_) => phone("resume agent", CONFIRM),
-            O::Continue(_) => phone("continue", CONFIRM),
-            O::PickAgent(..) => phone("", QUICK),
+            O::ResumeAgent(_) => phone("resume agent", PRESS),
+            O::Continue(_) => phone("continue", PRESS),
+            O::PickAgent(..) => phone("", PRESS),
             O::PickModel(_) => phone(
                 "",
-                Phone::Press {
-                    quick: true,
-                    asks: Some("The model to start it on (none: the agent's own default)"),
-                },
+                asks("The model to start it on (none: the agent's own default)"),
             ),
             O::PickEffort(_) => phone(
                 "",
-                Phone::Press {
-                    quick: true,
-                    asks: Some("The effort to start it on (none: the agent's own default)"),
-                },
+                asks("The effort to start it on (none: the agent's own default)"),
             ),
-            O::CycleMachine(_) | O::StopOnMachine(_) => phone("", CONFIRM),
+            O::CycleMachine(_) | O::StopOnMachine(_) => phone("", PRESS),
             O::CycleAgent(_) => desk(""),
-            O::FreshMilestones(_) | O::FreshFixes(_) => phone("", QUICK),
+            O::FreshMilestones(_) | O::FreshFixes(_) => phone("", PRESS),
 
             // Stage files.
             O::OpenDoc(Stage::Discover) => desk("review brief"),
             O::OpenDoc(_) => desk("review plan"),
             O::OpenBlocked => desk("read why"),
-            O::ApproveDoc(_) => phone("approve", CONFIRM),
+            O::ApproveDoc(_) => phone("approve", PRESS),
             O::PlanChanges => desk("show what the final plan changed"),
             O::DraftChanges(..) => desk("show what the draft changed"),
             O::Evidence | O::Decisions => desk("").during(),
 
             // Verify's checks.
-            O::RunChecks => phone("run checks", CONFIRM),
-            O::RunFailed | O::RerunCheck(_) => phone("", CONFIRM),
-            O::StopCheck(_) | O::StopChecks => phone("", CONFIRM).during(),
+            O::RunChecks => phone("run checks", PRESS),
+            O::RunFailed | O::RerunCheck(_) => phone("", PRESS),
+            O::StopCheck(_) | O::StopChecks => phone("", PRESS).during(),
             O::ShowCheck(_) => desk("").during(),
-            O::SkipCheck { .. } => phone("", CONFIRM),
+            O::SkipCheck { .. } => phone("", PRESS),
             O::OwnChecks => desk("this feature's checks").during(),
             O::EditCommands(_) => desk("edit commands").during(),
 
             // Setup.
-            O::SetUp => phone("set up", CONFIRM),
+            O::SetUp => phone("set up", PRESS),
             O::SetupLog => desk("show setup log").during(),
 
             // The sandbox.
-            // Those that ask, the web view asks itself (`web_press`).
-            O::StartSandbox => phone("start sandbox\u{2026}", QUICK),
+            // Those that ask, their press plan asks (`features::press`).
+            O::StartSandbox => phone("start sandbox\u{2026}", PRESS),
             O::OpenSandbox => desk("open app"),
             O::OpenSandboxPage(_) | O::NextSandboxPage => desk("open page"),
             O::SandboxLan => desk("network"),
             O::ShowSandbox => desk("show terminals"),
             O::SandboxShell => desk("shell in sandbox"),
-            O::RestartSandbox => phone("restart sandbox", CONFIRM),
-            O::ResetSandbox => phone("reset data\u{2026}", QUICK),
-            O::StopSandbox => phone("stop sandbox\u{2026}", QUICK),
-            O::RemoveSandbox => phone("remove sandbox\u{2026}", QUICK),
-            O::FixSandbox => phone("fix with agent", CONFIRM),
+            O::RestartSandbox => phone("restart sandbox", PRESS),
+            O::ResetSandbox => phone("reset data\u{2026}", PRESS),
+            O::StopSandbox => phone("stop sandbox\u{2026}", PRESS),
+            O::RemoveSandbox => phone("remove sandbox\u{2026}", PRESS),
+            O::FixSandbox => phone("fix with agent", PRESS),
             O::SandboxLog => desk("show log"),
 
             // AI review's findings.
             O::Findings => desk("review in diff"),
             O::FindingsDoc => desk("open the findings as a page"),
-            O::SendFixes => phone("plan fixes", CONFIRM),
-            O::MakeFindingFixes => phone("make fixes", CONFIRM),
-            O::FixAllFindings => phone("fix all open", CONFIRM),
+            O::SendFixes => phone("plan fixes", PRESS),
+            O::MakeFindingFixes => phone("make fixes", PRESS),
+            O::FixAllFindings => phone("fix all open", PRESS),
             O::DecideFinding(..) | O::DeleteFindingComment(_) | O::DeleteOwnFinding(_) => {
-                phone("", CONFIRM)
+                phone("", PRESS)
             }
             O::AskDismiss(_) => phone("", asks("Why dismiss it?")),
             O::CommentFinding(_) => phone("", asks("Your comment")),
@@ -195,26 +175,26 @@ impl PanelOutcome {
             | O::ReviewView(_) => desk(""),
 
             // Fix rounds.
-            O::PlanFixes => phone("plan fixes", CONFIRM),
+            O::PlanFixes => phone("plan fixes", PRESS),
             O::ReviewFixPlan => desk("review fix plan").during(),
-            O::MakeFixes | O::MakeVerifyFixes => phone("make fixes", CONFIRM),
-            O::ResendFixes => phone("send the fixes again", CONFIRM),
+            O::MakeFixes | O::MakeVerifyFixes => phone("make fixes", PRESS),
+            O::ResendFixes => phone("send the fixes again", PRESS),
             O::OpenRoundPlan(_) => desk("open the round's plan"),
             O::RoundDiff(_) => desk("show what the fixes changed"),
             O::FoldFixRound(_) => desk(""),
-            O::AskFixPlan => phone("ask again", CONFIRM),
-            O::DropFixPlan => phone("drop plan\u{2026}", CONFIRM).during(),
+            O::AskFixPlan => phone("ask again", PRESS),
+            O::DropFixPlan => phone("drop plan\u{2026}", PRESS).during(),
 
             // Code review and Manual test.
             O::CodeReview => desk("review code"),
             O::ManualTest => desk("try the criteria"),
             O::Manual(manual) => match manual {
-                Manual::Toggle(_) | Manual::Clear(_) | Manual::Fail(..) => phone("", QUICK),
+                Manual::Toggle(_) | Manual::Clear(_) | Manual::Fail(..) => phone("", PRESS),
                 Manual::Write(_) => phone("", asks("What went wrong?")),
-                Manual::MarkPassed => phone("mark passed", CONFIRM),
-                Manual::SendFailures => phone("plan fixes", CONFIRM),
-                Manual::MakeFixes => phone("make fixes", CONFIRM),
-                Manual::DeleteComment(_) => phone("", CONFIRM),
+                Manual::MarkPassed => phone("mark passed", PRESS),
+                Manual::SendFailures => phone("plan fixes", PRESS),
+                Manual::MakeFixes => phone("make fixes", PRESS),
+                Manual::DeleteComment(_) => phone("", PRESS),
                 Manual::EditComment(_) => phone("", asks("What should change")),
             },
             O::FoldCriterion(..)
@@ -229,63 +209,63 @@ impl PanelOutcome {
             O::ReviewInPlan => desk("review in plan"),
             O::OnSuggestion(_, act) => match act {
                 ItemAct::Decide(_) | ItemAct::DeleteComment | ItemAct::DeleteOwn => {
-                    phone("", CONFIRM)
+                    phone("", PRESS)
                 }
                 ItemAct::AskRefuse => phone("", asks("Why reject it?")),
                 ItemAct::Answer => phone("", asks("Your answer")),
                 ItemAct::Comment => phone("", asks("Your comment")),
                 ItemAct::Edit | ItemAct::Show | ItemAct::OpenCode => desk(""),
             },
-            O::AcceptAllSuggestions => phone("accept all open", CONFIRM),
-            O::AskReviewer => phone("ask reviewer", CONFIRM),
-            O::WriteFinalPlan => phone("go on", CONFIRM),
-            O::SkipPlanReview => phone("skip review", CONFIRM),
-            O::ChangeDecisions => phone("change decisions", CONFIRM),
+            O::AcceptAllSuggestions => phone("accept all open", PRESS),
+            O::AskReviewer => phone("ask reviewer", PRESS),
+            O::WriteFinalPlan => phone("go on", PRESS),
+            O::SkipPlanReview => phone("skip review", PRESS),
+            O::ChangeDecisions => phone("change decisions", PRESS),
 
             // Discover's research.
             O::OpenResearch(_) => desk(""),
-            O::RerunResearch(_) => phone("", CONFIRM),
-            // The web view asks itself, in words of its own (`web_press`).
-            O::StopResearch(_) => phone("", QUICK),
+            O::RerunResearch(_) => phone("", PRESS),
+            // Its press plan asks first (`features::press`).
+            O::StopResearch(_) => phone("", PRESS),
 
             // A pull request's review.
             O::OpenPr(_) => desk("open on GitHub"),
             O::OpenRepos(_) => desk(""),
-            O::UpdatePrHead => phone("update to new head", CONFIRM),
-            // A desktop does these, asking first (the web view forwards them).
-            O::FinishReview => phone("finish\u{2026}", QUICK),
-            O::SubmitReview(Event::Comment) => phone("comment\u{2026}", QUICK),
-            O::SubmitReview(Event::Approve) => phone("approve\u{2026}", QUICK),
-            O::SubmitReview(Event::RequestChanges) => phone("request changes\u{2026}", QUICK),
-            O::PushPr(_) => phone("push\u{2026}", QUICK),
+            O::UpdatePrHead => phone("update to new head", PRESS),
+            // Their press plan asks first (`features::press`).
+            O::FinishReview => phone("finish\u{2026}", PRESS),
+            O::SubmitReview(Event::Comment) => phone("comment\u{2026}", PRESS),
+            O::SubmitReview(Event::Approve) => phone("approve\u{2026}", PRESS),
+            O::SubmitReview(Event::RequestChanges) => phone("request changes\u{2026}", PRESS),
+            O::PushPr(_) => phone("push\u{2026}", PRESS),
             O::FixHere => desk("fix here or comment"),
             O::EditPulls => desk("change pull requests"),
 
             // Ship.
-            O::WriteSummary => phone("write the summary again", CONFIRM),
+            O::WriteSummary => phone("write the summary again", PRESS),
             O::CheckShip => desk("check again"),
             O::UndoShip(..) => desk("undo\u{2026}"),
             O::UndoAfter(step) => desk(super::ship_page::after_undo_words(*step)),
             O::UpdateBase(..) => desk("update from the base\u{2026}"),
-            O::PullBase(_) => phone("pull the base", CONFIRM),
+            O::PullBase(_) => phone("pull the base", PRESS),
             O::CloseShipped => desk("close the workspace"),
-            O::ResolveConflicts(_, true) => phone("plan the resolution", CONFIRM),
-            O::ResolveConflicts(_, false) => phone("resolve with an agent", CONFIRM),
-            O::ResolveAllConflicts(true) => phone("plan the resolution of all", CONFIRM),
-            O::ResolveAllConflicts(false) => phone("resolve all with an agent", CONFIRM),
-            O::UpdateAllBases => phone("merge the base into all\u{2026}", CONFIRM),
+            O::ResolveConflicts(_, true) => phone("plan the resolution", PRESS),
+            O::ResolveConflicts(_, false) => phone("resolve with an agent", PRESS),
+            O::ResolveAllConflicts(true) => phone("plan the resolution of all", PRESS),
+            O::ResolveAllConflicts(false) => phone("resolve all with an agent", PRESS),
+            O::UpdateAllBases => phone("merge the base into all\u{2026}", PRESS),
             O::ReviewConflictPlan(_) => desk("review the plan"),
-            O::StopResolving(_) => phone("stop\u{2026}", CONFIRM),
-            O::FixCi(..) | O::RerunShipCi(_) | O::FixShipProblem(_) => phone("", CONFIRM),
-            // It asks what to ship next, in the Ship sheet (the web view's own).
-            O::PushBase(_) => phone("", QUICK),
+            O::StopResolving(_) => phone("stop\u{2026}", PRESS),
+            O::FixCi(..) | O::RerunShipCi(_) | O::FixShipProblem(_) => phone("", PRESS),
+            // It asks what to ship next, in the Ship sheet (`features::press`).
+            O::PushBase(_) => phone("", PRESS),
             O::EditSummary => desk("edit the summary"),
 
             // Stages.
-            O::Untick(_) => phone("reopen", QUICK),
+            O::Untick(_) => phone("reopen", PRESS),
             O::GoToCurrent => desk("go to the current stage").during(),
-            O::StartOver(_) => phone("start over\u{2026}", QUICK),
-            O::NotYet(_) => phone("", CONFIRM),
+            O::StartOver(_) => phone("start over\u{2026}", PRESS),
+            O::NotYet(_) => phone("", PRESS),
 
             // The feature.
             O::TakeOver

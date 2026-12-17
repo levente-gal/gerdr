@@ -595,10 +595,12 @@ fn menu_action(button: super::button::Button) -> Option<MenuAction> {
                 to,
                 undoing: false,
             },
-            act => {
-                tracing::warn!("flow: no toast button here does {act:?}");
-                return None;
-            }
+            // As the press plan's Undo does.
+            act => MenuAction::FlowAct {
+                project,
+                slug,
+                act: Box::new(act),
+            },
         },
         Button::Open(Target::Doc {
             project,

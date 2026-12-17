@@ -790,7 +790,7 @@ pub(super) fn confirm() -> crate::chrome::ConfirmView {
     crate::chrome::ConfirmView {
         title: "Close \u{201c}claude\u{201d}?".into(),
         body: "It is working: closing its pane stops it".into(),
-        go: "Close pane",
+        go: "Close pane".into(),
         other: None,
         selected: 1,
         hover: None,
@@ -805,7 +805,7 @@ pub(super) fn confirm_finish() -> crate::chrome::ConfirmView {
         body: "Nothing gets pushed or merged\nfeature/bulk-export and its worktree stay\n\
                api has uncommitted changes"
             .into(),
-        go: "Finish",
+        go: "Finish".into(),
         loses: false,
         ..confirm()
     }
@@ -819,7 +819,7 @@ pub(super) fn confirm_old_agents() -> crate::chrome::ConfirmView {
                claude \u{b7} Discover\nclaude \u{b7} Plan\nclaude \u{b7} Plan review\n\
                codex \u{b7} Build\nand 2 more"
             .into(),
-        go: "Close tabs",
+        go: "Close tabs".into(),
         ..confirm()
     }
 }
@@ -830,7 +830,7 @@ pub(super) fn confirm_fix_agent() -> crate::chrome::ConfirmView {
         title: "Fix with a fresh agent?".into(),
         body: "The Build agent is at context 162k / 1M, past the 150k set for fixes: a fresh one starts clean"
             .into(),
-        go: "Fresh agent",
+        go: "Fresh agent".into(),
         other: Some("Keep this agent"),
         selected: 2,
         loses: false,

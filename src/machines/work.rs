@@ -1387,12 +1387,28 @@ impl crate::flow::engine::Engine {
             Placed::There(id) => id,
             Placed::Away(_) => String::new(),
         };
+        let running = (feature.runs.get(&stage))
+            .filter(|r| r.live())
+            .map(|r| r.machine.clone().unwrap_or_else(|| HERE.to_owned()));
         let Some(next) = next_place(ids, &now) else {
             self.show_warning("No machine is connected right now".to_owned());
             return None;
         };
-        self.place_stage(project, slug, stage, next.clone())
-            .then_some(next)
+        if !self.place_stage(project, slug, stage, next.clone()) {
+            return None;
+        }
+        // Said to every client: the pick is of the next one.
+        if running.is_some_and(|on| on != next) {
+            let place = match next.as_str() {
+                HERE => "here".to_owned(),
+                LEAST_BUSY => "on the least busy".to_owned(),
+                _ => format!("on {}", self.machines.machine_name(&next)),
+            };
+            self.show_warning(format!(
+                "The agent already open stays where it is: the next one runs {place}"
+            ));
+        }
+        Some(next)
     }
 }
 

@@ -464,6 +464,43 @@ impl crate::flow::engine::Engine {
     }
 }
 
+/// What stopping the conflicts `resolving` takes on asks: its question and
+/// body.
+pub(crate) fn stop_resolving_words(resolving: &crate::feature::Resolving) -> (String, String) {
+    // The question stays one line: past two, a count; the body names them.
+    let names = match resolving.repos.len() {
+        0..=2 => resolving.names(),
+        n => format!("{n} repositories"),
+    };
+    match (resolving.planning, resolving.repos.len()) {
+        (true, 0..=2) => (
+            format!("Stop planning the conflicts of {names}?"),
+            "The plan, if written, stays. Its agent's tab stays open.".to_owned(),
+        ),
+        (true, _) => (
+            format!("Stop planning the conflicts of {names}?"),
+            format!(
+                "Of {}. The plan, if written, stays. Its agent's tab stays open.",
+                resolving.names()
+            ),
+        ),
+        (false, 1) => (
+            format!("Stop the merge in {names}?"),
+            format!(
+                "The merge of {} is aborted: what was resolved goes, and the branch \
+                 stays as it was. Its agent's tab stays open: close it too.",
+                resolving.onto()
+            ),
+        ),
+        (false, _) => (
+            format!("Stop the merges in {names}?"),
+            "Merges not committed yet are aborted; committed ones stay. Its agent's tab \
+             stays open."
+                .to_owned(),
+        ),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Taking, listed, next_turn};

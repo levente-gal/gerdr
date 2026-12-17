@@ -33,12 +33,12 @@ export function say(lines, bad) {
 
 // A question in the page's #ask: its answer, true or "other" (or the text
 // written, with `field`), null on Cancel or Escape.
-export function sheet({ title, body, go, other, field, label, keep, hint, value = "" }) {
+export function sheet({ title, body, go, loses, other, field, label, keep, hint, value = "" }) {
   const ask = document.getElementById("ask");
   ask.innerHTML = `<form class="ask" role="dialog" aria-modal="true" aria-labelledby="ask-title">
     <h2 id="ask-title">${esc(title)}</h2>${body ? `<p class="ask-body">${esc(body)}</p>` : ""}
     ${field ? `<label for="sheet-text">${esc(label || title)}</label><textarea id="sheet-text" rows="${keep ? 6 : 2}">${esc(value)}</textarea>${hint ? `<p class="quiet small">${esc(hint)}</p>` : ""}` : ""}
-    <div class="buttons"><button type="button" value="">Cancel</button>${other ? `<button type="button" value="other">${esc(other)}</button>` : ""}<button class="go" value="ok">${esc(go)}</button></div></form>`;
+    <div class="buttons"><button type="button" value="">Cancel</button>${other ? `<button type="button" value="other">${esc(other)}</button>` : ""}<button class="go${loses ? " loses" : ""}" value="ok">${esc(go)}</button></div></form>`;
   const form = ask.querySelector("form");
   const box = form.querySelector("textarea");
   (box || form.querySelector(".go")).focus();
@@ -76,7 +76,7 @@ async function ask(what, body) {
   }
   while (answer.asks) {
     const a = answer.asks;
-    const picked = await sheet({ title: a.title, body: a.body, go: a.go || "Go", other: a.other });
+    const picked = await sheet({ title: a.title, body: a.body, go: a.go || "Go", loses: a.loses, other: a.other });
     if (!picked) return false;
     answer = await post(what, { ...body, ...a.with, confirm: true, other: picked === "other" });
   }
@@ -117,9 +117,6 @@ document.addEventListener("click", async (e) => {
       // "Model: default…" sets a value: its sheet saves.
       text = await sheet({ title: b.dataset.asks, field: true, value: b.dataset.value || "", go: label.includes(":") ? "Save" : label });
       if (text === null) return;
-    } else if (!b.classList.contains("quiet-press")) {
-      const title = document.querySelector("#tabs [aria-current=page]")?.title || "";
-      if (!(await sheet({ title: `${label}?`, body: title, go: label }))) return;
     }
     if (pressing.has(id)) return;
     pressing.add(id);

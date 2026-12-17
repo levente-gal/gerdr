@@ -4,7 +4,7 @@ use super::*;
 use crate::{
     Gerdr,
     features::CardNote,
-    ui::{confirm::Then, menu::MenuAction, text_field::TextField},
+    ui::{menu::MenuAction, text_field::TextField},
 };
 
 impl Gerdr {
@@ -460,55 +460,5 @@ impl Gerdr {
         panel.open_note(on, field);
         self.stop_key_repeat();
         self.select_panel_item(ItemOf::Suggestion, id);
-    }
-
-    /// Skip Plan review: at once when nothing would be lost, else after
-    /// asking (an agent at work, decisions made).
-    pub(crate) fn ask_skip_plan_review(&mut self, project: &str, slug: &str) {
-        let Some(feature) = self.feature(project, slug) else {
-            return;
-        };
-        let decided = feature
-            .plan_review
-            .as_ref()
-            .is_some_and(|r| (r.suggestions.iter()).any(|s| s.state != plan_review::State::Open));
-        let live = !self.view.plan_review_panes(project, slug).is_empty();
-        if !decided && !live {
-            return self.flow_act::<()>(project, slug, crate::flow::Act::SkipPlanReview);
-        }
-        let mut body = String::from("Build reads the plan as it was approved.");
-        if decided {
-            body.push_str(" Your decisions stay in the feature's record but aren't used.");
-        }
-        if live {
-            body.push_str(" Its agent stops.");
-        }
-        let then = Then::SkipPlanReview {
-            project: project.to_owned(),
-            slug: slug.to_owned(),
-        };
-        self.ask("Skip Plan review?".to_owned(), body, "Skip", then);
-    }
-
-    /// Go back from the final plan to the decisions, after asking when its
-    /// agent is at work.
-    pub(crate) fn ask_change_decisions(&mut self, project: &str, slug: &str) {
-        let Some(run) = self.feature(project, slug).and_then(|f| f.runs.get(&STAGE)) else {
-            return self.flow_act::<()>(project, slug, crate::flow::Act::ChangeDecisions);
-        };
-        let live = (run.pane.as_deref()).is_some_and(|p| self.pane_there(p));
-        if !live {
-            return self.flow_act::<()>(project, slug, crate::flow::Act::ChangeDecisions);
-        }
-        let then = Then::ChangeDecisions {
-            project: project.to_owned(),
-            slug: slug.to_owned(),
-        };
-        self.ask(
-            "Change the decisions?".to_owned(),
-            "The final plan moves to the archive folder and its agent stops.".to_owned(),
-            "Change decisions",
-            then,
-        );
     }
 }

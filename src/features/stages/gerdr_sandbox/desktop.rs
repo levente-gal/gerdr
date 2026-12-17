@@ -248,23 +248,6 @@ impl Gerdr {
         (self.projects.project(project)).and_then(|p| p.workflow.sandbox_url.clone())
     }
 
-    fn ask_sandbox(
-        &mut self,
-        title: String,
-        body: String,
-        go: &'static str,
-        project: &str,
-        slug: &str,
-        what: StopFor,
-    ) {
-        let then = crate::ui::confirm::Then::StopSandbox {
-            project: project.to_owned(),
-            slug: slug.to_owned(),
-            what,
-        };
-        self.ask(title, body, go, then);
-    }
-
     /// Ask before removing what sandboxes of gone features left.
     pub(crate) fn ask_remove_sandbox_leftovers(&mut self, stacks: Vec<LeftStack>) {
         let mut body = format!(
@@ -284,49 +267,11 @@ impl Gerdr {
         );
     }
 
-    /// The Stop button: stops at once what is still starting, else asks, as
-    /// it ends what runs.
+    /// The Stop button, as its press plan says: stops at once what is
+    /// still starting, else asks, as it ends what runs.
     pub(crate) fn ask_stop_sandbox(&mut self, project: &str, slug: &str) {
-        let key = (project.to_owned(), slug.to_owned());
-        if self.view.mirror.sandbox_stops.contains(&key) {
-            let act = SandboxAct::Stop {
-                what: StopFor::Stop,
-            };
-            return self.sandbox_act(project, slug, act);
-        }
-        let Some(title) = self.feature(project, slug).map(|f| f.title.clone()) else {
-            return;
-        };
-        let (question, body, go) = stop_words(StopFor::Stop, &title);
-        self.ask_sandbox(question, body, go, project, slug, StopFor::Stop);
-    }
-
-    /// The Reset data button: all that was done on the copy goes.
-    pub(crate) fn ask_reset_sandbox(&mut self, project: &str, slug: &str) {
-        let Some(title) = self.feature(project, slug).map(|f| f.title.clone()) else {
-            return;
-        };
-        let (question, body, go) = stop_words(StopFor::Reset, &title);
-        self.ask_sandbox(question, body, go, project, slug, StopFor::Reset);
-    }
-
-    /// The Remove button: its containers and data go.
-    /// Have an agent of feature `slug`'s own fix what failed its sandbox's
-    /// Prepare step (see the flow's own): its tab opens in the feature's
-    /// workspace.
-    pub(crate) fn fix_sandbox(&mut self, project: &str, slug: &str) {
-        if self.ensure_feature_workspace(project, slug).is_none() {
-            return;
-        }
-        self.sandbox_act(project, slug, SandboxAct::Fix);
-    }
-
-    pub(crate) fn ask_remove_sandbox(&mut self, project: &str, slug: &str) {
-        let Some(title) = self.feature(project, slug).map(|f| f.title.clone()) else {
-            return;
-        };
-        let (question, body, go) = stop_words(StopFor::Remove, &title);
-        self.ask_sandbox(question, body, go, project, slug, StopFor::Remove);
+        let stop = crate::features::PanelOutcome::StopSandbox;
+        self.press_planned(project, slug, &stop, "");
     }
 
     /// Look for containers of sandboxes whose feature is gone, off the thread.

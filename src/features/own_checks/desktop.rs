@@ -55,33 +55,6 @@ impl Gerdr {
         true
     }
 
-    /// Skip the check `command` feature `slug` borrows for `repo`, or stop
-    /// skipping it: from a card on its Verify page. It applies from the next
-    /// run, and can be undone.
-    pub(crate) fn set_check_skipped(
-        &mut self,
-        project: &str,
-        slug: &str,
-        repo: &str,
-        command: &str,
-        skip: bool,
-    ) {
-        let Some(feature) = self.feature(project, slug) else {
-            return self.show_error("That feature is gone".into());
-        };
-        let before = Before::of(feature);
-        let change = skip_change(feature, repo, command, skip);
-        // Not written: the flow said why.
-        if !self.record_change::<bool>(project, slug, change) {
-            return;
-        }
-        let said = match skip {
-            true => "Skipped for this feature; it applies from the next run",
-            false => "No longer skipped; it applies from the next run",
-        };
-        self.own_checks_changed(said, before);
-    }
-
     fn own_checks_changed(&mut self, said: &str, before: Before) {
         let undo = MenuAction::RestoreOwnChecks(Box::new(before));
         self.toast_with(

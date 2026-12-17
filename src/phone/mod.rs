@@ -1014,19 +1014,10 @@ pub(crate) fn encode(text: &str) -> String {
 /// answered by its button, Go or `other`, as the phone asked the user
 /// first), or why not.
 fn run_acts(project: &str, slug: &str, acts: Vec<crate::flow::Act>, confirm: Option<bool>) -> Went {
-    use crate::flow::{Act, Reply as Flow, engine::Effect};
+    use crate::flow::{Reply as Flow, engine::Effect};
     let mut out = Went::default();
     for act in acts {
-        // These answer why not, if not.
-        let answers_why = matches!(
-            act,
-            Act::Research { .. }
-                | Act::StopResearch { .. }
-                | Act::DocComment { .. }
-                | Act::CodeComment { .. }
-                | Act::CodeReviewFixes { .. }
-        );
-        let (said, value) = match flow_link::command(project, slug, act) {
+        let (said, value) = match flow_link::command(project, slug, act.clone()) {
             Ok(Flow::Done { said, value, .. }) => (said, value),
             Ok(Flow::Refused { why, level }) => {
                 let level = match level {
@@ -1048,10 +1039,9 @@ fn run_acts(project: &str, slug: &str, acts: Vec<crate::flow::Act>, confirm: Opt
                 return out;
             }
         };
-        let mut stop = value == Value::Bool(false);
-        if answers_why && let Some(why) = value.as_str() {
+        let stop = crate::features::stopped(&act, &value, &said);
+        if let Some(why) = crate::features::why_not(&act, &value) {
             out.said.push(json!({ "text": why, "level": "warning" }));
-            stop = true;
         }
         for effect in said {
             let effect = match effect {
@@ -1081,8 +1071,6 @@ fn run_acts(project: &str, slug: &str, acts: Vec<crate::flow::Act>, confirm: Opt
             let Some(line) = said_json(effect) else {
                 continue;
             };
-            // Not done, as it says: what comes after it isn't either.
-            stop |= matches!(line["level"].as_str(), Some("warning" | "error"));
             out.said.push(line);
         }
         if stop {
@@ -1140,11 +1128,14 @@ enum Pressed {
     Refused(String),
 }
 
+/// What a browser says for a press only a desktop does (`Press::Here`).
+pub(crate) const DESKTOP_ONLY: &str = "Only gerdr on the desktop shows that";
+
 /// Press button `id` of the page of `stage` of feature `slug` (`args`, as
 /// the page sends them): a command, as a desktop sends it. A review
 /// reopened reads its pull requests' CI first, here (ADR 0012).
 fn press(project: &str, slug: &str, args: &Value) -> Reply {
-    use crate::features::{WebPress, starting_press};
+    use crate::features::{Press, starting_press};
     let id = args["id"].as_str().unwrap_or_default();
     let stage = args["stage"].as_u64().and_then(|n| usize::try_from(n).ok());
     let confirm = args["confirm"].as_bool().unwrap_or(false);
@@ -1193,25 +1184,28 @@ fn press(project: &str, slug: &str, args: &Value) -> Reply {
             return Pressed::Refused("Write what it asks for first".into());
         }
         let press = match view.web_press(&store, project, slug, &outcome, text) {
-            WebPress::CiFirst { reads: ci, then } => {
+            Press::CiFirst { reads: ci, then } => {
                 *reads = ci;
                 *then
             }
             press => press,
         };
         match press {
-            WebPress::Acts(acts) => Pressed::Acts(acts),
-            WebPress::Asks {
+            Press::Acts(acts) => Pressed::Acts(acts),
+            Press::Ask {
                 title,
                 body,
                 go,
+                loses,
                 acts,
                 first,
             } => {
-                let asks = json!({ "title": title, "body": body, "go": go, "other": null });
+                let asks = json!({
+                    "title": title, "body": body, "go": go, "loses": loses, "other": null,
+                });
                 Pressed::Asks(asks, acts, first)
             }
-            WebPress::Ship {
+            Press::Ship {
                 title,
                 body,
                 message,
@@ -1228,8 +1222,9 @@ fn press(project: &str, slug: &str, args: &Value) -> Reply {
                 });
                 Pressed::Ship(sheet, first)
             }
-            WebPress::Refused(why) => Pressed::Refused(why),
-            WebPress::CiFirst { .. } => Pressed::Refused("Reopen it again".into()),
+            Press::Refused(why) => Pressed::Refused(why),
+            Press::CiFirst { .. } => Pressed::Refused("Reopen it again".into()),
+            Press::Here => Pressed::Refused(DESKTOP_ONLY.into()),
         }
     });
     // Its checks failing, it isn't reviewed again: its CI is its Verify.
@@ -1388,20 +1383,21 @@ fn code_review(project: &str, slug: &str, args: &Value) -> Reply {
 /// Approve feature `slug`'s file `name` waiting for review, from its page:
 /// asked first as the desktop's review asks (`confirm`: the user said Go).
 fn doc_approve(project: &str, slug: &str, name: &str, confirm: bool) -> Reply {
-    use crate::features::WebPress;
+    use crate::features::Press;
     let store = projects::Store::load().0;
     let pressed = flow_link::with_view(|v| v.web_doc_approve(&store, project, slug, name));
     let acts = match pressed {
         Err(why) => return Reply::error(502, &why),
-        Ok(WebPress::Refused(why)) => return Reply::json(&json!({ "error": why })),
-        Ok(WebPress::CiFirst { .. } | WebPress::Ship { .. }) => {
+        Ok(Press::Refused(why)) => return Reply::json(&json!({ "error": why })),
+        Ok(Press::CiFirst { .. } | Press::Ship { .. } | Press::Here) => {
             return Reply::json(&json!({ "error": "Approve it on the desktop" }));
         }
-        Ok(WebPress::Acts(acts)) => acts,
-        Ok(WebPress::Asks {
+        Ok(Press::Acts(acts)) => acts,
+        Ok(Press::Ask {
             title,
             body,
             go,
+            loses,
             acts,
             first,
         }) => {
@@ -1409,7 +1405,9 @@ fn doc_approve(project: &str, slug: &str, name: &str, confirm: bool) -> Reply {
                 acts
             } else {
                 let went = run_acts(project, slug, first, None);
-                let asks = json!({ "title": title, "body": body, "go": go, "other": null });
+                let asks = json!({
+                    "title": title, "body": body, "go": go, "loses": loses, "other": null,
+                });
                 return match went.error {
                     Some(why) => Reply::json(&json!({ "error": why })),
                     None => Reply::json(&json!({ "said": went.said, "asks": asks })),

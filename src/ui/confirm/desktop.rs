@@ -278,62 +278,6 @@ impl Gerdr {
         self.ask(title, body, go, then);
     }
 
-    /// The Ship sheet: ship feature `slug` of `project`, called `title`,
-    /// from `branch`, doing `steps` in order (see `Gerdr::ship_feature`).
-    pub fn ask_ship(
-        &mut self,
-        project: String,
-        slug: String,
-        title: &str,
-        branch: &str,
-        steps: &[String],
-    ) {
-        let (question, body) = ship_question(title, branch, steps);
-        self.ask(question, body, "Ship", Then::ShipFeature { project, slug });
-    }
-
-    /// Ask before finishing feature `slug` of `project` with nothing shipped
-    /// (see `Gerdr::finish_unshipped`).
-    pub fn ask_finish(
-        &mut self,
-        project: String,
-        slug: String,
-        (title, branch): (&str, &str),
-        worktrees: (usize, bool),
-        dirty: &[String],
-        after: Option<String>,
-    ) {
-        let (question, mut body) = finish_question(title, branch, worktrees, dirty);
-        if let Some(after) = after {
-            body = format!("{body}\n{after}");
-        }
-        self.ask(
-            question,
-            body,
-            "Finish",
-            Then::FinishFeature { project, slug },
-        );
-    }
-
-    /// Ask before approving `stage` of feature `slug` while `count` review
-    /// comments on its file `name` are unsent (see `Gerdr::doc_approve`).
-    pub fn ask_approve_unsent(
-        &mut self,
-        project: String,
-        slug: String,
-        stage: crate::feature::Stage,
-        name: &str,
-        count: usize,
-    ) {
-        let (title, body) = approve_unsent_words(name, count);
-        let then = Then::ApproveStage {
-            project,
-            slug,
-            stage,
-        };
-        self.ask(title, body, "Approve", then);
-    }
-
     /// Ask before allowing the plan of chat item `item_id` while `count`
     /// review comments on it are unsent (see `Gerdr::doc_approve`).
     pub fn ask_allow_plan_unsent(&mut self, pane_id: String, item_id: String, count: usize) {
@@ -364,7 +308,7 @@ impl Gerdr {
 
     /// Open the confirm dialog: `title`, `body` under it, and the `go`
     /// button doing `then`. Cancel is selected.
-    pub(crate) fn ask(&mut self, title: String, body: String, go: &'static str, then: Then) {
+    pub(crate) fn ask(&mut self, title: String, body: String, go: impl Into<String>, then: Then) {
         self.ask_or(title, body, None, go, then);
     }
 
@@ -375,14 +319,14 @@ impl Gerdr {
         title: String,
         body: String,
         other: Option<(&'static str, Then)>,
-        go: &'static str,
+        go: impl Into<String>,
         then: Then,
     ) {
         self.ui.overlays.context_menu = None;
         self.ui.overlays.confirm = Some(ConfirmDialog {
             title,
             body,
-            go,
+            go: go.into(),
             then,
             other,
             selected: CANCEL,
@@ -424,6 +368,13 @@ impl Gerdr {
             (Outcome::Cancel, _) => return,
         };
         match then {
+            Then::Acts {
+                project,
+                slug,
+                acts,
+                after,
+                ..
+            } => self.acts_then(&project, &slug, acts, after),
             // As it is now: it may have stopped running since.
             Then::CloseAgent(key) => {
                 if let Some(card) = self.agent_card(&key) {
@@ -438,22 +389,12 @@ impl Gerdr {
                 }
             }
             Then::ClosePane(id) => self.close_pane_now(id),
-            Then::StopOnMachine(project, slug, stage) => {
-                self.stop_on_machine(&project, &slug, stage);
-            }
             Then::TakeOver(project, slug) => self.take_feature_anyway(&project, &slug),
             Then::EndStarting { project, slug } => {
                 let act = crate::features::starting::Act::Stop;
                 self.flow_act::<()>(&project, &slug, crate::flow::Act::Starting { act });
             }
             Then::OpenSandboxLan(project, slug) => self.open_sandbox_lan(&project, &slug),
-            Then::FreshOnMachine(project, slug, stage) => {
-                self.flow_act::<()>(
-                    &project,
-                    &slug,
-                    crate::flow::Act::Start { stage, fresh: true },
-                );
-            }
             Then::RaiseInotifyLimit => self.raise_inotify_limit(),
             Then::TrustStart { id, enter, seen } => {
                 // Changed since it asked: not trusted, so going on asks again.
@@ -491,14 +432,6 @@ impl Gerdr {
                 }
             }
             Then::ImportProfile(source) => self.start_import(source, true),
-            Then::StopSandbox {
-                project,
-                slug,
-                what,
-            } => {
-                let act = crate::features::stages::gerdr_sandbox::SandboxAct::Stop { what };
-                self.sandbox_act(&project, &slug, act)
-            }
             Then::RemoveSandboxLeftovers(stacks) => self.remove_sandbox_leftovers(stacks),
             Then::RemoveMachine(name) => self.remove_machine(&name),
             Then::MergeMachines { keep, drop } => self.merge_machines(&keep, &drop),
@@ -556,48 +489,24 @@ impl Gerdr {
                 },
             ),
             Then::InstallSkills(lines) => self.type_install_lines(lines),
-            Then::SubmitReview {
-                project,
-                slug,
-                event,
-            } => self.ship_run(&project, &slug, ShipRun::SubmitReview { event }),
-            Then::PushPr {
-                project,
-                slug,
-                only,
-            } => self.ship_run(&project, &slug, ShipRun::PushPr { only }),
             Then::FixHere {
                 project,
                 slug,
                 head_repos,
             } => self.set_fix_here(&project, &slug, Some(head_repos)),
-            Then::FinishFeature { project, slug } => self.finish_unshipped(&project, &slug),
-            Then::FinishPrReview { project, slug } => self.finish_pr_review(&project, &slug),
             Then::UndoShip {
                 project,
                 slug,
                 repo,
                 step,
             } => self.ship_run(&project, &slug, ShipRun::Undo { repo, step }),
-            Then::UpdateBase {
-                project,
-                slug,
-                repos,
-                way,
-            } => self.ship_run(&project, &slug, ShipRun::UpdateBase { repos, way }),
             Then::PullBase {
                 project,
                 slug,
                 repo,
             } => self.ship_run(&project, &slug, ShipRun::PullBase { repo }),
             Then::CloseShipped { project, slug } => self.close_shipped_said(&project, &slug),
-            Then::StopResolving { project, slug } => {
-                self.ship_run(&project, &slug, ShipRun::StopResolving)
-            }
             Then::MakeFixes { project, slug } => self.make_fixes_now(&project, &slug),
-            Then::DropFixPlan { project, slug } => {
-                self.flow_act::<()>(&project, &slug, crate::flow::Act::DropFixPlan)
-            }
             Then::FixAgent {
                 project,
                 slug,
@@ -612,27 +521,6 @@ impl Gerdr {
             } => self.fixes_agent_picked(&project, &slug, go, fresh),
             Then::AllowChatPlan { pane_id, item_id } => {
                 self.allow_chat_plan_now(&pane_id, &item_id)
-            }
-            Then::ApproveStage {
-                project,
-                slug,
-                stage,
-            } => self.approve_doc_now(&project, &slug, stage),
-            Then::ReopenStage {
-                project,
-                slug,
-                stage,
-            } => self.reopen_stage_now(&project, &slug, stage),
-            Then::StartOverStage {
-                project,
-                slug,
-                stage,
-            } => self.start_over_now(&project, &slug, stage),
-            Then::SkipPlanReview { project, slug } => {
-                self.flow_act::<()>(&project, &slug, crate::flow::Act::SkipPlanReview)
-            }
-            Then::ChangeDecisions { project, slug } => {
-                self.flow_act::<()>(&project, &slug, crate::flow::Act::ChangeDecisions)
             }
             Then::CloseTab(panes) => {
                 let tab = self.workspace().and_then(|ws| {

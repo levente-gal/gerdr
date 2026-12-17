@@ -15,10 +15,7 @@ impl Gerdr {
     /// Have an agent fix why shipping feature `slug` stopped (see the
     /// flow's own): its tab opens in the feature's workspace.
     pub(crate) fn fix_ship_problem(&mut self, project: &str, slug: &str, planning: bool) {
-        if self.ensure_feature_workspace(project, slug).is_none() {
-            return;
-        }
-        let run = crate::features::shipping::run::ShipRun::FixProblem { planning };
-        self.ship_run(project, slug, run);
+        let fix = crate::features::PanelOutcome::FixShipProblem(planning);
+        self.press_planned(project, slug, &fix, "");
     }
 }

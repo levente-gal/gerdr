@@ -73,6 +73,9 @@ button:disabled:hover, button.held:hover { background: var(--element); }
 /* One loud button a view: the one to press next. */
 button.go, button.primary, a.button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 button.go:hover, button.primary:hover, a.button.primary:hover { background: color-mix(in srgb, var(--accent) 88%, var(--text)); }
+/* An ask's button that loses something is red (checklist C3). */
+button.go.loses { background: var(--bad); border-color: var(--bad); }
+button.go.loses:hover { background: color-mix(in srgb, var(--bad) 88%, var(--text)); }
 button.primary:disabled { background: color-mix(in srgb, var(--accent) 45%, var(--element)); border-color: transparent; color: var(--on-accent); }
 /* One that loses something: its words in the error colour. */
 button.danger { color: var(--bad); }

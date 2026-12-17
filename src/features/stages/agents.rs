@@ -2882,7 +2882,7 @@ impl crate::flow::engine::Engine {
         }
         if self.launch_stage_agent(project, slug, stage, &[]) {
             // The one it replaces goes with its tab and sidebar row: asked
-            // first if it was at work (`asks_before_fresh`).
+            // first if it was at work (its press plan, `features::press`).
             let now = (self.feature(project, slug)).and_then(|f| f.runs.get(&stage)?.pane.clone());
             if let Some(old) =
                 pane.filter(|p| fresh && Some(p) != now.as_ref() && self.pane_there(project, p))

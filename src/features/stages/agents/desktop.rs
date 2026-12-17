@@ -1,7 +1,7 @@
 //! What a gerdr with a window adds to `agents`.
 
 use super::*;
-use crate::Gerdr;
+use crate::{Gerdr, features::PanelOutcome};
 
 impl Gerdr {}
 
@@ -18,32 +18,8 @@ impl Gerdr {
     /// start on (`picked_now`). The one it gets anyway (`unpicked`) needs no
     /// pick, so the project's file and the builder stay what it follows.
     pub(crate) fn pick_stage_agent(&mut self, project: &str, slug: &str, stage: Stage, name: &str) {
-        let Some(act) = (self.view).pick_agent_act(&self.projects, project, slug, stage, name)
-        else {
-            return;
-        };
-        self.flow_act::<()>(project, slug, act);
-        self.picked_now(project, slug, stage);
-    }
-
-    /// What a new pick of `stage`'s agent or model does to the one open:
-    /// AI review's reviews again with the pick (asked first if at work);
-    /// fixes after Build go to a fresh agent from the next round, the open
-    /// one keeping its tab; any other goes on, and is said to.
-    fn picked_now(&mut self, project: &str, slug: &str, stage: Stage) {
-        let Some(feature) = self.feature(project, slug) else {
-            return;
-        };
-        let restarts = stage == Stage::AiReview && !feature.is_done(stage);
-        if restarts && self.view.stage_agent_moved(&self.projects, feature, stage) {
-            return self.start_stage_agent(project, slug, stage, true);
-        }
-        if let Some(text) = self
-            .view
-            .picked_notice(&self.projects, project, slug, stage)
-        {
-            self.show_notice(text);
-        }
+        let pick = PanelOutcome::PickAgent(stage, name.to_owned());
+        self.press_planned(project, slug, &pick, "");
     }
 
     /// `stage`'s `ModelSlot` of `kind` for feature `slug` (see
@@ -110,7 +86,7 @@ impl Gerdr {
         self.show_warning(why);
     }
 
-    /// Start `stage`'s `agent` on `value` of `kind` (none: its own
+    /// Start `stage`'s agent on `value` of `kind` (none: its own
     /// default), from its next start on: one that runs now goes on, and is
     /// said to.
     pub(crate) fn set_stage_pick(
@@ -118,19 +94,15 @@ impl Gerdr {
         project: &str,
         slug: &str,
         stage: Stage,
-        agent: &str,
         kind: PickKind,
         value: Option<String>,
     ) {
-        let agent = agent.to_owned();
-        let act = crate::flow::Act::StagePick {
-            stage,
-            agent,
-            kind,
-            value,
+        // For the agent the stage starts, whose picker offered it.
+        let pick = match kind {
+            PickKind::Model => PanelOutcome::PickModel(stage),
+            PickKind::Effort => PanelOutcome::PickEffort(stage),
         };
-        self.flow_act::<()>(project, slug, act);
-        self.picked_now(project, slug, stage);
+        self.press_planned(project, slug, &pick, &value.unwrap_or_default());
     }
 
     /// Pick the next agent `stage`'s chips offer (Ctrl+Shift+A).
@@ -152,10 +124,8 @@ impl Gerdr {
     /// Start `stage`'s agent for feature `slug` (`fresh`: a new one even
     /// when its last run's pane is still there).
     pub fn start_stage_agent(&mut self, project: &str, slug: &str, stage: Stage, fresh: bool) {
-        if fresh && self.asks_before_fresh(project, slug, stage) {
-            return;
-        }
-        self.flow_act::<()>(project, slug, crate::flow::Act::Start { stage, fresh });
+        let start = PanelOutcome::StartAgent(stage, fresh);
+        self.press_planned(project, slug, &start, "");
     }
 
     /// The feature and stage of the active project whose agent waits for

@@ -1254,7 +1254,7 @@ impl Engine {
             } => return json!(self.send_to_build(p, s, asked, &what, text, again)),
             Act::FindingsGo { unplanned } => self.findings_go(p, s, unplanned),
             Act::OfferFixes { text } => self.offer_fixes(p, s, text),
-            Act::AfterDecision { done } => self.after_decision(p, s, done, None),
+            Act::AfterDecision { done, undo } => self.after_decision(p, s, done, undo.map(|b| *b)),
             Act::VerifyFixesGo { unplanned } => self.verify_fixes_go(p, s, unplanned),
             Act::PlanVerifyFixes => self.plan_verify_fixes(p, s),
             Act::MakeVerifyFixes => self.make_verify_fixes(p, s),

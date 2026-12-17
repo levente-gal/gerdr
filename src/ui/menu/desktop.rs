@@ -273,6 +273,9 @@ impl Gerdr {
             } => self.inbox_undelete(&project, todo, at, triage),
             MenuAction::ServiceErrorsRestore(before) => self.restore_service_errors(*before),
             MenuAction::RestoreOwnChecks(before) => self.restore_own_checks(*before),
+            MenuAction::FlowAct { project, slug, act } => {
+                self.send_acts(&project, &slug, vec![*act]);
+            }
             MenuAction::RunSetting(item) => self.run_project_setting(item),
             MenuAction::RestartFlow => self.restart_flow(),
             MenuAction::EditCommands { project, slug, to } => {
