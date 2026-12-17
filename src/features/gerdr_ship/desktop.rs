@@ -349,16 +349,8 @@ impl Gerdr {
         repo: &str,
         route: Route,
     ) {
-        let busy = self.view.feature_busy(project, slug);
-        if !self
-            .view
-            .features
-            .ship_plan_open(&mut ui!(self), busy, project, slug)
-        {
-            return;
-        }
-        let repo = repo.to_owned();
-        self.ship_change::<()>(project, slug, ShipChange::Route { repo, route });
+        let set = PanelOutcome::ShipRoute(repo.to_owned(), route);
+        self.press_planned(project, slug, &set, "");
     }
 
     /// Tick pushing the base of repository `repo` of feature `slug`, merged
@@ -381,16 +373,8 @@ impl Gerdr {
         repo: &str,
         step: ShipStep,
     ) {
-        let busy = self.view.feature_busy(project, slug);
-        if !self
-            .view
-            .features
-            .ship_plan_open(&mut ui!(self), busy, project, slug)
-        {
-            return;
-        }
-        let repo = repo.to_owned();
-        self.ship_change::<()>(project, slug, ShipChange::Step { repo, step });
+        let tick = PanelOutcome::ShipTick(repo.to_owned(), step);
+        self.press_planned(project, slug, &tick, "");
     }
 
     /// Flip a tick of what follows shipping feature `slug`.
@@ -400,15 +384,7 @@ impl Gerdr {
         slug: &str,
         after: ShipAfter,
     ) {
-        let busy = self.view.feature_busy(project, slug);
-        if !self
-            .view
-            .features
-            .ship_plan_open(&mut ui!(self), busy, project, slug)
-        {
-            return;
-        }
-        self.ship_change::<()>(project, slug, ShipChange::After { after });
+        self.press_planned(project, slug, &PanelOutcome::ShipAfter(after), "");
     }
 
     /// Ask before removing feature `slug`'s worktrees, naming what goes

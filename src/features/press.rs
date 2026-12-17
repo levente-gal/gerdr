@@ -219,7 +219,9 @@ fn here_steps(
         // A toast's button can come while the open diff has comments unsaved.
         PanelOutcome::SendFixes | PanelOutcome::MakeFindingFixes => vec![HereStep::SaveReview],
         // Its agent's tab opens there.
-        PanelOutcome::FixSandbox => vec![HereStep::OpenWorkspace],
+        PanelOutcome::FixSandbox | PanelOutcome::FixShipProblem(_) => {
+            vec![HereStep::OpenWorkspace]
+        }
         PanelOutcome::ApproveDoc(_) => vec![HereStep::SaveDocReview],
         PanelOutcome::StartSandbox => vec![HereStep::CheckSandboxTools],
         _ => Vec::new(),
