@@ -980,6 +980,12 @@ impl crate::flow::engine::Engine {
             .get(&stage)
             .filter(|_| feature.status == Status::Open && feature.current() == Some(stage));
         let Some(stop) = run.and_then(|r| r.stop()) else {
+            // As its page asks now (ADR 0004).
+            if let Some(run) = run {
+                let at = self.next_in(feature, stage);
+                let next = run.next(at.agent, at.locked, crate::features::rows::gate_doc(stage));
+                return self.say_next(project, slug, stage, next);
+            }
             let title = &feature.title;
             return self.show_warning(format!(
                 "The {} agent of \u{201c}{title}\u{201d} isn't stopped at a milestone",

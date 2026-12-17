@@ -262,13 +262,13 @@ fn written_elsewhere() -> Feature {
 #[test]
 fn what_another_machine_writes_offers_what_this_one_would_and_taking_it_over() {
     let f = written_elsewhere();
-    let actions = page_actions(&f, Stage::Plan, RowCtx::default());
+    let actions = page_actions(&f, Stage::Plan, panes_there(&f, RowCtx::default()));
     let labels: Vec<&str> = actions.iter().map(|(b, _)| b.label.as_str()).collect();
     assert!(labels.contains(&"Show agent"), "{labels:?}");
     assert!(labels.contains(&"Take over"), "{labels:?}");
     let mut mine = f.clone();
     mine.writer = None;
-    let own = page_actions(&mine, Stage::Plan, RowCtx::default());
+    let own = page_actions(&mine, Stage::Plan, panes_there(&mine, RowCtx::default()));
     assert!(
         own.iter().all(|(_, o)| *o != PanelOutcome::TakeOver),
         "{own:?}"

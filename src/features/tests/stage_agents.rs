@@ -253,6 +253,7 @@ fn work_sent_back_to_build_shows_on_the_page_of_the_stage_at_hand() {
     live.phase = crate::feature::run::Phase::default();
     f.runs.insert(Stage::Build, live);
     let card = |f: &Feature, ctx: RowCtx| {
+        let ctx = panes_there(f, ctx);
         let state = PanelState {
             ctx,
             ..PanelState::default()
@@ -276,7 +277,7 @@ fn work_sent_back_to_build_shows_on_the_page_of_the_stage_at_hand() {
     };
     // At rest, nothing says it is at work.
     let at_rest = RowCtx::default();
-    assert_eq!(rework_on(&f, stage, at_rest), None);
+    assert_eq!(rework_on(&f, stage, panes_there(&f, at_rest)), None);
     assert_eq!(card(&f, at_rest).1.0, NodeMark::Done);
     // Running: its node and a card with a way to its tab.
     let running = RowCtx {
@@ -294,10 +295,13 @@ fn work_sent_back_to_build_shows_on_the_page_of_the_stage_at_hand() {
     );
     assert_eq!(node, (NodeMark::Fixing, "working again".to_owned()));
     let show = PanelOutcome::ShowAgent(Stage::Build);
-    assert_eq!(agent_key(&f, stage, running).map(|k| k.1), Some(show));
+    assert_eq!(
+        agent_key(&f, stage, panes_there(&f, running)).map(|k| k.1),
+        Some(show)
+    );
     // Enter stays this page's: it only runs.
     assert_ne!(
-        page_enter(&f, stage, running),
+        page_enter(&f, stage, panes_there(&f, running)),
         Some(PanelOutcome::SendPrompt(Stage::Build))
     );
     // Its tab closed while it runs again: the card says so, not Done.
@@ -319,10 +323,10 @@ fn work_sent_back_to_build_shows_on_the_page_of_the_stage_at_hand() {
     assert_eq!(buttons, ["Send prompt", "Show Build agent"]);
     assert_eq!(node, (NodeMark::Waiting, "waiting to send".to_owned()));
     assert_eq!(
-        page_enter(&f, stage, at_rest),
+        page_enter(&f, stage, panes_there(&f, at_rest)),
         Some(PanelOutcome::SendPrompt(Stage::Build))
     );
-    let actions = page_actions(&f, stage, at_rest);
+    let actions = page_actions(&f, stage, panes_there(&f, at_rest));
     let primaries = (actions.iter())
         .filter(|(b, _)| b.style == ButtonStyle::Primary)
         .count();
@@ -333,7 +337,7 @@ fn work_sent_back_to_build_shows_on_the_page_of_the_stage_at_hand() {
     assert_eq!(shown.unwrap().2, ["Start Build agent"]);
     assert_eq!(node, (NodeMark::Waiting, "agent closed".to_owned()));
     assert_ne!(
-        page_enter(&f, stage, at_rest),
+        page_enter(&f, stage, panes_there(&f, at_rest)),
         Some(PanelOutcome::StartAgent(Stage::Build, false))
     );
     // Build's own page says it too, not "done".
@@ -343,7 +347,7 @@ fn work_sent_back_to_build_shows_on_the_page_of_the_stage_at_hand() {
         ctx: running,
         ..PanelState::default()
     };
-    let actions = page_actions(&f, Stage::Build, running);
+    let actions = page_actions(&f, Stage::Build, panes_there(&f, running));
     let page = stage_page(&f, Stage::Build, &state, &actions, 2_000);
     assert!(page.sections.iter().any(|s| matches!(
         s,
@@ -357,7 +361,7 @@ fn the_reviewer_waits_for_its_prompt_too() {
     assert_eq!(f.current(), Some(Stage::AiReview));
     f.runs.insert(Stage::AiReview, held_run(Some("p1")));
     assert_eq!(
-        review_action(&f, RowCtx::default()),
+        review_action(&f, panes_there(&f, RowCtx::default())),
         Some(PanelOutcome::SendPrompt(Stage::AiReview))
     );
     f.runs.insert(Stage::AiReview, held_run(None));
@@ -987,7 +991,11 @@ fn agent_stage_rows_start_show_and_review_their_agent() {
     let slugs = vec!["b".to_owned()];
     let plan = PanelRow::Stage(Stage::Plan);
     let hints = |panel: &FeaturePanel, f: &Feature, state: &PanelState| {
-        tab_view(panel, f, &slugs, state, 2_000)
+        let state = PanelState {
+            ctx: panes_there(f, state.ctx),
+            ..state.clone()
+        };
+        tab_view(panel, f, &slugs, &state, 2_000)
             .hints
             .into_iter()
             .take(4)
@@ -1001,7 +1009,7 @@ fn agent_stage_rows_start_show_and_review_their_agent() {
     );
     assert_eq!(press(&mut panel, &f, ctrl(Keysym::r)), None);
     assert_eq!(
-        stage_button(&f, Stage::Plan, RowCtx::default()),
+        stage_button(&f, Stage::Plan, panes_there(&f, RowCtx::default())),
         Some("Start agent")
     );
     let state = PanelState::default();
@@ -1021,18 +1029,18 @@ fn agent_stage_rows_start_show_and_review_their_agent() {
     // Its tab closed, from before gerdr kept chats: Enter starts anew.
     f.runs.insert(Stage::Plan, agent_run(None, None));
     assert_eq!(
-        row_action(&f, plan, RowCtx::default()),
+        row_action(&f, plan, panes_there(&f, RowCtx::default())),
         Some(PanelOutcome::StartAgent(Stage::Plan, false))
     );
     // Its tab closed, its chat kept: Enter goes back to it, Ctrl+R
     // still starts a fresh one.
     f.runs.insert(Stage::Plan, kept_run("claude"));
     assert_eq!(
-        row_action(&f, plan, RowCtx::default()),
+        row_action(&f, plan, panes_there(&f, RowCtx::default())),
         Some(PanelOutcome::ResumeAgent(Stage::Plan))
     );
     assert_eq!(
-        stage_button(&f, Stage::Plan, RowCtx::default()),
+        stage_button(&f, Stage::Plan, panes_there(&f, RowCtx::default())),
         Some("Resume agent")
     );
     assert_eq!(
@@ -1049,13 +1057,13 @@ fn agent_stage_rows_start_show_and_review_their_agent() {
     f.runs.insert(Stage::Plan, kept_run("codex"));
     assert_eq!(press(&mut panel, &f, (mods, sym)), None);
     assert_eq!(
-        row_action(&f, plan, RowCtx::default()),
+        row_action(&f, plan, panes_there(&f, RowCtx::default())),
         Some(PanelOutcome::StartAgent(Stage::Plan, false))
     );
     // Running: Enter shows it, Ctrl+R starts a fresh one.
     f.runs.insert(Stage::Plan, agent_run(Some("p1"), None));
     assert_eq!(
-        row_action(&f, plan, RowCtx::default()),
+        row_action(&f, plan, panes_there(&f, RowCtx::default())),
         Some(PanelOutcome::ShowAgent(Stage::Plan))
     );
     assert_eq!(
@@ -1063,7 +1071,7 @@ fn agent_stage_rows_start_show_and_review_their_agent() {
         Some(PanelOutcome::StartAgent(Stage::Plan, true))
     );
     assert_eq!(
-        stage_button(&f, Stage::Plan, RowCtx::default()),
+        stage_button(&f, Stage::Plan, panes_there(&f, RowCtx::default())),
         Some("Show agent")
     );
     let state = PanelState {
@@ -1091,7 +1099,7 @@ fn agent_stage_rows_start_show_and_review_their_agent() {
     // Its tab gone: Enter starts again.
     f.runs.insert(Stage::Plan, agent_run(None, None));
     assert_eq!(
-        row_action(&f, plan, RowCtx::default()),
+        row_action(&f, plan, panes_there(&f, RowCtx::default())),
         Some(PanelOutcome::StartAgent(Stage::Plan, false))
     );
     // Ready: Enter reviews the plan.
@@ -1102,7 +1110,7 @@ fn agent_stage_rows_start_show_and_review_their_agent() {
         Some(PanelOutcome::OpenDoc(Stage::Plan))
     );
     assert_eq!(
-        stage_button(&f, Stage::Plan, RowCtx::default()),
+        stage_button(&f, Stage::Plan, panes_there(&f, RowCtx::default())),
         Some("Review")
     );
     // As the file card's button says it.
@@ -1112,7 +1120,11 @@ fn agent_stage_rows_start_show_and_review_their_agent() {
     assert_eq!(press(&mut panel, &f, ctrl(Keysym::r)), None);
     let discover = feature("a", vec![repo("api", true)], 0);
     assert_eq!(
-        stage_button(&discover, Stage::Discover, RowCtx::default()),
+        stage_button(
+            &discover,
+            Stage::Discover,
+            panes_there(&discover, RowCtx::default())
+        ),
         Some("Start agent")
     );
 }
@@ -1124,15 +1136,18 @@ fn build_continues_after_a_milestone_and_offers_no_mark() {
     let none = RowCtx::default();
     // No agent yet: Enter starts one; never a mark.
     assert_eq!(
-        row_action(&f, build, none),
+        row_action(&f, build, panes_there(&f, none)),
         Some(PanelOutcome::StartAgent(Stage::Build, false))
     );
-    assert_eq!(stage_button(&f, Stage::Build, none), Some("Start agent"));
+    assert_eq!(
+        stage_button(&f, Stage::Build, panes_there(&f, none)),
+        Some("Start agent")
+    );
     // Its tab there: shown, even once its file is written.
     f.runs
         .insert(Stage::Build, agent_run(Some("p1"), Some(1_500)));
     assert_eq!(
-        row_action(&f, build, none),
+        row_action(&f, build, panes_there(&f, none)),
         Some(PanelOutcome::ShowAgent(Stage::Build))
     );
     assert_eq!(fresh_stage(&f, build), Some(Stage::Build));
@@ -1145,11 +1160,14 @@ fn build_continues_after_a_milestone_and_offers_no_mark() {
     });
     f.runs.insert(Stage::Build, run);
     assert_eq!(
-        row_action(&f, build, none),
+        row_action(&f, build, panes_there(&f, none)),
         Some(PanelOutcome::Continue(Stage::Build))
     );
-    assert_eq!(row_hint(&f, build, none), "continue");
-    assert_eq!(stage_button(&f, Stage::Build, none), Some("Continue"));
+    assert_eq!(row_hint(&f, build, panes_there(&f, none)), "continue");
+    assert_eq!(
+        stage_button(&f, Stage::Build, panes_there(&f, none)),
+        Some("Continue")
+    );
     // Ctrl+R still starts a fresh one.
     let mut panel = FeaturePanel {
         ..FeaturePanel::default()
@@ -1333,6 +1351,10 @@ fn build_card(
     stage: Stage,
     state: &PanelState,
 ) -> Option<(String, Vec<PanelOutcome>)> {
+    let state = &PanelState {
+        ctx: panes_there(f, state.ctx),
+        ..state.clone()
+    };
     let mut actions = page_actions(f, stage, state.ctx);
     let (place, fix) = (state.place.as_deref(), state.fix_place.as_deref());
     actions.extend(agent_card_actions(f, stage, state.ctx, place, fix));
@@ -1484,14 +1506,17 @@ fn a_start_on_another_machine_offers_nothing_until_it_answers() {
     run.start_sent("desk".into(), 5, false);
     f.runs.insert(Stage::Plan, run.clone());
     let ctx = RowCtx::default();
-    assert_eq!(row_action(&f, PanelRow::Stage(Stage::Plan), ctx), None);
-    assert_eq!(agent_button(&f, Stage::Plan, ctx), None);
+    assert_eq!(
+        row_action(&f, PanelRow::Stage(Stage::Plan), panes_there(&f, ctx)),
+        None
+    );
+    assert_eq!(agent_button(&f, Stage::Plan, panes_there(&f, ctx)), None);
     let line = crate::features::stages::agents::agent_line(&run, Stage::Plan, None, None, 9);
     assert_eq!(line, "starting on desk");
     // Given up on, Start sends its prompt again.
     f.runs.get_mut(&Stage::Plan).unwrap().start_lost();
     assert_eq!(
-        row_action(&f, PanelRow::Stage(Stage::Plan), ctx),
+        row_action(&f, PanelRow::Stage(Stage::Plan), panes_there(&f, ctx)),
         Some(PanelOutcome::StartAgent(Stage::Plan, false))
     );
 }
@@ -1502,8 +1527,9 @@ fn a_start_on_another_machine_offers_nothing_until_it_answers() {
 fn a_chat_of_the_authors_stage_is_not_offered_to_resume() {
     let mut f = feature("pr-3", vec![repo("api", true)], 4);
     f.runs.insert(Stage::Build, kept_run("claude"));
-    let ctx = RowCtx::default();
-    assert!(!chat_locked(&f, Stage::Build, ctx));
+    use crate::features::stages::lock::chat_locked;
+    let mut ctx = RowCtx::default();
+    assert!(!chat_locked(&f, Stage::Build, |_| false, false));
     assert_eq!(
         agent_button(&f, Stage::Build, ctx).map(|(label, _)| label),
         Some("Resume agent")
@@ -1513,7 +1539,10 @@ fn a_chat_of_the_authors_stage_is_not_offered_to_resume() {
         number: 3,
         ..Default::default()
     }]);
-    assert!(chat_locked(&f, Stage::Build, ctx));
+    assert!(chat_locked(&f, Stage::Build, |_| false, false));
+    // Left changes not committed, its chat goes on to commit them.
+    assert!(!chat_locked(&f, Stage::Build, |_| false, true));
+    ctx.next_in[stage_index(Stage::Build)].locked = true;
     assert_eq!(agent_button(&f, Stage::Build, ctx), None);
 }
 
@@ -1522,8 +1551,7 @@ fn an_agent_out_of_reach_offers_only_what_needs_no_agent() {
     let mut f = feature("u", vec![repo("api", true)], 1);
     f.runs.insert(Stage::Plan, agent_run(Some("m1/p1"), None));
     let mut ctx = RowCtx::default();
-    ctx.away[1] = true;
-    assert!(ctx.away(Stage::Plan));
+    ctx.next_in[stage_index(Stage::Plan)].agent = crate::feature::run::Agent::Unreachable;
     let row = |f: &Feature| row_action(f, PanelRow::Stage(Stage::Plan), ctx);
     assert_eq!(row(&f), None);
     assert_eq!(agent_button(&f, Stage::Plan, ctx), None);

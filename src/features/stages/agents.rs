@@ -41,7 +41,7 @@ use crate::{
         fix_round::FixPhase,
         graph, layout, plan_review,
         review_import::FindingState,
-        run::{Agent, Next, Phase},
+        run::{Next, Phase},
         store, verify,
         watch::{AgentWatch, Presence, REST, STABLE, Seen, Work},
     },
@@ -2113,28 +2113,6 @@ impl crate::flow::engine::Engine {
 }
 
 impl crate::flow::engine::Engine {
-    /// Whether `run`'s agent is there, as the live pane lists say.
-    pub(crate) fn stage_agent(&self, project: &str, run: &StageRun) -> Agent {
-        if run
-            .pane
-            .as_deref()
-            .is_some_and(|p| self.pane_out_of_reach(p))
-        {
-            return Agent::Unreachable;
-        }
-        match run
-            .pane
-            .as_deref()
-            .is_some_and(|p| self.pane_there(project, p))
-        {
-            true => Agent::Here,
-            false if run.starting.is_some() => Agent::Starting,
-            false => Agent::Gone,
-        }
-    }
-}
-
-impl crate::flow::engine::Engine {
     /// Switch the effort of `run`'s agent in pane `pane` to the one asked of
     /// it, before its prompt goes (the agent lines' thread keeps them in
     /// order): for an agent that takes none as it starts (OpenCode), in a
@@ -2690,9 +2668,15 @@ impl crate::flow::engine::Engine {
         let Some(feature) = self.feature(project, slug).cloned() else {
             return;
         };
-        let Some(run) = feature.runs.get(&stage).filter(|r| r.unsent()).cloned() else {
-            return self.show_warning(format!("{}'s prompt was sent already", stage.label()));
+        let Some(run) = feature.runs.get(&stage).cloned() else {
+            return;
         };
+        // As its page asks now (ADR 0004).
+        let at = self.next_in(&feature, stage);
+        match run.next(at.agent, at.locked, crate::features::rows::gate_doc(stage)) {
+            Next::SendPrompt => {}
+            next => return self.say_next(project, slug, stage, next),
+        }
         if feature.status != Status::Open {
             let title = &feature.title;
             return self.show_warning(format!("\u{201c}{title}\u{201d} isn't open"));
@@ -2816,6 +2800,66 @@ impl crate::flow::engine::Engine {
     }
 }
 
+/// What a press on `stage`'s agent says when its page offers `next` now,
+/// not what was pressed, and how loud; `machine`: the machine its agent is
+/// on, by name.
+pub(crate) fn next_words(
+    stage: Stage,
+    next: Next,
+    machine: &str,
+) -> (crate::ui::toast::Level, String) {
+    use crate::ui::toast::Level;
+    let label = stage.label();
+    let warn = |text: String| (Level::Warning, text);
+    match next {
+        Next::SendPrompt => warn(format!(
+            "{label}'s prompt waits in its tab: Send prompt sends it"
+        )),
+        Next::Continue => warn(format!(
+            "{label}'s agent stopped at a milestone: Continue lets it go on"
+        )),
+        Next::OpenDoc => warn(format!("{label}'s file waits for you to read it")),
+        Next::OpenBlocked => warn(format!(
+            "{label}'s agent is blocked: its build log says why"
+        )),
+        Next::Show => (Level::Info, format!("{label}'s agent is running")),
+        Next::Resume => warn(format!(
+            "{label}'s agent's tab is closed: Resume agent takes up its chat again"
+        )),
+        Next::Start => warn(format!(
+            "{label}'s agent's tab is closed: Start agent starts it again"
+        )),
+        Next::Starting => (
+            Level::Info,
+            format!("{label}'s agent is still starting on {machine}"),
+        ),
+        Next::Unreachable => warn(format!(
+            "{machine} can't be reached: {label}'s agent is still there"
+        )),
+    }
+}
+
+impl crate::flow::engine::Engine {
+    /// Tell why a press on `stage`'s agent of feature `slug` didn't go, its
+    /// page offering `next` now (`next_words`); its tab shown, if that is
+    /// what it offers.
+    pub(crate) fn say_next(&mut self, project: &str, slug: &str, stage: Stage, next: Next) {
+        let run = self.feature(project, slug).and_then(|f| f.runs.get(&stage));
+        let pane = run.and_then(|r| r.pane.clone());
+        let id = run.and_then(|r| r.machine.clone());
+        let machine = match (id, next) {
+            (Some(id), _) => self.machine_name(&id),
+            (None, Next::Starting) => "another machine".to_owned(),
+            (None, _) => "Its machine".to_owned(),
+        };
+        if let (Next::Show, Some(pane)) = (next, pane) {
+            self.focus_agent(&agents::AgentKey::Herdr(pane));
+        }
+        let (level, text) = next_words(stage, next, &machine);
+        self.toast_with(text, level, None);
+    }
+}
+
 impl crate::flow::engine::Engine {
     /// `start_stage_agent`, past asking.
     pub(crate) fn start_stage_agent_now(
@@ -2832,12 +2876,14 @@ impl crate::flow::engine::Engine {
             return self.show_warning(format!("No agent runs {} yet", stage.label()));
         }
         if self.starting_on_machine(project, slug, stage) {
-            let name = (feature.runs.get(&stage).and_then(|r| r.machine.as_deref()))
-                .map_or_else(|| "another machine".to_owned(), |id| self.machine_name(id));
-            return self.show_notice(format!(
-                "{}'s agent is still starting on {name}",
-                stage.label()
-            ));
+            return self.say_next(project, slug, stage, Next::Starting);
+        }
+        // As its page asks now (ADR 0004). No agent, held prompt or fresh,
+        // starts beside one out of reach or on its way up.
+        let at = self.next_in(feature, stage);
+        let way = (feature.runs.get(&stage)).and_then(|r| r.to_agent(at.agent, at.locked));
+        if let Some(next @ (Next::Starting | Next::Unreachable)) = way {
+            return self.say_next(project, slug, stage, next);
         }
         let last = (!fresh).then(|| feature.runs.get(&stage)).flatten();
         // Before `startable`: a fresh Build agent for fixes waits while Build
@@ -2856,23 +2902,11 @@ impl crate::flow::engine::Engine {
         let pane = feature.runs.get(&stage).and_then(|r| r.pane.clone());
         // The first agent gets a failed setup run again, like a fresh one.
         let first = !feature.runs.contains_key(&stage);
-        let way = last.and_then(|r| r.to_agent(self.stage_agent(project, r), false));
-        if way == Some(Next::Show)
-            && let Some(pane) = pane.clone()
-        {
-            return self.focus_agent(&agents::AgentKey::Herdr(pane));
-        }
-        if way == Some(Next::Resume) {
-            return self.resume_stage_agent(project, slug, stage);
-        }
-        // Out of reach, not gone: a new agent would work beside it.
-        if way == Some(Next::Unreachable) {
-            let id = last.and_then(|r| r.machine.as_deref());
-            let name = id.map_or_else(|| "Its machine".to_owned(), |id| self.machine_name(id));
-            return self.show_warning(format!(
-                "{name} can't be reached: {}'s agent is still there",
-                stage.label()
-            ));
+        // A fresh agent replaces the one there, or gone.
+        match way {
+            Some(Next::Show) if !fresh => return self.say_next(project, slug, stage, Next::Show),
+            Some(Next::Resume) if !fresh => return self.resume_stage_agent(project, slug, stage),
+            _ => {}
         }
         if self.lacks_repository(project, slug, stage) {
             return;
@@ -2906,21 +2940,23 @@ impl crate::flow::engine::Engine {
         if self.lacks_repository(project, slug, stage) {
             return;
         }
-        let Some(run) = feature.runs.get(&stage).filter(|r| r.resumes()) else {
+        let Some(run) = feature.runs.get(&stage) else {
             return self.show_warning(format!("{} has no chat to resume", stage.label()));
         };
-        // As the page asks: its tab back since the page was drawn only shows
-        // it, and a lock keeps its chat from going on.
-        let locked = self.chat_locked_now(&feature, stage);
-        match run.to_agent(self.stage_agent(project, run), locked) {
+        // As its page asks now (ADR 0004): its tab back only shows it, and
+        // a locked chat of the stage the feature is at gives way to a new
+        // agent, as its page offers.
+        let at = self.next_in(&feature, stage);
+        match run.to_agent(at.agent, at.locked) {
             Some(Next::Resume) => {}
-            Some(Next::Show) => {
-                if let Some(pane) = run.pane.clone() {
-                    return self.focus_agent(&agents::AgentKey::Herdr(pane));
-                }
+            Some(next @ (Next::Show | Next::Starting | Next::Unreachable)) => {
+                return self.say_next(project, slug, stage, next);
             }
-            Some(Next::Starting) => {
-                return self.show_notice(format!("{}'s agent is still starting", stage.label()));
+            Some(Next::Start) | None if feature.current() == Some(stage) => {
+                return self.start_stage_agent_now(project, slug, stage, false);
+            }
+            _ if !run.resumes() => {
+                return self.show_warning(format!("{} has no chat to resume", stage.label()));
             }
             _ => {
                 let why = self.stage_lock_warning(project, slug, stage);

@@ -217,16 +217,18 @@ impl crate::flow::engine::Engine {
     }
 }
 
-impl crate::flow::engine::Engine {
-    /// Whether `stage`'s chat of `feature` is locked, as its page says
-    /// (`chat_locked`), read from what is on disk now.
-    pub(crate) fn chat_locked_now(&self, feature: &Feature, stage: Stage) -> bool {
-        let (project, slug) = (&feature.project, &feature.slug);
-        let dirty = (self.feature_reading(project, slug)).is_some_and(|r| !r.dirty.is_empty());
-        let author = authors_stage(feature, stage).is_some();
-        !(stage == Stage::Build && dirty)
-            && (author || self.stage_locked_by(project, slug, stage).is_some())
-    }
+/// Whether `stage`'s chat of `feature` is kept from going on: a later stage
+/// locks it by the files `written` says are there, or a pull request's
+/// author did the stage. A Build agent that left changes not committed
+/// (`dirty`) goes on: committing them changes nothing reviewed.
+pub(crate) fn chat_locked(
+    feature: &Feature,
+    stage: Stage,
+    written: impl Fn(Stage) -> bool,
+    dirty: bool,
+) -> bool {
+    let author = authors_stage(feature, stage).is_some();
+    !(stage == Stage::Build && dirty) && (author || feature.locked_by(stage, written).is_some())
 }
 
 impl crate::flow::view::View {
