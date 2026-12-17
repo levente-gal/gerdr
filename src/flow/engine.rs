@@ -91,7 +91,8 @@ pub trait Herdr: Send {
 
 /// What the flow wants of the desktops: to tell the user something, or show
 /// an agent. A desktop running the flow does it once its event is through
-/// (`Gerdr::engine_said`).
+/// (`Gerdr::engine_said`). Each says whom it is for (`Effect::audience`) and
+/// what it tells the user (`Effect::words`).
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Effect {
@@ -396,31 +397,62 @@ pub enum Effect {
 }
 
 impl Effect {
-    /// Whether it is for the eyes of the user who asked, and nothing else:
-    /// it goes back to a web client's command (`Daemon::command`), as it
-    /// shows or asks something and changes nothing. The rest (panes to close
-    /// or type to, a desktop's tabs and pages, notifications) is done as if
-    /// no one had asked.
-    pub fn for_caller(&self) -> bool {
-        matches!(
-            self,
-            Self::Say { .. }
-                | Self::Ask(_)
-                | Self::AskShip { .. }
-                | Self::Shipped { .. }
-                | Self::ShipFailed { .. }
-                | Self::ReviewPosted { .. }
-                | Self::StartFailed { .. }
-                | Self::Focus(_)
-                | Self::CursorToCurrent { .. }
-                | Self::ShowStagePage { .. }
-                | Self::ShowBuildAgent { .. }
-                | Self::ShowMachinePane(_)
-                | Self::DropToasts(_)
-                | Self::DropToastsSaying(_)
-                | Self::SeededMade { .. }
-                | Self::IssueRead { .. }
-        )
+    /// Who does it (see `Audience`). A match with no catch-all: a new
+    /// effect says whom it is for here, and nowhere else.
+    pub fn audience(&self) -> Audience {
+        use Alone::{Daemon, Dropped, Waits};
+        let runner = |eyes, alone| Audience::Runner { eyes, alone };
+        match self {
+            Self::Save { .. } | Self::Gone { .. } => Audience::Daemon,
+            Self::LeftHere { .. }
+            | Self::TakeEnded { .. }
+            | Self::EndStarting { .. }
+            | Self::StartingRekeyed { .. }
+            | Self::StartingRenamed { .. }
+            | Self::StartingMade { .. }
+            | Self::RefreshGit
+            | Self::ReviewRetitled { .. }
+            | Self::Doc { done: false, .. }
+            | Self::CodeComments { .. } => Audience::EveryDesktop,
+            Self::Say { .. } => runner(true, Waits),
+            Self::Ask(_)
+            | Self::AskShip { .. }
+            | Self::Shipped { .. }
+            | Self::ShipFailed { .. }
+            | Self::ReviewPosted { .. }
+            | Self::StartFailed { .. }
+            | Self::Focus(_)
+            | Self::CursorToCurrent { .. }
+            | Self::ShowStagePage { .. }
+            | Self::ShowBuildAgent { .. }
+            | Self::ShowMachinePane(_)
+            | Self::DropToasts(_)
+            | Self::DropToastsSaying(_)
+            | Self::SeededMade { .. }
+            | Self::IssueRead { .. } => runner(true, Dropped),
+            Self::Notify { .. }
+            | Self::ClosePane(_)
+            | Self::Drive { .. }
+            | Self::RemoveAfterShip { .. }
+            | Self::RemoveFeature { .. } => runner(false, Daemon),
+            Self::FeatureRemoved { .. } | Self::DropRepos { .. } => runner(false, Waits),
+            Self::Chat { .. }
+            | Self::CloseDoneDocs { .. }
+            | Self::CheckCards
+            | Self::FindingsChanged { .. }
+            | Self::FixPlanDone { .. }
+            | Self::CommentsBack { .. }
+            | Self::Doc { done: true, .. }
+            | Self::FindingsSent { .. }
+            | Self::ForgetDocs { .. }
+            | Self::DiffChanged { .. }
+            | Self::CloseFeatureTabs { .. }
+            | Self::SquashDraft { .. }
+            | Self::SelectRepo { .. }
+            | Self::OpenReview { .. }
+            | Self::WorktreesBack { .. }
+            | Self::OpenStarting { .. } => runner(false, Dropped),
+        }
     }
 
     /// What it tells the user, as a toast says it: a web page shows it
@@ -496,23 +528,33 @@ impl Effect {
             | Self::TakeEnded { .. } => None,
         }
     }
+}
 
-    /// Whether every desktop does it, not only the one running the flow.
-    pub fn to_every_desktop(&self) -> bool {
-        matches!(
-            self,
-            Self::LeftHere { .. }
-                | Self::TakeEnded { .. }
-                | Self::EndStarting { .. }
-                | Self::StartingRekeyed { .. }
-                | Self::StartingRenamed { .. }
-                | Self::StartingMade { .. }
-                | Self::RefreshGit
-                | Self::ReviewRetitled { .. }
-                | Self::Doc { done: false, .. }
-                | Self::CodeComments { .. }
-        )
-    }
+/// Who does an effect (`Effect::audience`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Audience {
+    /// The daemon, as the flow's one writer: a save, a record gone.
+    Daemon,
+    /// Every desktop, not only the one running the flow.
+    EveryDesktop,
+    /// The desktop running the flow of its project. With `eyes` it is for
+    /// the eyes of the user who asked, and nothing else: it goes back to a
+    /// web client's command (`Daemon::command`), as it shows or asks
+    /// something and changes nothing. `alone` says what becomes of it with
+    /// no such desktop.
+    Runner { eyes: bool, alone: Alone },
+}
+
+/// What becomes of an effect for the desktop running the flow, with none
+/// running it (`Daemon::route`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Alone {
+    /// The daemon does it itself (`Daemon::alone`).
+    Daemon,
+    /// It waits for a desktop: the user wasn't there.
+    Waits,
+    /// It is for eyes on it now, and goes.
+    Dropped,
 }
 
 /// What an effect tells the user (`Effect::words`).
@@ -3113,23 +3155,25 @@ mod tests {
         ]
     }
 
-    /// Each effect is for whom the table says, and a web page shows what
-    /// it says. With no runner, what is done is `Daemon::route`'s for now.
+    /// Each effect is for whom the table says, and tells the user what it
+    /// says.
     #[test]
     fn every_effect_says_whom_once() {
-        for (effect, whom, _alone, level) in every_effect() {
-            let got = if matches!(effect, Effect::Save { .. } | Effect::Gone { .. }) {
-                "daemon"
-            } else if effect.to_every_desktop() {
-                "every"
-            } else if effect.for_caller() {
-                "eyes"
-            } else {
-                "runner"
+        for (effect, whom, alone, level) in every_effect() {
+            let got = match effect.audience() {
+                Audience::Daemon => ("daemon", ""),
+                Audience::EveryDesktop => ("every", ""),
+                Audience::Runner { eyes, alone } => (
+                    if eyes { "eyes" } else { "runner" },
+                    match alone {
+                        Alone::Daemon => "daemon",
+                        Alone::Waits => "waits",
+                        Alone::Dropped => "dropped",
+                    },
+                ),
             };
-            assert_eq!(got, whom, "{effect:?}");
-            let said = crate::phone::said_json(effect.clone());
-            let said = said.map(|v| v["level"].as_str().unwrap_or_default().to_owned());
+            assert_eq!(got, (whom, alone), "{effect:?}");
+            let said = effect.words().map(|w| format!("{:?}", w.level).to_lowercase());
             assert_eq!(said.as_deref(), level, "{effect:?}");
         }
     }
