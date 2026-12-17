@@ -500,11 +500,9 @@ impl Gerdr {
             PanelOutcome::RerunResearch(_) => {
                 self.press_planned(&project, &slug, &outcome, "");
             }
-            PanelOutcome::StopResearch(id) => {
-                let act = crate::flow::Act::StopResearch { id };
-                if let Some(why) = self.flow_act::<Option<String>>(&project, &slug, act) {
-                    self.show_warning(why);
-                }
+            // Asked first, as its agent's work ends (checklist C2).
+            PanelOutcome::StopResearch(_) => {
+                self.press_planned(&project, &slug, &outcome, "");
             }
             PanelOutcome::Findings => {
                 let first = self
