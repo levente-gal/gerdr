@@ -458,14 +458,8 @@ impl Gerdr {
     /// comments are deleted and its review closed; the agent shows only if
     /// it waits for its prompt (`show_build_agent`). A refusal keeps them all.
     pub(crate) fn make_fixes_now(&mut self, project: &str, slug: &str) {
-        if let Some(why) = self.fixes_refusal(project, slug) {
-            return self.show_warning(why);
-        }
-        if self.flow_act::<bool>(project, slug, crate::flow::Act::MakeFixes) {
-            self.doc_done(project, slug, DocFile::FixPlan);
-            self.close_done_doc_tabs(project, slug, |file| file == DocFile::FixPlan);
-            self.show_build_agent(project, slug);
-        }
+        let make = crate::features::PanelOutcome::MakeFixes;
+        self.press_planned(project, slug, &make, "");
     }
 
     /// See `View::fixes_refusal`.

@@ -171,6 +171,19 @@ impl Gerdr {
                     self.close_feature_diff(false);
                 }
             }
+            HereStep::SaveReview => self.feature_save_review(),
+            HereStep::DocDone(file) => self.doc_done(project, slug, file),
+            HereStep::CloseDocTabs(file) => self.close_done_doc_tabs(project, slug, |f| f == file),
+            HereStep::ShowBuildAgent => self.show_build_agent(project, slug),
+            HereStep::Undo { text, act } => {
+                let undo = crate::ui::menu::MenuAction::FlowAct {
+                    project: project.to_owned(),
+                    slug: slug.to_owned(),
+                    act,
+                };
+                let level = crate::ui::toast::Level::Success;
+                self.toast_with(text, level, Some(("Undo".to_owned(), undo)));
+            }
         }
         true
     }

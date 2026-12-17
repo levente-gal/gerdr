@@ -36,20 +36,6 @@ impl Gerdr {
         self.start_fixes(project, slug, again);
     }
 
-    /// Send the fixes of feature `slug`'s last round, over, once more: its
-    /// boxes in the build log are unticked, so it is over only once the agent
-    /// ticks each again. The user asks for it by its name, with nothing new
-    /// to send from where the feature is.
-    pub(crate) fn resend_fixes(&mut self, project: &str, slug: &str) {
-        let again = crate::flow::Act::FixesGo {
-            go: Go::Again,
-            fresh: None,
-        };
-        if self.flow_act::<bool>(project, slug, again) {
-            self.show_build_agent(project, slug);
-        }
-    }
-
     /// The user picked the agent of the fixes of feature `slug`'s plan
     /// (`ask_fixes_agent`): a fresh one or the one that planned them
     /// (`fresh`), and they go as `go` says without asking again.

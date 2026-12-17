@@ -386,24 +386,15 @@ impl Gerdr {
     /// with the comments they left in its diff; they are sent then, and the
     /// next review checks them.
     pub fn send_findings(&mut self, project: &str, slug: &str) {
-        // A toast's button can come while the open diff has comments unsaved.
-        self.feature_save_review();
-        self.flow_act::<()>(
-            project,
-            slug,
-            crate::flow::Act::FindingsGo { unplanned: false },
-        );
+        let send = crate::features::PanelOutcome::SendFixes;
+        self.press_planned(project, slug, &send, "");
     }
 
     /// The same with no fix plan: the Build agent makes the fixes at once,
     /// what the user wrote with them as written.
     pub fn make_finding_fixes(&mut self, project: &str, slug: &str) {
-        self.feature_save_review();
-        self.flow_act::<()>(
-            project,
-            slug,
-            crate::flow::Act::FindingsGo { unplanned: true },
-        );
+        let make = crate::features::PanelOutcome::MakeFindingFixes;
+        self.press_planned(project, slug, &make, "");
     }
 
     /// Feature `slug`'s findings went to its Build agent: from its diff,

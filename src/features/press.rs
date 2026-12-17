@@ -70,6 +70,20 @@ pub enum HereStep {
     PickedNotice(Stage),
     /// Forget Code review's diff and close it: its stage started over.
     ForgetCodeReview,
+    /// Save the comments of the feature's open diff, for its findings to
+    /// go with them.
+    SaveReview,
+    /// Done with `file`: its comments deleted, its review closed.
+    DocDone(DocFile),
+    /// Close the tabs of `file`.
+    CloseDocTabs(DocFile),
+    /// Show the Build agent's tab if it waits for its prompt.
+    ShowBuildAgent,
+    /// Say `text`, with an Undo button sending `act`.
+    Undo {
+        text: String,
+        act: Box<crate::flow::Act>,
+    },
 }
 
 /// What a client sees that the flow daemon's view doesn't say.
@@ -148,7 +162,7 @@ pub(crate) fn press(
     sees: &dyn Sees,
 ) -> Plan {
     let press = decide(view, projects, project, slug, outcome, text, sees);
-    let (before, after) = here_steps(outcome, &press);
+    let (before, after) = here_steps(outcome, &press, view.feature(project, slug));
     Plan {
         press,
         before,
@@ -156,8 +170,17 @@ pub(crate) fn press(
     }
 }
 
-/// What a desktop does before and after `press` of `outcome`.
-fn here_steps(outcome: &PanelOutcome, press: &Press) -> (Vec<HereStep>, Vec<HereStep>) {
+/// What a desktop does before and after `press` of `outcome` on `feature`.
+fn here_steps(
+    outcome: &PanelOutcome,
+    press: &Press,
+    feature: Option<&Feature>,
+) -> (Vec<HereStep>, Vec<HereStep>) {
+    let before = match outcome {
+        // A toast's button can come while the open diff has comments unsaved.
+        PanelOutcome::SendFixes | PanelOutcome::MakeFindingFixes => vec![HereStep::SaveReview],
+        _ => Vec::new(),
+    };
     let after = match outcome {
         // A pick that restarts nothing says what it does to the one open.
         PanelOutcome::PickAgent(stage, _)
@@ -168,9 +191,34 @@ fn here_steps(outcome: &PanelOutcome, press: &Press) -> (Vec<HereStep>, Vec<Here
             vec![HereStep::PickedNotice(*stage)]
         }
         PanelOutcome::StartOver(Stage::CodeReview) => vec![HereStep::ForgetCodeReview],
+        PanelOutcome::ResendFixes => vec![HereStep::ShowBuildAgent],
+        PanelOutcome::SkipCheck {
+            repo,
+            command,
+            skip,
+        } => {
+            let Some(feature) = feature else {
+                return (before, Vec::new());
+            };
+            let back = crate::features::own_checks::skip_change(feature, repo, command, !skip);
+            let text = match skip {
+                true => "Skipped for this feature; it applies from the next run",
+                false => "No longer skipped; it applies from the next run",
+            };
+            vec![HereStep::Undo {
+                text: text.to_owned(),
+                act: Box::new(crate::flow::Act::Record { change: back }),
+            }]
+        }
+        // The plan is done with.
+        PanelOutcome::MakeFixes => vec![
+            HereStep::DocDone(DocFile::FixPlan),
+            HereStep::CloseDocTabs(DocFile::FixPlan),
+            HereStep::ShowBuildAgent,
+        ],
         _ => Vec::new(),
     };
-    (Vec::new(), after)
+    (before, after)
 }
 
 /// What a web client does for `outcome` pressed on feature `slug`'s

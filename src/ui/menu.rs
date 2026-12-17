@@ -338,6 +338,12 @@ pub enum MenuAction {
     },
     /// Undo a change of the checks only one feature runs, or skips.
     RestoreOwnChecks(Box<crate::features::own_checks::Before>),
+    /// Send `act` to feature `slug` (a press plan's Undo, `HereStep::Undo`).
+    FlowAct {
+        project: String,
+        slug: String,
+        act: Box<crate::flow::Act>,
+    },
     /// Run the command of a row of the project settings panel.
     RunSetting(crate::projects::settings_panel::Item),
     /// Open the project's settings at its commands, for feature `slug` if

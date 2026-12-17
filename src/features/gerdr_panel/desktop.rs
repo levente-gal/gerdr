@@ -500,11 +500,9 @@ impl Gerdr {
                 None => {}
             },
             PanelOutcome::ShowCheck(index) => self.show_check(&project, &slug, index),
-            PanelOutcome::SkipCheck {
-                repo,
-                command,
-                skip,
-            } => self.set_check_skipped(&project, &slug, &repo, &command, skip),
+            PanelOutcome::SkipCheck { .. } => {
+                self.press_planned(&project, &slug, &outcome, "");
+            }
             PanelOutcome::Evidence => self.open_evidence(&project, &slug),
             PanelOutcome::Decisions => {
                 self.open_doc_tab(&project, &slug, DocFile::Decisions);
@@ -517,7 +515,9 @@ impl Gerdr {
             PanelOutcome::OpenResearch(id) => {
                 self.open_doc_tab(&project, &slug, DocFile::Research(id));
             }
-            PanelOutcome::RerunResearch(id) => self.rerun_research(&project, &slug, id),
+            PanelOutcome::RerunResearch(_) => {
+                self.press_planned(&project, &slug, &outcome, "");
+            }
             PanelOutcome::StopResearch(id) => {
                 let act = crate::flow::Act::StopResearch { id };
                 if let Some(why) = self.flow_act::<Option<String>>(&project, &slug, act) {
@@ -530,12 +530,14 @@ impl Gerdr {
                     .and_then(|f| Some(f.review.as_ref()?.first_open()?.id.clone()));
                 self.open_feature_diff(&project, &slug, first.as_deref());
             }
-            PanelOutcome::SendFixes => self.send_findings(&project, &slug),
-            PanelOutcome::MakeFindingFixes => self.make_finding_fixes(&project, &slug),
+            PanelOutcome::SendFixes | PanelOutcome::MakeFindingFixes => {
+                self.press_planned(&project, &slug, &outcome, "");
+            }
             PanelOutcome::FixAllFindings => self.fix_all_findings(&project, &slug),
             PanelOutcome::ReviewFixPlan => self.open_doc_tab(&project, &slug, DocFile::FixPlan),
-            PanelOutcome::MakeFixes => self.make_fixes_now(&project, &slug),
-            PanelOutcome::ResendFixes => self.resend_fixes(&project, &slug),
+            PanelOutcome::MakeFixes | PanelOutcome::ResendFixes => {
+                self.press_planned(&project, &slug, &outcome, "");
+            }
             PanelOutcome::OpenRoundPlan(n) => self.open_round_plan(&project, &slug, n),
             PanelOutcome::RoundDiff(n) => self.open_round_diff(&project, &slug, n),
             PanelOutcome::PlanChanges => self.open_doc_tab(&project, &slug, DocFile::PlanChanges),
