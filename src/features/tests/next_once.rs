@@ -30,14 +30,11 @@ fn engine_with(phase: &Phase, agent: Agent, locked: bool) -> Engine {
         ..agent_run(None, None)
     };
     let mut engine = Engine::new(Box::new(Fake::default()));
+    let mut panes = crate::features::Panes::default();
     match agent {
         Agent::Here => {
             run.pane = Some("p1".into());
-            let panes = crate::features::Panes {
-                here: ["p1".to_owned()].into(),
-                ..Default::default()
-            };
-            engine.view.mirror.panes.insert("p".into(), panes);
+            panes.here.insert("p1".into());
         }
         // Its tab closed, and not forgotten yet.
         Agent::Gone => run.pane = Some("p1".into()),
@@ -50,6 +47,7 @@ fn engine_with(phase: &Phase, agent: Agent, locked: bool) -> Engine {
             run.start_sent("m1".into(), 0, false);
         }
     }
+    engine.view.mirror.panes.insert("p".into(), panes);
     f.runs.insert(STAGE, run);
     assert_eq!(f.current(), Some(STAGE));
     engine.view.features.all.insert("p".into(), vec![f]);
@@ -193,4 +191,16 @@ fn a_closed_tab_not_forgotten_is_resumed_not_shown() {
         "{said:?}"
     );
     assert!(!shown);
+}
+
+/// Before its project's panes are listed, as just after a start, its tab
+/// counts as there: the page shows it, and no press resumes its chat
+/// beside it.
+#[test]
+fn a_tab_counts_as_there_until_its_panes_are_listed() {
+    let mut engine = engine_with(&Phase::Work { nudged: false }, Agent::Gone, false);
+    engine.view.mirror.panes.clear();
+    assert_eq!(page(&engine).0, Some(PanelOutcome::ShowAgent(STAGE)));
+    let (said, shown) = pressed(&mut engine, Act::Resume { stage: STAGE });
+    assert_eq!((said, shown), told(&engine, Next::Show));
 }
