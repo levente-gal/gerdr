@@ -1123,7 +1123,7 @@ pub(crate) fn new_review_chips(
     let fresh = Feature {
         kind: feature::Kind::PrReview(Vec::new()),
         marks: (Stage::ALL.into_iter())
-            .filter(|s| !feature::pr::STAGES.contains(s))
+            .filter(|s| *s < feature::pr::REVIEW_FROM)
             .map(|s| (s, mark.clone()))
             .collect(),
         ..Feature::default()

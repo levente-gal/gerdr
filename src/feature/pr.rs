@@ -3,8 +3,8 @@
 //! (`layout::create_pr`), in `<root>/.features/pr-<n>/`. It is born with
 //! Discover, Plan, Plan review, Build and Verify marked by "pull request",
 //! as its author did those and its CI verifies it, Build and Verify on the
-//! code of its head; its review goes through the stages from AI review on
-//! (`STAGES`). Its brief is the pull
+//! code of its head; its review starts at AI review (`REVIEW_FROM`). Code
+//! changed here goes through Verify here (`STAGES`, ADR 0031). Its brief is the pull
 //! request's title and description (`brief`), so the stages that read one
 //! (an agent's prompt, Manual test's criteria) read that.
 //!
@@ -26,10 +26,12 @@ use super::{
     layout::{Created, Root},
 };
 
-/// The stages a pull request's review goes through, in order.
-/// Verify isn't one: the pull request's CI verifies it, and one whose
-/// required checks failed isn't reviewed (`ci_refusal`).
-pub const STAGES: [Stage; 4] = [
+/// The stages a pull request's review goes through, in order. Verify is
+/// marked when it is made: the pull request's CI verifies its head, and one
+/// whose required checks failed isn't reviewed (`ci_refusal`). Code changed
+/// here comes back to it, its checks run here (`Feature::invalidate`).
+pub const STAGES: [Stage; 5] = [
+    Stage::Verify,
     Stage::AiReview,
     Stage::CodeReview,
     Stage::ManualTest,
@@ -38,6 +40,10 @@ pub const STAGES: [Stage; 4] = [
 
 /// Who marked the stages its author did.
 pub const BY: &str = "pull request";
+
+/// The stage its review starts at: those before are marked by `BY` when it
+/// is made, and again when GitHub moves its head (`Feature::head_moved`).
+pub const REVIEW_FROM: Stage = Stage::AiReview;
 
 /// What `gh pr view` is asked for.
 const FIELDS: &str = "number,title,body,author,baseRefName,headRefName,headRefOid,\
@@ -333,6 +339,36 @@ impl Feature {
     // be pushed). Per repository once mixed reviews matter.
     pub fn posts_review(&self) -> bool {
         self.pulls().iter().any(|p| !p.works_here())
+    }
+
+    /// Whether `stage` of a pull request's review is its author's and its
+    /// CI's: marked when the review was made, never done here. Verify is
+    /// done here too where fixes are made here (ADR 0031).
+    pub fn authors(&self, stage: Stage) -> bool {
+        self.pull().is_some()
+            && stage < REVIEW_FROM
+            && (stage != Stage::Verify || self.posts_review())
+    }
+
+    /// Whether its Verify mark is its pull request's CI's, not checks run
+    /// here: as the review was made, or since GitHub moved its head.
+    pub fn verified_by_ci(&self) -> bool {
+        self.pull().is_some() && (self.marks.get(&Stage::Verify)).is_some_and(|m| m.by == BY)
+    }
+
+    /// GitHub moved its head, and its worktree to it: its author built that
+    /// code and its CI verifies it, so the stages before `REVIEW_FROM` are
+    /// marked by `BY` again, for the next reading to bind (`invalidate`).
+    pub fn head_moved(&mut self, now: u64) {
+        for stage in (Stage::ALL.into_iter()).filter(|s| s.bound() && *s < REVIEW_FROM) {
+            let mark = Mark {
+                at: now,
+                by: BY.to_owned(),
+                note: String::new(),
+                patch: None,
+            };
+            self.marks.insert(stage, mark);
+        }
     }
 
     /// Its pull requests worked on here whose repository's head, as
@@ -1031,9 +1067,9 @@ fn listed_pulls(listed: Vec<ListView>, me: &str) -> Vec<OpenPull> {
 }
 
 /// The record of the review of `details` in project `project`, its folder
-/// `created` in `root`, made at `now`. The stages before `STAGES` are
+/// `created` in `root`, made at `now`. The stages before `REVIEW_FROM` are
 /// marked done by `BY`, the bound ones on `patch`: the code's patch-id
-/// once read (none leaves Build's mark for the first reading to bind, see
+/// once read (none leaves their marks for the first reading to bind, see
 /// `Feature::invalidate`).
 pub fn record(
     project: &str,
@@ -1044,7 +1080,7 @@ pub fn record(
     now: u64,
 ) -> Feature {
     let marks = (Stage::ALL.into_iter())
-        .filter(|s| !STAGES.contains(s))
+        .filter(|s| *s < REVIEW_FROM)
         .map(|stage| {
             let mark = Mark {
                 at: now,
@@ -1343,9 +1379,8 @@ mod tests {
         assert_eq!(title(&d), "#12 Fix login");
     }
 
-    #[test]
-    fn record_starts_at_ai_review() {
-        let d = details_of(view("bob", false), "github.com", "o/r", "ann");
+    /// The record of the review of `d` made on code `patch`, if read.
+    fn review_of(d: &Details, patch: Option<&str>) -> Feature {
         let root = Root {
             path: PathBuf::from("/r"),
             multi: false,
@@ -1367,7 +1402,46 @@ mod tests {
             ignores: Vec::new(),
             links: Vec::new(),
         };
-        let mut f = record("p", &root, created, std::slice::from_ref(&d), Some("p1"), 5);
+        record("p", &root, created, std::slice::from_ref(d), patch, 5)
+    }
+
+    #[test]
+    fn code_changed_here_goes_through_verify() {
+        // The user's own: its fixes are made here.
+        let d = details_of(view("ann", false), "github.com", "o/r", "ann");
+        let mut f = review_of(&d, Some("p1"));
+        assert_eq!(f.current(), Some(Stage::AiReview));
+        assert!(f.verified_by_ci());
+        assert!(f.authors(Stage::Build) && !f.authors(Stage::Verify));
+        assert_eq!(f.locked_by(Stage::Build, |_| false), Some(REVIEW_FROM));
+        f.tick(6, "you", Some("p1"));
+        // Its fixes land: Verify runs here on them, Build its author's still.
+        assert_eq!(f.invalidate("p2", 7), Some(Stage::Verify));
+        assert_eq!(f.current(), Some(Stage::Verify));
+        assert_eq!(f.marks[&Stage::Build].patch.as_deref(), Some("p2"));
+        assert!(!f.verified_by_ci());
+        f.tick(8, "gerdr", Some("p2"));
+        assert!(!f.verified_by_ci());
+        assert_eq!(f.current(), Some(Stage::AiReview));
+        // GitHub moves its head: its CI's again, the review goes over it.
+        f.tick(9, "you", Some("p2"));
+        f.head_moved(10);
+        assert!(f.verified_by_ci());
+        assert_eq!(f.invalidate("p3", 11), Some(Stage::AiReview));
+        assert_eq!(f.marks[&Stage::Verify].patch.as_deref(), Some("p3"));
+        assert_eq!(f.marks[&Stage::Verify].by, BY);
+        assert_eq!(f.stale("p3"), None);
+        // Made before its code could be read: the first reading is its CI's.
+        let mut unread = review_of(&d, None);
+        assert_eq!(unread.invalidate("p1", 6), Some(Stage::AiReview));
+        assert_eq!(unread.marks[&Stage::Verify].patch.as_deref(), Some("p1"));
+        assert!(unread.verified_by_ci());
+    }
+
+    #[test]
+    fn record_starts_at_ai_review() {
+        let d = details_of(view("bob", false), "github.com", "o/r", "ann");
+        let mut f = review_of(&d, Some("p1"));
         assert_eq!(f.slug, "pr-12");
         assert_eq!(f.branch(), "gerdr/pr-12");
         assert_eq!(f.current(), Some(Stage::AiReview));
@@ -1375,6 +1449,9 @@ mod tests {
         assert_eq!(f.marks[&Stage::Build].patch.as_deref(), Some("p1"));
         assert_eq!(f.marks[&Stage::Verify].patch.as_deref(), Some("p1"));
         assert_eq!(f.marks[&Stage::Plan].patch, None);
+        // Someone else's, fixed on GitHub: Verify is its CI's alone.
+        assert!(f.authors(Stage::Verify));
+        assert_eq!(f.locked_by(Stage::Verify, |_| false), Some(REVIEW_FROM));
         // New code: its author built it and its CI verifies it, so only the
         // review goes again.
         f.tick(6, "you", Some("p1"));

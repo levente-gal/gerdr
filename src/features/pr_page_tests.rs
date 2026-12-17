@@ -219,6 +219,9 @@ fn with_checks(f: &mut Feature, states: &[crate::github::ci::CiState]) {
 fn its_ci_is_its_verify_shown_on_ship_and_its_card() {
     use crate::github::ci::CiState::{Failed, Passed, Running};
     let mut f = review();
+    if let Some(mark) = f.marks.get_mut(&Stage::Verify) {
+        mark.by = crate::feature::pr::BY.into();
+    }
     let ctx = RowCtx {
         on_head: true,
         ..RowCtx::default()
@@ -237,6 +240,12 @@ fn its_ci_is_its_verify_shown_on_ship_and_its_card() {
     with_checks(&mut f, &[Passed, Failed]);
     assert!(pr_ci_failed(&f));
     assert_eq!(verify(&f), NodeMark::Failed);
+    // Verified here since its code changed here: its own checks say.
+    let mut here = f.clone();
+    if let Some(mark) = here.marks.get_mut(&Stage::Verify) {
+        mark.by = "gerdr".into();
+    }
+    assert_eq!(verify(&here), NodeMark::Done);
     let sections = ci_sections(&f, ctx, &[]);
     assert!(matches!(&sections[0], PageSection::Lines { label, lines }
         if label == "GitHub checks" && lines[1].text == "job 1: failed"));

@@ -2699,7 +2699,8 @@ fn discover_and_plan_list_their_drafts_as_cards() {
 }
 
 /// A pull request's review has its recap on Ship too: the stages it went
-/// through, from AI review on, and no summary, as its text is the user's.
+/// through, from AI review on, Verify once run here, and no summary, as its
+/// text is the user's.
 #[test]
 fn a_review_recaps_its_own_stages_on_ship() {
     let mut f = feature("pr-12", vec![repo("api", true)], Stage::ALL.len() - 1);
@@ -2710,15 +2711,26 @@ fn a_review_recaps_its_own_stages_on_ship() {
         ..Default::default()
     }]);
     let state = PanelState::default();
-    let page = stage_page(&f, Stage::Ship, &state, &[], 2_060);
-    let Some(PageSection::Recap(recap)) =
-        (page.sections.iter()).find(|s| matches!(s, PageSection::Recap(_)))
-    else {
-        panic!("no recap: {:?}", page.sections);
+    let names = |f: &Feature| {
+        let page = stage_page(f, Stage::Ship, &state, &[], 2_060);
+        let Some(PageSection::Recap(recap)) =
+            (page.sections.iter()).find(|s| matches!(s, PageSection::Recap(_)))
+        else {
+            panic!("no recap: {:?}", page.sections);
+        };
+        assert!(recap.summary.is_empty() && recap.summary_note.is_none());
+        let names: Vec<String> = recap.stages.iter().map(|(n, _)| n.clone()).collect();
+        names
     };
-    let names: Vec<&str> = recap.stages.iter().map(|(n, _)| n.as_str()).collect();
-    assert_eq!(names, ["AI review", "Code review", "Manual test"]);
-    assert!(recap.summary.is_empty() && recap.summary_note.is_none());
+    assert_eq!(
+        names(&f),
+        ["Verify", "AI review", "Code review", "Manual test"]
+    );
+    // Its CI's Verify wasn't run here.
+    if let Some(mark) = f.marks.get_mut(&Stage::Verify) {
+        mark.by = feature::pr::BY.into();
+    }
+    assert_eq!(names(&f), ["AI review", "Code review", "Manual test"]);
 }
 
 #[test]
@@ -3452,7 +3464,10 @@ fn the_phones_page_and_card_come_from_the_flow_view() {
     }
     let mut keys = Vec::new();
     keyed(&offer, &mut keys);
-    assert!(keys.contains(&("Restart".into(), "Ctrl+R".into())), "{keys:?}");
+    assert!(
+        keys.contains(&("Restart".into(), "Ctrl+R".into())),
+        "{keys:?}"
+    );
     // Ctrl+Shift+T is the browser's: no key a page never gets.
     assert!(keys.iter().all(|(_, k)| k != "Ctrl+Shift+T"), "{keys:?}");
     // Another page is asked by its place, and a feature none has, refused.

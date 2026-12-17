@@ -510,7 +510,7 @@ fn make_review(
     // reading to bind them.
     match feature::patch::read(&feature) {
         Ok(reading) => {
-            for (stage, mark) in feature.marks.range_mut(..pr::STAGES[0]) {
+            for (stage, mark) in feature.marks.range_mut(..pr::REVIEW_FROM) {
                 if stage.bound() {
                     mark.patch = Some(reading.patch.clone());
                 }

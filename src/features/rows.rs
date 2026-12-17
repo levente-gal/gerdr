@@ -1933,9 +1933,14 @@ pub(super) fn recap_card(feature: &Feature, state: &PanelState, now: u64) -> chr
     ));
     let mut stages = Vec::new();
     let mut since = feature.created;
-    // Those it went through: a review's before Verify were marked, not run.
+    // Those it went through: a review's marked by its pull request (its
+    // CI's Verify) weren't run here.
     for stage in (feature.stages().iter().copied()).filter(|s| *s != Stage::Ship) {
-        let Some(mark) = feature.marks.get(&stage) else {
+        let Some(mark) = feature
+            .marks
+            .get(&stage)
+            .filter(|m| m.by != feature::pr::BY)
+        else {
             continue;
         };
         let mut said = Vec::new();

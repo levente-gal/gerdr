@@ -232,8 +232,11 @@ changes in a repository the feature doesn't touch, or when a check changed
 the code. A failure stops the feature at Verify. **Plan fixes** sends the
 failures to [fixes](#fixes).
 
-A pull request under review has no Verify: its CI is its Verify (ADR
-0012). One whose required checks failed (all of its checks, when its
+A pull request under review starts with Verify done: its CI is its
+Verify (ADR 0012). Code changed here goes back to Verify, its checks run
+here, when its fixes are made here: the user's own pull request, or
+someone else's with Alt+W on. With no checks set it passes at once. Then
+AI review goes over the new code (ADR 0031). One whose required checks failed (all of its checks, when its
 repository requires none) isn't reviewed: the review dialog shows each
 pull request's CI mark and refuses it, and so do adding it to a review,
 updating a review to its new head, reopening a review's Ship and Approve.

@@ -130,6 +130,8 @@ impl crate::flow::engine::Engine {
                 if done.is_empty() {
                     return json!(done);
                 }
+                // GitHub's head: its author's and its CI's again, not ours to verify.
+                f.head_moved(now);
                 json!(done)
             }
             PrChange::Finish => {

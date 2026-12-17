@@ -611,10 +611,11 @@ pub(super) fn node_mark(
     if let Some(back) = at_work.filter(|_| stage == Stage::Build) {
         return back.node().0;
     }
-    // A pull request's CI is its Verify: done, it fails as GitHub's checks do.
+    // A pull request's CI is its Verify until code changes here: done, it
+    // fails as GitHub's checks do. Then the checks run here say.
     // shortcut: every check counts here, not only the required ones the
     // gates read; read those in the watch if the two disagree in use.
-    if stage == Stage::Verify && pr_ci_failed(feature) {
+    if stage == Stage::Verify && feature.verified_by_ci() && pr_ci_failed(feature) {
         return NodeMark::Failed;
     }
     let turned = turned_back(feature, ctx);

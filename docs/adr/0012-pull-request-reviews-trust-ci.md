@@ -1,5 +1,7 @@
 # 0012: A pull request's review trusts its CI: no Verify, and failed checks refuse it
 
+Status: accepted. Amended by ADR 0031: code changed here goes through Verify here, where fixes are made here.
+
 ## Context
 
 A pull request's review went through Verify first (`pr::STAGES`). At the head reviewed, GitHub's checks stood in for gerdr's own; once code changed here, the project's checks ran locally. That doubled what CI already does, needed the pull request's code set up to run here, and held a review at Verify while it waited. A pull request whose CI failed could still be picked, reviewed and approved.
