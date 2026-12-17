@@ -382,23 +382,7 @@ impl Gerdr {
     /// Mark feature `slug`'s current stage done, as its page's Ctrl+Enter
     /// does: a file approved, a stage bound to its output read first.
     pub(crate) fn tick_current(&mut self, project: &str, slug: &str) {
-        match self.feature(project, slug).and_then(Feature::tick_step) {
-            Some(TickStep::ReadAndTick(stage)) => {
-                self.flow_act::<()>(project, slug, crate::flow::Act::ReadAndTick { stage })
-            }
-            Some(TickStep::Approve(stage)) => {
-                self.flow_act::<bool>(project, slug, crate::flow::Act::Approve { stage });
-            }
-            Some(TickStep::Tick) => {
-                let act = crate::flow::Act::Tick {
-                    patch: None,
-                    by: "you".into(),
-                };
-                self.flow_act::<()>(project, slug, act);
-                self.probe_feature(project, slug);
-            }
-            None => self.show_warning("Nothing left to mark done".into()),
-        }
+        self.press_planned(project, slug, &PanelOutcome::Tick, "");
     }
 
     /// Do what the feature panel asked.
