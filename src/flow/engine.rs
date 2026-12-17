@@ -1832,6 +1832,70 @@ mod tests {
         dir
     }
 
+    /// Feature `a` of project `p`, with `done` stages done.
+    fn at_stage(done: usize) -> Feature {
+        let mut f = crate::features::fixtures::feature("a", Vec::new(), done);
+        f.project = "p".into();
+        f
+    }
+
+    #[test]
+    fn the_flow_tick_forgets_a_done_stages_tab_once_it_stays_gone() {
+        use crate::feature::{agents::StageRun, run::Phase, watch::STABLE};
+        let (mut engine, _) = engine(&root("idle-tab"));
+        let mut f = at_stage(2);
+        let done = StageRun {
+            pane: Some("p1".into()),
+            phase: Phase::Gate { at: 1 },
+            ..StageRun::default()
+        };
+        f.runs.insert(Stage::Discover, done);
+        engine.view.features.all.insert("p".into(), vec![f]);
+        let pane = |e: &Engine| {
+            e.feature("p", "a").unwrap().runs[&Stage::Discover]
+                .pane
+                .clone()
+        };
+        let t0 = std::time::Instant::now();
+        engine.flow_tick("p", t0);
+        assert_eq!(
+            pane(&engine).as_deref(),
+            Some("p1"),
+            "herdr may only be coming back"
+        );
+        engine.flow_tick("p", t0 + STABLE);
+        assert_eq!(pane(&engine), None);
+    }
+
+    #[test]
+    fn builds_watch_goes_to_its_fix_round_and_back_to_the_stage() {
+        use crate::feature::{agents::StageRun, fix_round::FixPhase, watch::Work};
+        let (mut engine, _) = engine(&root("fix-hand-off"));
+        let mut f = at_stage(3);
+        let build = StageRun {
+            pane: Some("p1".into()),
+            n: 1,
+            ..StageRun::default()
+        };
+        f.runs.insert(Stage::Build, build);
+        let f = crate::features::fixtures::in_round(f, Stage::Verify, FixPhase::Fixing);
+        engine.view.features.all.insert("p".into(), vec![f]);
+        let key = ("p".to_owned(), "a".to_owned(), Stage::Build);
+        let work = |e: &Engine| e.watching.watch(&key).map(|w| w.agent.work());
+        let t0 = std::time::Instant::now();
+        engine.flow_tick("p", t0);
+        assert_eq!(
+            work(&engine),
+            Some(Work::Fixes),
+            "the round has the Build agent"
+        );
+        // The round is over: the stage watch has it again, afresh.
+        engine.feature_mut("p", "a").unwrap().fix_round = None;
+        engine.forget_fix_watch("p", "a");
+        engine.flow_tick("p", t0 + std::time::Duration::from_secs(1));
+        assert_eq!(work(&engine), Some(Work::Stage));
+    }
+
     #[test]
     fn a_removal_refused_leaves_the_features_panes_open() {
         let root = root("removal-refused");
