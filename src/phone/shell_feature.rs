@@ -101,7 +101,7 @@ fn starting(st: &Value) -> Markup {
         div.buttons {
             @for a in list(&st["acts"]) {
                 @let a = text(a);
-                button.quiet-press.primary[a == "Retry" || a == "Continue"] data-press=(a) { (a) }
+                button.primary[a == "Retry" || a == "Continue"] data-press=(a) { (a) }
             }
         }
     }
@@ -271,9 +271,9 @@ fn stage_menu(f: &Value) -> Markup {
 }
 
 /// A button of gerdr's page, pressed by what it does (`feature.js`). One
-/// that asks for text opens a field first; a quick one presses with no
-/// confirm. One off with a reason looks off but presses, as on the desktop:
-/// gerdr says what is left.
+/// that asks for text opens a field first; any other asks only what its
+/// press plan asks. One off with a reason looks off but presses, as on the
+/// desktop: gerdr says what is left.
 fn button(b: &Value, cls: &str) -> Markup {
     let label = text(&b["label"]);
     let asks = b["asks"].as_str();
@@ -282,7 +282,6 @@ fn button(b: &Value, cls: &str) -> Markup {
     let classes = [
         (b["primary"] == true).then_some("primary"),
         b["tone"].as_str(),
-        (b["quick"] == true || held).then_some("quiet-press"),
         held.then_some("held"),
         (!cls.is_empty()).then_some(cls),
     ];
@@ -753,7 +752,7 @@ fn ship(x: &Value) -> Markup {
                 @for st in list(&x["steps"]) {
                     li.done[st["done"] == true].off[st["off"] == true] {
                         @if let Some(id) = st["id"].as_str() {
-                            button.tick.box.quiet-press data-press=(id) role="checkbox"
+                            button.tick.box data-press=(id) role="checkbox"
                                 aria-checked=(if st["ticked"] == true { "true" } else { "false" })
                                 aria-label=(text(&st["label"])) { @if st["ticked"] == true { "✓" } }
                         } @else {
@@ -1052,7 +1051,7 @@ mod tests {
         assert!(asks.contains("Send back…"), "{asks}");
         let held = button(&json!({ "id": "Pass", "label": "Mark passed", "off": true, "why": "2 left" }), "");
         let held = held.into_string();
-        assert!(held.contains(r#"class="quiet-press held""#), "{held}");
+        assert!(held.contains(r#"class="held""#), "{held}");
         assert!(held.contains(r#"title="2 left" aria-disabled="true""#), "{held}");
         assert!(!held.contains("disabled>"), "{held}");
         let off = button(&json!({ "id": "X", "label": "X", "off": true }), "").into_string();

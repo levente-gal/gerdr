@@ -73,7 +73,6 @@ impl PhoneButton {
             "off": self.off,
             "why": self.why,
             "tone": self.tone,
-            "quick": self.outcome.facts().phone.quick(),
             "asks": self.asks,
             "value": self.value,
             "key": self.key.and_then(crate::keys::web_chord),
@@ -1491,10 +1490,6 @@ mod tests {
         outcome.facts().phone != Phone::Hidden && outcome.facts().phone.asks().is_none()
     }
 
-    fn phone_quick(outcome: &PanelOutcome) -> bool {
-        outcome.facts().phone.quick()
-    }
-
     fn phone_asks(outcome: &PanelOutcome) -> Option<&'static str> {
         outcome.facts().phone.asks()
     }
@@ -1539,12 +1534,6 @@ mod tests {
         assert!(html.contains("&amp;"), "{html}");
         // A check's or a criterion's card is no item's.
         assert_eq!(item_detail(&feature, "npm test"), None);
-    }
-
-    #[test]
-    fn a_running_research_is_stopped_after_asking() {
-        assert!(phone_quick(&PanelOutcome::StopResearch(1)));
-        assert_eq!(phone_asks(&PanelOutcome::StopResearch(1)), None);
     }
 
     #[test]
@@ -1595,8 +1584,6 @@ mod tests {
         assert!(phone_may(&PanelOutcome::PlanFixes));
         assert!(!phone_may(&PanelOutcome::OpenDoc(Stage::Plan)));
         assert!(!phone_may(&PanelOutcome::ShowAgent(Stage::Build)));
-        // Ship asks with the web view's own sheet, at once.
-        assert!(phone_quick(&PanelOutcome::Ship));
         assert!(!phone_may(&PanelOutcome::TakeOver));
         assert!(!phone_may(&PanelOutcome::Remove));
         assert!(!phone_may(&PanelOutcome::OwnChecks));
@@ -1611,20 +1598,11 @@ mod tests {
             "s1-1".into(),
             ItemAct::OpenCode
         )));
-        // Criteria are marked from the phone, at once; what went wrong is asked.
-        let pass = PanelOutcome::Manual(Manual::Toggle(0));
-        assert!(phone_may(&pass) && phone_quick(&pass));
+        // Criteria are marked from the phone; what went wrong is asked.
+        assert!(phone_may(&PanelOutcome::Manual(Manual::Toggle(0))));
         assert!(phone_may(&PanelOutcome::Manual(Manual::MarkPassed)));
-        assert!(!phone_quick(&PanelOutcome::Manual(Manual::MarkPassed)));
         assert!(phone_asks(&PanelOutcome::Manual(Manual::EditComment(0))).is_some());
         assert!(phone_asks(&PanelOutcome::Manual(Manual::Write(0))).is_some());
-        // Picks press at once; Start over is confirmed by gerdr alone.
-        assert!(phone_quick(&PanelOutcome::PickAgent(
-            Stage::Plan,
-            "Codex".into()
-        )));
-        assert!(phone_quick(&PanelOutcome::StartOver(Stage::Build)));
-        assert!(!phone_quick(&PanelOutcome::RunChecks));
     }
 
     #[test]

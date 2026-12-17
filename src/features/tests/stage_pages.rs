@@ -3979,7 +3979,6 @@ fn a_browsers_ship_sheet_sends_what_the_desktops_does() {
             .is_err()
     );
     // A page's Ship and Push base are the browser's to press.
-    assert!(PanelOutcome::Ship.facts().phone.quick());
     let push_base = PanelOutcome::PushBase("api".into());
     assert_ne!(
         push_base.facts().phone,
