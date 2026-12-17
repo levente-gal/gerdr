@@ -363,9 +363,6 @@ pub struct FeatureJobs {
     pub(crate) graphify_told: bool,
     /// Where the features' work off the thread sends what came of it.
     pub(crate) done: Option<channel::Sender<Done>>,
-    /// The stage agents being watched (see `feature_agents`).
-    pub(crate) agents:
-        BTreeMap<crate::features::stages::agents::WatchKey, crate::features::stages::agents::Watch>,
     /// Those being taken over from another machine, by project and slug.
     pub(crate) taking: BTreeMap<(String, String), crate::machines::lease::Taking>,
     /// This gerdr's features another machine was told it can have, until it has.

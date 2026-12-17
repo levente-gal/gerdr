@@ -168,9 +168,7 @@ impl crate::flow::engine::Engine {
     /// round: a fresh one when it had other work.
     fn fix_watch(&mut self, project: &str, slug: &str, work: Work) -> &mut Watch {
         let now = Instant::now();
-        let watch = (self.jobs.agents)
-            .entry(build_key(project, slug))
-            .or_insert_with(|| Watch::for_work(work, now));
+        let watch = self.watching.entry(build_key(project, slug));
         if watch.agent.work() != work {
             *watch = Watch::for_work(work, now);
         }
@@ -181,15 +179,15 @@ impl crate::flow::engine::Engine {
     /// round, or the round is over: its watch starts again.
     pub(crate) fn forget_fix_watch(&mut self, project: &str, slug: &str) {
         let key = build_key(project, slug);
-        if (self.jobs.agents.get(&key)).is_some_and(|w| w.agent.work() != Work::Stage) {
-            self.jobs.agents.remove(&key);
+        if (self.watching.watch(&key)).is_some_and(|w| w.agent.work() != Work::Stage) {
+            self.watching.start_over(&key);
         }
     }
 
     /// Whether feature `slug`'s Build agent makes a round's fixes and its
     /// code wasn't read since it rested: Verify's checks wait for it.
     pub(crate) fn fixing(&self, project: &str, slug: &str) -> bool {
-        (self.jobs.agents.get(&build_key(project, slug)))
+        (self.watching.watch(&build_key(project, slug)))
             .is_some_and(|w| w.agent.work() == Work::Fixes && !w.probed)
     }
 
@@ -1464,7 +1462,7 @@ impl crate::flow::engine::Engine {
         // Its pane gone for good, the run forgets it, so Build's card and its
         // buttons see it gone too: the stage watch leaves it to the round.
         let key = build_key(project, slug);
-        let gone = (self.jobs.agents.get(&key))
+        let gone = (self.watching.watch(&key))
             .is_some_and(|w| w.agent.work() != Work::Stage && w.agent.gone(now));
         if gone && run.is_some_and(|r| r.live()) {
             self.forget_pane(project, slug, Stage::Build);

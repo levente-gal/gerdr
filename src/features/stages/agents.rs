@@ -224,7 +224,7 @@ pub(crate) struct WatchView {
 /// What's left of `watch` once its agent stops waiting for its prompt: a
 /// fresh Build agent's log still says where it went on from until it ticks
 /// more (see `Watch::went_on`). Nothing else is worth keeping.
-fn after_waiting(watch: Watch) -> Option<Watch> {
+pub(crate) fn after_waiting(watch: Watch) -> Option<Watch> {
     watch.went_on.map(|went_on| Watch {
         went_on: Some(went_on),
         ..Watch::of(watch.n)
@@ -236,7 +236,7 @@ pub(crate) type WatchKey = (String, String, Stage);
 
 /// The stage's file as the watch found it.
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum File {
+pub(crate) enum File {
     Absent,
     /// Written before the run started: not its work.
     Old,
@@ -274,7 +274,7 @@ impl File {
 
 /// What the watch makes of a run.
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum Verdict {
+pub(crate) enum Verdict {
     Wait,
     /// Done with a good file (this stamp).
     Ready(Stamp),
@@ -297,16 +297,16 @@ enum Verdict {
 
 /// What a run was asked, as `judge` needs it.
 #[derive(Clone, Copy, Debug, Default)]
-struct Asked {
+pub(crate) struct Asked {
     /// A chat: its file comes when the user and it agree, not as it rests.
-    chat: bool,
+    pub(crate) chat: bool,
     /// It was told once already that its file isn't right.
-    nudged: bool,
+    pub(crate) nudged: bool,
 }
 
 /// Judge a run: `status` is herdr's for its pane (`None`: herdr doesn't
 /// list it), `alive` whether its pane is still there.
-fn judge(
+pub(crate) fn judge(
     watch: &mut Watch,
     status: Option<AgentStatus>,
     alive: bool,
@@ -376,7 +376,7 @@ fn judge(
 /// Whether the agent taking on conflicts `r`, its files in data dir `data`,
 /// is through: planning, its plan or questions are written; resolving, its
 /// questions are, or every merge is committed (`took_in`).
-fn conflicts_done(r: &feature::Resolving, data: &Path, took_in: bool) -> bool {
+pub(crate) fn conflicts_done(r: &feature::Resolving, data: &Path, took_in: bool) -> bool {
     let written = if r.planning {
         r.plan(data).exists()
     } else {
@@ -1731,18 +1731,6 @@ impl crate::flow::engine::Engine {
     }
 }
 
-impl crate::features::FeatureJobs {
-    /// The agent that waited on `stage` of feature `slug` is at work: its
-    /// watch starts again, keeping the milestone it goes on from.
-    pub(crate) fn watch_its_work(&mut self, project: &str, slug: &str, stage: Stage) {
-        let key = (project.to_owned(), slug.to_owned(), stage);
-        match self.agents.remove(&key).and_then(after_waiting) {
-            Some(watch) => self.agents.insert(key, watch),
-            None => None,
-        };
-    }
-}
-
 /// What an own agent is started for, past knowing the feature.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct OwnTask {
@@ -2081,7 +2069,8 @@ impl crate::flow::engine::Engine {
         );
         f.log(feature::now(), what);
         self.save_feature(project, slug);
-        self.jobs.watch_its_work(project, slug, stage);
+        self.watching
+            .watch_its_work((project.to_owned(), slug.to_owned(), stage));
     }
 
     /// gerdr closed tab `pane`, and herdr said so: a run held for its
@@ -2289,120 +2278,81 @@ impl crate::flow::engine::Engine {
         self.show_warning(summary);
     }
 
-    /// Watch the agents taking on shipping features' conflicts like stage
-    /// agents: one that rests with its work not done (no plan or questions
-    /// written; the merge not committed) is told once (`Resolving::nudged`).
-    fn conflicts_agents_tick(&mut self, project: &str) {
-        let Some(all) = self.view.features.all.get(project) else {
+    /// The agent taking on feature `slug`'s conflicts rests with its work not
+    /// done (no plan or questions written; the merge not committed): it is
+    /// told once (`Resolving::nudged`).
+    fn nudge_conflicts_agent(&mut self, project: &str, slug: &str) {
+        let Some(r) = (self.feature(project, slug)).and_then(|f| f.shipping.resolving.clone())
+        else {
             return;
         };
-        let taking: Vec<(String, feature::Resolving)> = (all.iter())
-            .filter_map(|f| {
-                let r = f.shipping.resolving.as_ref()?;
-                (!r.nudged && r.pane.is_some()).then(|| (f.slug.clone(), r.clone()))
-            })
-            .collect();
-        let now = Instant::now();
-        for (slug, r) in taking {
-            let Some(pane) = r.pane.clone() else {
-                continue;
-            };
-            // shortcut: only a local tab is nudged, as one on another
-            // machine would need its own way in; add it if conflicts run there.
-            if crate::machines::work::split_pane(&pane).is_some() {
-                continue;
-            }
-            // Paused: nothing it shows says anything.
-            if self.pane_paused(&pane) {
-                continue;
-            }
-            let (status, alive) =
-                self.agent_key_state(project, &agents::AgentKey::Herdr(pane.clone()));
-            let data = store::dir(None, project, &slug);
-            let found = (self.last_probe(project, &slug))
-                .and_then(|p| p.resolution.clone())
-                .filter(|f| f.at == r.at && f.planning == r.planning);
-            let found = found.as_ref();
-            let done = conflicts_done(&r, &data, found.is_some_and(|f| f.took_in()));
-            let file = if done {
-                File::Good((0, 0))
-            } else {
-                File::Absent
-            };
-            let key = (project.to_owned(), slug.clone(), Stage::Ship);
-            let watch = self.jobs.agents.entry(key).or_default();
-            if watch.n != r.n || watch.after != r.at {
-                *watch = Watch {
-                    n: r.n,
-                    after: r.at,
-                    ..Watch::default()
-                };
-            }
-            if !matches!(
-                judge(watch, status, alive, &file, Asked::default(), now),
-                Verdict::Nudge { .. }
-            ) {
-                continue;
-            }
-            let text = if r.planning {
-                let values = Vars::from([
-                    ("absent".to_owned(), "yes".to_owned()),
-                    (
-                        "artifact.path".to_owned(),
-                        r.plan(&data).display().to_string(),
-                    ),
-                ]);
-                match prompts::render_builtin("nudge", &values) {
-                    Ok(text) => text.trim().to_owned(),
-                    Err(err) => {
-                        tracing::warn!("rendering the nudge: {err}");
-                        continue;
-                    }
+        let Some(pane) = r.pane.clone() else {
+            return;
+        };
+        let data = store::dir(None, project, slug);
+        let found = (self.last_probe(project, slug))
+            .and_then(|p| p.resolution.clone())
+            .filter(|f| f.at == r.at && f.planning == r.planning);
+        let found = found.as_ref();
+        let slug = slug.to_owned();
+        let text = if r.planning {
+            let values = Vars::from([
+                ("absent".to_owned(), "yes".to_owned()),
+                (
+                    "artifact.path".to_owned(),
+                    r.plan(&data).display().to_string(),
+                ),
+            ]);
+            match prompts::render_builtin("nudge", &values) {
+                Ok(text) => text.trim().to_owned(),
+                Err(err) => {
+                    tracing::warn!("rendering the nudge: {err}");
+                    return;
                 }
-            } else {
-                // Those not committed yet, by their worktrees.
-                let left: Vec<String> = (r.repos.iter())
-                    .filter(|t| !found.and_then(|f| f.of(&t.repo)).is_some_and(|f| f.took_in))
-                    .filter_map(|t| self.feature(project, &slug)?.repo(&t.repo))
-                    .map(|repo| repo.worktree.display().to_string())
-                    .collect();
-                format!(
-                    "The merge isn't committed yet in {}. Please resolve what is left and commit \
-                     it, or write what the user must settle to {}.",
-                    left.join(", "),
-                    r.questions(&data).display()
-                )
-            };
-            let done = match r.planning {
-                true => "Conflicts agent nudged: no plan",
-                false => "Conflicts agent nudged: the merge isn't committed",
-            };
-            // Logged once typed, or once it couldn't be.
-            let then = crate::chat::LineFor::Said {
-                log: Some((project.to_owned(), slug.clone())),
-                done: done.to_owned(),
-                failed: "Conflicts agent couldn't be nudged".to_owned(),
-                success: None,
-                doc: None,
-            };
-            let sent = self.type_to_agent(&pane, &text, then);
-            let Some(f) = self.feature_mut(project, &slug) else {
-                continue;
-            };
-            let Some(going) = f.shipping.resolving.as_mut().filter(|g| g.at == r.at) else {
-                continue;
-            };
-            // Once, sent or not: a failure isn't tried again every round.
-            going.nudged = true;
-            if let Err(err) = sent {
-                tracing::warn!("nudging the conflicts agent of {project}/{slug}: {err}");
-                f.log(
-                    feature::now(),
-                    format!("Conflicts agent couldn't be nudged: {err}"),
-                );
             }
-            self.save_feature(project, &slug);
+        } else {
+            // Those not committed yet, by their worktrees.
+            let left: Vec<String> = (r.repos.iter())
+                .filter(|t| !found.and_then(|f| f.of(&t.repo)).is_some_and(|f| f.took_in))
+                .filter_map(|t| self.feature(project, &slug)?.repo(&t.repo))
+                .map(|repo| repo.worktree.display().to_string())
+                .collect();
+            format!(
+                "The merge isn't committed yet in {}. Please resolve what is left and commit \
+                 it, or write what the user must settle to {}.",
+                left.join(", "),
+                r.questions(&data).display()
+            )
+        };
+        let done = match r.planning {
+            true => "Conflicts agent nudged: no plan",
+            false => "Conflicts agent nudged: the merge isn't committed",
+        };
+        // Logged once typed, or once it couldn't be.
+        let then = crate::chat::LineFor::Said {
+            log: Some((project.to_owned(), slug.clone())),
+            done: done.to_owned(),
+            failed: "Conflicts agent couldn't be nudged".to_owned(),
+            success: None,
+            doc: None,
+        };
+        let sent = self.type_to_agent(&pane, &text, then);
+        let Some(f) = self.feature_mut(project, &slug) else {
+            return;
+        };
+        let Some(going) = f.shipping.resolving.as_mut().filter(|g| g.at == r.at) else {
+            return;
+        };
+        // Once, sent or not: a failure isn't tried again every round.
+        going.nudged = true;
+        if let Err(err) = sent {
+            tracing::warn!("nudging the conflicts agent of {project}/{slug}: {err}");
+            f.log(
+                feature::now(),
+                format!("Conflicts agent couldn't be nudged: {err}"),
+            );
         }
+        self.save_feature(project, &slug);
     }
 
     /// `stage` of feature `slug` is done with a good file: its gate waits.
@@ -2491,7 +2441,7 @@ impl crate::flow::engine::Engine {
             let title = feature.title.clone();
             let stamp = path.as_deref().and_then(stamp).unwrap_or_default();
             let key = (project.to_owned(), slug.to_owned(), stage);
-            let watch = self.jobs.agents.entry(key).or_default();
+            let watch = self.watching.entry(key);
             if watch.n != n {
                 *watch = Watch::of(n);
             }
@@ -2522,9 +2472,8 @@ impl crate::flow::engine::Engine {
         // One line in the activity, the toast saying it as every approval's.
         let done = crate::features::done_toast(feature, stage);
         self.save_feature(project, slug);
-        self.jobs
-            .agents
-            .remove(&(project.to_owned(), slug.to_owned(), stage));
+        self.watching
+            .start_over(&(project.to_owned(), slug.to_owned(), stage));
         self.feature_cursor_to_current_of(project, slug);
         self.close_done_docs(project, slug, stage);
         self.drop_doc_comments(project, slug, stage);
@@ -2719,9 +2668,8 @@ impl crate::flow::engine::Engine {
             format!("{} agent's tab opened again: {agent}", stage.label()),
         );
         self.save_feature(project, slug);
-        self.jobs
-            .agents
-            .remove(&(project.to_owned(), slug.to_owned(), stage));
+        self.watching
+            .start_over(&(project.to_owned(), slug.to_owned(), stage));
         self.show_success(sent_text(&agent, stage, model.as_deref()));
     }
 
@@ -2792,7 +2740,8 @@ impl crate::flow::engine::Engine {
         r.started = now;
         f.log(now, format!("{} prompt sent to {agent}", stage.label()));
         self.save_feature(project, slug);
-        self.jobs.watch_its_work(project, slug, stage);
+        self.watching
+            .watch_its_work((project.to_owned(), slug.to_owned(), stage));
         self.show_success(format!("Sent the prompt to {agent}"));
     }
 
@@ -3020,9 +2969,8 @@ impl crate::flow::engine::Engine {
             format!("{} agent resumed: {agent}", stage.label()),
         );
         self.save_feature(project, slug);
-        self.jobs
-            .agents
-            .remove(&(project.to_owned(), slug.to_owned(), stage));
+        self.watching
+            .start_over(&(project.to_owned(), slug.to_owned(), stage));
         self.show_success(format!("Resumed {agent} on {}", stage.label()));
     }
 
@@ -3285,9 +3233,8 @@ impl crate::flow::engine::Engine {
         feature.log(now, what);
         let title = feature.title.clone();
         self.save_feature(project, slug);
-        self.jobs
-            .agents
-            .remove(&(project.to_owned(), slug.to_owned(), stage));
+        self.watching
+            .start_over(&(project.to_owned(), slug.to_owned(), stage));
         if let Some(old) = replaced {
             self.close_machine_pane(&old);
         }
@@ -3377,7 +3324,7 @@ impl crate::flow::engine::Engine {
         let key = (project.to_owned(), slug.to_owned(), stage);
         match sent {
             Ok(()) => {
-                let watch = self.jobs.agents.entry(key).or_default();
+                let watch = self.watching.entry(key);
                 *watch = Watch {
                     n: run.n,
                     after: now,
@@ -3389,7 +3336,7 @@ impl crate::flow::engine::Engine {
                 if alive {
                     tracing::warn!("sending {project}/{slug} back to its agent: {why}");
                 }
-                self.jobs.agents.remove(&key);
+                self.watching.start_over(&key);
                 self.launch_stage_agent(project, slug, stage, &[("comments", comments)]);
             }
         }
@@ -3450,12 +3397,14 @@ impl crate::flow::engine::Engine {
                 features,
                 pane: &|pane| self.pane_seen(project, pane),
                 data: &|slug| store::dir(None, project, slug),
+                probe: &|slug| self.last_probe(project, slug),
                 now,
             },
         );
         self.watching = watching;
         for call in calls {
             match call {
+                Call::ConflictsNudge { slug } => self.nudge_conflicts_agent(project, &slug),
                 Call::Forget { slug, stage } => self.forget_pane(project, &slug, stage),
                 Call::OwnGone { slug, n } => self.own_tab_gone(project, &slug, n),
                 Call::RetroWritten { slug, n, pane, at } => {
@@ -3478,7 +3427,7 @@ impl crate::flow::engine::Engine {
     pub fn flow_tick(&mut self, project: &str, now: Instant) {
         let project = project.to_owned();
         self.fix_rounds_tick(&project);
-        self.conflicts_agents_tick(&project);
+        self.watching_tick(&project, Watches::Conflicts, now);
         self.watching_tick(&project, Watches::Own, now);
         self.watching_tick(&project, Watches::Retro, now);
         self.research_tick(&project, now);
@@ -3489,7 +3438,7 @@ impl crate::flow::engine::Engine {
         // Watches of features closed or gone, or of conflicts no longer
         // taken on (Ship runs no agent of its own), have nothing to watch.
         let open = |slug: &str| (all.iter()).find(|f| f.slug == slug && f.status == Status::Open);
-        (self.jobs.agents).retain(|(p, slug, stage), _| {
+        (self.watching.agents).retain(|(p, slug, stage), _| {
             p != &project
                 || open(slug)
                     .is_some_and(|f| *stage != Stage::Ship || f.shipping.resolving.is_some())
@@ -3519,7 +3468,7 @@ impl crate::flow::engine::Engine {
                 // No work to judge yet, only a tab to lose, unless the user
                 // told it what to do themselves and its file shows it.
                 let alive = self.stage_run_state(&project, &run).1;
-                let watch = self.jobs.agents.entry(key.clone()).or_default();
+                let watch = self.watching.entry(key.clone());
                 if held_tab_gone(watch, alive, now) && run.live() {
                     self.forget_pane(&project, &slug, stage);
                     continue;
@@ -3542,7 +3491,7 @@ impl crate::flow::engine::Engine {
             let (status, alive) = self.stage_run_state(&project, &run);
             // Its agent left its tab, herdr not just missing it for a moment.
             let left = status.is_none() && alive && exited(&run, feature::now());
-            let watch = self.jobs.agents.entry(key.clone()).or_default();
+            let watch = self.watching.entry(key.clone());
             let since = match left {
                 true => *watch.left.get_or_insert(now),
                 false => {
@@ -3582,7 +3531,7 @@ impl crate::flow::engine::Engine {
             if fixing {
                 continue;
             }
-            let watch = self.jobs.agents.entry(key.clone()).or_default();
+            let watch = self.watching.entry(key.clone());
             if watch.n != run.n || watch.agent.work() != Work::Stage {
                 // Seen first now: after a restart, a file there already
                 // stands for the work done. A build log of any age counts:
@@ -3605,7 +3554,7 @@ impl crate::flow::engine::Engine {
                 // What it was told it lacked is its to mend: read anew.
                 watch.check.clear();
             }
-            // By field, not `self.feature`: `watch` holds `self.jobs.agents`.
+            // By field, not `self.feature`: `watch` holds `self.watching`.
             let Some(feature) = (self.view.features.all.get(&project))
                 .and_then(|all| all.iter().find(|f| f.slug == slug))
             else {
@@ -5932,27 +5881,5 @@ mod tests {
         let unlit = [chip("a", false, true), chip("b", false, false)];
         assert_eq!(name(&unlit).as_deref(), Some("b"));
         assert_eq!(next_chip(&[]), None);
-    }
-
-    #[test]
-    fn features_keep_a_waiting_watch_only_with_where_it_went_on() {
-        let mut jobs = crate::features::FeatureJobs::default();
-        let key = ("p".to_owned(), "s".to_owned(), Stage::Build);
-        jobs.watch_its_work("p", "s", Stage::Build);
-        assert!(jobs.agents.is_empty());
-        jobs.agents.insert(key.clone(), Watch::of(3));
-        jobs.watch_its_work("p", "s", Stage::Build);
-        assert!(jobs.agents.is_empty(), "nothing worth keeping");
-        let waiting = worked(Watch {
-            went_on: Some(2),
-            ..Watch::of(3)
-        });
-        jobs.agents.insert(key.clone(), waiting);
-        jobs.watch_its_work("p", "s", Stage::Build);
-        let watch = &jobs.agents[&key];
-        assert_eq!(
-            (watch.n, watch.went_on, watch.agent.worked()),
-            (3, Some(2), false)
-        );
     }
 }

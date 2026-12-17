@@ -1664,7 +1664,7 @@ impl crate::flow::engine::Engine {
             format!("{} agent runs on {name}, in {cwd}", stage.label()),
         );
         self.save_feature(project, slug);
-        self.jobs.agents.remove(&key);
+        self.watching.start_over(&key);
         match kind {
             StartKind::Sent => {
                 // What it asks shows on its card: the screen stays the user's.

@@ -131,7 +131,7 @@ impl crate::flow::engine::Engine {
         if let Some(next) = next {
             feature.forget_run(next);
             let key = (project.to_owned(), slug.to_owned(), next);
-            self.jobs.agents.remove(&key);
+            self.watching.start_over(&key);
         }
         artifacts::forget_approved(&store::dir(None, project, slug), stage);
         self.save_feature(project, slug);
@@ -179,7 +179,7 @@ impl crate::flow::engine::Engine {
         };
         feature.start_over(stage, now);
         let key = (project.to_owned(), slug.to_owned(), stage);
-        self.jobs.agents.remove(&key);
+        self.watching.start_over(&key);
         self.forget_doc_tabs(project, slug, stage);
         self.save_feature(project, slug);
         // The files' names are gerdr's own: what the user needs is that the

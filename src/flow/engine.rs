@@ -608,9 +608,7 @@ impl Engine {
             busy: (jobs.running.busy.iter())
                 .map(|b| (jobs.running.shown(b), started(b)))
                 .collect(),
-            agents: (jobs.agents.iter())
-                .map(|(k, w)| (k.clone(), w.view()))
-                .collect(),
+            agents: self.watching.views(),
             retros: self.watching.retro_stands(),
             verifying: jobs.build.verifying.iter().cloned().collect(),
             pending_verify: jobs.build.pending_verify.iter().cloned().collect(),

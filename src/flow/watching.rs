@@ -8,12 +8,13 @@
 use std::{collections::BTreeMap, path::PathBuf, time::Instant};
 
 use crate::{
+    feature::ship::Probe,
     feature::{
         Feature, Stage, Status, artifacts,
         watch::{AgentWatch, Presence, STABLE, Seen, Work},
     },
     features::retro::{self, RetroAgent},
-    features::stages::agents::stamp,
+    features::stages::agents::{self, Asked, File, Verdict, Watch, WatchKey, WatchView, stamp},
 };
 
 /// What a tick knows of a project: its features, its panes, its files and
@@ -25,6 +26,8 @@ pub(crate) struct Sight<'a> {
     pub(crate) pane: &'a dyn Fn(&str) -> Pane,
     /// A feature's data folder, by slug.
     pub(crate) data: &'a dyn Fn(&str) -> PathBuf,
+    /// What a feature's repositories were last found to be, by slug.
+    pub(crate) probe: &'a dyn Fn(&str) -> Option<&'a Probe>,
     pub(crate) now: Instant,
 }
 
@@ -52,6 +55,8 @@ impl Pane {
 /// are done before the next is looked at.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Watches {
+    /// Agents taking on shipping features' conflicts.
+    Conflicts,
     /// The tabs of the features' own agents.
     Own,
     /// Retro agents.
@@ -65,6 +70,9 @@ pub(crate) enum Watches {
 /// What a watch calls for, in the order it is to be done.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Call {
+    /// The agent taking on feature `slug`'s conflicts rests with its work
+    /// not done: it is told once.
+    ConflictsNudge { slug: String },
     /// Run `stage` of feature `slug` forgets its tab: it is gone.
     Forget { slug: String, stage: Stage },
     /// Own agent `n` of feature `slug` forgets its tab: it is gone.
@@ -95,6 +103,10 @@ pub(crate) enum Call {
 /// Every watched agent and tab, of every project.
 #[derive(Default)]
 pub(crate) struct Watching {
+    /// Each stage run's watch, a fix round's on Build's, and the conflicts
+    /// agent's on Ship's.
+    // shortcut: open to the stage watch's tick until it moves here.
+    pub(crate) agents: BTreeMap<WatchKey, Watch>,
     /// Since when each research agent's tab has looked done or gone, by its
     /// pane: what it means is taken only once it stays so.
     research: BTreeMap<String, Instant>,
@@ -112,6 +124,7 @@ impl Watching {
     /// Look at the watches of `kind` as `sight` sees them: what they call for.
     pub(crate) fn look(&mut self, kind: Watches, sight: &Sight) -> Vec<Call> {
         match kind {
+            Watches::Conflicts => self.look_conflicts(sight),
             Watches::Own => self.look_own(sight),
             Watches::Retro => self.look_retro(sight),
             Watches::Research => self.look_research(sight),
@@ -176,6 +189,100 @@ impl Watching {
             });
         }
         calls
+    }
+
+    /// The agents taking on shipping features' conflicts, watched like stage
+    /// agents: one that rests with its work not done (no plan or questions
+    /// written; the merge not committed) is to be told, once.
+    fn look_conflicts(&mut self, sight: &Sight) -> Vec<Call> {
+        let now = sight.now;
+        let mut calls = Vec::new();
+        for f in sight.features {
+            let Some(r) = (f.shipping.resolving.as_ref()).filter(|r| !r.nudged) else {
+                continue;
+            };
+            let Some(pane) = r.pane.as_deref() else {
+                continue;
+            };
+            // shortcut: only a local tab is nudged, as one on another
+            // machine would need its own way in; add it if conflicts run there.
+            if crate::machines::work::split_pane(pane).is_some() {
+                continue;
+            }
+            let p = (sight.pane)(pane);
+            // Paused: nothing it shows says anything.
+            if p.paused {
+                continue;
+            }
+            let found = ((sight.probe)(&f.slug))
+                .and_then(|p| p.resolution.as_ref())
+                .filter(|found| found.at == r.at && found.planning == r.planning);
+            let done = agents::conflicts_done(
+                r,
+                &(sight.data)(&f.slug),
+                found.is_some_and(|f| f.took_in()),
+            );
+            let file = match done {
+                true => File::Good((0, 0)),
+                false => File::Absent,
+            };
+            let key = (sight.project.to_owned(), f.slug.clone(), Stage::Ship);
+            let watch = self.entry(key);
+            if watch.n != r.n || watch.after != r.at {
+                *watch = Watch::for_work(Work::Stage, now);
+                (watch.n, watch.after) = (r.n, r.at);
+            }
+            let Seen { status, alive } = p.seen;
+            let asked = Asked::default();
+            if matches!(
+                agents::judge(watch, status, alive, &file, asked, now),
+                Verdict::Nudge { .. }
+            ) {
+                let slug = f.slug.clone();
+                calls.push(Call::ConflictsNudge { slug });
+            }
+        }
+        calls
+    }
+
+    /// The watch of `key`, a fresh one if there is none.
+    pub(crate) fn entry(&mut self, key: WatchKey) -> &mut Watch {
+        self.agents.entry(key).or_default()
+    }
+
+    /// The watch of `key`, if there is one.
+    pub(crate) fn watch(&self, key: &WatchKey) -> Option<&Watch> {
+        self.agents.get(key)
+    }
+
+    /// The watch of `key`, to change, if there is one.
+    pub(crate) fn watch_mut(&mut self, key: &WatchKey) -> Option<&mut Watch> {
+        self.agents.get_mut(key)
+    }
+
+    /// Watch `key` as `watch` from here on.
+    pub(crate) fn fresh(&mut self, key: WatchKey, watch: Watch) {
+        self.agents.insert(key, watch);
+    }
+
+    /// Drop the watch of `key`: the next look starts it over.
+    pub(crate) fn start_over(&mut self, key: &WatchKey) {
+        self.agents.remove(key);
+    }
+
+    /// The agent that waited for its prompt on `key` is at work: its watch
+    /// starts again, keeping the milestone it goes on from.
+    pub(crate) fn watch_its_work(&mut self, key: WatchKey) {
+        if let Some(watch) = self.agents.remove(&key).and_then(agents::after_waiting) {
+            self.agents.insert(key, watch);
+        }
+    }
+
+    /// What each watch shows, for the desktops.
+    pub(crate) fn views(&self) -> Vec<(WatchKey, WatchView)> {
+        (self.agents.iter())
+            .map(|(k, w)| (k.clone(), w.view()))
+            .collect()
     }
 
     /// What the running research agents of the features at Discover came
@@ -367,6 +474,7 @@ mod tests {
             features,
             pane: &|_| pane,
             data: &|slug| data.join(slug),
+            probe: &|_| None,
             now,
         };
         w.look(kind, &sight)
@@ -501,6 +609,53 @@ mod tests {
             pane: Some("r1".into()),
         };
         assert_eq!(look(at(AgentStatus::Done), t1 + SETTLE), [lost, answered]);
+    }
+
+    #[test]
+    fn a_conflicts_agent_resting_with_no_plan_is_nudged_once() {
+        let mut f = feature("a", vec![repo("api", true)], 1);
+        f.shipping.resolving = Some(crate::feature::Resolving {
+            at: 1,
+            repos: Vec::new(),
+            agent: "claude".into(),
+            pane: Some("c1".into()),
+            n: 7,
+            planning: true,
+            nudged: false,
+        });
+        let fs = [f.clone()];
+        let mut w = Watching::default();
+        let t0 = Instant::now();
+        let mut look = |fs: &[Feature], pane, now| look(&mut w, Watches::Conflicts, fs, pane, now);
+        assert!(look(&fs, at(AgentStatus::Working), t0).is_empty());
+        let t1 = t0 + Duration::from_secs(1);
+        assert!(look(&fs, at(AgentStatus::Idle), t1).is_empty());
+        let nudge = Call::ConflictsNudge { slug: "a".into() };
+        assert_eq!(look(&fs, at(AgentStatus::Idle), t1 + REST), [nudge]);
+        // Nudged, it is left alone; a local tab only, and not one paused.
+        f.shipping.resolving.as_mut().unwrap().nudged = true;
+        assert!(look(&[f.clone()], at(AgentStatus::Idle), t1 + REST + REST).is_empty());
+    }
+
+    #[test]
+    fn a_waiting_watch_keeps_only_where_it_went_on_once_its_agent_works() {
+        let mut w = Watching::default();
+        let key = ("p".to_owned(), "s".to_owned(), Stage::Build);
+        w.watch_its_work(key.clone());
+        assert!(w.watch(&key).is_none());
+        w.fresh(key.clone(), Watch::of(3));
+        w.watch_its_work(key.clone());
+        assert!(w.watch(&key).is_none(), "nothing worth keeping");
+        let mut waiting = Watch::of(3);
+        waiting.went_on = Some(2);
+        waiting.agent.set_worked();
+        w.fresh(key.clone(), waiting);
+        w.watch_its_work(key.clone());
+        let watch = w.watch(&key).unwrap();
+        assert_eq!(
+            (watch.n, watch.went_on, watch.agent.worked()),
+            (3, Some(2), false)
+        );
     }
 
     #[test]
