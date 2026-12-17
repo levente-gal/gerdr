@@ -11,7 +11,7 @@ use crate::{
     feature::{
         filing::Progress,
         proposals,
-        watch::{AgentWatch, Look, REST, Seen, Work},
+        watch::{Look, REST, Work},
     },
     projects::Retro,
 };
@@ -66,16 +66,6 @@ pub(crate) fn judge(look: &Look, wrote: bool) -> RetroAgent {
         _ if !look.resting() && wrote && look.still >= Work::Retro.quiet() => RetroAgent::Written,
         _ => RetroAgent::Writing,
     }
-}
-
-/// What gerdr keeps of a retro agent while it watches it; not saved.
-#[derive(Clone, Debug)]
-pub(crate) struct RetroWatch {
-    agent: AgentWatch,
-    /// How it stood when last looked at.
-    pub(crate) stands: RetroAgent,
-    /// When its retro was written, as last looked at.
-    written: Option<u64>,
 }
 
 /// `feature`'s retro agent whose tab is there: the newest.
@@ -246,79 +236,37 @@ impl crate::flow::engine::Engine {
 }
 
 impl crate::flow::engine::Engine {
-    /// Look at each retro agent of `project` (`judge`), one paused or on a
-    /// machine out of reach staying as it was, and tell the user once each
-    /// time one has rested with its retro written anew: noted, with a
-    /// Review button.
-    pub(crate) fn retro_agents_tick(&mut self, project: &str) {
-        let Some(all) = self.view.features.all.get(project) else {
+    /// Retro agent `n` of feature `slug`, in tab `pane`, rested with its
+    /// retro written anew at `at`: noted, and the user told, with a Review
+    /// button.
+    pub(crate) fn retro_written(
+        &mut self,
+        project: &str,
+        slug: &str,
+        n: u32,
+        pane: String,
+        at: u64,
+    ) {
+        let now = feature::now();
+        let Some(f) = self.feature_mut(project, slug) else {
             return;
         };
-        let live: Vec<(String, u32, String, u64, Option<u64>)> = (all.iter())
-            .filter(|f| f.writer.is_none())
-            .filter_map(|f| {
-                let own = live_retro(f)?;
-                Some((
-                    f.slug.clone(),
-                    own.n,
-                    own.pane.clone()?,
-                    own.started,
-                    own.written,
-                ))
-            })
-            .collect();
-        // A retro agent whose tab is gone has nothing to watch.
-        (self.jobs.retros).retain(|(p, slug, n), _| {
-            p != project || live.iter().any(|(s, m, ..)| s == slug && m == n)
+        let Some(own) = f.own_agents.iter_mut().find(|a| a.n == n) else {
+            return;
+        };
+        own.written = Some(at);
+        f.log(now, "Retro written".to_owned());
+        let title = f.title.clone();
+        self.save_feature(project, slug);
+        let summary = format!("Retro of \u{201c}{title}\u{201d} is ready for review");
+        self.notify_feature(project, slug, Some(pane), &summary);
+        let review = crate::flow::button::Button::Open(crate::flow::button::Target::Doc {
+            project: project.to_owned(),
+            slug: slug.to_owned(),
+            file: DocFile::Retro,
         });
-        let now = Instant::now();
-        for (slug, n, pane, started, told) in live {
-            if self.pane_out_of_reach(&pane) || self.pane_paused(&pane) {
-                continue;
-            }
-            let (status, alive) =
-                self.agent_key_state(project, &crate::agents::AgentKey::Herdr(pane.clone()));
-            let written = written_at(&store::dir(None, project, &slug)).filter(|at| *at >= started);
-            let watch = (self.jobs.retros)
-                .entry((project.to_owned(), slug.clone(), n))
-                .or_insert_with(|| RetroWatch {
-                    agent: AgentWatch::new(Work::Retro, now),
-                    stands: RetroAgent::Writing,
-                    written,
-                });
-            if watch.written != written {
-                watch.written = written;
-                watch.agent.touched(now);
-            }
-            let look = watch.agent.look(Seen { status, alive }, now);
-            watch.stands = judge(&look, written.is_some());
-            let Some(at) = written.filter(|_| watch.stands == RetroAgent::Written) else {
-                continue;
-            };
-            if told.is_some_and(|told| told >= at) {
-                continue;
-            }
-            let now = feature::now();
-            let Some(f) = self.feature_mut(project, &slug) else {
-                continue;
-            };
-            let Some(own) = f.own_agents.iter_mut().find(|a| a.n == n) else {
-                continue;
-            };
-            own.written = Some(at);
-            f.log(now, "Retro written".to_owned());
-            let title = f.title.clone();
-            self.save_feature(project, &slug);
-            let summary = format!("Retro of \u{201c}{title}\u{201d} is ready for review");
-            self.notify_feature(project, &slug, Some(pane), &summary);
-            let review = crate::flow::button::Button::Open(crate::flow::button::Target::Doc {
-                project: project.to_owned(),
-                slug: slug.clone(),
-                file: DocFile::Retro,
-            });
-            let button = Some(("Review".into(), review));
-            self.toast_with(summary, crate::ui::toast::Level::Warning, button);
-        }
+        let button = Some(("Review".into(), review));
+        self.toast_with(summary, crate::ui::toast::Level::Warning, button);
     }
 }
 

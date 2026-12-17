@@ -1026,7 +1026,7 @@ impl crate::flow::engine::Engine {
             let mut watch = Watch::of(n);
             watch.went_on = Some(stop.done);
             let key = (project.to_owned(), slug.to_owned(), stage);
-            self.jobs.agents.insert(key, watch);
+            self.watching.fresh(key, watch);
             // The one before has done its milestone: its idle chat goes,
             // or a tab would pile up per milestone. One at work stays.
             let working = matches!(
@@ -1065,7 +1065,7 @@ impl crate::flow::engine::Engine {
         let key = (project.to_owned(), slug.to_owned(), stage);
         let mut watch = Watch::of(run.n);
         watch.went_on = Some(stop.done);
-        self.jobs.agents.insert(key, watch);
+        self.watching.fresh(key, watch);
         if asked {
             self.show_success(format!(
                 "{} of \u{201c}{title}\u{201d} goes on with milestone {} of {}",

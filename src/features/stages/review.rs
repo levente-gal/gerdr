@@ -496,7 +496,7 @@ impl crate::flow::engine::Engine {
                 );
                 self.save_feature(project, slug);
             }
-            self.jobs.agents.remove(&key);
+            self.watching.start_over(&key);
             self.feature_code_is(project, slug, &patch);
             let still = self
                 .feature(project, slug)
@@ -553,7 +553,7 @@ impl crate::flow::engine::Engine {
         let Some(summary) = waiting else {
             f.tick(now, "gerdr", Some(&patch));
             self.save_feature(project, slug);
-            self.jobs.agents.remove(&key);
+            self.watching.start_over(&key);
             self.feature_cursor_to_current_of(project, slug);
             let summary = if got.fixed > 0 {
                 format!("AI review of \u{201c}{title}\u{201d}: every finding fixed")

@@ -42,6 +42,8 @@ pub enum Work {
     Fixes,
     /// Writing a shipped feature's retro.
     Retro,
+    /// None: only its tab is watched, for going.
+    Tab,
 }
 
 impl Work {
@@ -57,6 +59,8 @@ impl Work {
             // Its file stamp says whether it worked (see `set_worked`).
             // Quiet that long with nothing written, a retro agent stopped.
             Self::Stage | Self::Retro => REST,
+            // Not asked: only its tab is watched.
+            Self::Tab => REST,
         }
     }
 
@@ -69,7 +73,7 @@ impl Work {
             Self::Stage | Self::Retro => Duration::from_secs(600),
             Self::Fixes => Duration::from_secs(180),
             // Judged by their file or their start: not asked.
-            Self::Compact | Self::PlanFixes => REST,
+            Self::Compact | Self::PlanFixes | Self::Tab => REST,
         }
     }
 }

@@ -22,13 +22,14 @@ mod live;
 pub mod sandbox_ask;
 pub mod spaces;
 pub mod view;
+pub(crate) mod watching;
 
 use std::{
     collections::{BTreeMap, BTreeSet},
     io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, PoisonError},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use serde::{Deserialize, Serialize};
@@ -1497,6 +1498,8 @@ impl Daemon {
         self.engine.pr_watch_tick();
         self.said_anywhere();
         let projects: Vec<String> = self.state.held.keys().cloned().collect();
+        // One clock for every watch of the tick.
+        let now = Instant::now();
         for project in projects {
             if let Some((id, _)) = self.state.runner(&project) {
                 for effect in self.state.waiting.remove(&project).unwrap_or_default() {
@@ -1509,7 +1512,7 @@ impl Daemon {
             self.engine.set_facts(&project, facts);
             // Checks under way when the daemon last stopped went on in their terminals.
             self.engine.adopt_checks_of(&project);
-            self.engine.flow_tick(&project);
+            self.engine.flow_tick(&project, now);
             self.said(&project);
         }
         let shown: BTreeSet<(String, String)> = (self.state.subscribers.iter())

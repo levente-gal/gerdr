@@ -363,9 +363,6 @@ pub struct FeatureJobs {
     pub(crate) graphify_told: bool,
     /// Where the features' work off the thread sends what came of it.
     pub(crate) done: Option<channel::Sender<Done>>,
-    /// The stage agents being watched (see `feature_agents`).
-    pub(crate) agents:
-        BTreeMap<crate::features::stages::agents::WatchKey, crate::features::stages::agents::Watch>,
     /// Those being taken over from another machine, by project and slug.
     pub(crate) taking: BTreeMap<(String, String), crate::machines::lease::Taking>,
     /// This gerdr's features another machine was told it can have, until it has.
@@ -380,18 +377,6 @@ pub struct FeatureJobs {
     pub(crate) claims: HashMap<(String, String, String), Instant>,
     /// What Build and Verify keep while gerdr runs (see `feature_build`).
     pub(crate) build: crate::features::stages::build::BuildState,
-    /// When the tab of each of the features' own agents was first seen gone,
-    /// by its pane: it forgets the tab only once it stays gone.
-    pub(crate) own_gone: HashMap<String, Instant>,
-    /// Each retro agent's watch, by project, slug and `OwnRun::n`.
-    pub(crate) retros: HashMap<(String, String, u32), retro::RetroWatch>,
-    /// Since when each pane of a run the agent watch skips (a done stage's,
-    /// one at its gate) was seen gone (see `idle_runs_tick`).
-    pub(crate) idle_gone: BTreeMap<String, std::time::Instant>,
-    /// Since when each research agent's tab has looked done or gone, by its
-    /// pane: what it means is taken only once it stays so
-    /// (`feature_research`).
-    pub(crate) research_seen: HashMap<String, Instant>,
     /// How each feature's `research.md` stood when last read, by project and
     /// slug: it is read again only once it changes.
     pub(crate) research_read: HashMap<(String, String), crate::features::stages::agents::Stamp>,
