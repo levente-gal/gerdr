@@ -639,6 +639,21 @@ mod tests {
     }
 
     #[test]
+    fn codexs_queued_question_reads_once_shift_left_opened_it() {
+        // Codex 0.171, its question asked while it works on, opened.
+        let text = "• Working (30s • esc to interrupt)\n\n• Queued follow-up inputs\n  Pick a colour?\n  › 1. red\n    2. blue\n    3. Other\n\n  enter submit   ^] skip   shift+→ main prompt\n";
+        let m = menu(&parse_ansi(text)).expect("a menu");
+        let labels: Vec<&str> = m.choices.iter().map(|c| c.label.as_str()).collect();
+        assert_eq!(labels, ["red", "blue", "Other"]);
+        assert!(m.choices[0].picked);
+        assert!(
+            m.ask.iter().any(|(line, _)| line == "Pick a colour?"),
+            "{:?}",
+            m.ask
+        );
+    }
+
+    #[test]
     fn an_approval_asks_its_lines_apart() {
         let text = "\x1b[1mBash command\x1b[0m\n\n  rm -rf target\n  Remove the build\n\nDo you want to proceed?\n❯ 1. Yes\n  2. Yes, and don't ask again\n  3. No\n\nEsc to cancel\n";
         let m = menu(&parse_ansi(text)).expect("a menu");
