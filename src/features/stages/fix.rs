@@ -1600,6 +1600,28 @@ impl crate::flow::engine::Engine {
     }
 }
 
+/// What dropping `feature`'s open fix round asks: its question, body and
+/// button.
+pub(crate) fn drop_fix_plan_words(feature: &Feature) -> (String, String, &'static str) {
+    let planned = feature.fix_round.as_ref().is_none_or(FixRound::has_plan);
+    let (question, body, action) = match planned {
+        true => (
+            "Drop this fix plan?",
+            format!(
+                "What it was to fix comes back where it was, and its agent isn't stopped.\n{} stays in its folder until the next round.",
+                fix_round::FILE
+            ),
+            "Drop plan",
+        ),
+        false => (
+            "Drop this fix round?",
+            "What it was to fix comes back where it was, and its agent isn't stopped.".to_owned(),
+            "Drop round",
+        ),
+    };
+    (question.to_owned(), body, action)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

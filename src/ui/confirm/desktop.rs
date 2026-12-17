@@ -574,13 +574,7 @@ impl Gerdr {
                 repo,
             } => self.ship_run(&project, &slug, ShipRun::PullBase { repo }),
             Then::CloseShipped { project, slug } => self.close_shipped_said(&project, &slug),
-            Then::StopResolving { project, slug } => {
-                self.ship_run(&project, &slug, ShipRun::StopResolving)
-            }
             Then::MakeFixes { project, slug } => self.make_fixes_now(&project, &slug),
-            Then::DropFixPlan { project, slug } => {
-                self.flow_act::<()>(&project, &slug, crate::flow::Act::DropFixPlan)
-            }
             Then::FixAgent {
                 project,
                 slug,

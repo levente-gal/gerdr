@@ -211,8 +211,6 @@ pub enum Then {
     /// Make the fixes of this feature's plan, its comments unsent (see
     /// `Gerdr::make_fixes_now`).
     MakeFixes { project: String, slug: String },
-    /// Drop this feature's open fix plan (see `Gerdr::drop_fix_plan`).
-    DropFixPlan { project: String, slug: String },
     /// Send this feature's fixes to a fresh Build agent or to the open one
     /// (`fresh`), and start them again (see `Gerdr::fix_agent_picked`).
     FixAgent {
@@ -251,9 +249,6 @@ pub enum Then {
         repo: String,
         step: crate::feature::ShipStep,
     },
-    /// Stop the conflicts this project's feature's agent takes on (see
-    /// `Gerdr::stop_resolving`).
-    StopResolving { project: String, slug: String },
     /// Move this repository's base on to origin's, which this project's
     /// feature's branch took in (see `Gerdr::pull_base`).
     PullBase {

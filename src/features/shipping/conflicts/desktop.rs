@@ -4,55 +4,14 @@ use super::*;
 use crate::{
     Gerdr,
     features::stages::doc_review::{CONFLICT_PLAN_PAST, DocFile},
-    ui::confirm::Then,
 };
 
 impl Gerdr {
-    /// Ask before stopping the conflicts feature `slug`'s agent takes on.
+    /// Ask before stopping the conflicts feature `slug`'s agent takes on,
+    /// as its press plan says.
     pub(crate) fn ask_stop_resolving(&mut self, project: &str, slug: &str) {
-        let Some(resolving) = self
-            .feature(project, slug)
-            .and_then(|f| f.shipping.resolving.clone())
-        else {
-            return;
-        };
-        // The question stays one line: past two, a count; the body names them.
-        let names = match resolving.repos.len() {
-            0..=2 => resolving.names(),
-            n => format!("{n} repositories"),
-        };
-        let (question, body) = match (resolving.planning, resolving.repos.len()) {
-            (true, 0..=2) => (
-                format!("Stop planning the conflicts of {names}?"),
-                "The plan, if written, stays. Its agent's tab stays open.".to_owned(),
-            ),
-            (true, _) => (
-                format!("Stop planning the conflicts of {names}?"),
-                format!(
-                    "Of {}. The plan, if written, stays. Its agent's tab stays open.",
-                    resolving.names()
-                ),
-            ),
-            (false, 1) => (
-                format!("Stop the merge in {names}?"),
-                format!(
-                    "The merge of {} is aborted: what was resolved goes, and the branch \
-                     stays as it was. Its agent's tab stays open: close it too.",
-                    resolving.onto()
-                ),
-            ),
-            (false, _) => (
-                format!("Stop the merges in {names}?"),
-                "Merges not committed yet are aborted; committed ones stay. Its agent's tab \
-                 stays open."
-                    .to_owned(),
-            ),
-        };
-        let then = Then::StopResolving {
-            project: project.to_owned(),
-            slug: slug.to_owned(),
-        };
-        self.ask(question, body, "Stop", then);
+        let stop = crate::features::PanelOutcome::StopResolving(String::new());
+        self.press_planned(project, slug, &stop, "");
     }
 
     /// Open feature `slug`'s plan of its conflicts' resolution, to review.

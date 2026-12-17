@@ -503,7 +503,17 @@ fn decide(
             Some(why) => return Press::Refused(why),
             None => vec![Act::MakeFixes],
         },
-        PanelOutcome::DropFixPlan => vec![Act::DropFixPlan],
+        PanelOutcome::DropFixPlan => {
+            let (title, body, go) = crate::features::stages::fix::drop_fix_plan_words(feature);
+            return Press::Ask {
+                title,
+                body,
+                go: go.into(),
+                loses: true,
+                acts: vec![Act::DropFixPlan],
+                first: Vec::new(),
+            };
+        }
         PanelOutcome::NotYet(first) => {
             return Press::Refused(format!("Mark {} done first", first.label()));
         }
@@ -914,7 +924,22 @@ fn decide(
                 },
             };
         }
-        PanelOutcome::StopResolving(_) => vec![ship(ShipRun::StopResolving)],
+        PanelOutcome::StopResolving(_) => {
+            let acts = vec![ship(ShipRun::StopResolving)];
+            let Some(resolving) = feature.shipping.resolving.as_ref() else {
+                return Press::Acts(acts);
+            };
+            let (title, body) =
+                crate::features::shipping::conflicts::stop_resolving_words(resolving);
+            return Press::Ask {
+                title,
+                body,
+                go: "Stop".into(),
+                loses: true,
+                acts,
+                first: Vec::new(),
+            };
+        }
         PanelOutcome::FixShipProblem(planning) => {
             vec![ship(ShipRun::FixProblem {
                 planning: *planning,
