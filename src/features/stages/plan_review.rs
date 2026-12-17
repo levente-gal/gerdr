@@ -749,7 +749,7 @@ impl crate::flow::engine::Engine {
 impl crate::flow::view::View {
     /// The panes of this review's agents still there: the stage's run, and
     /// the reviewer parked while the final plan is written.
-    fn plan_review_panes(&self, project: &str, slug: &str) -> Vec<String> {
+    pub(crate) fn plan_review_panes(&self, project: &str, slug: &str) -> Vec<String> {
         let Some(feature) = self.feature(project, slug) else {
             return Vec::new();
         };

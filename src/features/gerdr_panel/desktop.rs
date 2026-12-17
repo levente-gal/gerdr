@@ -583,8 +583,9 @@ impl Gerdr {
             PanelOutcome::AcceptAllSuggestions => {
                 self.accept_all_suggestions(&project, &slug);
             }
-            PanelOutcome::SkipPlanReview => self.ask_skip_plan_review(&project, &slug),
-            PanelOutcome::ChangeDecisions => self.ask_change_decisions(&project, &slug),
+            PanelOutcome::SkipPlanReview | PanelOutcome::ChangeDecisions => {
+                self.press_planned(&project, &slug, &outcome, "");
+            }
             PanelOutcome::OpenPr(url) => self.open_feature_page(&project, &slug, url),
             PanelOutcome::OpenRepos(key) => self.open_feature_repos(&project, &slug, &key),
             PanelOutcome::SubmitReview(event) => self.ask_submit_review(&project, &slug, event),

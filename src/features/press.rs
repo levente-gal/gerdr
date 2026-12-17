@@ -720,8 +720,47 @@ fn decide(
         PanelOutcome::AcceptAllSuggestions => vec![Act::PlanReview {
             change: crate::features::stages::plan_review::PlanChange::AcceptAll,
         }],
-        PanelOutcome::SkipPlanReview => vec![Act::SkipPlanReview],
-        PanelOutcome::ChangeDecisions => vec![Act::ChangeDecisions],
+        // Asked first when decisions go unused or its agent stops.
+        PanelOutcome::SkipPlanReview => {
+            let decided = (feature.plan_review.as_ref()).is_some_and(|r| {
+                (r.suggestions.iter()).any(|s| s.state != crate::feature::plan_review::State::Open)
+            });
+            let live = !view.plan_review_panes(project, slug).is_empty();
+            let acts = vec![Act::SkipPlanReview];
+            if !decided && !live {
+                return Press::Acts(acts);
+            }
+            let mut body = String::from("Build reads the plan as it was approved.");
+            if decided {
+                body.push_str(" Your decisions stay in the feature's record but aren't used.");
+            }
+            if live {
+                body.push_str(" Its agent stops.");
+            }
+            return Press::Ask {
+                title: "Skip Plan review?".into(),
+                body,
+                go: "Skip".into(),
+                loses: false,
+                acts,
+                first: Vec::new(),
+            };
+        }
+        // Asked first when its agent is at work: it stops.
+        PanelOutcome::ChangeDecisions => {
+            let acts = vec![Act::ChangeDecisions];
+            if !live(&Stage::PlanReview) {
+                return Press::Acts(acts);
+            }
+            return Press::Ask {
+                title: "Change the decisions?".into(),
+                body: "The final plan moves to the archive folder and its agent stops.".into(),
+                go: "Change decisions".into(),
+                loses: false,
+                acts,
+                first: Vec::new(),
+            };
+        }
 
         // Manual test's criteria.
         PanelOutcome::Manual(m) => match m {

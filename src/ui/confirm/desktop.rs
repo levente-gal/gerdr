@@ -607,12 +607,6 @@ impl Gerdr {
                 slug,
                 stage,
             } => self.approve_doc_now(&project, &slug, stage),
-            Then::SkipPlanReview { project, slug } => {
-                self.flow_act::<()>(&project, &slug, crate::flow::Act::SkipPlanReview)
-            }
-            Then::ChangeDecisions { project, slug } => {
-                self.flow_act::<()>(&project, &slug, crate::flow::Act::ChangeDecisions)
-            }
             Then::CloseTab(panes) => {
                 let tab = self.workspace().and_then(|ws| {
                     ws.tabs

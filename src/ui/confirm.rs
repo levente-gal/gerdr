@@ -237,11 +237,6 @@ pub enum Then {
         slug: String,
         stage: crate::feature::Stage,
     },
-    /// Skip this project's feature's Plan review.
-    SkipPlanReview { project: String, slug: String },
-    /// Go back from the final plan to the decisions on the suggestions (see
-    /// `Gerdr::change_decisions_now`).
-    ChangeDecisions { project: String, slug: String },
     /// Finish this project's feature with nothing shipped (see
     /// `Gerdr::finish_unshipped`).
     FinishFeature { project: String, slug: String },
@@ -331,8 +326,6 @@ impl Then {
                 | Then::FixesGo { .. }
                 | Then::ApproveStage { .. }
                 | Then::AllowChatPlan { .. }
-                | Then::SkipPlanReview { .. }
-                | Then::ChangeDecisions { .. }
                 | Then::FinishFeature { .. }
                 | Then::FinishPrReview { .. }
                 | Then::UpdateBase { .. }
