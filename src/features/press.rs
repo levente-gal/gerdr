@@ -73,6 +73,8 @@ pub enum HereStep {
     /// Save the comments of the feature's open diff, for its findings to
     /// go with them.
     SaveReview,
+    /// Save the comments of the file shown, to count them.
+    SaveDocReview,
     /// Done with `file`: its comments deleted, its review closed.
     DocDone(DocFile),
     /// Close the tabs of `file`.
@@ -103,8 +105,8 @@ pub enum HereStep {
 pub(crate) trait Sees {
     /// Whether `stage`'s agent is at work in its tab.
     fn live(&self, stage: Stage) -> bool;
-    /// Whether a draft of the file to approve is open, unsaved.
-    fn draft_open(&self) -> bool;
+    /// Whether a comment on `file` is being written in its open review.
+    fn draft_open(&self, file: DocFile) -> bool;
     /// What runs in the feature's workspace, that finishing stops.
     fn running(&self) -> Vec<String>;
 }
@@ -153,7 +155,7 @@ impl Sees for WebSees<'_> {
             .is_some_and(|r| self.view.stage_run_state(self.project, r).1)
     }
 
-    fn draft_open(&self) -> bool {
+    fn draft_open(&self, _file: DocFile) -> bool {
         false
     }
 
@@ -214,6 +216,7 @@ fn here_steps(
         PanelOutcome::SendFixes | PanelOutcome::MakeFindingFixes => vec![HereStep::SaveReview],
         // Its agent's tab opens there.
         PanelOutcome::FixSandbox => vec![HereStep::OpenWorkspace],
+        PanelOutcome::ApproveDoc(_) => vec![HereStep::SaveDocReview],
         _ => Vec::new(),
     };
     let after = match outcome {
@@ -227,6 +230,8 @@ fn here_steps(
         }
         PanelOutcome::StartOver(Stage::CodeReview) => vec![HereStep::ForgetCodeReview],
         PanelOutcome::ResendFixes => vec![HereStep::ShowBuildAgent],
+        // Its comments deleted, its review closed.
+        PanelOutcome::ApproveDoc(stage) => vec![HereStep::DocDone(DocFile::Stage(*stage))],
         PanelOutcome::Manual(m @ (Manual::Toggle(i) | Manual::Fail(i, _))) => {
             let Some(c) = criteria.get(*i) else {
                 return (before, Vec::new());
@@ -520,6 +525,10 @@ fn decide(
         PanelOutcome::ApproveDoc(stage) => {
             if let Some(why) = view.approve_refusal(project, slug, *stage) {
                 return Press::Refused(why);
+            }
+            // Its comments are counted once the one being written is saved.
+            if sees.draft_open(DocFile::Stage(*stage)) {
+                return Press::Refused(crate::git::worktrees::diff::DRAFT_OPEN.into());
             }
             let acts = vec![Act::Approve { stage: *stage }];
             // Comments not sent are deleted: asked first.

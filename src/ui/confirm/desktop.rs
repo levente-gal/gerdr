@@ -315,25 +315,6 @@ impl Gerdr {
         );
     }
 
-    /// Ask before approving `stage` of feature `slug` while `count` review
-    /// comments on its file `name` are unsent (see `Gerdr::doc_approve`).
-    pub fn ask_approve_unsent(
-        &mut self,
-        project: String,
-        slug: String,
-        stage: crate::feature::Stage,
-        name: &str,
-        count: usize,
-    ) {
-        let (title, body) = approve_unsent_words(name, count);
-        let then = Then::ApproveStage {
-            project,
-            slug,
-            stage,
-        };
-        self.ask(title, body, "Approve", then);
-    }
-
     /// Ask before allowing the plan of chat item `item_id` while `count`
     /// review comments on it are unsent (see `Gerdr::doc_approve`).
     pub fn ask_allow_plan_unsent(&mut self, pane_id: String, item_id: String, count: usize) {
@@ -590,11 +571,6 @@ impl Gerdr {
             Then::AllowChatPlan { pane_id, item_id } => {
                 self.allow_chat_plan_now(&pane_id, &item_id)
             }
-            Then::ApproveStage {
-                project,
-                slug,
-                stage,
-            } => self.approve_doc_now(&project, &slug, stage),
             Then::CloseTab(panes) => {
                 let tab = self.workspace().and_then(|ws| {
                     ws.tabs

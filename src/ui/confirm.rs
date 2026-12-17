@@ -206,8 +206,6 @@ pub enum Then {
         slug: String,
         head_repos: Vec<(String, String)>,
     },
-    /// Approve this stage of this project's feature, its review comments
-    /// deleted unsent (see `Gerdr::approve_doc_now`).
     /// Make the fixes of this feature's plan, its comments unsent (see
     /// `Gerdr::make_fixes_now`).
     MakeFixes { project: String, slug: String },
@@ -230,11 +228,6 @@ pub enum Then {
     /// Allow the plan of this chat item its pane's agent waits on, its
     /// review comments deleted unsent (see `Gerdr::allow_chat_plan_now`).
     AllowChatPlan { pane_id: String, item_id: String },
-    ApproveStage {
-        project: String,
-        slug: String,
-        stage: crate::feature::Stage,
-    },
     /// Finish this project's feature with nothing shipped (see
     /// `Gerdr::finish_unshipped`).
     FinishFeature { project: String, slug: String },
@@ -311,7 +304,6 @@ impl Then {
                 | Then::MakeFixes { .. }
                 | Then::FixAgent { .. }
                 | Then::FixesGo { .. }
-                | Then::ApproveStage { .. }
                 | Then::AllowChatPlan { .. }
                 | Then::FinishFeature { .. }
                 | Then::FinishPrReview { .. }

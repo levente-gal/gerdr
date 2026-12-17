@@ -18,8 +18,14 @@ impl Sees for DeskSees<'_> {
             .is_some_and(|p| self.gerdr.pane_there(p))
     }
 
-    fn draft_open(&self) -> bool {
-        false
+    fn draft_open(&self, file: DocFile) -> bool {
+        let is_it = |d: &crate::git::worktrees::diff::DocOf| {
+            d.project == self.project && d.slug == self.slug && d.file == file
+        };
+        (self.gerdr.workspaces.iter().flat_map(|ws| &ws.tabs))
+            .filter_map(|tab| tab.review())
+            .map(|r| &r.wd)
+            .any(|wd| wd.diff.editing.is_some() && wd.doc().is_some_and(is_it))
     }
 
     fn running(&self) -> Vec<String> {
@@ -172,6 +178,7 @@ impl Gerdr {
                 }
             }
             HereStep::SaveReview => self.feature_save_review(),
+            HereStep::SaveDocReview => self.doc_save_review(),
             HereStep::DocDone(file) => self.doc_done(project, slug, file),
             HereStep::CloseDocTabs(file) => self.close_done_doc_tabs(project, slug, |f| f == file),
             HereStep::ShowBuildAgent => self.show_build_agent(project, slug),
