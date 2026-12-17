@@ -75,6 +75,10 @@ pub enum HereStep {
     SaveReview,
     /// Save the comments of the file shown, to count them.
     SaveDocReview,
+    /// Check what the sandbox needs here, then ask which of its commands
+    /// run (`ask_sandbox_commands`): the desktop's own ask, refusing as the
+    /// press does. The press ends here.
+    CheckSandboxTools,
     /// Done with `file`: its comments deleted, its review closed.
     DocDone(DocFile),
     /// Close the tabs of `file`.
@@ -217,6 +221,7 @@ fn here_steps(
         // Its agent's tab opens there.
         PanelOutcome::FixSandbox => vec![HereStep::OpenWorkspace],
         PanelOutcome::ApproveDoc(_) => vec![HereStep::SaveDocReview],
+        PanelOutcome::StartSandbox => vec![HereStep::CheckSandboxTools],
         _ => Vec::new(),
     };
     let after = match outcome {

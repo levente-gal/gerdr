@@ -435,7 +435,9 @@ impl Gerdr {
             }
             PanelOutcome::ShipAfter(after) => self.tick_ship_after(&project, &slug, after),
             PanelOutcome::SetupLog => self.open_setup_log(&project, &slug),
-            PanelOutcome::StartSandbox => self.ask_start_sandbox(&project, &slug),
+            PanelOutcome::StartSandbox => {
+                self.press_planned(&project, &slug, &outcome, "");
+            }
             PanelOutcome::OpenSandbox => self.open_sandbox_app(&project, &slug, Some(0)),
             PanelOutcome::OpenSandboxPage(i) => self.open_sandbox_app(&project, &slug, Some(i)),
             PanelOutcome::NextSandboxPage => self.open_sandbox_app(&project, &slug, None),

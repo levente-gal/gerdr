@@ -179,6 +179,10 @@ impl Gerdr {
             }
             HereStep::SaveReview => self.feature_save_review(),
             HereStep::SaveDocReview => self.doc_save_review(),
+            HereStep::CheckSandboxTools => {
+                self.ask_start_sandbox(project, slug);
+                return false;
+            }
             HereStep::DocDone(file) => self.doc_done(project, slug, file),
             HereStep::CloseDocTabs(file) => self.close_done_doc_tabs(project, slug, |f| f == file),
             HereStep::ShowBuildAgent => self.show_build_agent(project, slug),
