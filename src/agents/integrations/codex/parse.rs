@@ -63,7 +63,7 @@ impl Parser for Codex {
             }
             "event_msg" if p["item"]["type"] == "SubAgentActivity" => self.activity(b, p),
             "response_item" => codex_item(b, p, at),
-            "event_msg" => codex_event(b, p),
+            "event_msg" => codex_event(b, p, at),
             "compacted" => {
                 let id = codex_id(b, p);
                 let text = COMPACTED.to_owned();
@@ -193,6 +193,11 @@ fn codex_item(b: &mut Builder, p: &Value, at: Option<u64>) {
             let args = (p["arguments"].as_str())
                 .and_then(|a| serde_json::from_str(a).ok())
                 .unwrap_or_else(|| p["arguments"].clone());
+            // An ask that doesn't stop the turn: its message shows it
+            // (`async_message`).
+            if name == "request_user_input_async" {
+                return;
+            }
             if name == "apply_patch"
                 && let Some(text) = args["input"].as_str().or(args.as_str())
                 && codex_patch(b, &id, &call, at, text)
@@ -254,7 +259,7 @@ fn codex_item(b: &mut Builder, p: &Value, at: Option<u64>) {
 
 /// What only an `event_msg` line tells; the rest of them say again what
 /// a `response_item` said, or are bookkeeping.
-fn codex_event(b: &mut Builder, p: &Value) {
+fn codex_event(b: &mut Builder, p: &Value, at: Option<u64>) {
     let id = codex_id(b, p);
     match p["type"].as_str().unwrap_or_default() {
         "patch_apply_end" => codex_applied(b, &id, p),
@@ -264,6 +269,9 @@ fn codex_event(b: &mut Builder, p: &Value) {
             if item["type"] == "WebSearch" || item["kind"] == "web.search" {
                 let id = codex_id(b, item);
                 codex_search(b, id, item);
+            } else if item["type"] == "AgentMessage" && item["delivery"] == "async" {
+                let id = codex_id(b, item);
+                b.answer("", id, at, &async_message(item));
             }
         }
         "turn_aborted" => {
@@ -279,6 +287,28 @@ fn codex_event(b: &mut Builder, p: &Value) {
             b.push(Item::Note { id, text });
         }
         _ => {}
+    }
+}
+
+/// What a message Codex sends while it works on says (Codex 0.171's
+/// `request_user_input_async`): its questions, each bold over its options;
+/// else its text. Codex's TUI queues them, `Shift+←` to answer.
+fn async_message(item: &Value) -> String {
+    let asked: Vec<String> = (item["questions"].as_array().into_iter().flatten())
+        .map(|q| {
+            let title = q["title"].as_str().unwrap_or_default().trim();
+            let options = (q["options"].as_array().into_iter().flatten())
+                .filter_map(Value::as_str)
+                .map(|o| format!("- {o}"));
+            std::iter::once(format!("**{title}**"))
+                .chain(options)
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
+        .collect();
+    match asked.is_empty() {
+        true => parts(&item["content"]).concat(),
+        false => asked.join("\n\n"),
     }
 }
 
@@ -664,6 +694,30 @@ mod tests {
             text: "Fix the bug in [@a.rs](file:///w/a.rs) please".into(),
         };
         assert_eq!(items, [want]);
+    }
+
+    #[test]
+    fn a_question_asked_while_working_shows_as_its_words_not_a_tool() {
+        let args =
+            json!({ "questions": [{ "title": "Which depth?", "options": ["50 cm", "45 cm"] }] });
+        let items = read(&[
+            item(json!({ "type": "function_call", "call_id": "c1",
+                "name": "request_user_input_async", "arguments": args.to_string() })),
+            event(
+                json!({ "type": "item_completed", "item": { "type": "AgentMessage",
+                "id": "c1", "delivery": "async",
+                "content": [{ "type": "Text", "text": "Which depth?\n- 50 cm\n- 45 cm" }],
+                "questions": args["questions"] } }),
+            ),
+            item(json!({ "type": "function_call_output", "call_id": "c1",
+                "output": "{\"accepted\":true}" })),
+        ]);
+        let [Item::Assistant { id, blocks, .. }] = &items[..] else {
+            panic!("{items:?}")
+        };
+        assert_eq!(id, "c1");
+        let want = crate::text::markdown::blocks("**Which depth?**\n- 50 cm\n- 45 cm");
+        assert_eq!(**blocks, want);
     }
 
     #[test]
