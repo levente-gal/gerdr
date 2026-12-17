@@ -10,11 +10,6 @@ impl Gerdr {
         self.view.features.criteria(project, slug)
     }
 
-    /// The patch-id of feature `slug`'s code as last read, if it was.
-    fn manual_patch(&self, project: &str, slug: &str) -> Option<String> {
-        self.feature_reading(project, slug).map(|r| r.patch.clone())
-    }
-
     /// See `View::manual_counts`.
     pub(crate) fn manual_counts(&self, f: &Feature) -> Option<manual::Counts> {
         self.view.manual_counts(f)
@@ -27,7 +22,7 @@ impl Gerdr {
 
     /// Change the folds of feature `slug`'s criteria by `change`, which
     /// says whether it changed them, and save that.
-    fn change_folds(
+    pub(crate) fn change_folds(
         &mut self,
         project: &str,
         slug: &str,
@@ -320,13 +315,8 @@ impl Gerdr {
         let Some(feature) = self.feature(&project, &slug) else {
             return self.show_warning("That feature is gone".into());
         };
-        let title = feature.title.clone();
-        let marks = crate::features::marks_criteria(feature, Stage::ManualTest);
+        let manual = feature.manual.clone();
         let criteria = self.view.features.criteria(&project, &slug).to_vec();
-        let reading = self.feature_reading(&project, &slug).cloned();
-        let patch = reading.as_ref().map(|r| r.patch.clone());
-        let reading_text =
-            format!("Still reading the code of \u{201c}{title}\u{201d}; try again in a moment");
         if let Some(i) = outcome.criterion().filter(|_| on_page) {
             self.select_criterion(i);
         }
@@ -336,69 +326,19 @@ impl Gerdr {
                 let Some(c) = criteria.get(i) else {
                     return;
                 };
-                let note = self.feature(&project, &slug).and_then(|f| {
-                    let check = manual::check(f.manual.as_ref(), c)?;
-                    Some(check.note.clone())
-                });
+                let check = manual::check(manual.as_ref(), c);
+                let note = check.map(|check| check.note.clone());
                 self.write_criterion_note(i, note.as_deref().unwrap_or(""));
             }
-            Outcome::Toggle(i) | Outcome::Fail(i, _) => {
-                let Some(c) = criteria.get(i) else {
-                    return;
-                };
-                // Done, or gone back to Verify with its fixes, it still
-                // takes marks: what fails waits for it to send.
-                if !marks {
-                    let why = match self.feature(&project, &slug).map(|f| f.status) {
-                        Some(Status::Open) => "hasn't got to Manual test yet",
-                        _ => "isn't open",
-                    };
-                    return self.show_warning(format!("\u{201c}{title}\u{201d} {why}"));
-                }
-                let Some(patch) = patch else {
-                    // The note goes back in its field, not thrown away.
-                    if let Outcome::Fail(_, note) = &outcome
-                        && on_page
-                    {
-                        self.write_criterion_note(i, note);
-                    }
-                    return self.show_warning(reading_text);
-                };
-                let passed = (self.feature(&project, &slug))
-                    .and_then(|f| manual::check(f.manual.as_ref(), c))
-                    .is_some_and(|k| k.state == Verdict::Pass);
-                let text = c.text.clone();
-                // Marked, it was read; passed, it folds: what is left to try
-                // is what stays open.
-                let passes = !passed && matches!(outcome, Outcome::Toggle(_));
-                let note = match outcome {
-                    Outcome::Fail(_, note) => Some(note),
-                    _ => None,
-                };
-                let id = c.id.clone();
-                self.manual_change::<()>(&project, &slug, ManualChange::Mark { id, patch, note });
-                self.change_folds(&project, &slug, |folds, _| {
-                    let folded = passes && folds.open.remove(&text);
-                    folds.see(&text) || folded
-                });
-            }
-            Outcome::Clear(i) => {
-                let Some(c) = criteria.get(i) else {
-                    return;
-                };
-                let id = c.id.clone();
-                self.manual_change::<()>(&project, &slug, ManualChange::Clear { id });
-            }
-            Outcome::MarkPassed => {
-                self.flow_act::<()>(&project, &slug, crate::flow::Act::ManualPassed);
-            }
-            Outcome::SendFailures => {
-                let act = crate::flow::Act::ManualFixesGo { unplanned: false };
-                self.flow_act::<()>(&project, &slug, act);
-            }
-            Outcome::MakeFixes => {
-                let act = crate::flow::Act::ManualFixesGo { unplanned: true };
-                self.flow_act::<()>(&project, &slug, act);
+            // Its patch is the flow daemon's to read (`ManualChange::Mark`).
+            Outcome::Toggle(_)
+            | Outcome::Fail(..)
+            | Outcome::Clear(_)
+            | Outcome::MarkPassed
+            | Outcome::SendFailures
+            | Outcome::MakeFixes => {
+                let press = crate::features::PanelOutcome::Manual(outcome);
+                self.press_planned(&project, &slug, &press, "");
             }
             Outcome::EditComment(i) => {
                 let Some(c) = criteria.get(i).filter(|c| c.comment) else {
@@ -439,7 +379,7 @@ impl Gerdr {
     /// The patch-id of feature `slug`'s code as last read, to try a comment
     /// on; `None` says it is still being read.
     fn comment_patch(&mut self, project: &str, slug: &str) -> Option<String> {
-        let patch = self.manual_patch(project, slug);
+        let patch = self.feature_reading(project, slug).map(|r| r.patch.clone());
         if patch.is_none() {
             let title = self
                 .feature(project, slug)

@@ -89,6 +89,9 @@ pub enum HereStep {
     SelectCard { decided: bool },
     /// Show what the findings are now in the open diff.
     FindingsChanged,
+    /// Criterion `text` was marked: seen, it stays as it is folded; one
+    /// that `passes` folds, as what is left to try is what stays open.
+    FoldCriterion { text: String, passes: bool },
     /// Say `text`, with an Undo button sending `act`.
     Undo {
         text: String,
@@ -172,7 +175,9 @@ pub(crate) fn press(
     sees: &dyn Sees,
 ) -> Plan {
     let press = decide(view, projects, project, slug, outcome, text, sees);
-    let (before, after) = here_steps(outcome, &press, view.feature(project, slug));
+    let feature = view.feature(project, slug);
+    let criteria = view.criteria_of(project, slug);
+    let (before, after) = here_steps(outcome, &press, feature, criteria);
     Plan {
         press,
         before,
@@ -185,6 +190,7 @@ fn here_steps(
     outcome: &PanelOutcome,
     press: &Press,
     feature: Option<&Feature>,
+    criteria: &[crate::feature::manual::Criterion],
 ) -> (Vec<HereStep>, Vec<HereStep>) {
     // A finding decided moves among the decided: the keyboard goes on to
     // what is left, found before the list changes.
@@ -221,6 +227,17 @@ fn here_steps(
         }
         PanelOutcome::StartOver(Stage::CodeReview) => vec![HereStep::ForgetCodeReview],
         PanelOutcome::ResendFixes => vec![HereStep::ShowBuildAgent],
+        PanelOutcome::Manual(m @ (Manual::Toggle(i) | Manual::Fail(i, _))) => {
+            let Some(c) = criteria.get(*i) else {
+                return (before, Vec::new());
+            };
+            let check = feature.and_then(|f| crate::feature::manual::check(f.manual.as_ref(), c));
+            let passed = check.is_some_and(|k| k.state == Verdict::Pass);
+            vec![HereStep::FoldCriterion {
+                text: c.text.clone(),
+                passes: !passed && matches!(m, Manual::Toggle(_)),
+            }]
+        }
         PanelOutcome::DecideFinding(id, decision) => vec![HereStep::SelectCard {
             decided: decided(id, decision),
         }],

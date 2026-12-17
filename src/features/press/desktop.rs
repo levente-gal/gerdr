@@ -190,6 +190,12 @@ impl Gerdr {
                 }
             }
             HereStep::FindingsChanged => self.feature_findings_changed(project, slug),
+            HereStep::FoldCriterion { text, passes } => {
+                self.change_folds(project, slug, |folds, _| {
+                    let folded = passes && folds.open.remove(&text);
+                    folds.see(&text) || folded
+                });
+            }
             HereStep::OpenWorkspace => {
                 return self.ensure_feature_workspace(project, slug).is_some();
             }
