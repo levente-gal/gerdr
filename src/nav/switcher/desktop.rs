@@ -264,12 +264,11 @@ impl Gerdr {
         // What this window asked is done: a failure is told here, as the
         // daemon works on after it answered.
         if self.life.runs_asked.contains(project) {
-            let ask = crate::projects::run_commands::Ask::Standing;
-            let standing = self.flow_runs(project, ask).unwrap_or_default();
-            if standing["doing"].is_null() {
+            let standing = self.flow_standing(project).unwrap_or_default();
+            if standing.doing.is_none() {
                 self.life.runs_asked.remove(project);
-                if let Some(why) = standing["failed"].as_str() {
-                    self.show_warning(why.to_owned());
+                if let Some(why) = standing.failed {
+                    self.show_warning(why);
                 }
             }
         }

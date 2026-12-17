@@ -118,9 +118,9 @@ mod tests {
 
     #[test]
     fn an_answer_reads_as_its_type_or_not_at_all() {
-        assert_eq!(read_answer::<bool>(Value::Null).unwrap(), false);
+        assert!(!read_answer::<bool>(Value::Null).unwrap());
         assert_eq!(read_answer::<Option<String>>(Value::Null).unwrap(), None);
-        assert_eq!(read_answer::<bool>(json!(true)).unwrap(), true);
+        assert!(read_answer::<bool>(json!(true)).unwrap());
         assert_eq!(read_answer::<Option<usize>>(json!(3)).unwrap(), Some(3));
         assert!(read_answer::<bool>(json!("why not")).is_err());
         assert!(read_answer::<Option<usize>>(json!(true)).is_err());

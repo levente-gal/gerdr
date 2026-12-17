@@ -12,7 +12,7 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use super::{
@@ -101,6 +101,84 @@ pub enum Ask {
 
 fn yes() -> bool {
     true
+}
+
+/// How a project's run commands stand, as the flow daemon tells it
+/// (`Ask::Standing`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct RunStanding {
+    pub commands: Vec<CommandState>,
+    /// What the project's commands are being made to do now, if anything.
+    #[serde(default)]
+    pub doing: Option<String>,
+    /// Why the last thing they were made to do failed, if it did.
+    #[serde(default)]
+    pub failed: Option<String>,
+}
+
+/// How one run command stands.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CommandState {
+    pub id: String,
+    pub repo: String,
+    pub command: String,
+    /// Start starts it.
+    pub on: bool,
+    pub state: RunNow,
+    /// Its exit code, when it ended with one other than a stop's.
+    #[serde(default)]
+    pub code: Option<i32>,
+    /// The herdr pane it runs, or ran last, in.
+    #[serde(default)]
+    pub pane: Option<String>,
+}
+
+/// What a run command does now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RunNow {
+    /// It runs in a terminal gerdr didn't start it in.
+    Elsewhere,
+    /// Not started.
+    Idle,
+    Starting,
+    Running,
+    /// Stopped, or killed.
+    Stopped,
+    /// Ended by itself.
+    Ended,
+}
+
+impl CommandState {
+    /// Whether it runs, or is starting, in its pane.
+    pub(crate) fn up(&self) -> bool {
+        matches!(self.state, RunNow::Starting | RunNow::Running)
+    }
+
+    /// Whether it shows as running: in its pane, or in a terminal gerdr
+    /// didn't start it in.
+    pub(crate) fn shown_running(&self) -> bool {
+        self.up() || self.state == RunNow::Elsewhere
+    }
+}
+
+/// One command as `Ask::Console` tells it: how it stands, the end of its
+/// console's output or why there is none, and what the project's commands
+/// are doing.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RunConsole {
+    #[serde(flatten)]
+    pub command: CommandState,
+    /// The end of its console's output.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    /// Why there is no output to show.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gone: Option<String>,
+    #[serde(default)]
+    pub doing: Option<String>,
+    #[serde(default)]
+    pub failed: Option<String>,
 }
 
 /// A command that was started.
@@ -374,8 +452,10 @@ impl Daemon {
     /// Do `ask` of project `project`'s run commands, or say why not.
     pub(crate) fn run_commands(&mut self, project: &str, ask: Ask) -> Reply {
         let done = match ask {
-            Ask::Standing => self.runs_standing(project),
-            Ask::Console { only } => self.runs_console(project, &only),
+            Ask::Standing => (self.runs_standing(project))
+                .and_then(|s| serde_json::to_value(s).map_err(|e| e.to_string())),
+            Ask::Console { only } => (self.runs_console(project, &only))
+                .and_then(|c| serde_json::to_value(c).map_err(|e| e.to_string())),
             Ask::Closing { pane } => {
                 self.runs_closing(project, &pane);
                 Ok(Value::Null)
@@ -533,61 +613,64 @@ impl Daemon {
         Ok(all)
     }
 
-    fn runs_standing(&mut self, project: &str) -> Result<Value, String> {
-        let commands: Vec<Value> = (self.runs_all(project)?.into_iter())
+    fn runs_standing(&mut self, project: &str) -> Result<RunStanding, String> {
+        let commands = (self.runs_all(project)?.into_iter())
             .map(|(l, run)| {
                 let (state, code) = match run.as_ref().map(|(_, now)| *now) {
-                    _ if l.elsewhere => ("elsewhere", None),
-                    None => ("idle", None),
-                    Some(Now::Starting) => ("starting", None),
-                    Some(Now::Running) => ("running", None),
-                    Some(Now::Ended(None | Some(INTERRUPTED))) => ("stopped", None),
-                    Some(Now::Ended(code)) => ("ended", code),
+                    _ if l.elsewhere => (RunNow::Elsewhere, None),
+                    None => (RunNow::Idle, None),
+                    Some(Now::Starting) => (RunNow::Starting, None),
+                    Some(Now::Running) => (RunNow::Running, None),
+                    Some(Now::Ended(None | Some(INTERRUPTED))) => (RunNow::Stopped, None),
+                    Some(Now::Ended(code)) => (RunNow::Ended, code),
                 };
-                json!({
-                    "id": l.id,
-                    "repo": l.repo,
-                    "command": l.command,
-                    "on": l.on,
-                    "state": state,
-                    "code": code,
-                    "pane": run.map(|(run, _)| run.pane),
-                })
+                CommandState {
+                    id: l.id,
+                    repo: l.repo,
+                    command: l.command,
+                    on: l.on,
+                    state,
+                    code,
+                    pane: run.map(|(run, _)| run.pane),
+                }
             })
             .collect();
         let runs = self.runs();
-        Ok(json!({
-            "commands": commands,
-            "doing": runs.doing.get(project),
-            "failed": runs.failed.get(project),
-        }))
+        Ok(RunStanding {
+            commands,
+            doing: runs.doing.get(project).map(|d| (*d).to_owned()),
+            failed: runs.failed.get(project).cloned(),
+        })
     }
 
     /// Command `only` of project `project` as `runs_standing` tells it,
     /// with the end of its console's output as `text`, or why there is
     /// none as `gone`, and what the project's commands are doing.
-    fn runs_console(&mut self, project: &str, only: &str) -> Result<Value, String> {
+    fn runs_console(&mut self, project: &str, only: &str) -> Result<RunConsole, String> {
         let standing = self.runs_standing(project)?;
-        let all = standing["commands"].as_array();
-        let mut page = (all.and_then(|all| all.iter().find(|c| c["id"] == only).cloned()))
+        let command = (standing.commands.into_iter().find(|c| c.id == only))
             .ok_or("No such command")?;
         let session = self.runs_held(project)?.session;
-        let read = match page["pane"].as_str() {
-            _ if page["state"] == "elsewhere" => {
+        let read = match &command.pane {
+            _ if command.state == RunNow::Elsewhere => {
                 Err("gerdr didn't start it: its output is in the terminal it runs in".to_owned())
             }
             Some(pane) => console(&session, pane, CONSOLE_LINES),
             None => Err("It wasn't started yet".to_owned()),
         };
-        match read {
-            Ok(text) => page["text"] = json!(text),
+        let (text, gone) = match read {
+            Ok(text) => (Some(text), None),
             // herdr not running, most often: the project is stopped.
-            Err(why) if herdr::is_running(&session) => page["gone"] = json!(why),
-            Err(_) => page["gone"] = json!("The project is stopped"),
-        }
-        page["doing"] = standing["doing"].clone();
-        page["failed"] = standing["failed"].clone();
-        Ok(page)
+            Err(why) if herdr::is_running(&session) => (None, Some(why)),
+            Err(_) => (None, Some("The project is stopped".to_owned())),
+        };
+        Ok(RunConsole {
+            command,
+            text,
+            gone,
+            doing: standing.doing,
+            failed: standing.failed,
+        })
     }
 
     fn runs_ask(&mut self, project: &str, ask: Ask) -> Result<(), String> {
@@ -1276,6 +1359,56 @@ mod tests {
             "dir": dir, "venv": "auto", "tabs": [], "panes": panes,
         });
         serde_json::from_value(record).expect("a workspace record")
+    }
+
+    #[test]
+    fn how_commands_stand_reads_back_with_the_same_words() {
+        use super::{CommandState, RunConsole, RunNow, RunStanding};
+        let command = |state| CommandState {
+            id: "c1".into(),
+            repo: "api".into(),
+            command: "make".into(),
+            on: true,
+            state,
+            code: None,
+            pane: Some("p1".into()),
+        };
+        let standing = RunStanding {
+            commands: vec![command(RunNow::Running)],
+            doing: None,
+            failed: Some("no".into()),
+        };
+        let value = serde_json::to_value(&standing).unwrap();
+        assert_eq!(
+            value["commands"][0],
+            serde_json::json!({"id": "c1", "repo": "api", "command": "make", "on": true,
+                "state": "running", "code": null, "pane": "p1"})
+        );
+        assert_eq!(value["doing"], serde_json::Value::Null);
+        assert_eq!(serde_json::from_value::<RunStanding>(value).unwrap(), standing);
+        // A console's answer: the command's keys at the top, no output.
+        let console = RunConsole {
+            command: command(RunNow::Elsewhere),
+            text: None,
+            gone: Some("gone".into()),
+            doing: None,
+            failed: None,
+        };
+        let value = serde_json::to_value(&console).unwrap();
+        assert_eq!(value["state"], "elsewhere");
+        assert!(value.get("text").is_none() && value["doing"].is_null(), "{value}");
+        assert_eq!(serde_json::from_value::<RunConsole>(value).unwrap(), console);
+        for (state, up, shown) in [
+            (RunNow::Elsewhere, false, true),
+            (RunNow::Idle, false, false),
+            (RunNow::Starting, true, true),
+            (RunNow::Running, true, true),
+            (RunNow::Stopped, false, false),
+            (RunNow::Ended, false, false),
+        ] {
+            assert_eq!(command(state).up(), up, "{state:?}");
+            assert_eq!(command(state).shown_running(), shown, "{state:?}");
+        }
     }
 
     fn one(repo: &str, command: &str) -> super::Listed {

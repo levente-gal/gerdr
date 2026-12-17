@@ -19,7 +19,10 @@ use crate::{
     git::GitStatus,
     github::ci::{CiState, Group, RepoCi},
     panes::herdr::AgentStatus,
-    projects::{self, run_commands::Ask},
+    projects::{
+        self,
+        run_commands::{CommandState, RunNow, RunStanding},
+    },
 };
 
 /// Datastar v1.0.5, `bundles/datastar.js` at its tag (git blob 6943114011a4cd301238e6cfdbba23b1c2cae6d9).
@@ -682,10 +685,10 @@ pub(super) fn regions(place: &Place, tabs: &[Tab]) -> Vec<Region> {
         (Ok(spaces), Some(w), None) if place.feature.is_none() => spaces.iter().find(|s| s.id == *w),
         _ => None,
     };
-    let standing = open.map(|_| flow_link::run_commands(id, Ask::Standing));
+    let standing = open.map(|_| flow_link::run_standing(id));
     let commands = (standing.as_ref())
         .and_then(|s| s.as_ref().ok())
-        .and_then(|s| s["commands"].as_array().cloned())
+        .map(|s| s.commands.clone())
         .unwrap_or_default();
     let body = match (&place.tab, open.zip(standing)) {
         (Some(Tab::Git), _) if place.mobile => super::shell_repos::tab(id),
@@ -696,7 +699,7 @@ pub(super) fn regions(place: &Place, tabs: &[Tab]) -> Vec<Region> {
         (_, None) => body_none(place),
         (Some(Tab::Console(c)), Some(_)) => super::shell_console::tab(
             place,
-            flow_link::run_commands(id, Ask::Console { only: c.clone() }),
+            flow_link::run_console(id, c.clone()),
         ),
         (Some(Tab::Agent(pane)), Some(_)) => super::shell_agent::tab(place, pane),
         (None, Some((space, standing))) => body_run(place, space, standing),
@@ -958,7 +961,7 @@ fn status_word(status: AgentStatus) -> &'static str {
 /// stays, while there is a workspace; then each tab open whose command or agent
 /// is still there, which closes with its ×. A page of the project's has
 /// none.
-fn tabs_region(place: &Place, tabs: &[Tab], commands: &[Value], space: Option<&Space>, feature: Option<&Listed>) -> Region {
+fn tabs_region(place: &Place, tabs: &[Tab], commands: &[CommandState], space: Option<&Space>, feature: Option<&Listed>) -> Region {
     let mut open: Vec<&Tab> = tabs.iter().collect();
     if let Some(tab) = place.tab.as_ref().filter(|t| kept(t))
         && !open.contains(&tab)
@@ -981,9 +984,7 @@ fn tabs_region(place: &Place, tabs: &[Tab], commands: &[Value], space: Option<&S
     };
     // Its name, while there is what it shows: a command, an agent.
     let name = |tab: &Tab| match tab {
-        Tab::Console(c) => (commands.iter())
-            .find(|x| x["id"] == c.as_str())
-            .map(|x| text(&x["command"]).to_owned()),
+        Tab::Console(c) => (commands.iter()).find(|x| x.id == *c).map(|x| x.command.clone()),
         Tab::Agent(p) => (space.into_iter().flat_map(|s| &s.agents))
             .find(|a| a.pane == *p)
             .map(|a| a.label.clone()),
@@ -1051,7 +1052,7 @@ fn body_none(place: &Place) -> Markup {
 
 /// The Run tab: the commands of the open workspace's repositories, with how
 /// each does.
-fn body_run(place: &Place, space: &Space, standing: Result<Value, String>) -> Markup {
+fn body_run(place: &Place, space: &Space, standing: Result<RunStanding, String>) -> Markup {
     match standing {
         Err(why) => html! { p.error { "Couldn't read the run commands: " (why) } },
         Ok(standing) => run_tab(place, space, &standing),
@@ -1064,23 +1065,23 @@ pub(super) fn post(id: &str, what: &str, only: &str) -> String {
     format!("@post('/p/{}/run?what={what}&only={}')", encode(id), encode(only))
 }
 
-fn run_tab(place: &Place, space: &Space, standing: &Value) -> Markup {
+fn run_tab(place: &Place, space: &Space, standing: &RunStanding) -> Markup {
     let id = place.project.as_str();
-    let all = standing["commands"].as_array().map(Vec::as_slice).unwrap_or_default();
+    let all = &standing.commands;
     // shortcut: a command is the workspace's by its repository's folder
     // name (the workspace is that folder, or holds it); one in a worktree
     // named otherwise shows none. Upgrade once the daemon knows each
     // workspace's repositories.
-    let mine: Vec<&Value> = (all.iter())
+    let mine: Vec<&CommandState> = (all.iter())
         .filter(|c| {
-            let repo = text(&c["repo"]);
+            let repo = c.repo.as_str();
             space.dir.file_name().is_some_and(|n| n == repo) || space.dir.join(repo).is_dir()
         })
         .collect();
     let post = |what: &str, only: &str| post(id, what, only);
     html! {
-        @if let Some(doing) = standing["doing"].as_str() { p.quiet { (doing) } }
-        @if let Some(failed) = standing["failed"].as_str() { p.error { (failed) } }
+        @if let Some(doing) = &standing.doing { p.quiet { (doing) } }
+        @if let Some(failed) = &standing.failed { p.error { (failed) } }
         @if mine.is_empty() {
             p.quiet { "No run commands for this workspace" }
         } @else {
@@ -1093,19 +1094,19 @@ fn run_tab(place: &Place, space: &Space, standing: &Value) -> Markup {
                 section.run-repo {
                     h3 { (repo) }
                     ul.runs {
-                        @for c in mine.iter().filter(|c| text(&c["repo"]) == repo) {
-                            @let cid = text(&c["id"]);
+                        @for c in mine.iter().filter(|c| c.repo == repo) {
+                            @let cid = c.id.as_str();
                             @let (word, class) = state_word(c);
                             li {
                                 a.command href=(place.with(Some(Tab::Console(cid.to_owned()))).path()) title="Open its console" {
-                                    code { (text(&c["command"])) }
+                                    code { (c.command) }
                                 }
-                                @if c["on"] == false { span.quiet { "off" } }
+                                @if !c.on { span.quiet { "off" } }
                                 span class=(format!("state {class}")) { (word) }
                                 // Said on every row: quiet, words only.
                                 span.acts {
-                                    @if c["state"] == "elsewhere" {
-                                    } @else if matches!(text(&c["state"]), "running" | "starting") {
+                                    @if c.state == RunNow::Elsewhere {
+                                    } @else if c.up() {
                                         button.quiet type="button" data-on:click=(post("stop", cid)) { "Stop" }
                                         button.quiet type="button" data-on:click=(post("restart", cid)) { "Restart" }
                                     } @else {
@@ -1122,10 +1123,10 @@ fn run_tab(place: &Place, space: &Space, standing: &Value) -> Markup {
 }
 
 /// The repositories of `commands`, each once, in the order they come.
-fn repos<'a>(commands: &[&'a Value]) -> Vec<&'a str> {
+fn repos<'a>(commands: &[&'a CommandState]) -> Vec<&'a str> {
     let mut seen: Vec<&str> = Vec::new();
     for c in commands {
-        let repo = text(&c["repo"]);
+        let repo = c.repo.as_str();
         if !seen.contains(&repo) {
             seen.push(repo);
         }
@@ -1134,18 +1135,18 @@ fn repos<'a>(commands: &[&'a Value]) -> Vec<&'a str> {
 }
 
 /// How a run command does, in words, and its style.
-pub(super) fn state_word(command: &Value) -> (String, &'static str) {
-    match text(&command["state"]) {
-        "starting" => ("starting".into(), "wait"),
-        "running" => ("running".into(), "ok"),
+pub(super) fn state_word(command: &CommandState) -> (String, &'static str) {
+    match command.state {
+        RunNow::Starting => ("starting".into(), "wait"),
+        RunNow::Running => ("running".into(), "ok"),
         // gerdr didn't start it: it can't stop it or show its output.
-        "elsewhere" => ("running in a terminal".into(), "ok"),
-        "stopped" => ("stopped".into(), "quiet"),
-        "ended" => match command["code"].as_i64() {
+        RunNow::Elsewhere => ("running in a terminal".into(), "ok"),
+        RunNow::Stopped => ("stopped".into(), "quiet"),
+        RunNow::Ended => match command.code {
             Some(0) | None => ("ended".into(), "quiet"),
             Some(code) => (format!("failed ({code})"), "bad"),
         },
-        _ => ("not started".into(), "quiet"),
+        RunNow::Idle => ("not started".into(), "quiet"),
     }
 }
 
@@ -1479,10 +1480,16 @@ mod tests {
     #[test]
     fn the_tab_bar_keeps_run_and_each_tab_open_that_is_still_there() {
         let place = Place { project: "p".into(), workspace: Some("w".into()), tab: Some(Tab::Console("c2".into())), ..Place::default() };
-        let commands = [
-            serde_json::json!({ "id": "c1", "command": "make <up>" }),
-            serde_json::json!({ "id": "c2", "command": "worker" }),
-        ];
+        let command = |id: &str, command: &str| CommandState {
+            id: id.into(),
+            repo: "api".into(),
+            command: command.into(),
+            on: true,
+            state: RunNow::Idle,
+            code: None,
+            pane: None,
+        };
+        let commands = [command("c1", "make <up>"), command("c2", "worker")];
         let mut w = space("w", "w", "/w");
         w.agents.push(crate::flow::spaces::SpaceAgent {
             pane: "p9".into(),
@@ -1627,12 +1634,13 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("gerdr-shell-run-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("api")).unwrap();
         let home = space("g1", "home", dir.to_str().unwrap());
-        let standing = serde_json::json!({ "commands": [
+        let standing: RunStanding = serde_json::from_value(serde_json::json!({ "commands": [
             { "id": "c1", "repo": "api", "command": "make <run>", "on": true, "state": "running" },
             { "id": "c2", "repo": "api", "command": "worker", "on": false, "state": "ended", "code": 2 },
             { "id": "c3", "repo": "other", "command": "x", "on": true, "state": "idle" },
             { "id": "c4", "repo": "api", "command": "beat", "on": true, "state": "elsewhere" },
-        ]});
+        ]}))
+        .unwrap();
         let place = Place { project: "p".into(), workspace: Some("g1".into()), tab: None, ..Place::default() };
         let html = run_tab(&place, &home, &standing).into_string();
         assert!(html.contains("make &lt;run&gt;"), "{html}");

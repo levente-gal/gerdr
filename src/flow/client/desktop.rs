@@ -784,6 +784,22 @@ impl Gerdr {
         Some(done.value)
     }
 
+    /// How project `project`'s run commands stand, asked of the flow
+    /// daemon: none when it didn't answer, or answered what doesn't read
+    /// (the user is told).
+    pub(crate) fn flow_standing(
+        &mut self,
+        project: &str,
+    ) -> Option<crate::projects::run_commands::RunStanding> {
+        let value = self.flow_runs(project, crate::projects::run_commands::Ask::Standing)?;
+        serde_json::from_value(value)
+            .map_err(|err| {
+                tracing::error!("flow: {project}'s run commands don't read: {err}");
+                self.show_warning("gerdr couldn't read what the flow daemon answered".into());
+            })
+            .ok()
+    }
+
     /// Ask the flow daemon `ask` of the review files it keeps (ADR 0026):
     /// the review asked for, else why not; a daemon down is raised as such.
     pub(crate) fn flow_review(

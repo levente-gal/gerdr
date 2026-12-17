@@ -556,6 +556,27 @@ pub(crate) fn run_commands(
     Outcome::of(asked(Request::RunCommands { project, ask })).value()
 }
 
+/// How project `project`'s run commands stand, or why that isn't known.
+pub(crate) fn run_standing(
+    project: &str,
+) -> Result<crate::projects::run_commands::RunStanding, String> {
+    let value = run_commands(project, crate::projects::run_commands::Ask::Standing)?;
+    serde_json::from_value(value).map_err(|e| e.to_string())
+}
+
+/// Command `only` of project `project` with the end of its console's
+/// output, or why that isn't known.
+pub(crate) fn run_console(
+    project: &str,
+    only: String,
+) -> Result<crate::projects::run_commands::RunConsole, String> {
+    let value = run_commands(
+        project,
+        crate::projects::run_commands::Ask::Console { only },
+    )?;
+    serde_json::from_value(value).map_err(|e| e.to_string())
+}
+
 /// Ask `ask` of gerdr's live hooks: how they stand after it, or why not.
 pub(crate) fn live_hooks(
     ask: crate::agents::integrations::live_hooks::Ask,
