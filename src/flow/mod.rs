@@ -38,6 +38,7 @@ use crate::feature::{Feature, Stage, store};
 use crate::features::stages::fix::{FixStart, Go};
 use crate::machines::work::WorkEvent;
 use crate::sys::ipc::{Listener, Stream};
+use engine::{Alone, Audience};
 
 /// What a desktop and the daemon must both speak; a daemon of another is
 /// told to quit.
@@ -1111,17 +1112,7 @@ impl State {
     /// Tell every web client what `effect` says, with no desktop there to
     /// say it: a page listening shows it.
     fn tell_web(&mut self, effect: &engine::Effect) {
-        use engine::Effect;
-        let says = matches!(
-            effect,
-            Effect::Say { .. }
-                | Effect::Shipped { .. }
-                | Effect::ShipFailed { .. }
-                | Effect::ReviewPosted { .. }
-                | Effect::WorktreesBack { .. }
-                | Effect::FeatureRemoved { .. }
-        );
-        if !says {
+        if effect.words().is_none() {
             return;
         }
         let last = self.said.back().map_or(0, |(at, _)| *at);
@@ -1884,7 +1875,7 @@ impl Daemon {
 
     /// Do `act` to feature `slug` of `project`, for the client that asked:
     /// what the flow says, but a save, goes back to a desktop. A web client
-    /// gets back only what is for its user's eyes (`Effect::for_caller`); the
+    /// gets back only what is for its user's eyes (`Audience::Runner`); the
     /// rest is done as if no one had asked (`route`).
     fn command(&mut self, project: &str, slug: &str, act: Act, kind: ClientKind) -> Reply {
         if let Act::Chat { pane, op } = act {
@@ -1929,14 +1920,16 @@ impl Daemon {
             };
         }
         let (said, changed) = self.saved();
-        let (every, said): (Vec<_>, Vec<_>) = said.into_iter().partition(|e| e.to_every_desktop());
+        let (every, said): (Vec<_>, Vec<_>) =
+            (said.into_iter()).partition(|e| e.audience() == Audience::EveryDesktop);
         for effect in every {
             self.state.say_all(effect);
         }
         let said = match kind {
             ClientKind::Desktop => said,
             ClientKind::Web => {
-                let (mine, rest): (Vec<_>, Vec<_>) = said.into_iter().partition(|e| e.for_caller());
+                let (mine, rest): (Vec<_>, Vec<_>) = (said.into_iter())
+                    .partition(|e| matches!(e.audience(), Audience::Runner { eyes: true, .. }));
                 for effect in rest {
                     self.route(project, effect);
                 }
@@ -1956,14 +1949,21 @@ impl Daemon {
     fn saved(&mut self) -> (Vec<engine::Effect>, Vec<Held>) {
         let (mut rest, mut changed) = (Vec::new(), Vec::<Held>::new());
         for effect in std::mem::take(&mut self.engine.out) {
-            if let engine::Effect::Gone { project, slug } = &effect {
-                self.state.forget(project, slug);
-                changed.retain(|h| (&h.feature.project, &h.feature.slug) != (project, slug));
-                continue;
-            }
-            let engine::Effect::Save { project, slug } = effect else {
+            if effect.audience() != Audience::Daemon {
                 rest.push(effect);
                 continue;
+            }
+            let (project, slug) = match effect {
+                engine::Effect::Gone { project, slug } => {
+                    self.state.forget(&project, &slug);
+                    changed.retain(|h| (&h.feature.project, &h.feature.slug) != (&project, &slug));
+                    continue;
+                }
+                engine::Effect::Save { project, slug } => (project, slug),
+                effect => {
+                    tracing::warn!("flow: the daemon's to do, not done: {effect:?}");
+                    continue;
+                }
             };
             let Some(feature) = self.engine.feature(&project, &slug).cloned() else {
                 continue;
@@ -1994,11 +1994,14 @@ impl Daemon {
     /// any desktop; with none, a notification is the daemon's to send.
     fn said_anywhere(&mut self) {
         for effect in self.saved().0 {
-            if effect.to_every_desktop() {
+            if effect.audience() == Audience::EveryDesktop {
                 self.state.say_all(effect);
                 continue;
             }
-            // Its project's desktop does it, else the daemon (`route`).
+            // Its project's desktop does it, else the daemon (`route`). The
+            // rest has no project to find a runner by, so `Alone` is not
+            // for it: any desktop does it; with none, the daemon sends a
+            // notification and drops the rest.
             if let engine::Effect::RemoveAfterShip { project, .. }
             | engine::Effect::RemoveFeature { project, .. } = &effect
             {
@@ -2037,47 +2040,67 @@ impl Daemon {
     }
 
     /// Have `effect`, said at project `project`, done: by every desktop, by
-    /// the desktop running its flow, else by the daemon itself, else kept
-    /// for a desktop, else dropped.
+    /// the desktop running its flow, else as its `Alone` says.
     fn route(&mut self, project: &str, effect: engine::Effect) {
-        if effect.to_every_desktop() {
-            return self.state.say_all(effect);
-        }
-        let runner = self.state.runner(project).map(|(id, _)| id);
-        // What the flow says late, a web page shows when no desktop would.
-        if runner.is_none() {
-            self.state.tell_web(&effect);
-        }
-        match (runner, &effect) {
-            (Some(id), _) => self.state.say(id, effect),
-            // Any desktop tells the user; with none, the daemon does.
-            (None, engine::Effect::Notify { slug, summary, .. }) => {
-                match self.state.any_desktop() {
-                    Some(id) => self.state.say(id, effect),
-                    None => {
-                        let (slug, summary) = (slug.clone(), summary.clone());
-                        tracing::info!("flow: no desktop: notifying {project}/{slug}: {summary}");
-                        self.notify(project, &slug, &summary);
-                    }
-                }
+        let alone = match effect.audience() {
+            Audience::EveryDesktop => return self.state.say_all(effect),
+            Audience::Daemon => {
+                return tracing::warn!("flow: the daemon's to do, routed: {effect:?}");
             }
-            // With no desktop, the daemon types and closes itself.
-            (None, engine::Effect::ClosePane(pane)) => self.close_pane(project, pane),
-            (None, engine::Effect::Drive { pane, act, then }) if self.lines.is_some() => {
+            Audience::Runner { alone, .. } => alone,
+        };
+        if let Some((id, _)) = self.state.runner(project) {
+            return self.state.say(id, effect);
+        }
+        // What the flow says late, a web page shows when no desktop would.
+        self.state.tell_web(&effect);
+        match alone {
+            Alone::Daemon => self.alone(project, effect),
+            Alone::Waits => self.wait(project, effect),
+            Alone::Dropped => tracing::info!("flow: no desktop runs {project}: {effect:?} dropped"),
+        }
+    }
+
+    /// Keep `effect` of project `project` for a desktop: the user wasn't
+    /// there.
+    fn wait(&mut self, project: &str, effect: engine::Effect) {
+        tracing::info!("flow: no desktop runs {project}: {effect:?} waits");
+        let waiting = self.state.waiting.entry(project.to_owned()).or_default();
+        waiting.push(effect);
+    }
+
+    /// Do `effect` of project `project`, with no desktop running its flow
+    /// (`Alone::Daemon`).
+    fn alone(&mut self, project: &str, effect: engine::Effect) {
+        match &effect {
+            // Any desktop tells the user; with none, the daemon does.
+            engine::Effect::Notify { slug, summary, .. } => match self.state.any_desktop() {
+                Some(id) => self.state.say(id, effect),
+                None => {
+                    let (slug, summary) = (slug.clone(), summary.clone());
+                    tracing::info!("flow: no desktop: notifying {project}/{slug}: {summary}");
+                    self.notify(project, &slug, &summary);
+                }
+            },
+            // With no desktop, the daemon types and closes itself; a line
+            // waits when it can't type.
+            engine::Effect::ClosePane(pane) => self.close_pane(project, pane),
+            engine::Effect::Drive { pane, act, then } if self.lines.is_some() => {
                 self.type_here(project, pane, act.clone(), then.clone());
             }
-            (None, engine::Effect::RemoveAfterShip { slug, losses, .. }) if losses.is_empty() => {
+            engine::Effect::Drive { .. } => self.wait(project, effect),
+            engine::Effect::RemoveAfterShip { slug, losses, .. } if losses.is_empty() => {
                 let how = crate::features::FeatureRemoval {
                     abandon: false,
                     force: false,
                 };
                 self.engine.remove_here(project, slug, how);
             }
-            (None, engine::Effect::RemoveFeature { slug, how, .. }) => {
+            engine::Effect::RemoveFeature { slug, how, .. } => {
                 self.engine.remove_here(project, slug, *how);
             }
             // Removing unsaved work is the user's to say: a desktop asks.
-            (None, engine::Effect::RemoveAfterShip { slug, .. }) => {
+            engine::Effect::RemoveAfterShip { slug, .. } => {
                 let title = (self.engine.feature(project, slug)).map(|f| f.title.clone());
                 let summary = format!(
                     "\u{201c}{}\u{201d} shipped; its worktrees have unsaved work: remove them from its page",
@@ -2085,25 +2108,9 @@ impl Daemon {
                 );
                 let slug = slug.clone();
                 self.notify(project, &slug, &summary);
-                tracing::info!("flow: no desktop runs {project}: {effect:?} waits");
-                let waiting = self.state.waiting.entry(project.to_owned()).or_default();
-                waiting.push(effect);
+                self.wait(project, effect);
             }
-            // A line waits for a desktop when the daemon can't type, and
-            // what it tells the user, who wasn't there; the rest is for
-            // eyes on it now.
-            (
-                None,
-                engine::Effect::Drive { .. }
-                | engine::Effect::Say { .. }
-                | engine::Effect::FeatureRemoved { .. }
-                | engine::Effect::DropRepos { .. },
-            ) => {
-                tracing::info!("flow: no desktop runs {project}: {effect:?} waits");
-                let waiting = self.state.waiting.entry(project.to_owned()).or_default();
-                waiting.push(effect);
-            }
-            (None, _) => tracing::info!("flow: no desktop runs {project}: {effect:?} dropped"),
+            _ => tracing::warn!("flow: no desktop runs {project}: {effect:?} not done"),
         }
     }
 }

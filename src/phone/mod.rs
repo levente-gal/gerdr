@@ -905,20 +905,11 @@ fn level_word(level: crate::ui::toast::Level) -> &'static str {
 /// What flow effect `effect` says, as a toast of the page; none for what
 /// shows a desktop's tab or page.
 pub(crate) fn said_json(effect: crate::flow::engine::Effect) -> Option<Value> {
-    use crate::{flow::engine::Effect, ui::toast::Level};
-    let (text, level, button) = match effect {
-        Effect::Say {
-            text,
-            level,
-            button,
-        } => (text, level, button),
-        Effect::Shipped { text, .. }
-        | Effect::ReviewPosted { text, .. }
-        | Effect::WorktreesBack { text, .. }
-        | Effect::FeatureRemoved { text, .. } => (text, Level::Success, None),
-        Effect::ShipFailed { text, .. } => (text, Level::Error, None),
-        _ => return None,
-    };
+    let crate::flow::engine::Words {
+        text,
+        level,
+        button,
+    } = effect.words()?;
     let button = button.and_then(|(label, b)| button_json(&label, &b));
     Some(json!({ "text": text, "level": level_word(level), "button": button }))
 }
