@@ -473,14 +473,10 @@ impl Gerdr {
             }
             PanelOutcome::OpenBlocked => self.open_blocked(&project, &slug),
             PanelOutcome::ApproveDoc(stage) => self.approve_doc(&project, &slug, stage),
-            PanelOutcome::RunChecks => match self.feature(&project, &slug) {
-                Some(f) if self.busy_with(&project, &slug, Job::Verify).is_some() => {
-                    let text = format!("The checks of \u{201c}{}\u{201d} run already", f.title);
-                    self.show_warning(text);
-                }
-                Some(_) => self.flow_act::<()>(&project, &slug, crate::flow::Act::RunVerify),
-                None => {}
-            },
+            // Refused while they run, are asked for, or wait on the mirror.
+            PanelOutcome::RunChecks => {
+                self.press_planned(&project, &slug, &outcome, "");
+            }
             PanelOutcome::ShowCheck(index) => self.show_check(&project, &slug, index),
             PanelOutcome::SkipCheck { .. } => {
                 self.press_planned(&project, &slug, &outcome, "");
