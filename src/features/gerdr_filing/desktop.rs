@@ -98,7 +98,7 @@ impl Gerdr {
     fn make_feature(&mut self, origin: &Origin) {
         match origin {
             Origin::Retro { project, slug, .. } => {
-                self.flow_act::<()>(project, slug, crate::flow::Act::RetroFeature)
+                self.flow_do(project, slug, crate::flow::Act::RetroFeature)
             }
             Origin::Run { id, .. } => self.run_feature(*id),
         }
@@ -155,7 +155,7 @@ impl Gerdr {
                     filing: filing.clone(),
                     filed: went.filed.clone(),
                 };
-                self.flow_act::<()>(project, slug, act);
+                self.flow_do(project, slug, act);
             }
             Origin::Run { kind, id } => {
                 if let Some(mut run) = project_run::load(*id) {
@@ -214,7 +214,7 @@ impl Gerdr {
         let (project, slug, file) = &of.doc;
         self.doc_done(project, slug, *file);
         match (origin, of.run) {
-            (Origin::Retro { project, slug, .. }, _) => self.flow_act::<()>(
+            (Origin::Retro { project, slug, .. }, _) => self.flow_do(
                 &project,
                 &slug,
                 crate::flow::Act::StartRetro {

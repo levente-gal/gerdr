@@ -37,7 +37,7 @@ impl Gerdr {
             slug: slug.to_owned(),
         };
         if !self.ask_skills(&wanted, "retro", without) {
-            self.flow_act::<()>(project, slug, crate::flow::Act::StartRetro { sent: None });
+            self.flow_do(project, slug, crate::flow::Act::StartRetro { sent: None });
         }
     }
 }

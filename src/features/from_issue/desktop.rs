@@ -41,7 +41,7 @@ impl Gerdr {
             issue: Box::new(issue),
             web: None,
         };
-        self.flow_act::<()>(&project, "", act);
+        self.flow_do(&project, "", act);
     }
 
     /// The issue of feature `slug`'s start was read (`Effect::IssueRead`):
@@ -58,7 +58,7 @@ impl Gerdr {
             let act = crate::flow::Act::Starting {
                 act: starting::Act::Stop,
             };
-            self.flow_act::<()>(&project, &slug, act);
+            self.flow_do(&project, &slug, act);
             return self.show_warning(format!(
                 "{} was read for another project: start it from there",
                 seed.from

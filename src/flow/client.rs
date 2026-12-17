@@ -248,14 +248,8 @@ pub(crate) fn stop_runs(project: &str, wait: Duration) -> Result<(), String> {
             project: project.to_owned(),
             ask,
         };
-        match conn
-            .call(&request, COMMAND_TIME)
-            .map_err(|e| e.to_string())?
-        {
-            Reply::Done { value, .. } => Ok(value),
-            Reply::Refused { why, .. } | Reply::Error { why } => Err(why),
-            other => Err(unexpected(&other)),
-        }
+        let reply = conn.call(&request, COMMAND_TIME).map_err(|e| e.to_string());
+        super::outcome::Outcome::of(reply).value()
     };
     ask(Ask::Stop { only: None })?;
     let deadline = std::time::Instant::now() + wait;

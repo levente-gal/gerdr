@@ -114,7 +114,7 @@ impl Gerdr {
     /// Give the keyboard to the criteria of the feature on the tab, at the
     /// first not tried yet, else the first.
     pub(crate) fn focus_criteria(&mut self, project: &str, slug: &str) {
-        self.flow_act::<()>(project, slug, crate::flow::Act::LoadCriteria);
+        self.flow_do(project, slug, crate::flow::Act::LoadCriteria);
         let Some(feature) = self.feature(project, slug) else {
             return self.show_warning("That feature is gone".into());
         };

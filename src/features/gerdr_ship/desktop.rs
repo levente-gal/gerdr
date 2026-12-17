@@ -213,7 +213,7 @@ impl Gerdr {
         }
         let asked = Asked { actions, patch };
         let run = ShipRun::Ship { asked, message };
-        self.flow_act::<()>(
+        self.flow_do(
             project,
             slug,
             crate::flow::Act::ShipRun { run: Box::new(run) },
@@ -330,7 +330,7 @@ impl Gerdr {
         self.close_feature_workspace_then(project, slug, move |gerdr| {
             let run = ShipRun::Remove { how, tabs };
             let act = crate::flow::Act::ShipRun { run: Box::new(run) };
-            gerdr.flow_act::<()>(&p, &s, act);
+            gerdr.flow_do(&p, &s, act);
         });
     }
 

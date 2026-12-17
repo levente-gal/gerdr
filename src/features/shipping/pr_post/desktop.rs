@@ -133,7 +133,7 @@ impl Gerdr {
             self.feature_cursor_to_current_of(project, slug);
         }
         if goes_on {
-            self.flow_act::<()>(
+            self.flow_do(
                 project,
                 slug,
                 crate::flow::Act::ReadAndTick {

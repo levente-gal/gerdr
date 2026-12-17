@@ -744,7 +744,7 @@ impl Gerdr {
             return self.show_warning(why);
         }
         let (project, slug, back) = (fe.project.clone(), fe.slug.clone(), fe.back);
-        self.flow_act::<()>(
+        self.flow_do(
             &project,
             &slug,
             crate::flow::Act::ReadAndTick {
@@ -806,7 +806,7 @@ impl Gerdr {
                 .map(review::comment_id)
                 .collect();
             let back = crate::feature::fix_round::GiveBack::Comments { copy, ids };
-            self.flow_act::<()>(
+            self.flow_do(
                 &project,
                 &slug,
                 crate::flow::Act::FixRoundGivesBack { back },
@@ -905,7 +905,7 @@ impl Gerdr {
     /// picked last, and they show at once.
     fn code_review_round_opened(&mut self, project: &str, slug: &str, kept: bool) {
         if kept {
-            self.flow_act::<()>(project, slug, crate::flow::Act::CommentFixRound);
+            self.flow_do(project, slug, crate::flow::Act::CommentFixRound);
         }
         if let Some(panel) = self.ui.overlays.feature_tab.on_mut(project, slug) {
             panel.review_view_by_stand();

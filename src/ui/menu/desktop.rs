@@ -115,7 +115,7 @@ impl Gerdr {
             MenuAction::Unwatch(key, n) => self.unwatch(&key, n),
             MenuAction::ReviewPr(w, url) => self.start_pr_review(Some(w), &url),
             MenuAction::UpdatePrHead(project, slug) => {
-                self.flow_act::<()>(&project, &slug, crate::flow::Act::UpdatePrHead)
+                self.flow_do(&project, &slug, crate::flow::Act::UpdatePrHead)
             }
             MenuAction::OpenFolder => self.pick_workspace(WorkspaceKind::Terminal),
             MenuAction::NewProject => self.run_action(Action::NewProject),
@@ -322,10 +322,10 @@ impl Gerdr {
                 self.reopen_suggestions(&project, &slug, &ids);
             }
             MenuAction::WriteFinalPlan(project, slug) => {
-                self.flow_act::<()>(&project, &slug, crate::flow::Act::WriteFinalPlan)
+                self.flow_do(&project, &slug, crate::flow::Act::WriteFinalPlan)
             }
             MenuAction::RunFailedChecks { project, slug } => {
-                self.flow_act::<()>(&project, &slug, crate::flow::Act::RerunFailedChecks);
+                self.flow_do(&project, &slug, crate::flow::Act::RerunFailedChecks);
             }
             MenuAction::SetFeatureBase {
                 project,

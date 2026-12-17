@@ -19,6 +19,7 @@ pub mod client;
 pub mod engine;
 mod lines;
 mod live;
+pub(crate) mod outcome;
 pub mod sandbox_ask;
 pub mod spaces;
 pub mod view;

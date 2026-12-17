@@ -416,7 +416,7 @@ impl Gerdr {
         };
         // What is one command alike on every client (`plain_act`).
         if let Some(act) = outcome.plain_act() {
-            return self.flow_act::<()>(&project, &slug, act);
+            return self.flow_do(&project, &slug, act);
         }
         match outcome {
             // Only offered on what another machine writes, above.
@@ -721,7 +721,7 @@ impl Gerdr {
             );
         }
         if resumes {
-            return self.flow_act::<()>(project, slug, crate::flow::Act::Resume { stage });
+            return self.flow_do(project, slug, crate::flow::Act::Resume { stage });
         }
         self.show_warning(format!(
             "{}'s agent tab is gone; Enter starts a new one",

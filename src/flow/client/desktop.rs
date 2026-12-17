@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::Gerdr;
+use crate::flow::outcome::{self, Outcome};
 use calloop::timer::{TimeoutAction, Timer};
 
 impl Gerdr {
@@ -627,8 +628,8 @@ impl Gerdr {
 
     /// Have the flow do `act` to feature `slug` of `project`: what it
     /// answers. What the flow says of it is done here, as the flow's own.
-    /// Refused, or the daemon not answering, the user is told why, and the
-    /// answer is `T`'s default.
+    /// Refused, the daemon not answering, or its answer not a `T`, the user
+    /// is told why, and the answer is `T`'s default.
     pub(crate) fn flow_act<T: serde::de::DeserializeOwned + Default>(
         &mut self,
         project: &str,
@@ -639,17 +640,32 @@ impl Gerdr {
     }
 
     /// `flow_act`, but what kept it from being done comes back: refused,
-    /// or not done at all (the daemon down, failing or confused). The user
-    /// is told why either way.
+    /// or not done at all (the daemon down, failing or confused, or an
+    /// answer that isn't a `T`: null reads as `T`'s default). The user is
+    /// told why either way.
     pub(crate) fn flow_try<T: serde::de::DeserializeOwned + Default>(
         &mut self,
         project: &str,
         slug: &str,
         act: Act,
     ) -> Result<T, Unsent> {
+        let asked = format!("{act:?}");
         let (value, said) = self.flow_answer(project, slug, act)?;
         self.desktop.said.extend(said);
-        Ok(serde_json::from_value(value).unwrap_or_default())
+        outcome::read_answer(value).map_err(|err| {
+            tracing::error!("flow: {project}/{slug}: the answer to {asked} doesn't read: {err}");
+            self.show_warning("gerdr couldn't read what the flow daemon answered".into());
+            Unsent::Failed
+        })
+    }
+
+    /// Have the flow do `act` to feature `slug` of `project`, when what it
+    /// answers doesn't matter. What the flow says of it is done here; the
+    /// user is told why if it wasn't done.
+    pub(crate) fn flow_do(&mut self, project: &str, slug: &str, act: Act) {
+        if let Ok((_, said)) = self.flow_answer(project, slug, act) {
+            self.desktop.said.extend(said);
+        }
     }
 
     /// Send the commands of a press (`features::press`), in turn, until one
@@ -684,35 +700,34 @@ impl Gerdr {
             slug: slug.to_owned(),
             act,
         };
-        match self.flow.call(&request, COMMAND_TIME) {
-            Ok(Reply::Done {
-                value,
-                said,
-                changed,
-                ..
-            }) => {
-                for held in changed {
-                    self.flow_take(held, None);
-                }
-                Ok((value, said))
+        let done = self.flow_done(&request, &format!("{project}/{slug}"))?;
+        for held in done.changed {
+            self.flow_take(held, None);
+        }
+        Ok((done.value, done.said))
+    }
+
+    /// Ask the flow daemon `request`: what came of it, done. Refused or
+    /// failed, the user is told why; not answering, the daemon is down.
+    /// `what`: what it was asked of, for the log.
+    fn flow_done(&mut self, request: &Request, what: &str) -> Result<outcome::Done, Unsent> {
+        let reply = match self.flow.call(request, COMMAND_TIME) {
+            Ok(reply) => reply,
+            Err(err) => {
+                tracing::warn!("flow: {what}: {err}");
+                self.flow_down();
+                return Err(Unsent::Failed);
             }
-            Ok(Reply::Refused { why, level }) => {
+        };
+        match Outcome::of(Ok(reply)) {
+            Outcome::Done(done) => Ok(done),
+            Outcome::Refused { why, level } => {
                 tracing::debug!("flow: refused {request:?}: {why}");
                 self.toast_with(why, toast_level(level), None);
                 Err(Unsent::Refused)
             }
-            Ok(Reply::Error { why }) => {
+            Outcome::NotDone(why) => {
                 self.show_error(why);
-                Err(Unsent::Failed)
-            }
-            Ok(other) => {
-                unexpected(&other);
-                self.show_error("The flow daemon answered something unexpected".into());
-                Err(Unsent::Failed)
-            }
-            Err(err) => {
-                tracing::warn!("flow: {project}/{slug}: {err}");
-                self.flow_down();
                 Err(Unsent::Failed)
             }
         }
@@ -740,20 +755,8 @@ impl Gerdr {
             project: project.to_owned(),
             ask,
         };
-        match self.flow.call(&request, COMMAND_TIME) {
-            Ok(Reply::Done { value, .. }) => return Some(value),
-            Ok(Reply::Refused { why, level }) => self.toast_with(why, toast_level(level), None),
-            Ok(Reply::Error { why }) => self.show_error(why),
-            Ok(other) => {
-                unexpected(&other);
-                self.show_error("The flow daemon answered something unexpected".into());
-            }
-            Err(err) => {
-                tracing::warn!("flow: {project}'s home setup: {err}");
-                self.flow_down();
-            }
-        }
-        None
+        let what = format!("{project}'s home setup");
+        self.flow_done(&request, &what).ok().map(|done| done.value)
     }
 
     /// Ask the flow daemon `ask` of project `project`'s run commands (ADR
@@ -773,25 +776,12 @@ impl Gerdr {
             project: project.to_owned(),
             ask,
         };
-        match self.flow.call(&request, COMMAND_TIME) {
-            Ok(Reply::Done { value, .. }) => {
-                if work {
-                    self.life.runs_asked.insert(project.to_owned());
-                }
-                return Some(value);
-            }
-            Ok(Reply::Refused { why, level }) => self.toast_with(why, toast_level(level), None),
-            Ok(Reply::Error { why }) => self.show_error(why),
-            Ok(other) => {
-                unexpected(&other);
-                self.show_error("The flow daemon answered something unexpected".into());
-            }
-            Err(err) => {
-                tracing::warn!("flow: {project}'s run commands: {err}");
-                self.flow_down();
-            }
+        let what = format!("{project}'s run commands");
+        let done = self.flow_done(&request, &what).ok()?;
+        if work {
+            self.life.runs_asked.insert(project.to_owned());
         }
-        None
+        Some(done.value)
     }
 
     /// Ask the flow daemon `ask` of the review files it keeps (ADR 0026):
@@ -800,17 +790,12 @@ impl Gerdr {
         &mut self,
         ask: crate::git::repos::review::Ask,
     ) -> Result<crate::git::repos::review::Review, String> {
-        match self.flow.call(&Request::Review { ask }, COMMAND_TIME) {
-            Ok(Reply::Done { value, .. }) => {
-                serde_json::from_value(value).map_err(|e| e.to_string())
-            }
-            Ok(Reply::Error { why }) => Err(why),
-            Ok(other) => Err(unexpected(&other)),
-            Err(err) => {
-                self.flow_down();
-                Err(err)
-            }
+        let reply = self.flow.call(&Request::Review { ask }, COMMAND_TIME);
+        if reply.is_err() {
+            self.flow_down();
         }
+        let value = Outcome::of(reply).value()?;
+        serde_json::from_value(value).map_err(|e| e.to_string())
     }
 
     /// Take record `held` from the daemon in place of the one here, unless

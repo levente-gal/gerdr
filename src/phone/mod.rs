@@ -51,6 +51,7 @@ use std::{
 use resvg::{tiny_skia, usvg};
 use serde_json::{Value, json};
 
+use crate::flow::outcome::Outcome;
 use crate::{
     agents::integrations::{self, ModelSwitch},
     ai_work::AgentKind,
@@ -1014,28 +1015,17 @@ pub(crate) fn encode(text: &str) -> String {
 /// answered by its button, Go or `other`, as the phone asked the user
 /// first), or why not.
 fn run_acts(project: &str, slug: &str, acts: Vec<crate::flow::Act>, confirm: Option<bool>) -> Went {
-    use crate::flow::{Reply as Flow, engine::Effect};
+    use crate::flow::{engine::Effect, outcome::Outcome};
     let mut out = Went::default();
     for act in acts {
         let (said, value) = match flow_link::command(project, slug, act.clone()) {
-            Ok(Flow::Done { said, value, .. }) => (said, value),
-            Ok(Flow::Refused { why, level }) => {
-                let level = match level {
-                    crate::flow::Level::Success => "success",
-                    crate::flow::Level::Notice => "info",
-                    crate::flow::Level::Warning => "warning",
-                    crate::flow::Level::Error => "error",
-                };
-                out.said.push(json!({ "text": why, "level": level }));
+            Outcome::Done(done) => (done.said, done.value),
+            Outcome::Refused { why, level } => {
+                out.said.push(json!({ "text": why, "level": level.word() }));
                 return out;
             }
-            Ok(Flow::Error { why }) | Err(why) => {
+            Outcome::NotDone(why) => {
                 out.error = Some(why);
-                return out;
-            }
-            Ok(other) => {
-                tracing::warn!("web: a command answered {other:?}");
-                out.error = Some("The flow daemon answered something unexpected".into());
                 return out;
             }
         };
@@ -1486,17 +1476,14 @@ fn create(project: &str, args: Value) -> Reply {
         Ok(Ok(act)) => act,
     };
     match flow_link::command(project, "", act) {
-        Ok(crate::flow::Reply::Done { value, .. }) => match value.as_str() {
+        Outcome::Done(done) => match done.value.as_str() {
             Some(slug) => Reply::json(&crate::features::begun(project, slug)),
             None => {
                 Reply::json(&json!({ "error": format!("\u{201c}{title}\u{201d} wasn't begun") }))
             }
         },
-        Ok(crate::flow::Reply::Refused { why, .. } | crate::flow::Reply::Error { why }) => {
-            Reply::json(&json!({ "error": why }))
-        }
-        Ok(other) => Reply::error(502, &format!("The flow daemon answered {other:?}")),
-        Err(why) => Reply::error(502, &why),
+        Outcome::Refused { why, .. } => Reply::json(&json!({ "error": why })),
+        Outcome::NotDone(why) => Reply::error(502, &why),
     }
 }
 
@@ -1685,14 +1672,9 @@ fn agent_chat(project: &str, slug: &str, pane: &str, op: ChatOp, failed: &str) -
         op,
     };
     match flow_link::command(&project.id, "", act) {
-        Ok(crate::flow::Reply::Done { value, .. }) => {
-            Reply::json(&json!({ "said": [], "text": value }))
-        }
-        Ok(crate::flow::Reply::Refused { why, .. } | crate::flow::Reply::Error { why }) => {
-            Reply::error(409, &format!("{failed}: {why}"))
-        }
-        Ok(other) => Reply::error(502, &format!("The flow daemon answered {other:?}")),
-        Err(why) => Reply::error(502, &format!("{failed}: {why}")),
+        Outcome::Done(done) => Reply::json(&json!({ "said": [], "text": done.value })),
+        Outcome::Refused { why, .. } => Reply::error(409, &format!("{failed}: {why}")),
+        Outcome::NotDone(why) => Reply::error(502, &format!("{failed}: {why}")),
     }
 }
 
@@ -1943,15 +1925,12 @@ fn review(project: &str, args: Value) -> Reply {
         reviewer,
     };
     match flow_link::command(&p.id, "", act) {
-        Ok(crate::flow::Reply::Done { value, .. }) => {
+        Outcome::Done(done) => {
             let said = [json!({ "text": "Starting the review", "level": "success" })];
-            Reply::json(&json!({ "slug": value, "said": said }))
+            Reply::json(&json!({ "slug": done.value, "said": said }))
         }
-        Ok(crate::flow::Reply::Refused { why, .. } | crate::flow::Reply::Error { why }) => {
-            Reply::json(&json!({ "error": why }))
-        }
-        Ok(other) => Reply::error(502, &format!("The flow daemon answered {other:?}")),
-        Err(why) => Reply::error(502, &why),
+        Outcome::Refused { why, .. } => Reply::json(&json!({ "error": why })),
+        Outcome::NotDone(why) => Reply::error(502, &why),
     }
 }
 

@@ -457,8 +457,8 @@ fn show_pages(project: &Project) -> Option<Value> {
     let failed = changed.and_then(|changed| {
         changed.into_iter().try_for_each(|(slug, change)| {
             let change = Box::new(change);
-            match flow_link::command(&project.id, &slug, Act::Sandbox { change })? {
-                crate::flow::Reply::Error { why } => Err(why),
+            match flow_link::command(&project.id, &slug, Act::Sandbox { change }) {
+                crate::flow::outcome::Outcome::NotDone(why) => Err(why),
                 _ => Ok(()),
             }
         })

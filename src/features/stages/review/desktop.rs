@@ -240,7 +240,7 @@ impl Gerdr {
         let left = review.map_or(1, |r| r.count(FindingState::Open));
         let text = format!("Finding {id} edited and marked to fix");
         match left {
-            0 => self.flow_act::<()>(project, slug, crate::flow::Act::OfferFixes { text }),
+            0 => self.flow_do(project, slug, crate::flow::Act::OfferFixes { text }),
             _ => self.show_success(text),
         }
     }
