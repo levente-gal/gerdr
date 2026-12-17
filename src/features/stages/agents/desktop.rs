@@ -86,7 +86,7 @@ impl Gerdr {
         self.show_warning(why);
     }
 
-    /// Start `stage`'s `agent` on `value` of `kind` (none: its own
+    /// Start `stage`'s agent on `value` of `kind` (none: its own
     /// default), from its next start on: one that runs now goes on, and is
     /// said to.
     pub(crate) fn set_stage_pick(
@@ -94,13 +94,10 @@ impl Gerdr {
         project: &str,
         slug: &str,
         stage: Stage,
-        agent: &str,
         kind: PickKind,
         value: Option<String>,
     ) {
-        // The press plan picks for the agent the stage starts, as the
-        // picker offered it.
-        let _ = agent;
+        // For the agent the stage starts, whose picker offered it.
         let pick = match kind {
             PickKind::Model => PanelOutcome::PickModel(stage),
             PickKind::Effort => PanelOutcome::PickEffort(stage),
