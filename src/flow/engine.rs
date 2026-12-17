@@ -2492,6 +2492,32 @@ mod tests {
     }
 
     #[test]
+    fn a_clear_with_no_mark_says_so_and_stops_the_press() {
+        use crate::features::stages::manual_test::ManualChange;
+        let root = root("clear");
+        let (mut engine, _) = engine(&root);
+        let f = Feature {
+            project: "p".into(),
+            slug: "a".into(),
+            ..Default::default()
+        };
+        engine.view.features.all.insert("p".into(), vec![f]);
+        engine.out.clear();
+        let act = Act::Manual {
+            change: ManualChange::Clear { id: "c1".into() },
+        };
+        let value = engine.act("p", "a", act.clone());
+        assert_eq!(value, serde_json::json!(false));
+        let said = std::mem::take(&mut engine.out);
+        assert!(
+            (said.iter()).any(|e| matches!(e, Effect::Say { text, .. } if text == "c1 has no mark to clear")),
+            "{said:?}"
+        );
+        assert!(crate::features::stopped(&act, &value, &said));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn a_research_starts_and_is_answered_once() {
         use crate::feature::agents::ResearchRun;
         use crate::features::stages::research_change::ResearchChange;
