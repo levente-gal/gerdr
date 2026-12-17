@@ -10,6 +10,7 @@ mod link_model;
 mod manual_tests;
 mod new_feature;
 mod panel_model;
+mod press_table;
 mod removal_model;
 mod sandbox_model;
 mod ship_model;
