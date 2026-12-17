@@ -1111,17 +1111,7 @@ impl State {
     /// Tell every web client what `effect` says, with no desktop there to
     /// say it: a page listening shows it.
     fn tell_web(&mut self, effect: &engine::Effect) {
-        use engine::Effect;
-        let says = matches!(
-            effect,
-            Effect::Say { .. }
-                | Effect::Shipped { .. }
-                | Effect::ShipFailed { .. }
-                | Effect::ReviewPosted { .. }
-                | Effect::WorktreesBack { .. }
-                | Effect::FeatureRemoved { .. }
-        );
-        if !says {
+        if effect.words().is_none() {
             return;
         }
         let last = self.said.back().map_or(0, |(at, _)| *at);

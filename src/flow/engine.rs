@@ -423,6 +423,80 @@ impl Effect {
         )
     }
 
+    /// What it tells the user, as a toast says it: a web page shows it
+    /// when no desktop would (`Daemon::tell_web`). None for what shows or
+    /// does something.
+    pub fn words(&self) -> Option<Words> {
+        use crate::ui::toast::Level;
+        let told = |text: &String, level| {
+            Some(Words {
+                text: text.clone(),
+                level,
+                button: None,
+            })
+        };
+        match self {
+            Self::Say {
+                text,
+                level,
+                button,
+            } => Some(Words {
+                text: text.clone(),
+                level: *level,
+                button: button.clone(),
+            }),
+            Self::Shipped { text, .. }
+            | Self::ReviewPosted { text, .. }
+            | Self::WorktreesBack { text, .. }
+            | Self::FeatureRemoved { text, .. } => told(text, Level::Success),
+            Self::ShipFailed { text, .. } => told(text, Level::Error),
+            Self::Focus(_)
+            | Self::Notify { .. }
+            | Self::CursorToCurrent { .. }
+            | Self::Drive { .. }
+            | Self::Chat { .. }
+            | Self::ClosePane(_)
+            | Self::CloseDoneDocs { .. }
+            | Self::DropToasts(_)
+            | Self::CheckCards
+            | Self::ShowStagePage { .. }
+            | Self::FindingsChanged { .. }
+            | Self::FixPlanDone { .. }
+            | Self::CommentsBack { .. }
+            | Self::CodeComments { .. }
+            | Self::Doc { .. }
+            | Self::ShowMachinePane(_)
+            | Self::Ask(_)
+            | Self::ShowBuildAgent { .. }
+            | Self::FindingsSent { .. }
+            | Self::ForgetDocs { .. }
+            | Self::DiffChanged { .. }
+            | Self::CloseFeatureTabs { .. }
+            | Self::RemoveAfterShip { .. }
+            | Self::RemoveFeature { .. }
+            | Self::SquashDraft { .. }
+            | Self::RefreshGit
+            | Self::SelectRepo { .. }
+            | Self::OpenReview { .. }
+            | Self::DropRepos { .. }
+            | Self::ReviewRetitled { .. }
+            | Self::AskShip { .. }
+            | Self::OpenStarting { .. }
+            | Self::EndStarting { .. }
+            | Self::StartingRekeyed { .. }
+            | Self::StartingMade { .. }
+            | Self::SeededMade { .. }
+            | Self::IssueRead { .. }
+            | Self::StartingRenamed { .. }
+            | Self::StartFailed { .. }
+            | Self::DropToastsSaying(_)
+            | Self::Save { .. }
+            | Self::Gone { .. }
+            | Self::LeftHere { .. }
+            | Self::TakeEnded { .. } => None,
+        }
+    }
+
     /// Whether every desktop does it, not only the one running the flow.
     pub fn to_every_desktop(&self) -> bool {
         matches!(
@@ -439,6 +513,14 @@ impl Effect {
                 | Self::CodeComments { .. }
         )
     }
+}
+
+/// What an effect tells the user (`Effect::words`).
+#[derive(Clone, Debug)]
+pub struct Words {
+    pub text: String,
+    pub level: crate::ui::toast::Level,
+    pub button: Option<(String, super::button::Button)>,
 }
 
 /// Ask the user `title`: `go` does `then`, `other` its own.
