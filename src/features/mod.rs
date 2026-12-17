@@ -273,6 +273,9 @@ pub struct Features {
 pub struct Desktop {
     /// The review card to go to after a press (`HereStep::NoteCard`).
     pub(crate) press_card: Option<CardId>,
+    /// The feature whose Ship check was waited for, asking Ship again
+    /// (`HereStep::WaitForProbe`).
+    pub(crate) ship_waited: Option<(String, String)>,
     /// Cursor's models, for the picker of a stage's model.
     pub listed_models: crate::features::stages::models::ListedModels,
     /// The project roots `layout::free_for_cursor` went over this run.

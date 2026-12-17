@@ -214,9 +214,6 @@ pub enum Then {
     /// Allow the plan of this chat item its pane's agent waits on, its
     /// review comments deleted unsent (see `Gerdr::allow_chat_plan_now`).
     AllowChatPlan { pane_id: String, item_id: String },
-    /// Finish this project's feature with nothing shipped (see
-    /// `Gerdr::finish_unshipped`).
-    FinishFeature { project: String, slug: String },
     /// Undo this step shipping ran for this repository of this project's
     /// feature (see `Gerdr::undo_ship`).
     UndoShip {
@@ -286,7 +283,6 @@ impl Then {
                 | Then::FixAgent { .. }
                 | Then::FixesGo { .. }
                 | Then::AllowChatPlan { .. }
-                | Then::FinishFeature { .. }
                 | Then::PullBase { .. }
         )
     }

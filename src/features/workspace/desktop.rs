@@ -527,15 +527,6 @@ impl Gerdr {
         }
     }
 
-    /// What ending feature `slug` does to its workspace, as a confirm says
-    /// it: its other tabs close for the retro that starts, and what running
-    /// there stops. None when it stays as it is: its page closes it.
-    pub(crate) fn ending_said(&self, project: &str, slug: &str) -> Option<String> {
-        let running = self.ending_running(project, slug);
-        (self.view.retro_due(&self.projects, project, slug))
-            .then(|| capitalized(&ending_text(true, &running)))
-    }
-
     /// What ending feature `slug` stops in its workspace, if open: what its
     /// confirm names.
     pub(crate) fn ending_running(&self, project: &str, slug: &str) -> Vec<String> {

@@ -31,23 +31,4 @@ impl Features {
         }
         false
     }
-
-    /// Whether the Ship page's ticks of feature `slug` can change now; else
-    /// says why not.
-    pub(crate) fn ship_plan_open(
-        &mut self,
-        ui: &mut crate::ui::toast::Ui,
-        busy: bool,
-        project: &str,
-        slug: &str,
-    ) -> bool {
-        if !busy {
-            return true;
-        }
-        let title = (self.feature(project, slug)).map_or(String::new(), |f| f.title.clone());
-        ui.show_warning(format!(
-            "\u{201c}{title}\u{201d} is busy; try again once it is done"
-        ));
-        false
-    }
 }

@@ -1339,7 +1339,12 @@ impl crate::flow::view::View {
                 "{machine} writes it: act there, or take it over on the desktop"
             ));
         }
-        let message = match super::press::ship_press(self, projects, feature, Vec::new()) {
+        let sees = WebSees {
+            view: self,
+            project,
+            slug,
+        };
+        let message = match super::press::ship_press(self, projects, feature, Vec::new(), &sees) {
             Press::Ship {
                 asked: now,
                 message: wanted,

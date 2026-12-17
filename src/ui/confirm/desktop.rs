@@ -278,43 +278,6 @@ impl Gerdr {
         self.ask(title, body, go, then);
     }
 
-    /// The Ship sheet: ship feature `slug` of `project`, called `title`,
-    /// from `branch`, doing `steps` in order (see `Gerdr::ship_feature`).
-    pub fn ask_ship(
-        &mut self,
-        project: String,
-        slug: String,
-        title: &str,
-        branch: &str,
-        steps: &[String],
-    ) {
-        let (question, body) = ship_question(title, branch, steps);
-        self.ask(question, body, "Ship", Then::ShipFeature { project, slug });
-    }
-
-    /// Ask before finishing feature `slug` of `project` with nothing shipped
-    /// (see `Gerdr::finish_unshipped`).
-    pub fn ask_finish(
-        &mut self,
-        project: String,
-        slug: String,
-        (title, branch): (&str, &str),
-        worktrees: (usize, bool),
-        dirty: &[String],
-        after: Option<String>,
-    ) {
-        let (question, mut body) = finish_question(title, branch, worktrees, dirty);
-        if let Some(after) = after {
-            body = format!("{body}\n{after}");
-        }
-        self.ask(
-            question,
-            body,
-            "Finish",
-            Then::FinishFeature { project, slug },
-        );
-    }
-
     /// Ask before allowing the plan of chat item `item_id` while `count`
     /// review comments on it are unsent (see `Gerdr::doc_approve`).
     pub fn ask_allow_plan_unsent(&mut self, pane_id: String, item_id: String, count: usize) {
@@ -531,7 +494,6 @@ impl Gerdr {
                 slug,
                 head_repos,
             } => self.set_fix_here(&project, &slug, Some(head_repos)),
-            Then::FinishFeature { project, slug } => self.finish_unshipped(&project, &slug),
             Then::UndoShip {
                 project,
                 slug,

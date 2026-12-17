@@ -75,6 +75,9 @@ pub enum HereStep {
     SaveReview,
     /// Save the comments of the file shown, to count them.
     SaveDocReview,
+    /// Its Ship check is still to come: wait for it, then ask Ship again
+    /// (`ask_ship_checked`). The press ends here.
+    WaitForProbe,
     /// Check what the sandbox needs here, then ask which of its commands
     /// run (`ask_sandbox_commands`): the desktop's own ask, refusing as the
     /// press does. The press ends here.
@@ -224,6 +227,12 @@ fn here_steps(
         }
         PanelOutcome::ApproveDoc(_) => vec![HereStep::SaveDocReview],
         PanelOutcome::StartSandbox => vec![HereStep::CheckSandboxTools],
+        PanelOutcome::Ship | PanelOutcome::Finish | PanelOutcome::PushBase(_)
+            if matches!((press, feature), (Press::Refused(why), Some(f))
+                if *why == super::phone_page::checking_text(&f.title)) =>
+        {
+            vec![HereStep::WaitForProbe]
+        }
         _ => Vec::new(),
     };
     let after = match outcome {
@@ -834,13 +843,13 @@ fn decide(
 
         // Ship.
         PanelOutcome::Ship | PanelOutcome::Finish => {
-            return ship_press(view, projects, feature, Vec::new());
+            return ship_press(view, projects, feature, Vec::new(), sees);
         }
         PanelOutcome::PushBase(repo) => {
             let ticked = (feature.ship_plan.repos.get(repo))
                 .is_some_and(|plan| plan.ticked(ShipStep::PushBase));
             if ticked {
-                return ship_press(view, projects, feature, Vec::new());
+                return ship_press(view, projects, feature, Vec::new(), sees);
             }
             // The sheet shows what Ship does once it is ticked, as the
             // daemon ticks it (`ship_repo_plan`).
@@ -864,7 +873,7 @@ fn decide(
             let tick = Act::Ship {
                 change: Box::new(change),
             };
-            return ship_press(view, projects, &ticked, vec![tick]);
+            return ship_press(view, projects, &ticked, vec![tick], sees);
         }
         PanelOutcome::ShipRoute(..) | PanelOutcome::ShipTick(..) | PanelOutcome::ShipAfter(_)
             if view.feature_busy(project, slug) =>
@@ -1119,6 +1128,7 @@ pub(super) fn ship_press(
     projects: &crate::projects::Store,
     feature: &Feature,
     first: Vec<crate::flow::Act>,
+    sees: &dyn Sees,
 ) -> Press {
     use crate::{features::shipping::run::ShipRun, flow::Act};
     let (project, slug) = (feature.project.as_str(), feature.slug.as_str());
@@ -1150,8 +1160,13 @@ pub(super) fn ship_press(
             let removing = feature.ship_plan.remove_worktrees
                 && check.is_some_and(|c| ship::removable(feature, c));
             let worktrees = (feature.repos.len(), removing);
-            let (question, body) =
+            let (question, mut body) =
                 crate::ui::confirm::finish_question(title, &branch, worktrees, &dirty);
+            // What ending stops, when no worktree goes to say it.
+            if !removing && view.retro_due(projects, project, slug) {
+                let ending = super::workspace::ending_text(true, &sees.running());
+                body = format!("{body}\n{}", super::workspace::capitalized(&ending));
+            }
             Press::Ask {
                 title: question,
                 body,
@@ -1166,9 +1181,13 @@ pub(super) fn ship_press(
         )),
         ShipAsk::AllRan => Press::Acts(with_first(ship(ShipRun::Finish { unshipped: false }))),
         ShipAsk::Ready(asked) => {
-            // What stops in its workspace is a desktop's to read: none here.
+            // What stops in its workspace, as the client sees it.
+            let running = view
+                .retro_due(projects, project, slug)
+                .then(|| sees.running());
             let retro_on = projects.retro_setting(feature) != crate::projects::Retro::Off;
-            let (steps, squashes) = ship_steps(feature, &asked, check, None, retro_on);
+            let (steps, squashes) =
+                ship_steps(feature, &asked, check, running.as_deref(), retro_on);
             let (question, body) = crate::ui::confirm::ship_question(title, &branch, &steps);
             Press::Ship {
                 title: question,

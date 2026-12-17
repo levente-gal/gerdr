@@ -122,9 +122,29 @@ impl Gerdr {
                     after,
                 });
             }
-            // shortcut: the desktop asks Ship with its own sheet
-            // (`ask_ship_feature`) until the Ship family moves over.
-            Press::Ship { .. } => self.ask_ship_feature(project, slug),
+            // Its commit message is asked with it when it squashes: git
+            // takes it from there.
+            Press::Ship {
+                title,
+                body,
+                message,
+                asked,
+                first,
+            } => {
+                if !first.is_empty() && !self.send_acts(project, slug, first) {
+                    return;
+                }
+                let key = (project.to_owned(), slug.to_owned());
+                self.ui.overlays.feature_tab.keep_asked(key, asked);
+                let (project, slug) = (project.to_owned(), slug.to_owned());
+                match message {
+                    Some(message) => {
+                        let ship = crate::features::stages::finding_dialog::Squash::Ship;
+                        self.ask_squash_message(&project, &slug, "", title, body, message, ship);
+                    }
+                    None => self.ask(title, body, "Ship", Then::ShipFeature { project, slug }),
+                }
+            }
         }
     }
 
@@ -179,6 +199,24 @@ impl Gerdr {
             }
             HereStep::SaveReview => self.feature_save_review(),
             HereStep::SaveDocReview => self.doc_save_review(),
+            HereStep::WaitForProbe => {
+                let key = (project.to_owned(), slug.to_owned());
+                let title = self
+                    .feature(project, slug)
+                    .map_or(String::new(), |f| f.title.clone());
+                if self.desktop.ship_waited.as_ref() == Some(&key) {
+                    self.show_warning(format!(
+                        "Couldn't check \u{201c}{title}\u{201d}; try again in a moment"
+                    ));
+                    return false;
+                }
+                self.desktop.ship_waits.insert(key);
+                self.show_notice(format!(
+                    "Checking \u{201c}{title}\u{201d}: Ship asks once that is done"
+                ));
+                self.probe_feature(project, slug);
+                return false;
+            }
             HereStep::CheckSandboxTools => {
                 self.ask_start_sandbox(project, slug);
                 return false;
