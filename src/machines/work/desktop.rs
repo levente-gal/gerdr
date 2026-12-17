@@ -1,7 +1,7 @@
 //! What a gerdr with a window adds to `work`.
 
 use super::*;
-use crate::{Gerdr, ui::confirm::Then};
+use crate::Gerdr;
 
 impl Gerdr {
     pub(crate) fn work_of(&self, id: &str) -> Option<&Work> {
@@ -223,29 +223,8 @@ impl Gerdr {
     /// Stop `stage`'s agent on another machine of feature `slug`, asking
     /// first while it works: Show agent's tab only ends the view of it.
     pub(crate) fn ask_stop_on_machine(&mut self, project: &str, slug: &str, stage: Stage) {
-        let Some(run) = self.feature(project, slug).and_then(|f| f.runs.get(&stage)) else {
-            return;
-        };
-        let Some(id) = run.machine.clone().filter(|_| run.pane.is_some()) else {
-            return self.show_warning(format!("{} has no agent on another machine", stage.label()));
-        };
-        if !self.view.run_at_work(project, run) {
-            return self.stop_on_machine(project, slug, stage);
-        }
-        let name = self.machines.machine_name(&id);
-        self.ask(
-            format!("Stop {}?", run.agent),
-            format!("It is working on {name}: stopping it there ends what it is doing"),
-            "Stop agent",
-            Then::StopOnMachine(project.to_owned(), slug.to_owned(), stage),
-        );
-    }
-
-    /// Stop `stage`'s agent on another machine. Out of reach, it runs on, and
-    /// its run still knows it.
-    pub(crate) fn stop_on_machine(&mut self, project: &str, slug: &str, stage: Stage) {
-        let stop = crate::flow::Act::StopOnMachine { stage };
-        self.flow_act::<()>(project, slug, stop);
+        let stop = crate::features::PanelOutcome::StopOnMachine(stage);
+        self.press_planned(project, slug, &stop, "");
     }
 
     /// Look after what this desktop shows of other machines: who reached

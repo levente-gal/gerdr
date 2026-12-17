@@ -452,13 +452,30 @@ fn decide(
             }
             vec![Act::NextPlace { stage: *stage }]
         }
+        // Asked first only while it works: what it is doing ends.
         PanelOutcome::StopOnMachine(stage) => {
             let run = feature.runs.get(stage);
-            if !run.is_some_and(|r| r.machine.is_some() && r.pane.is_some()) {
+            let Some((run, id)) =
+                run.and_then(|r| Some((r, r.machine.as_deref().filter(|_| r.pane.is_some())?)))
+            else {
                 let why = format!("{} has no agent on another machine", stage.label());
                 return Press::Refused(why);
+            };
+            let acts = vec![Act::StopOnMachine { stage: *stage }];
+            if !view.run_at_work(project, run) {
+                return Press::Acts(acts);
             }
-            vec![Act::StopOnMachine { stage: *stage }]
+            return Press::Ask {
+                title: format!("Stop {}?", run.agent),
+                body: format!(
+                    "It is working on {}: stopping it there ends what it is doing",
+                    view.machine_name(id)
+                ),
+                go: "Stop agent".into(),
+                loses: true,
+                acts,
+                first: Vec::new(),
+            };
         }
         PanelOutcome::RunChecks if view.checks_busy(project, slug) => {
             let text = format!(

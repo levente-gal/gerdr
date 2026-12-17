@@ -48,8 +48,6 @@ pub enum Then {
         /// What the desktop does once they were all done.
         after: Vec<crate::features::HereStep>,
     },
-    /// Stop this stage's agent on another machine: project, feature, stage.
-    StopOnMachine(String, String, crate::feature::Stage),
     /// Take this feature over from a machine that can't be asked: project, feature.
     TakeOver(String, String),
     /// Stop or discard the start of a feature being made: project, slug.

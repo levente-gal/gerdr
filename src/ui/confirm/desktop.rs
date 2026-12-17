@@ -445,9 +445,6 @@ impl Gerdr {
                 }
             }
             Then::ClosePane(id) => self.close_pane_now(id),
-            Then::StopOnMachine(project, slug, stage) => {
-                self.stop_on_machine(&project, &slug, stage);
-            }
             Then::TakeOver(project, slug) => self.take_feature_anyway(&project, &slug),
             Then::EndStarting { project, slug } => {
                 let act = crate::features::starting::Act::Stop;
