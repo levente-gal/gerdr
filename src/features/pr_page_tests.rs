@@ -680,7 +680,7 @@ fn a_web_client_posts_pushes_and_finishes_a_review_as_the_desktop_asks() {
         view.web_press(&store, &project, &slug, &outcome, "")
     };
     match press(&view, PanelOutcome::FinishReview) {
-        WebPress::Asks {
+        Press::Ask {
             title, acts, go, ..
         } => {
             assert!(title.starts_with("Finish"), "{title}");
@@ -691,11 +691,11 @@ fn a_web_client_posts_pushes_and_finishes_a_review_as_the_desktop_asks() {
     }
     // Not at Ship yet: said why, as the desktop's warning.
     match press(&view, PanelOutcome::SubmitReview(Event::Approve)) {
-        WebPress::Refused(why) => assert!(why.contains("first"), "{why}"),
+        Press::Refused(why) => assert!(why.contains("first"), "{why}"),
         other => panic!("{other:?}"),
     }
     match press(&view, PanelOutcome::PushPr(None)) {
-        WebPress::Refused(why) => assert_eq!(why, "Nothing fixed here to push"),
+        Press::Refused(why) => assert_eq!(why, "Nothing fixed here to push"),
         other => panic!("{other:?}"),
     }
     // An open one isn't finished.
@@ -703,6 +703,6 @@ fn a_web_client_posts_pushes_and_finishes_a_review_as_the_desktop_asks() {
     view.features.all.insert(project.clone(), vec![open]);
     assert!(matches!(
         press(&view, PanelOutcome::FinishReview),
-        WebPress::Refused(_)
+        Press::Refused(_)
     ));
 }

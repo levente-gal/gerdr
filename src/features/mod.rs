@@ -107,6 +107,7 @@ mod panel_model;
 mod phone_page;
 #[cfg(all(test, feature = "desktop"))]
 mod pr_page_tests;
+mod press;
 mod probed;
 pub(crate) mod project_run;
 mod removal_model;
@@ -129,7 +130,8 @@ pub(crate) use self::{
     cards::*,
     page_actions::*,
     page_view::*,
-    phone_page::{SANDBOX_LOG, WebNew, WebPress, begun, clear_ask, starting_press},
+    phone_page::{SANDBOX_LOG, WebNew, begun, clear_ask, starting_press},
+    press::{Press, Sees, WebSees, press},
     rows::*,
     texts::*,
 };

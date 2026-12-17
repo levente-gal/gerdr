@@ -182,15 +182,15 @@ fn every_outcome() -> Vec<PanelOutcome> {
 }
 
 /// One word for what a press is.
-fn kind(press: &crate::features::WebPress) -> &'static str {
-    use crate::features::WebPress as P;
+fn kind(press: &crate::features::Press) -> &'static str {
+    use crate::features::Press as P;
     match press {
         P::Acts(_) => "acts",
-        P::Asks { .. } => "ask",
+        P::Ask { .. } => "ask",
         P::Ship { .. } => "ship",
-        P::Refused(why) if why == "Only gerdr on the desktop shows that" => "here",
         P::Refused(_) => "refused",
         P::CiFirst { .. } => "ci",
+        P::Here => "here",
     }
 }
 
