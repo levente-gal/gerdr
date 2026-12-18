@@ -3471,7 +3471,8 @@ pub(super) fn feature_tab_fix_groups() -> crate::chrome::FeatureTabView {
         "manual test failures \u{b7} agent full \u{b7} 1 of 3 made",
         CheckTone::Blocker,
     );
-    card.meta.push_str(" \u{b7} plan 98k \u{b7} 2 fix groups \u{b7} 47k tokens");
+    card.meta
+        .push_str(" \u{b7} plan 98k \u{b7} 2 fix groups \u{b7} 47k tokens");
     card.fixes.push((false, "Totals test".into()));
     card.running = Vec::new();
     card.groups = vec![
