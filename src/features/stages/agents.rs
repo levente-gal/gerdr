@@ -49,7 +49,10 @@ use crate::{
         prompts::{self, render::Vars},
         stages::code_check::CodeCheck,
     },
-    flow::watching::{Call, Pane, Sight, Watches},
+    flow::{
+        agent_pane::AgentPane,
+        watching::{Call, Pane, Sight, Watches},
+    },
     machines::work::{Placed, StartKind},
     panes::herdr::AgentStatus,
     projects::Workflow,
@@ -2123,8 +2126,8 @@ impl crate::flow::engine::Engine {
         let Some(level) = run.asked_effort.clone() else {
             return;
         };
-        let remote = crate::machines::work::split_pane(pane).is_some();
-        if !agent.effort_args(&level).is_empty() || remote {
+        let there = crate::flow::agent_pane::AgentPane::of(pane).machine().is_some();
+        if !agent.effort_args(&level).is_empty() || there {
             return;
         }
         let act = crate::chat::drive::Act::Effort(level);
@@ -2633,30 +2636,20 @@ impl crate::flow::engine::Engine {
                 return self.show_error(format!("Couldn't open a tab for {agent}"));
             }
         };
-        let Some(f) = self.feature_mut(project, slug) else {
+        let Some(r) = (self.feature_mut(project, slug)).and_then(|f| f.runs.get_mut(&stage)) else {
             return;
         };
-        let Some(r) = f.runs.get_mut(&stage) else {
-            return;
-        };
-        r.pane = Some(pane.clone());
-        let now = feature::now();
         r.command = command;
         r.agent.clone_from(&agent);
         r.base = base;
         r.model.clone_from(&model);
         r.asked_model.clone_from(&model);
         r.asked_effort = effort;
-        r.took_prompt();
-        // Its work starts now: what it writes is new from here.
-        r.started = now;
-        f.log(
-            now,
-            format!("{} agent's tab opened again: {agent}", stage.label()),
-        );
-        self.save_feature(project, slug);
-        self.watching
-            .start_over(&(project.to_owned(), slug.to_owned(), stage));
+        let log = format!("{} agent's tab opened again: {agent}", stage.label());
+        let opened = AgentPane::Here(pane);
+        if !self.pane_opened((project, slug, stage), opened, StartKind::Sent, log) {
+            return;
+        }
         self.show_success(sent_text(&agent, stage, model.as_deref()));
     }
 
@@ -3002,20 +2995,11 @@ impl crate::flow::engine::Engine {
             }
         };
         self.focus_agent(&agents::AgentKey::Herdr(pane.clone()));
-        let Some(f) = self.feature_mut(project, slug) else {
+        let log = format!("{} agent resumed: {agent}", stage.label());
+        let opened = AgentPane::Here(pane);
+        if !self.pane_opened((project, slug, stage), opened, StartKind::Resumed, log) {
             return;
-        };
-        let Some(r) = f.runs.get_mut(&stage) else {
-            return;
-        };
-        r.pane = Some(pane);
-        f.log(
-            feature::now(),
-            format!("{} agent resumed: {agent}", stage.label()),
-        );
-        self.save_feature(project, slug);
-        self.watching
-            .start_over(&(project.to_owned(), slug.to_owned(), stage));
+        }
         self.show_success(format!("Resumed {agent} on {}", stage.label()));
     }
 

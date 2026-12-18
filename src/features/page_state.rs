@@ -63,34 +63,9 @@ impl crate::flow::view::View {
             (self.features.feature_reading(project, slug)).is_some_and(|r| !r.dirty.is_empty());
         crate::feature::run::NextIn {
             agent: (feature.runs.get(&stage)).map_or(crate::feature::run::Agent::Gone, |run| {
-                self.stage_agent(project, run)
+                self.agent_state(project, run)
             }),
             locked: crate::features::stages::lock::chat_locked(feature, stage, written, dirty),
-        }
-    }
-
-    /// Whether `run`'s agent is there, as the live pane lists say. Its
-    /// project's not listed yet (as just after a start), a tab here stays
-    /// as recorded, as one on another machine does: a press then never
-    /// starts a second agent beside it.
-    fn stage_agent(
-        &self,
-        project: &str,
-        run: &crate::feature::agents::StageRun,
-    ) -> crate::feature::run::Agent {
-        use crate::feature::run::Agent;
-        let pane = run.pane.as_deref();
-        if pane.is_some_and(|p| self.pane_out_of_reach(p)) {
-            return Agent::Unreachable;
-        }
-        let unlisted = |p: &str| {
-            !self.mirror.panes.contains_key(project)
-                && crate::machines::work::split_pane(p).is_none()
-        };
-        match pane.is_some_and(|p| self.pane_there(project, p) || unlisted(p)) {
-            true => Agent::Here,
-            false if run.starting.is_some() => Agent::Starting,
-            false => Agent::Gone,
         }
     }
 

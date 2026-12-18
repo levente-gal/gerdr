@@ -1817,11 +1817,6 @@ impl Herdr for Fake {
 }
 
 impl crate::flow::view::View {
-    /// The panes machine `id` listed last, if it is reached and listed any.
-    fn listed(&self, id: &str) -> Option<&BTreeMap<String, Option<AgentStatus>>> {
-        self.mirror.machine_panes.get(id)?.as_ref()
-    }
-
     /// Whether herdr pane `pane` is in `project`'s session.
     pub(crate) fn herdr_pane_there(&self, project: &str, pane: &str) -> bool {
         (self.mirror.panes.get(project)).is_some_and(|p| p.here.contains(pane))
@@ -1846,41 +1841,6 @@ impl crate::flow::view::View {
             !seen.stands(crate::feature::now())
                 || !self.mirror.machine_panes.contains_key(&seen.writer),
         )
-    }
-
-    /// Whether pane `pane` is still there: here, or on its machine as it
-    /// last listed them (there while unknown).
-    pub(crate) fn pane_there(&self, project: &str, pane: &str) -> bool {
-        if let Some((_, alive)) = self.seen_pane_state(pane) {
-            return alive;
-        }
-        let Some((id, bare)) = crate::machines::work::split_pane(pane) else {
-            return self.herdr_pane_there(project, pane);
-        };
-        self.listed(id).is_none_or(|p| p.contains_key(bare))
-    }
-
-    /// What's known of pane `pane` on another machine, unless it is here.
-    pub(crate) fn machine_pane_state(&self, pane: &str) -> Option<(Option<AgentStatus>, bool)> {
-        if let Some(state) = self.seen_pane_state(pane) {
-            return Some(state);
-        }
-        let (id, bare) = crate::machines::work::split_pane(pane)?;
-        let Some(panes) = self.listed(id) else {
-            return Some((Some(AgentStatus::Unknown), true));
-        };
-        Some(match panes.get(bare) {
-            Some(status) => (*status, true),
-            None => (None, false),
-        })
-    }
-
-    /// Whether pane `pane` is on a machine whose panes aren't known now.
-    pub(crate) fn pane_out_of_reach(&self, pane: &str) -> bool {
-        if let Some(out) = self.seen_out_of_reach(pane) {
-            return out;
-        }
-        crate::machines::work::split_pane(pane).is_some_and(|(id, _)| self.listed(id).is_none())
     }
 
     /// What the agent `key` names does, if known, and whether it is still

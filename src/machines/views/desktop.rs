@@ -21,26 +21,6 @@ impl Gerdr {
         crate::flow::engine::Engine::is_this_machine(id)
     }
 
-    /// How pane `pane` of a feature another machine writes stands, unless it is
-    /// no such pane: what can't be told is taken to be there, as ever.
-    pub(crate) fn seen_pane_state(
-        &self,
-        pane: &str,
-    ) -> Option<(Option<crate::panes::herdr::AgentStatus>, bool)> {
-        let seen = self.view.features.seen.get(pane)?;
-        let known = seen.stands(feature::now()) && self.machines.work_of(&seen.writer).is_some();
-        Some(match known {
-            true => (seen.status, seen.alive),
-            false => (Some(crate::panes::herdr::AgentStatus::Unknown), true),
-        })
-    }
-
-    /// Whether what pane `pane`'s writer says can't be told now.
-    pub(crate) fn seen_out_of_reach(&self, pane: &str) -> Option<bool> {
-        let seen = self.view.features.seen.get(pane)?;
-        Some(!seen.stands(feature::now()) || self.machines.work_of(&seen.writer).is_none())
-    }
-
     /// The line showing pane `pane` of a feature another machine writes, in a
     /// terminal here, or why there is none. One in its writer's own session shows
     /// in that machine's gerdr: it is only looked at. One on a worker goes to

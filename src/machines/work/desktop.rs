@@ -76,28 +76,17 @@ impl Gerdr {
         }
     }
 
-    /// Whether herdr pane `pane` is still there. On another machine, unless
-    /// told otherwise by a list of its panes: what can't be reached isn't gone.
+    /// Whether herdr pane `pane` is still there: one on another machine as
+    /// the flow daemon last said (`View::machine_pane_there`).
     pub(crate) fn pane_there(&self, pane: &str) -> bool {
-        if let Some((_, alive)) = self.seen_pane_state(pane) {
-            return alive;
-        }
-        let Some((id, bare)) = split_pane(pane) else {
-            return self.herdr_pane_place(pane).is_some();
-        };
-        (self.machines.work_of(id).and_then(|w| w.panes.as_ref()))
-            .is_none_or(|p| p.contains_key(bare))
+        (self.view.machine_pane_there(pane))
+            .unwrap_or_else(|| self.herdr_pane_place(pane).is_some())
     }
 
     /// Whether the machine of `pane` can't say how it stands now: nothing
     /// that depends on it is decided meanwhile.
     pub(crate) fn pane_out_of_reach(&self, pane: &str) -> bool {
-        if let Some(out) = self.seen_out_of_reach(pane) {
-            return out;
-        }
-        split_pane(pane).is_some_and(|(id, _)| {
-            (self.machines.work_of(id).and_then(|w| w.panes.as_ref())).is_none()
-        })
+        self.view.pane_out_of_reach(pane)
     }
 
     /// The socket to ask about `pane` on, and what it is called there.

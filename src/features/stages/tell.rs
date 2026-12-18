@@ -11,12 +11,10 @@ use std::{
 };
 
 use crate::{
-    agents::AgentKey,
     ai_work::{self, BlobRef, Event, Line, SendKind, Via},
-    chat::LineFor,
     feature::{Feature, Stage, agents::StageRun, store},
-    features::stages::build::{AGENT_QUIT, TAB_GONE},
-    machines::work::split_pane,
+    features::stages::build::TAB_GONE,
+    flow::agent_pane::AgentPane,
 };
 
 /// A line typed into a stage's agent, as the AI work keeps it. It goes
@@ -85,10 +83,7 @@ impl ai_work::Live {
 
 /// How a line reaches the agent of `run` (see `send_told`).
 fn via(run: Option<&StageRun>) -> Via {
-    match run.and_then(|r| r.pane.as_deref()) {
-        Some(pane) if split_pane(pane).is_some() => Via::Machine,
-        _ => Via::Pane,
-    }
+    run.and_then(StageRun::agent_pane).map_or(Via::Pane, |pane| pane.via())
 }
 
 /// `told` went `via`, naming `files`.
@@ -232,15 +227,10 @@ impl crate::flow::engine::Engine {
     ) -> Result<(), String> {
         let kind = told.kind;
         if kind == SendKind::Nudge {
-            return match run.and_then(StageRun::agent_key) {
-                Some(AgentKey::Herdr(pane)) if split_pane(&pane).is_some() => {
-                    self.tell_machine_pane(&pane, told)
-                }
-                Some(AgentKey::Herdr(pane)) => {
-                    self.type_to_agent(&pane, &told.text, LineFor::Told(Box::new(told.clone())))
-                }
-                _ => Err(TAB_GONE.into()),
-            };
+            // A fresh agent is nudged as it starts: whatever runs there.
+            let pane = run.and_then(StageRun::agent_pane);
+            let pane = pane.ok_or_else(|| String::from(TAB_GONE))?;
+            return self.tell_agent_pane(&pane, told);
         }
         if kind != SendKind::Start && run.is_some_and(|r| r.unsent()) {
             return Err("its prompt wasn't sent yet".into());
@@ -249,20 +239,7 @@ impl crate::flow::engine::Engine {
             .and_then(|r| r.pane.clone())
             .filter(|p| self.pane_there(project, p))
             .ok_or_else(|| String::from(TAB_GONE))?;
-        self.tell_agent_pane(&pane, told)
-    }
-
-    /// Type `told` into `pane`, where a stage's agent ran, if something
-    /// still runs there: a pane back at its shell's prompt would run the
-    /// line as a command.
-    fn tell_agent_pane(&mut self, pane: &str, told: &Told) -> Result<(), String> {
-        if split_pane(pane).is_some() {
-            return self.tell_machine_pane(pane, told);
-        }
-        if !self.pane_runs(pane)? {
-            return Err(AGENT_QUIT.into());
-        }
-        self.type_to_agent(pane, &told.text, LineFor::Told(Box::new(told.clone())))
+        self.tell_agent_pane(&AgentPane::of(&pane), told)
     }
 }
 
