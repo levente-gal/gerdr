@@ -279,4 +279,182 @@ mod tests {
             assert_eq!(view.agent_state(project, &run), want, "{what}");
         }
     }
+
+    // A machine for the flow: the fake's link is up, its jobs come out of a
+    // receiver, and what came of them goes in as its threads would say it.
+
+    use crate::feature::{Feature, run::Phase};
+    use crate::machines::work::{Job, WorkEvent, fake};
+    use std::sync::mpsc::Receiver;
+
+    /// An engine whose feature `p/a` has `run` at Build, with machine `m`
+    /// (`box`) up and listing `w1:p1`.
+    fn on_box(run: StageRun) -> (Engine, Receiver<Job>) {
+        let mut engine = Engine::new(Box::new(crate::flow::engine::Fake::default()));
+        let jobs = fake::machine(&mut engine.machines, "m", "box", &["w1:p1"]);
+        let mut f = Feature {
+            project: "p".into(),
+            slug: "a".into(),
+            ..Default::default()
+        };
+        f.runs.insert(Stage::Build, run);
+        engine.view.features.all.insert("p".into(), vec![f]);
+        (engine, jobs)
+    }
+
+    /// Build's run n 1 of `claude`, on `m`, sent there `ago` seconds ago.
+    fn starting(ago: u64) -> StageRun {
+        let mut run = StageRun {
+            n: 1,
+            agent: "claude".into(),
+            machine: Some("m".into()),
+            phase: Phase::Prompt,
+            ..Default::default()
+        };
+        run.start_sent("box".into(), crate::feature::now() - ago, false);
+        run
+    }
+
+    fn run(engine: &Engine) -> &StageRun {
+        &engine.feature("p", "a").unwrap().runs[&Stage::Build]
+    }
+
+    /// What the engine said to the user since last asked.
+    fn said(engine: &mut Engine) -> Vec<String> {
+        let out = std::mem::take(&mut engine.out);
+        out.iter()
+            .filter_map(|e| e.words())
+            .map(|w| w.text)
+            .collect()
+    }
+
+    fn started(n: u32, result: Result<(String, String), String>) -> WorkEvent {
+        WorkEvent::Started {
+            project: "p".into(),
+            slug: "a".into(),
+            stage: Stage::Build,
+            n,
+            kind: StartKind::Sent,
+            result,
+        }
+    }
+
+    fn opened() -> Result<(String, String), String> {
+        Ok(("w1:p1".into(), "t1".into()))
+    }
+
+    #[test]
+    fn a_start_a_machine_answers_gives_the_run_its_pane() {
+        let (mut engine, jobs) = on_box(starting(0));
+        engine.machine_work_event("m", started(1, opened()));
+        let r = run(&engine);
+        assert_eq!(r.pane.as_deref(), Some("m/w1:p1"));
+        assert!(r.starting.is_none());
+        assert_eq!(r.phase, Phase::default());
+        let f = engine.feature("p", "a").unwrap();
+        let last = f
+            .history
+            .last()
+            .map(|e| e.what.as_str())
+            .unwrap_or_default();
+        assert!(last.starts_with("Build agent runs on box"), "{last}");
+        assert_eq!(said(&mut engine), ["claude is on Build on box"]);
+        assert!(fake::asked(&jobs).is_empty());
+    }
+
+    #[test]
+    fn a_pane_started_for_a_run_that_is_over_is_closed_there() {
+        let (mut engine, jobs) = on_box(starting(0));
+        engine.machine_work_event("m", started(2, opened()));
+        assert_eq!(fake::asked(&jobs), ["close w1:p1"]);
+        assert_eq!(run(&engine).pane, None);
+    }
+
+    #[test]
+    fn a_start_that_failed_there_waits_for_start_agent() {
+        let (mut engine, _jobs) = on_box(starting(0));
+        engine.machine_work_event("m", started(1, Err("no herdr there".into())));
+        assert!(run(&engine).starting.is_none());
+        assert_eq!(run(&engine).pane, None);
+        assert_eq!(
+            said(&mut engine),
+            ["Couldn't start claude on box: no herdr there; Start agent tries again"]
+        );
+    }
+
+    #[test]
+    fn a_start_not_answered_in_two_minutes_is_given_up_and_taken_if_it_comes() {
+        let wait = crate::feature::run::START_WAIT;
+        let (mut engine, _jobs) = on_box(starting(wait - 5));
+        engine.starts_overdue_tick();
+        assert!(run(&engine).starting.is_some());
+        let (mut engine, _jobs) = on_box(starting(wait + 1));
+        engine.starts_overdue_tick();
+        assert!(run(&engine).starting.is_none());
+        assert_eq!(
+            said(&mut engine),
+            ["Start on box didn't answer: Start agent tries again"]
+        );
+        // One answering later is still taken.
+        engine.machine_work_event("m", started(1, opened()));
+        assert_eq!(run(&engine).pane.as_deref(), Some("m/w1:p1"));
+    }
+
+    #[test]
+    fn a_start_on_a_machine_gone_is_lost() {
+        let (mut engine, _jobs) = on_box(starting(0));
+        engine.machines.links.clear();
+        engine.starts_lost();
+        assert!(run(&engine).starting.is_none());
+        assert_eq!(
+            said(&mut engine),
+            ["Build's agent didn't start: box went away. Start agent tries again"]
+        );
+    }
+
+    fn told(text: &str) -> Told {
+        Told {
+            project: "p".into(),
+            slug: "a".into(),
+            stage: Stage::Build,
+            n: 1,
+            kind: SendKind::SendBack,
+            text: text.into(),
+        }
+    }
+
+    #[test]
+    fn a_line_to_an_agent_there_is_its_machines_job() {
+        let running = StageRun {
+            n: 1,
+            pane: Some("m/w1:p1".into()),
+            machine: Some("m".into()),
+            ..Default::default()
+        };
+        let (mut engine, jobs) = on_box(running);
+        let pane = AgentPane::of("m/w1:p1");
+        assert_eq!(pane.via(), Via::Machine);
+        assert_eq!(engine.tell_agent_pane(&pane, &told("go on")), Ok(()));
+        assert_eq!(fake::asked(&jobs), ["tell w1:p1: go on"]);
+        // A machine not up takes nothing.
+        let away = AgentPane::of("x/w1:p1");
+        let refused = engine.tell_agent_pane(&away, &told("go on"));
+        assert_eq!(refused, Err("another machine can't be reached".into()));
+    }
+
+    #[test]
+    fn a_line_its_agent_there_never_got_says_why() {
+        let (mut engine, _jobs) = on_box(starting(0));
+        for (quit, then) in [(true, ""), (false, ": try again once it is back")] {
+            let event = WorkEvent::NotTold {
+                pane: "w1:p1".into(),
+                why: "its agent has quit".into(),
+                quit,
+                told: Box::new(told("go on")),
+            };
+            engine.machine_work_event("m", event);
+            let want = format!("The agent on box wasn't told: its agent has quit{then}");
+            assert_eq!(said(&mut engine), [want]);
+        }
+    }
 }
