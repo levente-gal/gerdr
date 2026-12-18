@@ -993,7 +993,10 @@ fn picked(
         None => (feature.effort_defaults && by_command(base).takes_effort())
             .then(|| {
                 let defaults = feature::agents::effort_defaults();
-                defaults.of(stage, feature.fix_round.is_some()).to_owned()
+                // Build done, its agent starts only for fixes: the fixes'
+                // card shows their effort before the round starts too.
+                let fixing = feature.fix_round.is_some() || feature.is_done(Stage::Build);
+                defaults.of(stage, fixing).to_owned()
             })
             .filter(|effort| !effort.is_empty()),
     }

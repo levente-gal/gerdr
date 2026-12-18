@@ -141,7 +141,7 @@
 //! # picked on its page: none, minimal, low, medium, high, xhigh, max or
 //! # ultra, each agent fitted to its nearest level; "" leaves it to the
 //! # agent. By default plan-review and ai-review high,
-//! # fix (Build in a fix round) high, every other stage medium.
+//! # every other stage medium, fix (Build in a fix round) too.
 //! default = "medium"
 //! ai-review = "xhigh"
 //! fix = "high"
@@ -1463,7 +1463,7 @@ const TEMPLATE: &str = "\
 # # picked on its page: none, minimal, low, medium, high, xhigh, max or
 # # ultra, each agent fitted to its nearest level; \"\" leaves it to the
 # # agent. By default plan-review and ai-review high,
-# # fix (Build in a fix round) high, every other stage medium.
+# # every other stage medium, fix (Build in a fix round) too.
 # default = \"medium\"
 # ai-review = \"xhigh\"
 # fix = \"high\"
@@ -1618,7 +1618,7 @@ mod tests {
         assert!(problems.is_empty());
         assert_eq!(none.of(Stage::AiReview, false), "high");
         assert_eq!(none.of(Stage::Plan, false), "medium");
-        assert_eq!(none.of(Stage::Build, true), "high");
+        assert_eq!(none.of(Stage::Build, true), "medium");
         let text =
             "[effort]\ndefault = \"low\"\nai-review = \"ultra\"\nplan = \"\"\nfix = \"huge\"\n";
         let (set, problems) = read(text);
@@ -1627,7 +1627,7 @@ mod tests {
         assert_eq!(set.of(Stage::Plan, false), "");
         assert_eq!(set.of(Stage::PlanReview, false), "high");
         // Not a level: told, and the default stands.
-        assert_eq!(set.of(Stage::Build, true), "high");
+        assert_eq!(set.of(Stage::Build, true), "medium");
         assert_eq!(problems.len(), 1, "{problems:?}");
         assert!(from_text(text).5.is_empty(), "{:?}", from_text(text).5);
         assert_eq!(from_text("[effort]\nbiuld = \"low\"\n").5.len(), 1);

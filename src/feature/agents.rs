@@ -147,7 +147,7 @@ pub struct EffortDefaults {
     pub stages: BTreeMap<Stage, String>,
     /// That of a stage without its own.
     pub other: String,
-    /// Build's in a fix round, which must get right what went wrong.
+    /// Build's in a fix round: its plan is read and passed first.
     pub fix: String,
 }
 
@@ -159,7 +159,7 @@ impl Default for EffortDefaults {
                 (Stage::AiReview, "high".to_owned()),
             ]),
             other: "medium".to_owned(),
-            fix: "high".to_owned(),
+            fix: "medium".to_owned(),
         }
     }
 }
