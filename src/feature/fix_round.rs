@@ -53,6 +53,10 @@ pub const FILE: &str = "fix-plan.md";
 pub const COMMENTS: &str = "fix-plan-comments.json";
 /// The section a plan must have, and not leave empty.
 pub const FIXES: &str = "Fixes";
+/// The section of a plan grouping its fixes, in the order to make them.
+pub const GROUPS: &str = "Groups";
+/// How many fixes a fix group holds where the plan doesn't group them.
+pub const GROUP_SIZE: usize = 3;
 
 /// The head of a fix plan gerdr writes itself for feature `title`, up to its
 /// empty `FIXES` section: `from` says what it was written from and where to
@@ -151,6 +155,17 @@ pub struct FixRound {
     /// How many of them were ticked when last read.
     #[serde(default)]
     pub done: u32,
+    /// Its fix groups, settled with `items`: none on a round from before
+    /// they were kept, one group of every fix (`FixRound::group_items`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<FixGroup>,
+    /// The group its agent makes now, from 0.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub group: usize,
+    /// The user is asked who makes the next group, its agent being full:
+    /// the feature waits for them (`GateKind::FixAgentFull`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asking: Option<GroupAsk>,
     /// Unix seconds it was over, its fixes made: none while open, and on one
     /// over before this was kept.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -205,6 +220,92 @@ pub struct Trail {
     /// last read: once it is over, how full it ended.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context: Option<crate::ai_work::context::Context>,
+    /// How full the context of the agent that wrote its plan was when its
+    /// fixes first went: none on a round gerdr listed the fixes of.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan_context: Option<crate::ai_work::context::Context>,
+    /// What each fix group sent cost its agent, in the order they went.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<GroupTokens>,
+}
+
+/// A fix group: the fixes of a round its agent is given at once, the next
+/// only once those are ticked, so a fresh agent can take over between them.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FixGroup {
+    /// What the plan calls it: "api/prices"; empty where gerdr grouped them.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    /// Its fixes, by their place in the round's `items`.
+    pub items: Vec<usize>,
+}
+
+/// The agent making a round's fixes was full once a group was done: who
+/// makes group `group` (from 0) is the user's to say.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GroupAsk {
+    pub group: usize,
+    /// Its agent's context then.
+    pub context: Context,
+    /// Unix seconds it was asked.
+    pub at: u64,
+}
+
+/// What a fix group cost the agent making it, read as `Feature::contexts_read`
+/// reads the Build agent's context.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GroupTokens {
+    /// The group, from 0.
+    pub group: usize,
+    /// The Build run making it.
+    pub run: u32,
+    /// Whether a fresh agent started on it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fresh: bool,
+    /// Tokens in the agent's context as it went: 0 for a fresh one, none
+    /// where they weren't read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<u64>,
+    /// Its agent's context as last read while it was the group at work.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<Context>,
+    /// Whether that context shrank on the way: compacted, what the group
+    /// cost can't be told.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub compacted: bool,
+}
+
+impl GroupTokens {
+    /// The tokens its group took: none when not known.
+    pub fn used(&self) -> Option<u64> {
+        let to = self.context?.used;
+        (!self.compacted).then_some(())?;
+        to.checked_sub(self.from?)
+    }
+
+    /// What its group's line says of it: " · run 10 (fresh) · 131k · 47k
+    /// tokens".
+    pub fn tail(&self) -> String {
+        let mut line = format!(" \u{b7} run {}", self.run);
+        if self.fresh {
+            line.push_str(" (fresh)");
+        }
+        if let Some(c) = self.context {
+            line.push_str(&format!(
+                " \u{b7} {}",
+                crate::ai_work::context::short(c.used)
+            ));
+        }
+        if let Some(used) = self.used() {
+            let used = crate::ai_work::context::short(used);
+            line.push_str(&format!(" \u{b7} {used} tokens"));
+        }
+        line
+    }
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
 }
 
 impl Trail {
@@ -306,6 +407,9 @@ impl FixRound {
             (FixPhase::Fixing, true) => {
                 format!("fixes stopped \u{b7} {} of {total} made", self.done)
             }
+            (FixPhase::Fixing, false) if self.asking.is_some() => {
+                format!("agent full \u{b7} {} of {total} made", self.done)
+            }
             (FixPhase::Fixing, false) if total == 0 => "making fixes".into(),
             (FixPhase::Fixing, false) => {
                 format!("making fixes \u{b7} {} of {total} made", self.done)
@@ -348,7 +452,7 @@ impl FixRound {
 
     /// Whether the user can drop it now: not with the agent making fixes.
     pub fn can_drop(&self) -> bool {
-        self.before_fixing() || self.fixes_stopped()
+        self.before_fixing() || self.fixes_stopped() || self.asking.is_some()
     }
 
     /// Whether an agent wrote it a plan by now: none while it plans, nor on
@@ -364,6 +468,74 @@ impl FixRound {
             true => "Drop plan\u{2026}",
             false => "Drop fix round\u{2026}",
         }
+    }
+
+    /// How many fix groups it has: one where they weren't kept.
+    pub fn group_count(&self) -> usize {
+        self.groups.len().max(1)
+    }
+
+    /// The fixes of group `g`: every one on a round from before groups.
+    pub fn group_items(&self, g: usize) -> Vec<&str> {
+        match self.groups.get(g) {
+            Some(group) => (group.items.iter())
+                .filter_map(|&i| self.items.get(i))
+                .map(String::as_str)
+                .collect(),
+            None if self.groups.is_empty() => self.items.iter().map(String::as_str).collect(),
+            None => Vec::new(),
+        }
+    }
+
+    /// How group `g` is named for the user: "api/prices (F1, F3)", or its
+    /// fixes where the plan gave no name.
+    pub fn group_said(&self, g: usize) -> String {
+        let items = self.group_items(g);
+        let ids: Vec<&str> = (items.iter())
+            .map(|item| item_id(item).unwrap_or(item))
+            .collect();
+        match self.groups.get(g).map(|group| group.name.as_str()) {
+            Some(name) if !name.is_empty() => format!("{name} ({})", ids.join(", ")),
+            _ => items.join("; "),
+        }
+    }
+
+    /// The first group with fixes in `left` (those not ticked), from 0.
+    pub fn first_open_group(&self, left: &[String]) -> Option<usize> {
+        (0..self.group_count()).find(|&g| {
+            self.group_items(g)
+                .iter()
+                .any(|item| left.iter().any(|l| l == item))
+        })
+    }
+
+    /// Which of `left` are its current group's.
+    pub fn group_left<'a>(&self, left: &'a [String]) -> Vec<&'a str> {
+        let mine = self.group_items(self.group);
+        (left.iter())
+            .filter(|l| mine.contains(&l.as_str()))
+            .map(String::as_str)
+            .collect()
+    }
+
+    /// A line per fix group, for its card: "Group 2 · api/prices (F1, F3)
+    /// · run 10 (fresh) · 131k · 47k tokens"; none with one group.
+    pub fn group_lines(&self) -> Vec<String> {
+        if self.group_count() < 2 {
+            return Vec::new();
+        }
+        (0..self.group_count())
+            .map(|g| {
+                let mut line = format!("Group {} \u{b7} {}", g + 1, self.group_said(g));
+                if let Some(t) = self.trail.groups.iter().rev().find(|t| t.group == g) {
+                    line.push_str(&t.tail());
+                }
+                if self.asking.is_some_and(|a| a.group == g) {
+                    line.push_str(" \u{b7} waits: its agent is full");
+                }
+                line
+            })
+            .collect()
     }
 
     /// The ids of what it was asked to fix, where those have ids: its plan
@@ -535,6 +707,67 @@ pub fn items(text: &str, ids: &[String]) -> Vec<String> {
         items.push(ALL_FIXES.to_owned());
     }
     items
+}
+
+/// The fix groups of a plan reading `text`, of its fixes `items`: one per
+/// line of its `## Groups` section, in order, holding the fixes the line
+/// names, by id or by heading. A fix no line names goes in a last group.
+/// With no such section, or none of its lines naming a fix, the fixes go
+/// `GROUP_SIZE` at a time in order.
+/// The id fix `item` starts with, like "F1" of "F1: Off by one": its first
+/// word when that has a digit.
+fn item_id(item: &str) -> Option<&str> {
+    let word = item.split_whitespace().next().unwrap_or_default();
+    let word = word.trim_matches(|c: char| !(c.is_alphanumeric() || c == '-'));
+    word.chars().any(|c| c.is_ascii_digit()).then_some(word)
+}
+
+pub fn groups(text: &str, items: &[String]) -> Vec<FixGroup> {
+    let lines = artifacts::section(text, GROUPS).unwrap_or_default();
+    let named = |line: &str, item: &str| match item_id(item) {
+        Some(id) => names(line, id),
+        None => line.to_lowercase().contains(&item.to_lowercase()),
+    };
+    let mut taken = vec![false; items.len()];
+    let mut out: Vec<FixGroup> = Vec::new();
+    for line in &lines {
+        let Some(rest) = line.trim_start().strip_prefix(['-', '*']) else {
+            continue;
+        };
+        let rest = rest.trim();
+        let name = (rest.split_once(':'))
+            .map(|(name, _)| name.trim().trim_matches('*').trim().to_owned())
+            .filter(|name| !name.is_empty() && !items.iter().any(|i| named(name, i)))
+            .unwrap_or_default();
+        let mine: Vec<usize> = (0..items.len())
+            .filter(|&i| !taken[i] && named(rest, &items[i]))
+            .collect();
+        if mine.is_empty() {
+            continue;
+        }
+        for &i in &mine {
+            taken[i] = true;
+        }
+        out.push(FixGroup { name, items: mine });
+    }
+    if out.is_empty() {
+        return (0..items.len())
+            .collect::<Vec<_>>()
+            .chunks(GROUP_SIZE)
+            .map(|chunk| FixGroup {
+                name: String::new(),
+                items: chunk.to_vec(),
+            })
+            .collect();
+    }
+    let rest: Vec<usize> = (0..items.len()).filter(|&i| !taken[i]).collect();
+    if !rest.is_empty() {
+        out.push(FixGroup {
+            name: String::new(),
+            items: rest,
+        });
+    }
+    out
 }
 
 /// The build log's heading for round `n`'s fixes.
@@ -759,6 +992,9 @@ pub enum Fixes {
     Worked,
     /// It rests with every fix ticked: the round is over.
     Done,
+    /// It rests with every fix of its group ticked, and fixes left in
+    /// others: the next group goes, to it or a fresh agent.
+    GroupDone,
     /// It rests with fixes left, and more were ticked since it was last
     /// told: tell it to go on.
     GoOn,
@@ -772,8 +1008,9 @@ pub enum Fixes {
 
 /// The next step of an agent making a round's fixes, as its watch sees it
 /// (`look.still`: since it last worked, touched the build log or was told),
-/// with `left` fixes not ticked, `blocked` why the log says it is.
-pub fn fixes_next(look: Look, left: usize, blocked: Option<&str>) -> Fixes {
+/// with `left` fixes not ticked, `group_left` of them in the group it makes,
+/// `blocked` why the log says it is.
+pub fn fixes_next(look: Look, left: usize, group_left: usize, blocked: Option<&str>) -> Fixes {
     let rest = match look.presence {
         Presence::Here if look.working() => return Fixes::Worked,
         Presence::Leaving => return Fixes::Wait,
@@ -787,6 +1024,7 @@ pub fn fixes_next(look: Look, left: usize, blocked: Option<&str>) -> Fixes {
         () if left == 0 => Fixes::Done,
         () if !look.alive() => Fixes::Gone,
         () if blocked.is_some() => Fixes::Blocked,
+        () if group_left == 0 => Fixes::GroupDone,
         () if look.told >= GO_ONS => Fixes::Stopped,
         () => Fixes::GoOn,
     }
@@ -1020,6 +1258,13 @@ pub enum AgentHint {
     Small(Context),
 }
 
+/// Whether an agent at `context` is full for fixes: within `ask_within`
+/// percent of `fresh_above` (135k of 150k with 10).
+pub fn full(context: &Context, limits: FixesSettings) -> bool {
+    let within = limits.ask_within.min(100);
+    context.used >= limits.fresh_above.saturating_mul(100 - within) / 100
+}
+
 /// The hint for the next round's pick: `fresh` the feature's `fresh_fixes`,
 /// `context` the open Build agent's, none when there is none or it couldn't
 /// be read.
@@ -1030,7 +1275,7 @@ pub fn agent_hint(
 ) -> Option<AgentHint> {
     let context = *context?;
     match fresh {
-        false if context.used >= limits.fresh_above => Some(AgentHint::Full(context)),
+        false if full(&context, limits) => Some(AgentHint::Full(context)),
         true if context.used < limits.same_below => Some(AgentHint::Small(context)),
         _ => None,
     }
@@ -1048,11 +1293,11 @@ mod tests {
             used,
             window: Some(200_000),
         };
-        // Kept: full from 150k on.
-        assert_eq!(agent_hint(false, Some(&at(149_999)), limits), None);
+        // Kept: full from 135k on, within 10% of 150k.
+        assert_eq!(agent_hint(false, Some(&at(134_999)), limits), None);
         assert_eq!(
-            agent_hint(false, Some(&at(150_000)), limits),
-            Some(AgentHint::Full(at(150_000)))
+            agent_hint(false, Some(&at(135_000)), limits),
+            Some(AgentHint::Full(at(135_000)))
         );
         // A fresh one picked: the open one is small under 50k.
         assert_eq!(
@@ -1067,6 +1312,7 @@ mod tests {
         let set = FixesSettings {
             fresh_above: 10,
             same_below: 5,
+            ask_within: 0,
         };
         assert_eq!(
             agent_hint(false, Some(&at(10)), set),
@@ -1099,6 +1345,203 @@ mod tests {
         assert!(again.contains("- [x] Build it") && again.contains("- [x] Other"));
         // Its boxes stand as they are, so nothing is added.
         assert_eq!(with_items(&again, 2, &items), again);
+    }
+
+    #[test]
+    fn an_agent_is_full_within_ask_within_of_fresh_above() {
+        let at = |used| Context {
+            used,
+            window: Some(256_000),
+        };
+        let limits = FixesSettings::default();
+        assert!(!full(&at(134_999), limits));
+        assert!(full(&at(135_000), limits));
+        let none = FixesSettings {
+            ask_within: 0,
+            ..limits
+        };
+        assert!(!full(&at(149_999), none) && full(&at(150_000), none));
+        // The hint at a round's start goes by the same rule.
+        assert_eq!(
+            agent_hint(false, Some(&at(135_000)), limits),
+            Some(AgentHint::Full(at(135_000)))
+        );
+    }
+
+    #[test]
+    fn a_plan_groups_its_fixes_and_gerdr_the_rest() {
+        let items: Vec<String> = [
+            "F1 Price cache",
+            "F2 Rounding",
+            "F3 Cache key",
+            "F4 Docs",
+            "Tidy names",
+        ]
+        .map(str::to_owned)
+        .into();
+        let plan = "## Fixes\n\n### F1 Price cache\n\n## Groups\n\n- api/prices: F1, F3\n- F2\n";
+        let got = groups(plan, &items);
+        assert_eq!(
+            got,
+            [
+                FixGroup {
+                    name: "api/prices".into(),
+                    items: vec![0, 2]
+                },
+                FixGroup {
+                    name: String::new(),
+                    items: vec![1]
+                },
+                // Named by no line: a last group.
+                FixGroup {
+                    name: String::new(),
+                    items: vec![3, 4]
+                },
+            ]
+        );
+        // A fix with no id is named by its heading; one named twice stays first.
+        let plan = "## Groups\n\n- F4, tidy names\n- F1, F2, F3, F4\n";
+        let got = groups(plan, &items);
+        assert_eq!(got[0].items, [3, 4]);
+        assert_eq!(got[1].items, [0, 1, 2]);
+        assert_eq!(got.len(), 2);
+        // No section: 3 at a time in order.
+        let chunks: Vec<Vec<usize>> = groups("## Fixes\n", &items)
+            .into_iter()
+            .map(|g| g.items)
+            .collect();
+        assert_eq!(chunks, [vec![0, 1, 2], vec![3, 4]]);
+        // `r1-1` isn't `r1-10`.
+        let ids: Vec<String> = ["r1-1 a", "r1-10 b"].map(str::to_owned).into();
+        let got = groups("## Groups\n\n- r1-10\n", &ids);
+        assert_eq!(got[0].items, [1]);
+        assert_eq!(got[1].items, [0]);
+    }
+
+    #[test]
+    fn a_round_goes_group_by_group() {
+        let items: Vec<String> = ["F1 a", "F2 b", "F3 c"].map(str::to_owned).into();
+        let mut round = FixRound {
+            n: 4,
+            what: String::new(),
+            input: PathBuf::new(),
+            stage: Stage::AiReview,
+            phase: FixPhase::Fixing,
+            sent_back: 0,
+            asked: 0,
+            ready: None,
+            stalled: None,
+            give_back: GiveBack::Nothing,
+            items: items.clone(),
+            done: 0,
+            groups: Vec::new(),
+            group: 0,
+            asking: None,
+            ended: None,
+            trail: Default::default(),
+        };
+        // From before groups: one of every fix.
+        assert_eq!(round.group_count(), 1);
+        assert_eq!(round.group_items(0), ["F1 a", "F2 b", "F3 c"]);
+        assert!(round.group_lines().is_empty());
+        round.groups = vec![
+            FixGroup {
+                name: "api".into(),
+                items: vec![0, 2],
+            },
+            FixGroup {
+                name: String::new(),
+                items: vec![1],
+            },
+        ];
+        let left: Vec<String> = vec!["F2 b".into()];
+        assert_eq!(round.group_left(&left), Vec::<&str>::new());
+        assert_eq!(round.first_open_group(&left), Some(1));
+        assert_eq!(round.group_said(0), "api (F1, F3)");
+        assert_eq!(round.group_said(1), "F2 b");
+        // Its ids as the plan's headings write them, "C5: …", and none.
+        let said = |items: &[&str]| {
+            FixRound {
+                items: items.iter().map(|&i| i.into()).collect(),
+                groups: vec![FixGroup {
+                    name: "g".into(),
+                    items: (0..items.len()).collect(),
+                }],
+                ..round.clone()
+            }
+            .group_said(0)
+        };
+        assert_eq!(said(&["C5: as raised", "C6: too"]), "g (C5, C6)");
+        assert_eq!(said(&["Off by one"]), "g (Off by one)");
+        round.trail.groups.push(GroupTokens {
+            group: 0,
+            run: 10,
+            fresh: true,
+            from: Some(0),
+            context: Some(Context {
+                used: 47_000,
+                window: None,
+            }),
+            compacted: false,
+        });
+        round.asking = Some(GroupAsk {
+            group: 1,
+            context: Context {
+                used: 140_000,
+                window: None,
+            },
+            at: 5,
+        });
+        assert_eq!(
+            round.group_lines(),
+            [
+                "Group 1 \u{b7} api (F1, F3) \u{b7} run 10 (fresh) \u{b7} 47k \u{b7} 47k tokens",
+                "Group 2 \u{b7} F2 b \u{b7} waits: its agent is full",
+            ]
+        );
+        assert!(round.can_drop());
+        // An old record loads as one group, none asking.
+        let json = serde_json::to_string(&FixRound {
+            groups: Vec::new(),
+            group: 0,
+            asking: None,
+            ..round.clone()
+        })
+        .unwrap();
+        let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert!(value["groups"].is_null() && value["asking"].is_null() && value["group"].is_null());
+        let back: FixRound = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.group_count(), 1);
+    }
+
+    #[test]
+    fn a_group_s_tokens_are_unknown_once_compacted() {
+        let mut t = GroupTokens {
+            from: Some(90_000),
+            context: Some(Context {
+                used: 130_000,
+                window: None,
+            }),
+            ..GroupTokens::default()
+        };
+        assert_eq!(t.used(), Some(40_000));
+        t.compacted = true;
+        assert_eq!(t.used(), None);
+        // Not read as it went: not known.
+        let t = GroupTokens { from: None, ..t };
+        assert_eq!(t.used(), None);
+    }
+
+    #[test]
+    fn a_group_done_is_the_next_group_s_turn() {
+        use AgentStatus::Idle;
+        let long = REST + Duration::from_secs(1);
+        let l = look(seen(true, Some(Idle), true), long, long);
+        assert_eq!(fixes_next(l, 2, 0, None), Fixes::GroupDone);
+        assert_eq!(fixes_next(l, 2, 1, None), Fixes::GoOn);
+        assert_eq!(fixes_next(l, 0, 0, None), Fixes::Done);
+        // Blocked on a later group's fix: the user's to settle.
+        assert_eq!(fixes_next(l, 2, 0, Some("why")), Fixes::Blocked);
     }
 
     #[test]
@@ -1137,6 +1580,9 @@ mod tests {
             },
             items: items.clone(),
             done: 0,
+            groups: Vec::new(),
+            group: 0,
+            asking: None,
             ended: None,
             trail: Default::default(),
         };
@@ -1188,6 +1634,9 @@ mod tests {
             give_back: ids(&["r1-2", "r3-1", "u2"]),
             items: Vec::new(),
             done: 0,
+            groups: Vec::new(),
+            group: 0,
+            asking: None,
             ended: None,
             trail: Default::default(),
         };
@@ -1225,6 +1674,9 @@ mod tests {
             give_back: back,
             items: Vec::new(),
             done: 0,
+            groups: Vec::new(),
+            group: 0,
+            asking: None,
             ended: None,
             trail: Default::default(),
         };
@@ -1257,6 +1709,9 @@ mod tests {
             give_back: GiveBack::Nothing,
             items: Vec::new(),
             done: 0,
+            groups: Vec::new(),
+            group: 0,
+            asking: None,
             ended: None,
             trail: Default::default(),
         };
@@ -1329,9 +1784,9 @@ mod tests {
             ),
             (
                 Work::Fixes,
-                fixes_next(busy, 1, None) == Fixes::Worked,
-                fixes_next(leaving, 1, None) == Fixes::Wait,
-                fixes_next(gone, 1, None) == Fixes::Gone,
+                fixes_next(busy, 1, 1, None) == Fixes::Worked,
+                fixes_next(leaving, 1, 1, None) == Fixes::Wait,
+                fixes_next(gone, 1, 1, None) == Fixes::Gone,
             ),
         ];
         for (work, at_work, waits, goes) in table {
@@ -1596,6 +2051,9 @@ mod tests {
             },
             items: items.clone(),
             done: 0,
+            groups: Vec::new(),
+            group: 0,
+            asking: None,
             ended: None,
             trail: Default::default(),
         };
@@ -1693,6 +2151,9 @@ mod tests {
             },
             items: items.clone(),
             done: 0,
+            groups: Vec::new(),
+            group: 0,
+            asking: None,
             ended: None,
             trail: Default::default(),
         };
@@ -1725,7 +2186,7 @@ mod tests {
         let next = |status, alive, rested, left, blocked: bool, told| {
             let mut l = look(seen(false, status, alive), rested, rested);
             l.told = told;
-            fixes_next(l, left, blocked.then_some("why"))
+            fixes_next(l, left, left, blocked.then_some("why"))
         };
         assert_eq!(next(Some(Working), true, long, 3, false, 0), Fixes::Worked);
         // Idle for a moment between two steps is no rest.
@@ -1892,6 +2353,9 @@ mod tests {
             give_back: GiveBack::Nothing,
             items: Vec::new(),
             done: 0,
+            groups: Vec::new(),
+            group: 0,
+            asking: None,
             ended: Some(100),
             trail: Trail {
                 went: Some(50),

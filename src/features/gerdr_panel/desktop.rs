@@ -513,7 +513,7 @@ impl Gerdr {
             }
             PanelOutcome::FixAllFindings => self.fix_all_findings(&project, &slug),
             PanelOutcome::ReviewFixPlan => self.open_doc_tab(&project, &slug, DocFile::FixPlan),
-            PanelOutcome::MakeFixes | PanelOutcome::ResendFixes => {
+            PanelOutcome::MakeFixes | PanelOutcome::ResendFixes | PanelOutcome::FixGroup { .. } => {
                 self.press_planned(&project, &slug, &outcome, "");
             }
             PanelOutcome::OpenRoundPlan(n) => self.open_round_plan(&project, &slug, n),

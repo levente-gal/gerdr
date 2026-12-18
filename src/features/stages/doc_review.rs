@@ -1417,6 +1417,9 @@ mod tests {
             give_back: Default::default(),
             items: Vec::new(),
             done: 0,
+            groups: Vec::new(),
+            group: 0,
+            asking: None,
             ended: None,
             trail: Default::default(),
         });

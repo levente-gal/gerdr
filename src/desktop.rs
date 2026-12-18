@@ -4617,6 +4617,7 @@ impl Gerdr {
         });
         self.focus(target);
         self.sync_feature_panel();
+        self.fix_group_ask_here();
         self.refresh_pointer_focus();
         let project = self
             .project

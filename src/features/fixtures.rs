@@ -110,6 +110,9 @@ pub(crate) fn in_round(mut f: Feature, stage: Stage, phase: FixPhase) -> Feature
         give_back: Default::default(),
         items: Vec::new(),
         done: 0,
+        groups: Vec::new(),
+        group: 0,
+        asking: None,
         ended: None,
         trail: Default::default(),
     });

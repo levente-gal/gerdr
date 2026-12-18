@@ -103,7 +103,11 @@ How to work, every time:
    same rule applies (a sibling endpoint, form or code path) and plan to fix
    it there too. For one the user found by hand, plan a test that reproduces
    it, so the fix is shown to work. Add a `## Questions`
-   section for anything the user must settle. Never plan to skip, delete or weaken a
+   section for anything the user must settle. Then add a `## Groups`
+   section: one line per fix group, in the order to make them, like
+   `- api/prices: F1, F3`, naming each fix by its id or its heading. Put
+   fixes that touch the same code together, at most about 3 in a group:
+   gerdr sends one group at a time, and may give the next to a fresh agent. Never plan to skip, delete or weaken a
    check: if a check itself is wrong, say so. Then stop.
 {{else}}
 {{#if fixes}}
@@ -111,8 +115,17 @@ How to work, every time:
 
 {{fixes}}
 
-   They are in {{fixes.path}} too. Fix the cause of each one and commit,
+   They are in {{fixes.path}} too.
+{{#if fixes.group}}
+   They go in fix groups, and this is group {{fixes.group}}: make only
+   these now: {{fixes.left}}. The groups before it are made and committed:
+   do not redo them. Leave the groups after it: gerdr sends them later.
+   Fix the cause of each of yours and commit, in one go: do not stop
+   between them. Stop once each of yours is ticked. Each has a box under
+{{else}}
+   Fix the cause of each one and commit,
    all of them in one go: do not stop between them. Each has a box under
+{{/if}}
    `## {{fixes.section}}` in {{artifact.path}}: tick it (`- [x] …`) with a
    short note once it is committed. Some may be made already: check, and
    tick those. One that needs no change, the code being right as it is:

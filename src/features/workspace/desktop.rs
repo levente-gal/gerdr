@@ -22,6 +22,47 @@ impl Gerdr {
         workspace_on(self.workspaces.iter().map(|ws| ws.dir.as_path()), dir)
     }
 
+    /// Pop up the ask for who makes the next fix group of the feature
+    /// whose workspace is the active one, once per entry to it: an ask
+    /// waits there (`FixRound::asking`). Other workspaces never get it;
+    /// the sidebar and inbox say it waits. Esc leaves it on the round's card.
+    pub(crate) fn fix_group_ask_here(&mut self) {
+        use crate::{features::stages::fix::Go, ui::confirm::Then};
+        let w = self.active_workspace;
+        let shown = self.desktop.fix_group_shown.as_ref();
+        if shown.is_some_and(|s| s.0 != w) {
+            self.desktop.fix_group_shown = None;
+        }
+        let Some(f) = self.workspace_feature(w) else {
+            return;
+        };
+        let Some((round, ask)) = (f.fix_round.as_ref()).and_then(|r| Some((r, r.asking?))) else {
+            return;
+        };
+        let key = (w, f.project.clone(), f.slug.clone(), ask.at);
+        if self.desktop.fix_group_shown.as_ref() == Some(&key) || self.ui.overlays.confirm.is_some()
+        {
+            return;
+        }
+        let (title, body) =
+            crate::features::stages::fix::group_ask_words(f, round, &ask, self.view.fixes);
+        let then = |fresh| Then::FixesGo {
+            project: key.1.clone(),
+            slug: key.2.clone(),
+            go: Go::Next,
+            fresh,
+        };
+        let (keep, fresh) = (then(false), then(true));
+        self.desktop.fix_group_shown = Some(key);
+        self.ask_or(
+            title,
+            body,
+            Some(("Keep this agent", keep)),
+            "Fresh agent",
+            fresh,
+        );
+    }
+
     /// The feature whose workspace workspace `w` is, if any.
     pub(crate) fn workspace_feature(&self, w: usize) -> Option<&Feature> {
         self.feature_of_workspace(self.workspaces.get(w)?)

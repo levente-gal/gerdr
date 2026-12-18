@@ -336,14 +336,14 @@ html.resizing, html.resizing * { cursor: col-resize !important; user-select: non
 
 /* A question: the window's dialog over a scrim. */
 #ask:empty { display: none; }
-#ask { position: fixed; inset: 0; z-index: 8; display: grid; place-items: center; background: var(--scrim); }
-#ask .ask {
+#ask, #feature-ask { position: fixed; inset: 0; z-index: 8; display: grid; place-items: center; background: var(--scrim); }
+#ask .ask, #feature-ask .ask {
   width: min(var(--dialog-w), 92vw); padding: var(--dialog-pad); background: var(--popup);
   border: 1px solid var(--line); border-radius: var(--popup-radius); box-shadow: var(--popup-shadow);
 }
-#ask h2 { font-size: var(--fs-label); font-weight: 400; margin: 0 0 10px; }
+#ask h2, #feature-ask h2 { font-size: var(--fs-label); font-weight: 400; margin: 0 0 10px; }
 .ask-body { white-space: pre-wrap; color: var(--quiet); }
-#ask .buttons { justify-content: flex-end; margin: var(--dialog-pad) 0 0; }
+#ask .buttons, #feature-ask .buttons { justify-content: flex-end; margin: var(--dialog-pad) 0 0; }
 #ask .ask.wide { width: min(60rem, 92vw); max-height: 85vh; overflow: auto; }
 #ask .offers { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; }
 #ask .offers button { justify-content: flex-start; text-align: left; }

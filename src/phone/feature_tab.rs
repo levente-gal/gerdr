@@ -520,6 +520,7 @@ mod tests {
             back: None,
             review_code: false,
             files: Vec::new(),
+            asks: None,
         }
     }
 

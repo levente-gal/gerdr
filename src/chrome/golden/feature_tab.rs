@@ -2067,6 +2067,7 @@ pub(super) fn feature_tab_review_fixes() -> crate::chrome::FeatureTabView {
                 fixes: Vec::new(),
                 running: Vec::new(),
                 changed: Vec::new(),
+                groups: Vec::new(),
                 open: true,
                 nested: false,
                 buttons: vec![0, 1, 2],
@@ -2083,6 +2084,7 @@ pub(super) fn feature_tab_review_fixes() -> crate::chrome::FeatureTabView {
                 fixes: Vec::new(),
                 running: Vec::new(),
                 changed: Vec::new(),
+                groups: Vec::new(),
                 open: false,
                 nested: false,
                 buttons: vec![8],
@@ -3387,6 +3389,7 @@ pub(super) fn feature_tab_manual_rounds() -> crate::chrome::FeatureTabView {
             ],
             running: vec![1],
             changed: vec!["2 commits \u{b7} 3 files \u{b7} +48 \u{2212}9".into()],
+            groups: Vec::new(),
             open: true,
             nested: false,
             buttons: vec![first, first + 1, first + 2],
@@ -3411,6 +3414,7 @@ pub(super) fn feature_tab_manual_rounds() -> crate::chrome::FeatureTabView {
             ],
             running: Vec::new(),
             changed: vec!["1 commit \u{b7} 2 files \u{b7} +31 \u{2212}4".into()],
+            groups: Vec::new(),
             open: true,
             nested: false,
             buttons: vec![first + 3, first + 4, first + 5],
@@ -3425,6 +3429,7 @@ pub(super) fn feature_tab_manual_rounds() -> crate::chrome::FeatureTabView {
             fixes: Vec::new(),
             running: Vec::new(),
             changed: Vec::new(),
+            groups: Vec::new(),
             open: false,
             nested: false,
             buttons: vec![first + 6, first + 7],
@@ -3439,6 +3444,42 @@ pub(super) fn feature_tab_manual_rounds() -> crate::chrome::FeatureTabView {
         lines: Vec::new(),
     });
     view.page.sections.extend(cards);
+    view
+}
+
+/// Manual test's page with its open fix round in fix groups, its agent full
+/// before the second: Fresh agent and Keep this agent on its card, and a
+/// line per group with what each cost.
+pub(super) fn feature_tab_fix_groups() -> crate::chrome::FeatureTabView {
+    use crate::chrome::{ButtonStyle, CheckTone, Dot, PageButton, PageSection};
+    let mut view = feature_tab_manual_rounds();
+    let first = view.page.buttons.len();
+    for (label, style) in [
+        ("Fresh agent", ButtonStyle::Primary),
+        ("Keep this agent", ButtonStyle::Plain),
+    ] {
+        view.page.buttons.push(PageButton {
+            label: label.into(),
+            style,
+        });
+    }
+    let Some(PageSection::Round(card)) = view.page.sections.first_mut() else {
+        unreachable!("the open round is first");
+    };
+    card.dot = Dot::Blocked;
+    card.state = tab_line(
+        "manual test failures \u{b7} agent full \u{b7} 1 of 3 made",
+        CheckTone::Blocker,
+    );
+    card.meta
+        .push_str(" \u{b7} plan 98k \u{b7} 2 fix groups \u{b7} 47k tokens");
+    card.fixes.push((false, "Totals test".into()));
+    card.running = Vec::new();
+    card.groups = vec![
+        "Group 1 \u{b7} export (AC-2) \u{b7} run 5 (fresh) \u{b7} 140k \u{b7} 47k tokens".into(),
+        "Group 2 \u{b7} footer (AC-4) \u{b7} waits: its agent is full".into(),
+    ];
+    card.buttons.splice(0..0, [first, first + 1]);
     view
 }
 
@@ -3475,6 +3516,7 @@ pub(super) fn round_card(
         fixes: fixes.iter().map(|(d, t)| (*d, (*t).to_owned())).collect(),
         running: Vec::new(),
         changed: Vec::new(),
+        groups: Vec::new(),
         open,
         nested: false,
         buttons: Vec::new(),
@@ -3526,7 +3568,7 @@ pub(super) fn placed(mut view: crate::chrome::FeatureTabView) -> crate::chrome::
 }
 
 /// The feature tab's fixtures, by name.
-pub(super) fn feature_tabs() -> [(&'static str, crate::chrome::FeatureTabView); 64] {
+pub(super) fn feature_tabs() -> [(&'static str, crate::chrome::FeatureTabView); 65] {
     let views = [
         ("tab_build", feature_tab()),
         ("tab_verify_fixes", feature_tab_verify_fixes()),
@@ -3594,6 +3636,7 @@ pub(super) fn feature_tabs() -> [(&'static str, crate::chrome::FeatureTabView); 
         ("tab_manual_select", feature_tab_manual_select()),
         ("tab_review_rounds", feature_tab_review_rounds()),
         ("tab_manual_rounds", feature_tab_manual_rounds()),
+        ("tab_fix_groups", feature_tab_fix_groups()),
         ("tab_manual_comment", feature_tab_manual_comment()),
         ("tab_manual_hand_back", feature_tab_manual_hand_back()),
         ("tab_ai_review_history", feature_tab_ai_review_history()),
@@ -3665,7 +3708,7 @@ pub(super) fn tab_cases(
 /// Each feature tab fixture at the widths it shows best at, and Build at
 /// all three.
 pub(super) fn feature_tab_cases() -> Vec<Case> {
-    let widths: [(&str, &[i32]); 64] = [
+    let widths: [(&str, &[i32]); 65] = [
         ("tab_build", &[860, 1180, 1920]),
         ("tab_plan_ready", &[1180]),
         ("tab_verify_failed", &[1920]),
@@ -3711,6 +3754,7 @@ pub(super) fn feature_tab_cases() -> Vec<Case> {
         ("tab_manual_search", &[860]),
         ("tab_manual_select", &[860]),
         ("tab_manual_rounds", &[1180, 860, 1920]),
+        ("tab_fix_groups", &[1180, 860]),
         ("tab_manual_comment", &[860]),
         ("tab_manual_hand_back", &[1180]),
         ("tab_ship_live", &[1180, 860]),

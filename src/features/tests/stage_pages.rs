@@ -2895,6 +2895,9 @@ fn checks_failing_on_a_pull_request_go_to_build_from_its_card() {
         give_back: Default::default(),
         items: Vec::new(),
         done: 0,
+        groups: Vec::new(),
+        group: 0,
+        asking: None,
         ended: None,
         trail: Default::default(),
     });
@@ -4118,4 +4121,53 @@ fn a_browser_reads_a_sandbox_log_from_its_folder_and_gets_its_pages() {
         Press::Ask { go, .. } => assert_eq!(go, "Stop"),
         other => panic!("{other:?}"),
     }
+}
+
+#[test]
+fn a_full_agent_s_ask_has_its_keys_on_the_page() {
+    let mut f = feature("g", vec![repo("api", true)], Stage::ManualTest as usize);
+    let mut round = manual_round(3, None, None);
+    round.asking = Some(crate::feature::fix_round::GroupAsk {
+        group: 1,
+        context: crate::ai_work::context::Context {
+            used: 140_000,
+            window: None,
+        },
+        at: 1_300,
+    });
+    f.fix_round = Some(round);
+    let slugs = vec![f.slug.clone()];
+    let mut panel = FeaturePanel {
+        slug: f.slug.clone(),
+        ..FeaturePanel::default()
+    };
+    // Ctrl+Shift+Enter reopens a done stage elsewhere: here it keeps the agent.
+    for (shift, fresh) in [(false, true), (true, false)] {
+        let mods = ModifiersState {
+            ctrl: true,
+            shift,
+            ..ModifiersState::default()
+        };
+        let pressed = panel.key(
+            &mods,
+            Keysym::Return,
+            &f,
+            &slugs,
+            RowCtx::default(),
+            &[],
+            &[],
+            &[],
+        );
+        assert_eq!(pressed, Some(PanelOutcome::FixGroup { fresh }));
+    }
+    let hints = tab_view(&panel, &f, &slugs, &PanelState::default(), 2_000).hints;
+    for key in ["Ctrl+Enter", "Ctrl+Shift+Enter"] {
+        assert!(hints.iter().any(|(k, _)| k == key), "{hints:?}");
+    }
+    // The sidebar says it is the user's turn: Build's dot and the card.
+    let state = LineState::from(&PanelState::default());
+    let mark = node_mark(&f, Stage::Build, RowCtx::default(), &state);
+    assert_eq!(mark, NodeMark::Waiting);
+    let (_, line, tone) = card_status(&f, &state, CardHold::default(), None, 0);
+    assert_eq!(tone, chrome::CardTone::Waits, "{line}");
 }

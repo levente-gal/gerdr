@@ -906,6 +906,10 @@ fn detail_view(item: &InboxItem, actions: &[ItemAction], now: u64) -> InboxDetai
                     "Enter opens the feature: plan the fixes, or run the checks again",
                 ),
                 K::FixPlan => ("Ready", "Enter opens it to make the fixes or send it back"),
+                K::FixAgentFull { .. } => (
+                    "Waiting",
+                    "Enter opens the feature: a fresh agent, or keep this one",
+                ),
                 K::FixesStopped => (
                     "Stopped",
                     "Enter opens the feature: make the fixes again, or settle it with the agent",

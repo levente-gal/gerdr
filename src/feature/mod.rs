@@ -1538,6 +1538,12 @@ impl Feature {
         for round in rounds.filter(|r| Some(r.n) == newest) {
             save |= moved(round.trail.context, context);
             round.trail.context = Some(context);
+            // The group at work is the last that went, if this agent's.
+            if let Some(group) = (round.trail.groups.last_mut()).filter(|g| g.run == n) {
+                save |= group.context.is_none();
+                group.compacted |= group.context.is_some_and(|c| context.used < c.used);
+                group.context = Some(context);
+            }
         }
         let new: Vec<String> = (milestones.iter())
             .filter(|(done, name)| *done && !self.milestone_tokens.iter().any(|m| &m.name == name))
@@ -2184,6 +2190,9 @@ pub(crate) mod tests {
             give_back: fix_round::GiveBack::Nothing,
             items: Vec::new(),
             done: 0,
+            groups: Vec::new(),
+            group: 0,
+            asking: None,
             ended: None,
             trail: fix_round::Trail {
                 build_run: Some(2),
@@ -2198,6 +2207,25 @@ pub(crate) mod tests {
             Some(ctx(70_000))
         );
         assert_eq!(f.past_rounds[0].trail.context, None);
+        // Its fix group at work keeps what it costs, by its agent's run.
+        let group = |run, from| fix_round::GroupTokens {
+            group: 1,
+            run,
+            from: Some(from),
+            ..Default::default()
+        };
+        let trail = &mut f.fix_round.as_mut().unwrap().trail;
+        trail.groups.push(group(2, 70_000));
+        assert!(f.contexts_read(&read(2, 75_000), &ms(3)));
+        let kept = |f: &Feature| f.fix_round.as_ref().unwrap().trail.groups[0];
+        assert_eq!(kept(&f).used(), Some(5_000));
+        // Compacted on the way: what it cost isn't known.
+        f.contexts_read(&read(2, 30_000), &ms(3));
+        assert!(kept(&f).compacted && kept(&f).used().is_none());
+        // Another run's reading isn't the group's.
+        f.fix_round.as_mut().unwrap().trail.groups = vec![group(9, 0)];
+        f.contexts_read(&read(2, 80_000), &ms(3));
+        assert_eq!(kept(&f).context, None);
     }
 
     #[test]
@@ -2216,6 +2244,9 @@ pub(crate) mod tests {
             give_back: fix_round::GiveBack::Nothing,
             items: Vec::new(),
             done: 0,
+            groups: Vec::new(),
+            group: 0,
+            asking: None,
             ended: None,
             trail: Default::default(),
         });
@@ -2259,6 +2290,9 @@ pub(crate) mod tests {
             give_back: Default::default(),
             items: Vec::new(),
             done: 0,
+            groups: Vec::new(),
+            group: 0,
+            asking: None,
             ended: None,
             trail: Default::default(),
         };

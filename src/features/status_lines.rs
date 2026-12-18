@@ -358,6 +358,7 @@ pub(super) fn card_status(
     }
     if let Some(round) = round {
         let tone = match (round.phase, round.stalled.is_some()) {
+            _ if round.asking.is_some() => chrome::CardTone::Waits,
             (FixPhase::Ready, _) => chrome::CardTone::Waits,
             (_, true) => chrome::CardTone::Failed,
             _ => chrome::CardTone::Working,
@@ -609,6 +610,11 @@ pub(super) fn node_mark(
     state: &LineState,
 ) -> NodeMark {
     let at_work = rework(feature, ctx);
+    // A fix round's agent full: who makes its next group is the user's call.
+    let asks = (feature.fix_round.as_ref()).is_some_and(|r| r.asking.is_some());
+    if asks && stage == Stage::Build {
+        return NodeMark::Waiting;
+    }
     if let Some(back) = at_work.filter(|_| stage == Stage::Build) {
         return back.node().0;
     }

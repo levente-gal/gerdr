@@ -881,6 +881,9 @@ pub struct RoundCard {
     /// What its fixes changed, a line per repository: "api · 3 files · +40
     /// −12".
     pub changed: Vec<String>,
+    /// Its fix groups, a line each with what each cost its agent: none
+    /// with one group.
+    pub groups: Vec<String>,
     /// It shows all of that; folded, only its head and its buttons.
     pub open: bool,
     /// It goes in under the earlier review that asked it.

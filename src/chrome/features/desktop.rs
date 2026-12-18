@@ -2013,6 +2013,13 @@ impl Stack {
                     self.milestone(*done, next == Some(i), running, text);
                 }
             }
+            if !card.groups.is_empty() {
+                self.y += FINDING_GAP;
+                self.caption("Fix groups");
+                for line in &card.groups {
+                    self.all_text(line, Font::Small, Ink::Text, false, tail_line_px());
+                }
+            }
             if !card.changed.is_empty() {
                 self.y += FINDING_GAP;
                 self.caption("Changed");

@@ -796,6 +796,13 @@ pub(crate) fn gate_words(gate: &Gate) -> (String, String, Option<&'static str>) 
             "make the fixes again, or settle it with the Build agent".to_owned(),
             Some(crate::feature::fix_round::FILE),
         ),
+        GateKind::FixAgentFull { group, groups } => (
+            format!(
+                "Fixes of \u{201c}{title}\u{201d} wait: the Build agent is full before group {group} of {groups}"
+            ),
+            "pick a fresh agent or keep this one".to_owned(),
+            Some(crate::feature::fix_round::FILE),
+        ),
         GateKind::FixPlan => (
             format!("The fix plan of “{title}” is ready for review"),
             "review it, then make the fixes".to_owned(),

@@ -58,6 +58,9 @@ _Avoid_: watcher, monitor.
 **Fix round**: one pass of fixes: an agent plans them (the fix plan, which the user approves; Make fixes skips it), the agent makes them and ticks each one, and the feature goes back through Verify. Verify's failures, AI review's findings, code review comments, Manual test's failures and Ship's all go through it.
 _Avoid_: rework, iteration.
 
+**Fix group**: the fixes of a fix round its agent is given at once, as the plan's `## Groups` section lists them (3 at a time in order without one). The next group goes only once these are ticked: to the same agent, or, when its context is within `[fixes] ask_within` percent of `fresh_above`, to whichever the user picks (a fresh agent or this one), asked in the feature's workspace. Owned by `feature::fix_round`.
+_Avoid_: batch, chunk.
+
 **Sandbox**: the project run from a feature's worktrees, from Build on, for its agents and Manual test, on a private copy of its containers and data, in a network namespace of its own, while main keeps running.
 _Avoid_: preview, staging, test environment.
 

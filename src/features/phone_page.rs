@@ -92,6 +92,20 @@ pub(crate) struct WebPage {
     pub(crate) review_code: bool,
     /// The stage's other files, under Latest files (the web reads them).
     pub(crate) files: Vec<WebDoc>,
+    /// What the feature asks of the user wherever its page is opened: who
+    /// makes its fix round's next fix group.
+    pub(crate) asks: Option<WebAsk>,
+}
+
+/// A question a feature's page asks as it opens, until it is answered:
+/// closed, it asks again the next time the page is opened.
+pub(crate) struct WebAsk {
+    /// Tells this question from an earlier one: one closed stays closed.
+    pub(crate) key: String,
+    pub(crate) title: String,
+    pub(crate) body: String,
+    /// The answers, the first the one to go.
+    pub(crate) buttons: Vec<PhoneButton>,
 }
 
 /// A section of a stage's page as a browser draws it: the desktop's, with
@@ -1127,6 +1141,29 @@ impl crate::flow::view::View {
             back: page.view.back,
             review_code: false,
             files: Vec::new(),
+            asks: self.group_ask(feature),
+        })
+    }
+
+    /// The ask for who makes the next fix group of `feature`'s round, while
+    /// its agent is full (`FixRound::asking`) and the feature is written here.
+    fn group_ask(&self, feature: &crate::feature::Feature) -> Option<WebAsk> {
+        use crate::features::page_actions::{FRESH_AGENT, KEEP_AGENT};
+        let round = feature.fix_round.as_ref()?;
+        let ask = round.asking?;
+        if feature.writer.is_some() {
+            return None;
+        }
+        let (title, body) =
+            crate::features::stages::fix::group_ask_words(feature, round, &ask, self.fixes);
+        Some(WebAsk {
+            key: format!("{}-{}-{}", feature.slug, round.n, ask.at),
+            title,
+            body,
+            buttons: vec![
+                PhoneButton::new(FRESH_AGENT, PanelOutcome::FixGroup { fresh: true }, true),
+                PhoneButton::new(KEEP_AGENT, PanelOutcome::FixGroup { fresh: false }, false),
+            ],
         })
     }
 

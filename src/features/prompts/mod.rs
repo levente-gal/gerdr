@@ -17,12 +17,12 @@ pub fn builtin(name: &str) -> Option<(&'static str, u32)> {
             1,
         ),
         "plan-final" => (include_str!("../../../assets/prompts/plan-final.md"), 1),
-        "build" => (include_str!("../../../assets/prompts/build.md"), 16),
+        "build" => (include_str!("../../../assets/prompts/build.md"), 17),
         "ai-review" => (include_str!("../../../assets/prompts/ai-review.md"), 9),
         "pr-review" => (include_str!("../../../assets/prompts/pr-review.md"), 2),
-        "fix-plan" => (include_str!("../../../assets/prompts/fix-plan.md"), 3),
-        "fix-go" => (include_str!("../../../assets/prompts/fix-go.md"), 7),
-        "fix-on" => (include_str!("../../../assets/prompts/fix-on.md"), 5),
+        "fix-plan" => (include_str!("../../../assets/prompts/fix-plan.md"), 4),
+        "fix-go" => (include_str!("../../../assets/prompts/fix-go.md"), 8),
+        "fix-on" => (include_str!("../../../assets/prompts/fix-on.md"), 6),
         "continue" => (include_str!("../../../assets/prompts/continue.md"), 3),
         "nudge" => (include_str!("../../../assets/prompts/nudge.md"), 1),
         "send-back" => (include_str!("../../../assets/prompts/send-back.md"), 1),
@@ -130,6 +130,7 @@ mod tests {
             ("fixes.what", "2 findings"),
             ("fixes.section", "Fix round 1"),
             ("fixes.left", "r1-2: Off by one; r1-3"),
+            ("fixes.group", ""),
             ("fixes.criteria", ""),
             ("review.diffs", "- api: `git diff abc123...HEAD`"),
             ("review.again", ""),
@@ -434,6 +435,48 @@ mod tests {
         }
         // Lint errors are the agent's to fix before Verify, as tests are.
         assert!(named.contains("linter on the files you changed"), "{named}");
+    }
+
+    #[test]
+    fn a_fix_group_is_made_alone() {
+        let mut v = build_vars(false, "", "");
+        v.insert("fixes".into(), "## r1-1: Off by one".into());
+        // One group: all in one go, as before.
+        let all = render_builtin("build", &v).unwrap();
+        assert!(all.contains("all of them in one go") && !all.contains("fix group"));
+        for name in ["fix-go", "fix-on"] {
+            let line = render_builtin(name, &v).unwrap();
+            assert!(!line.contains("fix group"), "{line}");
+        }
+        v.insert("fixes.group".into(), "2 of 3".into());
+        let fresh = render_builtin("build", &v).unwrap();
+        assert!(fresh.contains("this is group 2 of 3"), "{fresh}");
+        assert!(fresh.contains("do not redo them") && fresh.contains("r1-2: Off by one; r1-3"));
+        assert!(!fresh.contains("all of them in one go"), "{fresh}");
+        let go = render_builtin("fix-go", &v).unwrap();
+        assert!(
+            go.contains("its fix group 2 of 3 now: r1-2: Off by one; r1-3"),
+            "{go}"
+        );
+        assert!(go.contains("every one of this group is ticked"), "{go}");
+        let on = render_builtin("fix-on", &v).unwrap();
+        assert!(
+            on.contains("its fix group 2 of 3:") && on.contains("Make only those"),
+            "{on}"
+        );
+        for line in [go, on] {
+            assert!(!line.trim_end().contains('\n'), "{line}");
+        }
+        // The plan groups its fixes.
+        let mut plan = build_vars(false, "", "");
+        plan.insert("fix_plan.path".into(), "/d/fix-plan.md".into());
+        let asked = render_builtin("build", &plan).unwrap();
+        assert!(asked.contains("`## Groups`"), "{asked}");
+        assert!(
+            render_builtin("fix-plan", &plan)
+                .unwrap()
+                .contains("`## Groups`")
+        );
     }
 
     #[test]
