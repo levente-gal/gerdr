@@ -2631,13 +2631,23 @@ impl Gerdr {
         if self.away() {
             watched.iter_mut().for_each(|a| a.seen = false);
         }
-        let news = agents::agent_news(
+        let mut news = agents::agent_news(
             &self.session.agent_statuses,
             &watched,
             &mut self.session.blocked_since,
             Instant::now(),
             BLOCKED_REMINDER,
         );
+        // A fix round's agent resting with groups left: gerdr sends it on,
+        // or asks with its own notification (`GateKind::FixAgentFull`).
+        let between: Vec<&str> = (self.view.features.all.values().flatten())
+            .filter(|f| f.fix_round.as_ref().is_some_and(|r| r.more_groups()))
+            .filter_map(|f| f.runs.get(&feature::Stage::Build)?.pane.as_deref())
+            .collect();
+        news.retain(|n| {
+            n.blocked
+                || !matches!(&n.key, agents::AgentKey::Herdr(p) if between.contains(&p.as_str()))
+        });
         let now = Instant::now();
         let since = watched
             .iter()

@@ -475,6 +475,14 @@ impl FixRound {
         self.groups.len().max(1)
     }
 
+    /// Whether its agent makes fixes with groups after the current one:
+    /// its rest then isn't news, gerdr sends it on or asks.
+    pub fn more_groups(&self) -> bool {
+        self.phase == FixPhase::Fixing
+            && self.ended.is_none()
+            && self.group + 1 < self.group_count()
+    }
+
     /// The fixes of group `g`: every one on a round from before groups.
     pub fn group_items(&self, g: usize) -> Vec<&str> {
         match self.groups.get(g) {
@@ -1444,6 +1452,7 @@ mod tests {
         assert_eq!(round.group_count(), 1);
         assert_eq!(round.group_items(0), ["F1 a", "F2 b", "F3 c"]);
         assert!(round.group_lines().is_empty());
+        assert!(!round.more_groups());
         round.groups = vec![
             FixGroup {
                 name: "api".into(),
@@ -1454,6 +1463,11 @@ mod tests {
                 items: vec![1],
             },
         ];
+        // Its agent's rest before the last group isn't news.
+        assert!(round.more_groups());
+        round.group = 1;
+        assert!(!round.more_groups());
+        round.group = 0;
         let left: Vec<String> = vec!["F2 b".into()];
         assert_eq!(round.group_left(&left), Vec::<&str>::new());
         assert_eq!(round.first_open_group(&left), Some(1));
