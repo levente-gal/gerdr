@@ -1612,7 +1612,8 @@ mod tests {
             raw(Some("r1-1"), "src/a.rs", Some(12), "reworded"),
         ];
         let got = import(&mut review, 2, again, &repos(), &diff());
-        assert_eq!((got.again, got.new, got.fixed), (0, 2, 0));
+        // Both count as raised again, though each adds an item of its own.
+        assert_eq!((got.again, got.new, got.fixed), (2, 0, 0));
         let mine = review.finding(&own).unwrap();
         // Your words stay; named again, it isn't fixed but open.
         assert_eq!((&*mine.title, mine.state), ("Mine", FindingState::Open));

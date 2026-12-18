@@ -295,7 +295,8 @@ pub trait RunItem {
 pub struct Merged {
     /// Raised for the first time.
     pub new: usize,
-    /// Earlier ones the reviewer raised again and reworded.
+    /// Earlier ones raised again: the reviewer's, reworded, and the user's
+    /// own, whose raw went in as a new item.
     pub again: usize,
     /// The ids it raised, new and reworded, in its order.
     pub ids: Vec<String>,
@@ -329,11 +330,11 @@ pub fn merge_run<T: RunItem, R>(
         let i = earlier(&items[..before], &raw, &out.raised);
         if let Some(i) = i {
             out.raised.insert(items[i].id().to_owned());
+            out.again += 1;
         }
         if let Some(t) = i.map(|i| &mut items[i]).filter(|t| !t.own()) {
             out.ids.push(t.id().to_owned());
             reword(t, raw);
-            out.again += 1;
             continue;
         }
         let id = loop {
@@ -344,8 +345,8 @@ pub fn merge_run<T: RunItem, R>(
             }
         };
         out.ids.push(id.clone());
+        out.new += usize::from(i.is_none());
         items.push(new(id, raw));
-        out.new += 1;
     }
     for t in &mut items[..before] {
         settle(t, out.raised.contains(t.id()));
@@ -403,7 +404,7 @@ mod tests {
                 ("r2-2", "twice")
             ]
         );
-        assert_eq!((got.new, got.again), (2, 1));
+        assert_eq!((got.new, got.again), (1, 2));
         assert_eq!(got.ids, ["r2-1", "r1-1", "r2-2"]);
         let raised = |id: &str| (id.to_owned(), id != "r1-2");
         assert_eq!(settled, [raised("u1"), raised("r1-1"), raised("r1-2")]);
