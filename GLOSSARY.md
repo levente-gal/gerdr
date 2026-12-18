@@ -49,6 +49,9 @@ _Avoid_: file check, verify (Verify runs the project's checks).
 **Agent watch**: what gerdr makes over time of an agent it gave work, from what herdr shows of its pane: whether it worked, since when it rests, whether its pane is gone (only after 10 s), how often it was told again. One watch per stage run, keyed by feature and stage, and one per retro agent, keyed by feature and its run. A fix round's work (compact, plan the fixes, make them) starts Build's over, and so does the round's end. Each work judges what the watch sees by its own rules. Owned by `feature::watch`. See ADR 0006.
 _Avoid_: monitor, poll (it is told what herdr says; it reads nothing itself).
 
+**Agent pane**: the herdr pane a stage agent runs in: here, or on another machine, which a run keeps as `<machine id>/<pane>`. What is asked of it (is it there, type to it, close it) goes by where it is, in one place: `AgentPane` in the flow engine (`flow::agent_pane`). Links to other machines are the flow daemon's; clients only read how a pane stands, from the mirror (ADR 0016).
+_Avoid_: agent tab (a tab here may hold other panes), remote pane.
+
 **Watching**: the one place that holds every watched agent and tab of a project: each stage run's Agent watch, each fix round's, each retro agent's, the conflicts agent's, each research agent's, and the tabs of own agents and of runs no agent watch looks at (gone only once they stay gone). Each tick it looks at them kind by kind, in a fixed order, and says what each calls for (`Call`); the flow does it. Owned by `flow::watching`. See ADR 0006.
 _Avoid_: watcher, monitor.
 

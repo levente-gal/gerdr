@@ -14,6 +14,7 @@
 //! doesn't know from every record it saves. It ends once idle (`IDLE`).
 //! See ADRs 0013 and 0015.
 
+pub(crate) mod agent_pane;
 pub mod button;
 pub mod client;
 pub mod engine;

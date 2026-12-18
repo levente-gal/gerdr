@@ -1,0 +1,217 @@
+//! A stage agent's pane: in this machine's herdr, or on another machine.
+//! A run keeps it as one string, the machine's id before a pane there
+//! (`StageRun::pane`); what is asked of it goes by where it is, here. The
+//! links to other machines are the flow daemon's alone (ADR 0016): a client
+//! only reads how a pane stands, from the mirror.
+
+use crate::feature::agents::StageRun;
+use crate::feature::run::Agent;
+use crate::flow::view::View;
+use crate::machines::work::{qualified, split_pane};
+use crate::panes::herdr::AgentStatus;
+use std::collections::BTreeMap;
+
+/// Where a stage agent's pane is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum AgentPane {
+    /// In this machine's herdr, by its id there.
+    Here(String),
+    /// On machine `machine`, by its id there.
+    There { machine: String, pane: String },
+}
+
+impl AgentPane {
+    /// The pane a run keeps as `kept`.
+    pub(crate) fn of(kept: &str) -> Self {
+        match split_pane(kept) {
+            Some((machine, pane)) => Self::There {
+                machine: machine.to_owned(),
+                pane: pane.to_owned(),
+            },
+            None => Self::Here(kept.to_owned()),
+        }
+    }
+
+    /// As a run keeps it.
+    pub(crate) fn kept(&self) -> String {
+        match self {
+            Self::Here(pane) => pane.clone(),
+            Self::There { machine, pane } => qualified(machine, pane),
+        }
+    }
+
+    /// The id of the machine it is on, unless here.
+    pub(crate) fn machine(&self) -> Option<&str> {
+        match self {
+            Self::Here(_) => None,
+            Self::There { machine, .. } => Some(machine),
+        }
+    }
+}
+
+impl StageRun {
+    /// Where its agent's pane is, if it has one.
+    pub(crate) fn agent_pane(&self) -> Option<AgentPane> {
+        self.pane.as_deref().map(AgentPane::of)
+    }
+}
+
+impl View {
+    /// The panes machine `id` listed last, if it is reached and listed any.
+    fn listed(&self, id: &str) -> Option<&BTreeMap<String, Option<AgentStatus>>> {
+        self.mirror.machine_panes.get(id)?.as_ref()
+    }
+
+    /// Whether pane `pane`, on another machine, is still there: as its
+    /// writer says, or as its machine last listed them (there while
+    /// unknown). None: it is here, and only here is it known.
+    pub(crate) fn machine_pane_there(&self, pane: &str) -> Option<bool> {
+        if let Some((_, alive)) = self.seen_pane_state(pane) {
+            return Some(alive);
+        }
+        let AgentPane::There { machine, pane } = AgentPane::of(pane) else {
+            return None;
+        };
+        Some(self.listed(&machine).is_none_or(|p| p.contains_key(&pane)))
+    }
+
+    /// Whether pane `pane` is still there: here, or on its machine as it
+    /// last listed them (there while unknown).
+    pub(crate) fn pane_there(&self, project: &str, pane: &str) -> bool {
+        (self.machine_pane_there(pane)).unwrap_or_else(|| self.herdr_pane_there(project, pane))
+    }
+
+    /// What's known of pane `pane` on another machine, unless it is here.
+    pub(crate) fn machine_pane_state(&self, pane: &str) -> Option<(Option<AgentStatus>, bool)> {
+        if let Some(state) = self.seen_pane_state(pane) {
+            return Some(state);
+        }
+        let AgentPane::There { machine, pane } = AgentPane::of(pane) else {
+            return None;
+        };
+        let Some(panes) = self.listed(&machine) else {
+            return Some((Some(AgentStatus::Unknown), true));
+        };
+        Some(match panes.get(&pane) {
+            Some(status) => (*status, true),
+            None => (None, false),
+        })
+    }
+
+    /// Whether pane `pane` is on a machine whose panes aren't known now.
+    pub(crate) fn pane_out_of_reach(&self, pane: &str) -> bool {
+        if let Some(out) = self.seen_out_of_reach(pane) {
+            return out;
+        }
+        (AgentPane::of(pane).machine()).is_some_and(|id| self.listed(id).is_none())
+    }
+
+    /// Whether `run`'s agent is there, as the live pane lists say. Its
+    /// project's not listed yet (as just after a start), a tab here stays
+    /// as recorded, as one on another machine does: a press then never
+    /// starts a second agent beside it.
+    pub(crate) fn agent_state(&self, project: &str, run: &StageRun) -> Agent {
+        let Some(pane) = run.pane.as_deref() else {
+            return match run.starting.is_some() {
+                true => Agent::Starting,
+                false => Agent::Gone,
+            };
+        };
+        if self.pane_out_of_reach(pane) {
+            return Agent::Unreachable;
+        }
+        let unlisted = !self.mirror.panes.contains_key(project)
+            && matches!(AgentPane::of(pane), AgentPane::Here(_));
+        match self.pane_there(project, pane) || unlisted {
+            true => Agent::Here,
+            false if run.starting.is_some() => Agent::Starting,
+            false => Agent::Gone,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pane_is_kept_as_it_was_read() {
+        for kept in ["w1:p2", "m1/w1:p2"] {
+            assert_eq!(AgentPane::of(kept).kept(), kept);
+        }
+        assert_eq!(AgentPane::of("w1:p2").machine(), None);
+        assert_eq!(AgentPane::of("m1/w1:p2").machine(), Some("m1"));
+    }
+
+    /// A view whose mirror has machine `m` list `w1:p1` (idle), `n` reached
+    /// with nothing listed, and project `p`'s session `w1:p2` here.
+    fn view() -> View {
+        let mut view = View::default();
+        let m = &mut view.mirror;
+        m.machine_panes.insert(
+            "m".into(),
+            Some(BTreeMap::from([(
+                "w1:p1".to_owned(),
+                Some(AgentStatus::Idle),
+            )])),
+        );
+        m.machine_panes.insert("n".into(), None);
+        m.panes.insert(
+            "p".into(),
+            crate::features::Panes {
+                here: ["w1:p2".to_owned()].into(),
+                ..Default::default()
+            },
+        );
+        view
+    }
+
+    #[test]
+    fn a_stage_agent_is_here_gone_starting_or_out_of_reach() {
+        let view = view();
+        let run = |pane: Option<&str>, starting: bool| StageRun {
+            pane: pane.map(str::to_owned),
+            starting: starting.then(|| crate::feature::run::Starting {
+                on: "m".into(),
+                since: 0,
+                resumed: false,
+            }),
+            ..Default::default()
+        };
+        let cases = [
+            ("here, listed", run(Some("w1:p2"), false), "p", Agent::Here),
+            ("here, gone", run(Some("w1:p9"), false), "p", Agent::Gone),
+            // Its project not listed yet: as recorded.
+            (
+                "here, unlisted",
+                run(Some("w1:p9"), false),
+                "q",
+                Agent::Here,
+            ),
+            (
+                "there, listed",
+                run(Some("m/w1:p1"), false),
+                "p",
+                Agent::Here,
+            ),
+            ("there, gone", run(Some("m/w1:p9"), false), "p", Agent::Gone),
+            (
+                "there, not listed",
+                run(Some("n/w1:p1"), false),
+                "p",
+                Agent::Unreachable,
+            ),
+            (
+                "there, no link",
+                run(Some("x/w1:p1"), false),
+                "p",
+                Agent::Unreachable,
+            ),
+            ("starting", run(None, true), "p", Agent::Starting),
+            ("none", run(None, false), "p", Agent::Gone),
+        ];
+        for (what, run, project, want) in cases {
+            assert_eq!(view.agent_state(project, &run), want, "{what}");
+        }
+    }
+}
