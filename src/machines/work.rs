@@ -45,6 +45,7 @@ use crate::{
         store,
     },
     features::stages::{agents::WatchKey, tell::Told},
+    flow::agent_pane::AgentPane,
     machines::{
         LinkInfo, LinkState, Machines,
         load::{LEAST_BUSY, Load},
@@ -1609,7 +1610,6 @@ impl crate::flow::engine::Engine {
         kind: StartKind,
         result: Result<(String, String), String>,
     ) {
-        let key = (project.to_owned(), slug.to_owned(), stage);
         // Said already if its link went first, or it was given up on: it is
         // only that coming back.
         let awaited = (self.feature(project, slug).and_then(|f| f.runs.get(&stage)))
@@ -1659,28 +1659,15 @@ impl crate::flow::engine::Engine {
             let status = None;
             panes.insert(pane.clone(), Listed { terminal, status });
         }
-        let pane = qualified(id, &pane);
-        let now = feature::now();
-        let Some(f) = self.feature_mut(project, slug) else {
-            return;
+        let opened = AgentPane::There {
+            machine: id.to_owned(),
+            pane,
         };
-        let Some(r) = f.runs.get_mut(&stage) else {
+        let pane = opened.kept();
+        let log = format!("{} agent runs on {name}, in {cwd}", stage.label());
+        if !self.pane_opened((project, slug, stage), opened, kind, log) {
             return;
-        };
-        r.pane = Some(pane.clone());
-        r.start_answered();
-        r.nudge_owed();
-        if kind == StartKind::Sent {
-            r.took_prompt();
-            // Its work starts now: what it writes is new from here.
-            r.started = now;
         }
-        f.log(
-            now,
-            format!("{} agent runs on {name}, in {cwd}", stage.label()),
-        );
-        self.save_feature(project, slug);
-        self.watching.start_over(&key);
         match kind {
             StartKind::Sent => {
                 // What it asks shows on its card: the screen stays the user's.

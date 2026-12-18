@@ -6,13 +6,14 @@
 
 use crate::ai_work::{SendKind, Via};
 use crate::chat::LineFor;
+use crate::feature::Stage;
 use crate::feature::agents::StageRun;
 use crate::feature::run::Agent;
 use crate::features::stages::build::AGENT_QUIT;
 use crate::features::stages::tell::Told;
 use crate::flow::engine::Engine;
 use crate::flow::view::View;
-use crate::machines::work::{qualified, split_pane};
+use crate::machines::work::{StartKind, qualified, split_pane};
 use crate::panes::herdr::AgentStatus;
 use std::collections::BTreeMap;
 
@@ -70,6 +71,40 @@ impl StageRun {
 }
 
 impl Engine {
+    /// `stage`'s agent of feature `slug` runs in `pane` now, started as
+    /// `kind`, here or on the machine that answered its start: its run
+    /// takes it, `log` goes in the feature's log, and its watch starts
+    /// over. Whether the run was there to take it.
+    pub(crate) fn pane_opened(
+        &mut self,
+        (project, slug, stage): (&str, &str, Stage),
+        pane: AgentPane,
+        kind: StartKind,
+        log: String,
+    ) -> bool {
+        let now = crate::feature::now();
+        let Some(f) = self.feature_mut(project, slug) else {
+            return false;
+        };
+        let Some(r) = f.runs.get_mut(&stage) else {
+            return false;
+        };
+        if pane.machine().is_some() {
+            r.start_answered();
+            r.nudge_owed();
+        }
+        r.pane = Some(pane.kept());
+        if kind == StartKind::Sent {
+            r.took_prompt();
+            // Its work starts now: what it writes is new from here.
+            r.started = now;
+        }
+        f.log(now, log);
+        self.save_feature(project, slug);
+        (self.watching).start_over(&(project.to_owned(), slug.to_owned(), stage));
+        true
+    }
+
     /// Type `told` to the agent in `pane`. Here, only if something still
     /// runs there, a nudge aside (it reaches a fresh agent): a pane back at
     /// its shell's prompt would run the line as a command. There, in the
