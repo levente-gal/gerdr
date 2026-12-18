@@ -129,7 +129,6 @@ fn every_outcome() -> Vec<PanelOutcome> {
         O::UpdatePrHead,
         O::FinishReview,
         O::SubmitReview(Event::Comment),
-        O::PushPr(None),
         O::FixHere,
         O::EditPulls,
         O::WriteSummary,
@@ -307,7 +306,6 @@ OpenRepos("api") => here
 UpdatePrHead => acts
 FinishReview => refused
 SubmitReview(Comment) => refused
-PushPr(None) => refused
 FixHere => here
 EditPulls => here
 WriteSummary => acts

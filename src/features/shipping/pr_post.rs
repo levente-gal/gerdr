@@ -1,6 +1,6 @@
 //! Ship's page of a pull request's review: submitting the review to GitHub
-//! (see `feature::pr_submit`), pushing the fixes of the user's own pull
-//! request, and finishing.
+//! (see `feature::pr_submit`). Its fixes and merges go by Ship
+//! (`feature::ship::PullCheck`, ADR 0032).
 //!
 //! A submitted review leaves it open: once the author pushes again, it
 //! goes over the new code from AI review on (`pr_watch`), what was posted kept
@@ -73,7 +73,7 @@ impl crate::flow::view::View {
             return Some(match pull.works_here() {
                 true => "The code here isn't on GitHub yet: push it first".into(),
                 false => format!(
-                    "The code here isn't #{}'s head: push your fixes (Push\u{2026}) or update to its head",
+                    "The code here isn't #{}'s head: push your fixes (Ship\u{2026}) or update to its head",
                     pull.number
                 ),
             });
@@ -129,62 +129,6 @@ impl crate::flow::view::View {
         let verb = event.label().trim_end_matches('\u{2026}');
         let numbers: Vec<String> = f.pulls().iter().map(|p| format!("#{}", p.number)).collect();
         Ok((format!("{verb} on {}?", numbers.join(" and ")), body))
-    }
-
-    /// What is asked before pushing the commits of the user's own pull
-    /// request review `slug` to its branches on GitHub (only repository
-    /// `only`'s, when given): its title and words; why not, if nothing goes.
-    pub(crate) fn push_ask(
-        &self,
-        project: &str,
-        slug: &str,
-        only: Option<&str>,
-    ) -> Result<(String, String), String> {
-        let Some(f) = self.feature(project, slug) else {
-            return Err("gerdr has no such feature".into());
-        };
-        if self.feature_busy(project, slug) {
-            return Err(format!(
-                "\u{201c}{}\u{201d} has work running: wait for it",
-                f.title
-            ));
-        }
-        let pushes = self.to_push(f, only);
-        if pushes.is_empty() {
-            return Err("Nothing fixed here to push".into());
-        }
-        let lines: Vec<String> = (pushes.iter())
-            .map(|(_, p)| {
-                format!(
-                    "#{} onto {}, while still at {}",
-                    p.number,
-                    p.head_ref,
-                    p.short_head()
-                )
-            })
-            .collect();
-        let body = format!("Its fixes go to GitHub:\n{}", lines.join("\n"));
-        let to = match pushes.as_slice() {
-            [(_, one)] => one.head_ref.clone(),
-            many => format!("{} branches", many.len()),
-        };
-        Ok((format!("Push to {to}?"), body))
-    }
-
-    /// The pull requests of `f` with commits to push (`Feature::unpushed`),
-    /// as its code was last read, each with its repository: only repository
-    /// `only`'s, when given.
-    fn to_push(
-        &self,
-        f: &Feature,
-        only: Option<&str>,
-    ) -> Vec<(feature::Repo, feature::pr::PullRef)> {
-        let reading =
-            (self.features.last_probe(&f.project, &f.slug)).and_then(|p| p.reading.as_ref().ok());
-        (f.unpushed(reading).into_iter())
-            .filter(|p| only.is_none_or(|key| p.repo == key))
-            .filter_map(|p| Some((f.repo(&p.repo).or(f.repos.first())?.clone(), p.clone())))
-            .collect()
     }
 }
 
@@ -281,46 +225,6 @@ fn write(file: &Path, payload: &serde_json::Value) -> Result<(), String> {
         .map_err(|err| format!("couldn't write {}: {err}", file.display()))
 }
 
-/// Push `dir`'s HEAD to `pull`'s branch, only while GitHub's is at the head
-/// last seen of it: the head pushed.
-/// Someone else's goes to their branch, in a fork when it is one's, past
-/// the guard on gerdr's branch for it (`hook`) for this push only; what
-/// was fetched of it moves along, as it is GitHub's now.
-fn push(repo: &feature::Repo, pull: &feature::pr::PullRef) -> Result<String, String> {
-    let dir = &repo.worktree;
-    // Not while the panel or Ship writes there: the push and the ref it
-    // moves after it are one.
-    let _turn = runner::Turn::take(&runner::common_dir(dir), "the push");
-    let origin = runner::run(dir, &["remote", "get-url", "origin"], Reach::Read)?;
-    let Some(remote) = pull.push_remote(&origin) else {
-        return Err(format!("couldn't tell the address of {}", pull.head_repo));
-    };
-    let head = runner::run(dir, &["rev-parse", "HEAD"], Reach::Read)?
-        .trim()
-        .to_owned();
-    let to = format!("HEAD:refs/heads/{}", pull.head_ref);
-    let lease = format!(
-        "--force-with-lease=refs/heads/{}:{}",
-        pull.head_ref, pull.head_sha
-    );
-    let branch = pull.branch();
-    let guarded = !pull.own();
-    if guarded {
-        feature::hook::allow(&repo.main, &branch, &head)?;
-    }
-    let pushed = runner::run(dir, &["push", "-q", &lease, &remote, &to], Reach::Network);
-    if guarded && let Err(err) = feature::hook::guard(&repo.main, &branch) {
-        tracing::warn!("guarding {branch} again: {err}");
-    }
-    pushed?;
-    if guarded
-        && let Err(err) = runner::run(dir, &["update-ref", &pull.fetch_ref(), &head], Reach::Local)
-    {
-        tracing::warn!("moving {}: {err}", pull.fetch_ref());
-    }
-    Ok(head)
-}
-
 impl crate::flow::engine::Engine {
     /// What a review of `f` would post now (see `Gerdr::submit_items`).
     fn items_to_submit(&mut self, f: &Feature) -> Vec<pr_submit::Item> {
@@ -330,21 +234,6 @@ impl crate::flow::engine::Engine {
         let criteria = self.view.features.criteria(&f.project, &f.slug).to_vec();
         let unsent = manual::unsent(f.manual.as_ref(), &criteria);
         pr_submit::items(f, &own, &unsent)
-    }
-
-    /// The pull requests of `f` with commits to push, each with its
-    /// repository: only repository `only`'s, when given.
-    fn pushes_of(
-        &self,
-        f: &Feature,
-        only: Option<&str>,
-    ) -> Vec<(feature::Repo, feature::pr::PullRef)> {
-        let reading = (self.view.features.last_probe(&f.project, &f.slug))
-            .and_then(|p| p.reading.as_ref().ok());
-        (f.unpushed(reading).into_iter())
-            .filter(|p| only.is_none_or(|key| p.repo == key))
-            .filter_map(|p| Some((f.repo(&p.repo).or(f.repos.first())?.clone(), p.clone())))
-            .collect()
     }
 
     /// Submit review `slug` as `event`, off the thread: its items on lines
@@ -516,65 +405,6 @@ impl crate::flow::engine::Engine {
             url,
         });
     }
-
-    /// Push the commits of the user's own pull request review `slug` (only
-    /// repository `only`'s, when given), off the thread, with a lease on the
-    /// head it was last on.
-    pub(crate) fn push_pr(&mut self, project: &str, slug: &str, only: Option<&str>) {
-        let Some(f) = self.feature(project, slug) else {
-            return;
-        };
-        let pushes = self.pushes_of(f, only);
-        let Some((_, first)) = pushes.first() else {
-            return;
-        };
-        let busy = Busy {
-            project: project.to_owned(),
-            slug: slug.to_owned(),
-            job: Job::PrHead,
-            repo: None,
-            what: format!("Pushing to {}", first.head_ref),
-        };
-        let (project, slug) = (project.to_owned(), slug.to_owned());
-        self.feature_work(Some(busy), move |_| Done::PrPushed {
-            results: (pushes.iter())
-                .map(|(repo, pull)| (pull.repo.clone(), pull.number, push(repo, pull)))
-                .collect(),
-            project,
-            slug,
-        });
-    }
-
-    /// The user's own pull request review `slug` was pushed, or not: its
-    /// worktree's head is the pull request's now.
-    pub(crate) fn pr_pushed(
-        &mut self,
-        project: &str,
-        slug: &str,
-        results: Vec<(String, u64, Result<String, String>)>,
-    ) {
-        self.unbusy(project, slug, Job::PrHead);
-        let mut heads = Vec::new();
-        for (key, number, result) in results {
-            match result {
-                Ok(head) => heads.push((key, head)),
-                Err(why) => {
-                    tracing::warn!("pushing #{number} of {project}/{slug}: {why}");
-                    self.show_error(format!("Couldn't push #{number}: {why}"));
-                }
-            }
-        }
-        if heads.is_empty() {
-            return;
-        }
-        let done: Vec<String> = self.shipped_change(project, slug, ShipChange::PrPushed { heads });
-        if done.is_empty() {
-            return;
-        }
-        self.show_success(done.join(", "));
-        self.probe_feature(project, slug);
-        self.refresh_pr_reviews();
-    }
 }
 
 #[cfg(test)]
@@ -615,11 +445,11 @@ mod tests {
             head_sha: seen,
             ..Default::default()
         };
-        assert!(push(&repo, &pull).is_err());
+        assert!(feature::ship::push_pull(&repo, &pull).is_err());
         assert_eq!(run(&bare, &["rev-parse", "main"]).trim(), theirs);
         // At the head GitHub has, it goes over it.
         pull.head_sha = theirs;
-        let head = push(&repo, &pull).unwrap();
+        let head = feature::ship::push_pull(&repo, &pull).unwrap();
         assert_eq!(run(&bare, &["rev-parse", "main"]).trim(), head);
     }
 }

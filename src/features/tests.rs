@@ -286,6 +286,7 @@ fn check(blockers: &[&str], repos: &[&str], notes: &[&str]) -> Option<ShipCheck>
         repos: repos.iter().map(repo).collect(),
         notes: notes.iter().map(|n| (*n).to_owned()).collect(),
         unread: false,
+        pulls: Vec::new(),
     })
 }
 

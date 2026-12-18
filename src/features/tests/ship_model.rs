@@ -105,6 +105,52 @@ fn only_a_merged_base_says_it_pushed() {
 }
 
 #[test]
+fn a_reviews_pull_requests_say_what_went_and_what_waits() {
+    use crate::feature::{Kind, pr::PullRef};
+    let mut f = at_ship();
+    let pull = |repo: &str, number| PullRef {
+        repo: repo.into(),
+        number,
+        head_ref: format!("{repo}-fix"),
+        base_ref: "dev".into(),
+        head_sha: "old0000".into(),
+        remote: Some(crate::feature::pr::Remote {
+            at: 1,
+            head_sha: "old0000".into(),
+            base_ref: "dev".into(),
+            state: "OPEN".into(),
+            checks: Vec::new(),
+        }),
+        ..PullRef::default()
+    };
+    f.kind = Kind::PrReview(vec![pull("api", 12), pull("web", 13)]);
+    let ran = ship::Ran {
+        done: vec![
+            ShipDone {
+                sha: Some("new1234567".into()),
+                ..step("api", ShipStep::PushPr)
+            },
+            step("api", ShipStep::MergePr),
+        ],
+        waiting: vec![13],
+        ..Default::default()
+    };
+    let out = f.shipped(3_000, None, false, vec![], ran, Ok(vec![]));
+    assert_eq!(
+        out,
+        Shipped::Opened {
+            text: "\u{201c}Feature s\u{201d}: pushed to api-fix at new1234; merged #12 into dev; #13 waits for its checks: Ship merges it once they pass".into(),
+            done: false
+        }
+    );
+    // Its fixes are its head on GitHub now; a review's Ship isn't its end.
+    assert_eq!(f.pull_of("api").unwrap().head_sha, "new1234567");
+    assert!(f.pull_of("api").unwrap().moved().is_none());
+    assert!(f.ship_done("api", ShipStep::MergePr).is_some());
+    assert_eq!(f.current(), Some(Stage::Ship));
+}
+
+#[test]
 fn a_squash_alone_waits_to_merge() {
     let mut f = at_ship();
     let out = f.shipped(3_000, None, true, vec![], ship::Ran::default(), Ok(vec![]));

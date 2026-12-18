@@ -158,7 +158,7 @@ impl crate::flow::view::View {
             place.as_deref(),
             fix_place.as_deref(),
         ));
-        with_pull_actions(&mut actions, feature, stage, ctx, probe);
+        with_pull_actions(&mut actions, feature, stage, ctx);
         actions
     }
 

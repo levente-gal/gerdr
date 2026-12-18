@@ -456,6 +456,20 @@ pub(super) fn ship_rows(feature: &Feature, probe: Option<&Probe>) -> Vec<ShipRow
         return Vec::new();
     };
     let mut rows = Vec::new();
+    // A review's pull requests first: their fixes to push, their merges
+    // (ADR 0032).
+    let open = feature.status == Status::Open;
+    for pull in check.pulls.iter().filter(|_| open) {
+        rows.extend(
+            [ShipStep::PushPr, ShipStep::MergePr]
+                .into_iter()
+                .filter(|step| pull.offers(*step))
+                .map(|step| ShipRow::Step {
+                    repo: pull.key.clone(),
+                    step,
+                }),
+        );
+    }
     // A merged repository has nothing left to choose: but its base to push.
     // Nor has one shipped through its pull request: it went that way.
     for repo in &check.repos {
@@ -477,11 +491,97 @@ pub(super) fn ship_rows(feature: &Feature, probe: Option<&Probe>) -> Vec<ShipRow
                 }),
         );
     }
-    // Once shipped, what followed it is past.
-    if feature.status == Status::Open {
+    // Once shipped, what followed it is past. A review without its own
+    // repositories keeps its worktrees: Finish asks what follows.
+    if open && (feature.pull().is_none() || !check.repos.is_empty()) {
         rows.push(ShipRow::After(ShipAfter::Remove));
     }
     rows
+}
+
+/// The rows of reviewed pull request `pull` on Ship's page (ADR 0032): its
+/// fixes to push and its merge, ticked or run; `at` numbers them.
+fn pull_step_rows(
+    feature: &Feature,
+    pull: &ship::PullCheck,
+    at: impl Fn(&ShipRow) -> Option<usize>,
+    now: u64,
+) -> Vec<chrome::ShipStepRow> {
+    let plan = ship::pull_plan(feature, pull);
+    let n = pull.number;
+    let ci = (feature.pull_of(&pull.key))
+        .and_then(|p| p.ci())
+        .map(|ci| ci.verdict());
+    let mut out = Vec::new();
+    for step in [ShipStep::PushPr, ShipStep::MergePr] {
+        let wanted = ShipRow::Step {
+            repo: pull.key.clone(),
+            step,
+        };
+        // What went to GitHub says so, and that it stays.
+        let ran = feature
+            .ship_done(&pull.key, step)
+            .filter(|_| !pull.offers(step));
+        if let Some(done) = ran {
+            let label = match step {
+                ShipStep::PushPr => format!("Pushed the fixes of #{n} to {}", pull.head_ref),
+                _ => format!("Merged #{n} into {} on GitHub", pull.base_ref),
+            };
+            let when = ran_when(&done, now);
+            out.push(chrome::ShipStepRow {
+                row: 0,
+                label,
+                detail: Some(line(
+                    format!("{when} \u{b7} on GitHub: no undo"),
+                    CheckTone::Note,
+                )),
+                ticked: true,
+                off: false,
+                done: true,
+                bare: false,
+                button: None,
+            });
+            continue;
+        }
+        let Some(row) = at(&wanted) else {
+            continue;
+        };
+        let ticked = plan.ticked(step);
+        let why = pull.why_not(step);
+        let detail = match (why, step, ci) {
+            (Some(why), ..) => Some(line(why.to_owned(), CheckTone::Blocker)),
+            (None, ShipStep::MergePr, _) if !ticked => None,
+            (None, ShipStep::MergePr, _) if pull.ahead && plan.ticked(ShipStep::PushPr) => {
+                Some(line(
+                    "After the push: its checks run again first if GitHub asks for them",
+                    CheckTone::Note,
+                ))
+            }
+            (None, ShipStep::MergePr, Some(feature::pr::Verdict::Running)) => Some(line(
+                "Its checks run: GitHub may hold it until they pass, then Ship merges it",
+                CheckTone::Note,
+            )),
+            (None, ShipStep::MergePr, Some(feature::pr::Verdict::Failed)) => {
+                Some(line("Its checks failed on GitHub", CheckTone::Failed))
+            }
+            _ => None,
+        };
+        let label = match step {
+            ShipStep::PushPr => format!("Push the fixes of #{n} to {}", pull.head_ref),
+            _ => format!("Merge #{n} into {} on GitHub", pull.base_ref),
+        };
+        out.push(chrome::ShipStepRow {
+            row,
+            label,
+            detail,
+            ticked,
+            off: why.is_some(),
+            done: false,
+            bare: false,
+            button: None,
+        });
+    }
+    out
 }
 
 /// The bases of `feature`'s repositories, as `check` read them, that hold
@@ -650,6 +750,8 @@ fn ship_step_row(
             ShipStep::OpenPr => format!("Opened a pull request into {base}"),
             ShipStep::Merge => format!("Merged into {base}"),
             ShipStep::PushBase => format!("Pushed {base} to origin"),
+            // A review's pull requests' rows are `pull_step_row`'s.
+            ShipStep::PushPr | ShipStep::MergePr => String::new(),
         };
         let when = ran_when(&done, now);
         // What can't be undone says so.
@@ -699,6 +801,7 @@ fn ship_step_row(
         },
         ShipStep::Merge => format!("Merge into {base} in {}", short_folder(&repo.tree)),
         ShipStep::PushBase => format!("Push {base} to origin"),
+        ShipStep::PushPr | ShipStep::MergePr => String::new(),
     };
     let why = repo.why_not(step);
     let detail = match (why, step) {
@@ -766,6 +869,11 @@ fn checking_cards(feature: &Feature, probe: Option<&Probe>) -> Option<Vec<PageSe
     Some(feature.own_repos().map(card).collect())
 }
 
+/// What heads a review's pull requests' rows on Ship's page, and its own
+/// repositories' cards (ADR 0032).
+pub(super) const PULL_REQUESTS: &str = "Pull requests";
+pub(super) const OWN_CHANGES: &str = "Your changes";
+
 /// Under a repository's name while Ship's first check runs.
 pub(super) const CHECKING_META: &str = "reading its git status and fetching origin";
 
@@ -792,6 +900,32 @@ pub(super) fn ship_sections(
     };
     let at = |wanted: &ShipRow| rows.iter().position(|r| r == wanted);
     let mut out = Vec::new();
+    let pulls: Vec<chrome::ShipStepRow> = (check.pulls.iter())
+        .flat_map(|pull| pull_step_rows(feature, pull, at, now))
+        .collect();
+    if !pulls.is_empty() {
+        out.push(PageSection::ShipGroup(chrome::ShipGroup {
+            head: PULL_REQUESTS.to_owned(),
+            caption: true,
+            card: None,
+            route: None,
+            note: None,
+            steps: pulls,
+            selected: None,
+        }));
+    }
+    // A review's own repositories under their own caption.
+    if feature.pull().is_some() && !check.repos.is_empty() {
+        out.push(PageSection::ShipGroup(chrome::ShipGroup {
+            head: OWN_CHANGES.to_owned(),
+            caption: true,
+            card: None,
+            route: None,
+            note: None,
+            steps: Vec::new(),
+            selected: None,
+        }));
+    }
     for repo in &check.repos {
         let plan = ship::repo_plan(feature, repo);
         let stat = probe.and_then(|p| p.stats.get(&repo.key)).copied();
@@ -875,7 +1009,8 @@ pub(super) fn ship_sections(
         }));
     }
     // Once shipped, what followed is past: the cards are all there is.
-    if feature.status != Status::Open || rows.is_empty() {
+    let after = rows.contains(&ShipRow::After(ShipAfter::Remove));
+    if feature.status != Status::Open || !after {
         return out;
     }
     let at = |wanted: &ShipRow| at(wanted).unwrap_or(0);

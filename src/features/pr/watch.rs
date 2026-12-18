@@ -134,13 +134,25 @@ impl crate::flow::view::View {
         let Some(f) = self.feature(project, slug) else {
             return Err("gerdr has no such feature".into());
         };
+        // What is ticked on Ship runs, or is unticked, first (ADR 0032).
+        let probe = self.features.last_probe(project, slug);
+        let left = crate::features::ship_page::ship_planned(f, probe)
+            .is_some_and(|p| p.steps() > 0 || !p.blockers.is_empty());
+        if left && f.current() == Some(feature::Stage::Ship) {
+            return Err("Steps ticked on Ship are left: ship them, or untick them".into());
+        }
         let submitted = (f.shipping.reviews.last()).map(|r| r.event.done());
+        let merged_here = (f.pulls().iter()).any(|p| {
+            let key = f.repo(&p.repo).or(f.repos.first()).map(|r| r.key());
+            key.is_some_and(|k| f.ship_done(&k, feature::ShipStep::MergePr).is_some())
+        });
         let ended = f.pr_ended();
         let own_at_ship = f.pulls().iter().any(pr::PullRef::works_here)
             && f.current() == Some(feature::Stage::Ship);
         let how = match (ended, submitted) {
             (Some(end), _) if end.merged() => "It was merged on GitHub".to_owned(),
             (Some(_), _) => "It was closed on GitHub".to_owned(),
+            (None, _) if merged_here => "You merged it on GitHub".to_owned(),
             (None, Some(done)) => {
                 format!("You {done} on GitHub; reopen Ship to review new commits")
             }
@@ -158,7 +170,7 @@ impl crate::flow::view::View {
         };
         // Its own repositories' work not shipped is asked about, not
         // refused (ADR 0032).
-        let check = (self.features.last_probe(project, slug)).and_then(|p| p.ship.as_ref());
+        let check = probe.and_then(|p| p.ship.as_ref());
         for repo in check.into_iter().flat_map(|c| &c.repos) {
             let shipped = repo.merged
                 || f.ship_done(&repo.key, feature::ShipStep::OpenPr).is_some()

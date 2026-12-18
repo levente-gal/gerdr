@@ -93,7 +93,7 @@ impl Gerdr {
             })
             .collect();
         let body = format!(
-            "Its code runs here: setup, its checks, and an agent fixing it\nIts fixes go out when you push them from Ship:\n{}",
+            "Its code runs here: setup, its checks, and an agent fixing it\nIts fixes go out when you ship them from Ship:\n{}",
             lines.join("\n")
         );
         let numbers: Vec<String> = (head_repos.iter())

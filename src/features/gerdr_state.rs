@@ -337,14 +337,6 @@ impl crate::flow::engine::Engine {
                 self.review_posted(&project, &slug, results);
                 Ok(project)
             }
-            Done::PrPushed {
-                project,
-                slug,
-                results,
-            } => {
-                self.pr_pushed(&project, &slug, results);
-                Ok(project)
-            }
             Done::Linked {
                 project,
                 slug,

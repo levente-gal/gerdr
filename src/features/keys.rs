@@ -30,7 +30,7 @@ impl ShipCtx {
     ) -> Self {
         let mut offered = page_actions(feature, Stage::Ship, ctx);
         // A review's: its own repositories' summary among them.
-        with_pull_actions(&mut offered, feature, Stage::Ship, ctx, probe);
+        with_pull_actions(&mut offered, feature, Stage::Ship, ctx);
         offered.retain(|(_, o)| !undoes_merged(o, probe));
         offered.extend(ship_base_actions(feature, probe));
         let offered = (offered.into_iter())
@@ -174,12 +174,6 @@ pub(super) const SHIP_KEYS: &[Binding<ShipCtx, PanelOutcome>] = &[
         },
         footer: true,
         f1: "reviewing a pull request, on Ship's page: have the Build agent plan fixes for the checks failing on your own repositories' pull requests first; else, their shipping stopped, have an agent plan how to fix why (Plan fix)",
-    },
-    Binding {
-        chord: "Ctrl+Alt+S",
-        does: |c| c.review_only(|o| *o == PanelOutcome::Ship),
-        footer: true,
-        f1: "reviewing a pull request, on Ship's page: ship your own repositories, asking first (Ship…)",
     },
     Binding {
         chord: "Alt+R",

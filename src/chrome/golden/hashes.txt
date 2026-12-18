@@ -1010,10 +1010,10 @@ tab_ship_picks_860 dark 1 0xc0cd85a0110d0c3e
 tab_ship_picks_860 dark 2 0x83efd23e8238cd5c
 tab_ship_picks_860 light 1 0x988acf33ed6723fe
 tab_ship_picks_860 light 2 0x9053c8ddc36a53c8
-tab_ship_review_own_1180 dark 1 0x4cdc671b0547a7ac
-tab_ship_review_own_1180 dark 2 0xdbabfa53c3d73dcd
-tab_ship_review_own_1180 light 1 0xd9e38ac8fb99a6d0
-tab_ship_review_own_1180 light 2 0x9a7494a92bccb798
+tab_ship_review_own_1180 dark 1 0x0a382fb3643b5cf2
+tab_ship_review_own_1180 dark 2 0x333b86d1903fd052
+tab_ship_review_own_1180 light 1 0x7780c178cead6149
+tab_ship_review_own_1180 light 2 0xe9100261e3d09e3f
 tab_ship_routes_1180 dark 1 0xd045b928bb017b65
 tab_ship_routes_1180 dark 2 0xbd960cd8427bf1a4
 tab_ship_routes_1180 light 1 0x2e37493e86f9a616

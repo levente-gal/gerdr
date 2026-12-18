@@ -707,15 +707,16 @@ fn to_post(feature: &Feature, ctx: RowCtx) -> usize {
     findings + ctx.comments + ctx.manual.failed.saturating_sub(ctx.manual.sent)
 }
 
-/// Whether `feature`'s own repositories, of a pull request's review, have
-/// something to ship, or would but for what stops it (ADR 0032).
-fn ships_own(ctx: RowCtx) -> bool {
+/// Whether a pull request's review has steps ticked on Ship left to run:
+/// its fixes to push, its pull requests to merge, its own repositories to
+/// ship; or would but for what stops them (ADR 0032).
+fn ship_left(ctx: RowCtx) -> bool {
     ctx.ship_left > 0 || ctx.ship_blocked
 }
 
 /// What Enter does on Ship's page of `feature`, a pull request's review:
-/// push the user's own fixes, ship its own repositories, post what waits,
-/// finish once a review went, else approve someone else's.
+/// Ship while a step ticked is left, then post what waits, finish once a
+/// review went or fixes were made here, else approve someone else's.
 pub(super) fn submit_action(feature: &Feature, ctx: RowCtx) -> PanelOutcome {
     use feature::pr_submit::Event;
     if feature.pull().is_none() {
@@ -724,9 +725,7 @@ pub(super) fn submit_action(feature: &Feature, ctx: RowCtx) -> PanelOutcome {
     let works = feature.pulls().iter().any(|p| p.works_here());
     let waiting = to_post(feature, ctx) > 0;
     match () {
-        _ if works && !ctx.on_head => PanelOutcome::PushPr(None),
-        // Its own pull requests first, for the review to link them.
-        _ if ships_own(ctx) => PanelOutcome::Ship,
+        _ if ship_left(ctx) => PanelOutcome::Ship,
         _ if waiting => PanelOutcome::SubmitReview(Event::Comment),
         // Pushed, a review is up to the user: Finish needs none.
         _ if works || !feature.shipping.reviews.is_empty() => PanelOutcome::FinishReview,
@@ -735,8 +734,8 @@ pub(super) fn submit_action(feature: &Feature, ctx: RowCtx) -> PanelOutcome {
 }
 
 /// The buttons of Ship's page of `feature`, a pull request's review, at
-/// it: each way to submit it GitHub takes of it, its text, pushing the
-/// user's own, finishing.
+/// it: Ship, each way to submit it GitHub takes of it, its text, finishing
+/// once no step ticked is left.
 fn submit_actions(feature: &Feature, ctx: RowCtx) -> Vec<(PageButton, PanelOutcome)> {
     use feature::pr_submit::Event;
     if feature.pull().is_none() {
@@ -750,10 +749,7 @@ fn submit_actions(feature: &Feature, ctx: RowCtx) -> Vec<(PageButton, PanelOutco
         style,
     };
     let mut out = Vec::new();
-    if works {
-        out.push((button(PUSH, ButtonStyle::Plain), PanelOutcome::PushPr(None)));
-    }
-    if ships_own(ctx) {
+    if ship_left(ctx) {
         out.push((
             button("Ship\u{2026}", ButtonStyle::Plain),
             PanelOutcome::Ship,
@@ -773,7 +769,9 @@ fn submit_actions(feature: &Feature, ctx: RowCtx) -> Vec<(PageButton, PanelOutco
         button("Edit text", ButtonStyle::Quiet),
         PanelOutcome::EditSummary,
     ));
-    if works || !feature.shipping.reviews.is_empty() || ctx.on_head && to_post(feature, ctx) == 0 {
+    let ends =
+        works || !feature.shipping.reviews.is_empty() || ctx.on_head && to_post(feature, ctx) == 0;
+    if ends && !ship_left(ctx) {
         out.push((
             button("Finish\u{2026}", ButtonStyle::Plain),
             PanelOutcome::FinishReview,
@@ -801,14 +799,12 @@ pub(super) fn own_pr_words(feature: &Feature, probe: Option<&Probe>) -> Option<S
 /// What Ship's line says of `feature`, a pull request's review.
 pub(super) fn submit_line(feature: &Feature, ctx: RowCtx) -> Option<String> {
     feature.pull()?;
-    let works = feature.pulls().iter().any(|p| p.works_here());
     let mine = feature.pulls().iter().all(|p| p.mine);
     let n = to_post(feature, ctx);
     let last = feature.shipping.reviews.last();
     Some(match () {
-        _ if works && !ctx.on_head => "fixes here not on GitHub: push them".into(),
-        _ if ctx.ship_blocked => "your repositories can't ship yet".into(),
-        _ if ctx.ship_left > 0 => "your repositories to ship".into(),
+        _ if ctx.ship_blocked => "what is ticked can't ship yet".into(),
+        _ if ctx.ship_left > 0 => format!("{} to ship", plural(ctx.ship_left, "step")),
         _ if n > 0 => format!("{} to post", plural(n, "comment")),
         _ => match last {
             Some(r) => format!(
@@ -829,9 +825,9 @@ pub(super) fn submit_sections(
     actions: &[(PageButton, PanelOutcome)],
     now: u64,
 ) -> Vec<PageSection> {
-    let Some(pull) = feature.pull() else {
+    if feature.pull().is_none() {
         return Vec::new();
-    };
+    }
     let notes = crate::git::repos::review::Review {
         comments: notes_of(state.probe).to_vec(),
         ..crate::git::repos::review::Review::default()
@@ -900,23 +896,7 @@ pub(super) fn submit_sections(
     if !done.is_empty() {
         out.push(lines("Submitted", done));
     }
-    // Each pull request with commits to push, by its own branch.
-    let reading = state.probe.and_then(|p| p.reading.as_ref().ok());
-    let mut behind: Vec<CheckLine> = (feature.unpushed(reading).iter())
-        .map(|p| {
-            let text = format!(
-                "#{} \u{b7} commits here not on {} yet",
-                p.number, p.head_ref
-            );
-            line(text, CheckTone::Blocker)
-        })
-        .collect();
-    if pull.works_here() && reading.is_some_and(|r| !r.dirty.is_empty()) {
-        behind.push(line("changes here not committed yet", CheckTone::Blocker));
-    }
-    if !behind.is_empty() {
-        out.push(lines("Branch", behind));
-    }
+    // Its fixes to push and its merges are Ship's rows (ADR 0032).
     out
 }
 
@@ -928,15 +908,12 @@ pub(super) fn submit_sections(
 /// At Verify, at the head reviewed, the project's checks run here only
 /// when asked: "Run checks here" (Alt+R), as GitHub's are its Verify.
 ///
-/// At Ship, with more than one pull request, each card with commits to push
-/// (`Feature::unpushed`, as `probe` read them) pushes its own: the bar's
-/// Push… pushes them all.
+/// At Ship, its fixes go to GitHub by Ship, with the rest ticked there.
 pub(super) fn with_pull_actions(
     actions: &mut Vec<(PageButton, PanelOutcome)>,
     feature: &Feature,
     stage: Stage,
     ctx: RowCtx,
-    probe: Option<&Probe>,
 ) {
     if feature.pull().is_none() {
         return;
@@ -962,17 +939,6 @@ pub(super) fn with_pull_actions(
             match actions.iter_mut().find(|(_, o)| *o == outcome) {
                 Some((had, _)) => had.label = button.label,
                 None => actions.push((button, outcome)),
-            }
-        }
-        // With one, its card would only repeat the bar's.
-        if feature.pulls().len() > 1 {
-            let reading = probe.and_then(|p| p.reading.as_ref().ok());
-            for p in feature.unpushed(reading) {
-                let button = PageButton {
-                    label: PUSH.to_owned(),
-                    style: ButtonStyle::Plain,
-                };
-                actions.push((button, PanelOutcome::PushPr(Some(p.repo.clone()))));
             }
         }
     }
@@ -1109,8 +1075,6 @@ pub(super) fn changes_pulls(feature: &Feature) -> bool {
 /// going back to commenting on it.
 pub(super) const FIX_HERE: &str = "Fix here\u{2026}";
 pub(super) const COMMENT_INSTEAD: &str = "Comment instead";
-/// The label of the buttons pushing the fixes made here to GitHub.
-pub(super) const PUSH: &str = "Push\u{2026}";
 
 /// What hovering button `i` of a pull request review's page says, with its
 /// key: one its pull request's card holds.
@@ -1146,8 +1110,6 @@ pub(super) fn pull_tip(
             "Fix it here and push the fixes to its branch, instead of commenting (Alt+W)".to_owned()
         }
         COMMENT_INSTEAD => "Comment on it on GitHub instead of fixing it here (Alt+W)".to_owned(),
-        // A card's own pushes its pull request only; Enter pushes them all.
-        PUSH => "Push the commits made here to its branch on GitHub".to_owned(),
         EDIT_PULLS => {
             "Add pull requests of other repositories to the review, or leave some out (Alt+N)"
                 .to_owned()
@@ -1212,7 +1174,6 @@ pub(super) fn pull_card(
     let buttons = (actions.iter().enumerate())
         .filter(|(_, (_, o))| match o {
             PanelOutcome::OpenPr(url) => *url == pull.url,
-            PanelOutcome::PushPr(Some(repo)) => *repo == pull.repo,
             PanelOutcome::UpdatePrHead
             | PanelOutcome::FinishReview
             | PanelOutcome::FixHere

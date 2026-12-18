@@ -239,7 +239,6 @@ impl PanelOutcome {
             O::SubmitReview(Event::Comment) => phone("comment\u{2026}", PRESS),
             O::SubmitReview(Event::Approve) => phone("approve\u{2026}", PRESS),
             O::SubmitReview(Event::RequestChanges) => phone("request changes\u{2026}", PRESS),
-            O::PushPr(_) => phone("push\u{2026}", PRESS),
             O::FixHere => desk("fix here or comment"),
             O::EditPulls => desk("change pull requests"),
 

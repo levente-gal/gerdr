@@ -989,19 +989,6 @@ fn decide(
                 },
             };
         }
-        PanelOutcome::PushPr(only) => {
-            return match view.push_ask(project, slug, only.as_deref()) {
-                Err(why) => Press::Refused(why),
-                Ok((title, body)) => Press::Ask {
-                    title,
-                    body,
-                    go: "Push".into(),
-                    loses: false,
-                    acts: vec![ship(ShipRun::PushPr { only: only.clone() })],
-                    first: Vec::new(),
-                },
-            };
-        }
         PanelOutcome::FinishReview => {
             // What ending it stops in its workspace, as the client sees it.
             let ending = (view.retro_due(projects, project, slug)).then(|| {
