@@ -176,6 +176,12 @@ pub(super) const SHIP_KEYS: &[Binding<ShipCtx, PanelOutcome>] = &[
         f1: "reviewing a pull request, on Ship's page: have the Build agent plan fixes for the checks failing on your own repositories' pull requests first; else, their shipping stopped, have an agent plan how to fix why (Plan fix)",
     },
     Binding {
+        chord: "Ctrl+Alt+S",
+        does: |c| c.review_only(|o| *o == PanelOutcome::Ship),
+        footer: true,
+        f1: "reviewing a pull request, on Ship's page: ship your own repositories, asking first (Ship…)",
+    },
+    Binding {
         chord: "Alt+R",
         does: |c| c.find(|o| matches!(o, PanelOutcome::RerunShipCi(_))),
         footer: true,
