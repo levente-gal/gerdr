@@ -3418,7 +3418,6 @@ fn a_page_from_the_flow_view_alone_is_the_desktops() {
 fn the_phones_page_and_card_come_from_the_flow_view() {
     use crate::features::page_state::ClientPage;
     use crate::flow::view::View;
-    use serde_json::{Value, json};
     let mut build = feature("b", vec![repo("api", true)], 3);
     build.runs.insert(Stage::Build, agent_run(Some("p1"), None));
     let mut web = View::default();
@@ -3431,40 +3430,34 @@ fn the_phones_page_and_card_come_from_the_flow_view() {
         },
     );
     let projects = crate::projects::Store::default();
-    let offer = web.phone_offer(&projects, "acme", "b", None, ClientPage::default());
-    assert_eq!(offer["page"]["label"], "Build", "{offer}");
-    assert_eq!(offer["page"]["own"], true);
-    assert_eq!(
-        offer["rail"]["nodes"].as_array().map(Vec::len),
-        Some(Stage::ALL.len())
-    );
-    assert_eq!(offer["rail"]["nodes"][3]["mark"], "current");
-    let sections = offer["page"]["sections"].as_array().expect("sections");
-    let agent = (sections.iter())
-        .find(|s| s["kind"] == "agent")
+    let page =
+        (web.web_page(&projects, "acme", "b", None, ClientPage::default())).expect("Build's page");
+    assert_eq!(page.label, "Build");
+    assert!(page.own);
+    assert_eq!(page.rail.len(), Stage::ALL.len());
+    assert_eq!(page.rail[3].mark, NodeMark::Current);
+    let agent = (page.sections.iter())
+        .find(|s| matches!(s.section, PageSection::Agent { .. }))
         .expect("Build's agent card");
-    assert_eq!(
-        (&agent["pane"], &agent["dot"]),
-        (&json!("p1"), &json!("working"))
-    );
-    assert!(offer["buttons"].is_array() && offer["menu"].is_array());
-    assert_eq!(offer["elsewhere"], Value::Null);
+    let dot = match &agent.section {
+        PageSection::Agent { dot, .. } => *dot,
+        _ => unreachable!(),
+    };
+    assert_eq!((agent.pane.as_deref(), dot), (Some("p1"), Dot::Working));
+    assert_eq!(page.elsewhere, None);
     // Each button carries the feature tab's key pressing it, as the `⋯`
     // menu shows a row's.
-    fn keyed(v: &Value, out: &mut Vec<(String, String)>) {
-        match v {
-            Value::Object(m) if m.contains_key("id") && m.contains_key("key") => {
-                if let Some(k) = m["key"]["label"].as_str() {
-                    out.push((m["label"].as_str().unwrap_or("").to_owned(), k.to_owned()));
-                }
-            }
-            Value::Object(m) => m.values().for_each(|v| keyed(v, out)),
-            Value::Array(a) => a.iter().for_each(|v| keyed(v, out)),
-            _ => {}
-        }
-    }
-    let mut keys = Vec::new();
-    keyed(&offer, &mut keys);
+    let all = (page.buttons.iter().chain(&page.menu)).chain(
+        page.sections
+            .iter()
+            .flat_map(|s| s.buttons.iter().chain(&s.picks)),
+    );
+    let keys: Vec<(String, String)> = all
+        .filter_map(|b| {
+            let chord = crate::keys::web_chord(b.key?)?;
+            Some((b.label.clone(), chord["label"].as_str()?.to_owned()))
+        })
+        .collect();
     assert!(
         keys.contains(&("Restart".into(), "Ctrl+R".into())),
         "{keys:?}"
@@ -3472,21 +3465,14 @@ fn the_phones_page_and_card_come_from_the_flow_view() {
     // Ctrl+Shift+T is the browser's: no key a page never gets.
     assert!(keys.iter().all(|(_, k)| k != "Ctrl+Shift+T"), "{keys:?}");
     // Another page is asked by its place, and a feature none has, refused.
-    let plan = web.phone_offer(&projects, "acme", "b", Some(1), ClientPage::default());
-    assert_eq!(plan["page"]["label"], "Plan");
-    let none = web.phone_offer(&projects, "acme", "nope", None, ClientPage::default());
-    assert_eq!(none["error"], "gerdr has no such feature");
-    let cards = web.phone_cards(&projects, &[("acme".into(), "b".into())]);
-    let card = &cards["cards"]["acme/b"];
-    assert_eq!(
-        card["marks"].as_array().map(Vec::len),
-        Some(Stage::ALL.len())
-    );
-    assert_eq!(card["big"], 3);
-    assert!(
-        card["line"].as_str().is_some_and(|l| !l.is_empty()),
-        "{card}"
-    );
+    let plan = web.web_page(&projects, "acme", "b", Some(1), ClientPage::default());
+    assert_eq!(plan.map(|p| p.label), Some("Plan"));
+    let none = web.web_page(&projects, "acme", "nope", None, ClientPage::default());
+    assert!(none.is_none());
+    let card = web.web_card(&projects, "acme", "b").expect("its card");
+    assert_eq!(card.marks.len(), Stage::ALL.len());
+    assert_eq!(card.big, Some(3));
+    assert!(!card.line.is_empty(), "{card:?}");
 }
 
 /// A research agent at work has Stop on its card in a browser, which can't
@@ -3513,20 +3499,23 @@ fn a_browser_stops_research_and_reads_its_answer() {
     let mut web = View::default();
     web.features.all.insert("acme".into(), vec![f]);
     let projects = crate::projects::Store::default();
-    let offer = web.phone_offer(&projects, "acme", "b", Some(0), ClientPage::default());
-    let sections = offer["page"]["sections"].as_array().expect("sections");
+    let page = (web.web_page(&projects, "acme", "b", Some(0), ClientPage::default()))
+        .expect("Discover's page");
     let card = |name: &str| {
-        (sections.iter())
-            .find(|s| s["name"] == name)
-            .unwrap_or_else(|| panic!("{name} in {offer}"))
+        (page.sections.iter())
+            .find(|s| matches!(&s.section, PageSection::Agent { name: n, .. } if n == name))
+            .unwrap_or_else(|| panic!("{name} on Discover's page"))
     };
     let running = card("Research R1");
-    assert_eq!(running["why"], "It picks the store");
-    let stop = (running["buttons"].as_array().into_iter().flatten())
-        .find(|b| b["label"] == "Stop")
-        .unwrap_or_else(|| panic!("Stop on {running}"));
-    assert_eq!(stop["id"], "StopResearch(1)");
-    assert_eq!(card("Research R2")["answer"], "research-R2.md");
+    assert_eq!(running.why.as_deref(), Some("It picks the store"));
+    let stop = (running.buttons.iter())
+        .find(|b| b.label == "Stop")
+        .expect("Stop on Research R1");
+    assert_eq!(stop.id(), "StopResearch(1)");
+    assert_eq!(
+        card("Research R2").answer.as_deref(),
+        Some("research-R2.md")
+    );
     match web.web_press(&projects, "acme", "b", &PanelOutcome::StopResearch(1), "") {
         Press::Ask { go, acts, .. } => {
             assert_eq!(
@@ -3836,22 +3825,8 @@ fn a_file_waiting_for_review_has_its_tabs_actions_on_the_web() {
     let review = web
         .web_doc_review("acme", "b", brief)
         .expect("it takes comments");
-    let w = &review["words"];
-    let words: Vec<&str> = ["approve", "sendBack", "file", "clear", "field"]
-        .iter()
-        .map(|k| w[*k].as_str().unwrap_or_default())
-        .collect();
-    assert_eq!(
-        words,
-        [
-            "Approve",
-            "Send back",
-            "Comment on file",
-            "Clear review",
-            "Your comment"
-        ]
-    );
-    assert_eq!(w["clearAsk"], "Delete the review's 0 comments for good?");
+    assert_eq!((review.own, review.comments.len()), (0, 0));
+    assert_eq!(review.clear_ask, "Delete the review's 0 comments for good?");
     let approve = web.web_doc_approve(&projects, "acme", "b", brief);
     let page = web.web_press(
         &projects,
@@ -4127,16 +4102,18 @@ fn a_browser_reads_a_sandbox_log_from_its_folder_and_gets_its_pages() {
     f.sandbox = Some(run);
     let projects = crate::projects::Store::default();
     let web = view(&f);
-    let offer = web.phone_offer(
+    let page = web.web_page(
         &projects,
         "acme",
         "m",
         Some(at),
         crate::features::page_state::ClientPage::default(),
     );
-    let sandbox = &offer["page"]["sandbox"];
-    assert_eq!(sandbox["pages"][0]["url"], "https://app.test/", "{offer}");
-    assert_eq!(sandbox["pages"][0]["name"], "Open app");
+    let sandbox = page.and_then(|p| p.sandbox).expect("its sandbox");
+    assert_eq!(
+        sandbox.pages,
+        [("Open app".to_owned(), "https://app.test/".to_owned())]
+    );
     match web.web_press(&projects, "acme", "m", &PanelOutcome::StopSandbox, "") {
         Press::Ask { go, .. } => assert_eq!(go, "Stop"),
         other => panic!("{other:?}"),

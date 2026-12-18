@@ -17,6 +17,7 @@ mod chat;
 mod clone;
 pub(crate) mod control;
 pub(crate) mod devices;
+mod feature_tab;
 mod flow_link;
 #[cfg(test)]
 mod golden_tab;
@@ -2080,9 +2081,10 @@ fn agent_of(project: &str, slug: &str, pane: &str) -> Result<(Project, String), 
 /// Every open feature of every project, the ones waiting for the user
 /// first, with their cards; and each project's agents in workspaces of no
 /// feature, as herdr has them here.
-fn all_features() -> Reply {
+fn all_features() -> Result<feature_tab::HomeList, String> {
+    use feature_tab::{HomeAgent, HomeList, ProjectAgents};
     let store = projects::Store::load().0;
-    let listed = flow_link::with_view(|view| {
+    let (mut features, all) = flow_link::with_view(|view| {
         let mut features = Vec::new();
         let mut all = Vec::new();
         for project in &store.projects {
@@ -2090,135 +2092,88 @@ fn all_features() -> Reply {
             let mine = mine.unwrap_or_default();
             let status = |pane: &str| pane_status(view, &project.id, pane);
             let open = mine.iter().filter(|f| f.status == Status::Open);
-            features.extend(open.map(|f| summary(project, f, &status)));
+            features.extend(open.map(|f| carded(view, &store, project, f, &status)));
             all.push(mine);
         }
-        features.sort_by_key(|f| {
-            let waits = f["waits"]["since"].as_u64();
-            let updated = f["updated"].as_u64().unwrap_or(0);
-            (waits.is_none(), waits.unwrap_or(0), u64::MAX - updated)
-        });
-        add_cards(view, &store, &mut features);
         (features, all)
+    })?;
+    features.sort_by_key(|f| {
+        let waits = f.waits.as_ref().map(|w| w.since);
+        (waits.is_none(), waits.unwrap_or(0), u64::MAX - f.updated)
     });
-    let (features, all) = match listed {
-        Ok(listed) => listed,
-        Err(why) => return Reply::error(502, &why),
-    };
-    let mut others = Vec::new();
+    let mut agents = Vec::new();
     for (project, all) in store.projects.iter().zip(&all) {
         let session = session_agents(&project.session);
-        let Ok((agents, workspaces)) = &session else {
+        let Ok((found, workspaces)) = &session else {
             // Normal for a project gerdr isn't running.
             continue;
         };
-        let found = workspace_agents(agents, workspaces, &project.workspaces, all);
-        let theirs: Vec<Value> = (found.into_iter())
-            .map(|(a, ws)| {
-                json!({
-                    "pane": a.pane_id,
-                    "label": workspace_agent_label(a, ws),
-                    "workspace": ws,
-                    "name": a.label(),
-                    "title": a.shown_title(),
-                    "status": status_word(a.agent_status),
+        let theirs: Vec<HomeAgent> =
+            (workspace_agents(found, workspaces, &project.workspaces, all).into_iter())
+                .map(|(a, ws)| HomeAgent {
+                    pane: a.pane_id.clone(),
+                    workspace: ws.map(str::to_owned),
+                    name: a.label().to_owned(),
+                    title: a.shown_title(),
+                    status: status_word(a.agent_status),
                 })
-            })
-            .collect();
+                .collect();
         if !theirs.is_empty() {
-            let entry =
-                json!({ "project": project.id, "projectName": project.name, "agents": theirs });
-            others.push(entry);
+            agents.push(ProjectAgents {
+                project: project.id.clone(),
+                project_name: project.name.clone(),
+                agents: theirs,
+            });
         }
     }
-    Reply::json(&json!({
-        "features": features,
-        "agents": others,
-        "problems": [],
-        "now": crate::sys::clock::now_secs(),
-    }))
+    Ok(HomeList {
+        features,
+        agents,
+        now: crate::sys::clock::now_secs(),
+    })
 }
 
 /// The open features of project `id` with their cards, as the home lists
 /// them: those waiting for the user (or failed) first, then those at work,
 /// then the rest, each group the last changed first.
-pub(super) fn project_cards(id: &str) -> Vec<Value> {
+fn project_cards(id: &str) -> Vec<feature_tab::FeatureCard> {
+    use crate::chrome::CardTone;
     let store = projects::Store::load().0;
     let Some(project) = store.project(id) else {
         return Vec::new();
     };
     let listed = flow_link::with_view(|view| {
         let status = |pane: &str| pane_status(view, id, pane);
-        let mut features: Vec<Value> = (view.features.all.get(id).into_iter().flatten())
+        (view.features.all.get(id).into_iter().flatten())
             .filter(|f| f.status == Status::Open)
-            .map(|f| summary(project, f, &status))
-            .collect();
-        add_cards(view, &store, &mut features);
-        features
+            .map(|f| carded(view, &store, project, f, &status))
+            .collect::<Vec<_>>()
     });
     let mut features = listed.unwrap_or_default();
     features.sort_by_key(|f| {
-        let rank = match f["card"]["tone"].as_str() {
-            Some("waits" | "failed") => 0,
-            Some("working") => 1,
-            _ if !f["waits"].is_null() => 0,
+        let rank = match f.card.as_ref().map(|c| c.tone) {
+            Some(CardTone::Waits | CardTone::Failed) => 0,
+            Some(CardTone::Working) => 1,
+            _ if f.waits.is_some() => 0,
             _ => 2,
         };
-        (rank, u64::MAX - f["updated"].as_u64().unwrap_or(0))
+        (rank, u64::MAX - f.updated)
     });
     features
 }
 
-/// Put on each of `features` its sidebar card as gerdr draws it (marks,
-/// line, tone), from the flow view.
-fn add_cards(view: &crate::flow::view::View, store: &projects::Store, features: &mut [Value]) {
-    let asked: Vec<(String, String)> = (features.iter())
-        .map(|f| {
-            let part = |k: &str| f[k].as_str().unwrap_or_default().to_owned();
-            (part("project"), part("slug"))
-        })
-        .collect();
-    let mut cards = view.phone_cards(store, &asked);
-    for (f, (project, slug)) in features.iter_mut().zip(&asked) {
-        f["card"] = cards["cards"][format!("{project}/{slug}")].take();
-    }
-}
-
-/// What the list shows of feature `f`; `status`: how its agent in a pane
-/// does, while there.
-fn summary(project: &Project, f: &Feature, status: &dyn Fn(&str) -> Option<AgentStatus>) -> Value {
-    let current = f.current();
-    let stages: Vec<Value> = Stage::ALL
-        .into_iter()
-        .map(|s| json!({ "label": s.label(), "done": f.is_done(s), "now": Some(s) == current }))
-        .collect();
-    // shortcut: no manual test counts here (they need the criteria read),
-    // so a Manual test gate isn't shown; read them if that one is missed.
-    let waits = agents::gate_of(f, |_| None).map(|(stage, since, kind)| {
-        let gate = Gate {
-            project: project.id.clone(),
-            slug: f.slug.clone(),
-            title: f.title.clone(),
-            stage,
-            since,
-            kind,
-        };
-        let (title, next, _) = sources::gate_words(&gate);
-        json!({ "title": title, "next": next, "since": since })
-    });
-    let last = f.history.last();
-    json!({
-        "project": project.id,
-        "projectName": project.name,
-        "slug": f.slug,
-        "title": f.title,
-        "stage": current.map_or("Shipped", Stage::label),
-        "stages": stages,
-        "waits": waits,
-        "agents": agents(f, status),
-        "updated": last.map_or(f.created, |e| e.at),
-        "last": last.map(|e| e.what.clone()),
-    })
+/// What the list shows of feature `f` with its sidebar card as gerdr
+/// draws it (marks, line, tone), from the flow view.
+fn carded(
+    view: &crate::flow::view::View,
+    store: &projects::Store,
+    project: &Project,
+    f: &Feature,
+    status: &dyn Fn(&str) -> Option<AgentStatus>,
+) -> feature_tab::FeatureCard {
+    let mut card = feature_tab::FeatureCard::of(project, f, status);
+    card.card = view.web_card(store, &project.id, &f.slug);
+    card
 }
 
 /// Feature `f`'s agents with a pane on this machine: their names, panes and
@@ -2246,21 +2201,6 @@ fn agent_panes(f: &Feature) -> impl Iterator<Item = (String, &str, u64)> {
     stage_runs.chain(own).chain(research)
 }
 
-/// Feature `f`'s agents still in a pane here, with how they do.
-fn agents(f: &Feature, status: &dyn Fn(&str) -> Option<AgentStatus>) -> Vec<Value> {
-    agent_panes(f)
-        .filter_map(|(label, pane, started)| {
-            let status = status(pane)?;
-            Some(json!({
-                "label": label,
-                "pane": pane,
-                "status": status_word(status),
-                "started": started,
-            }))
-        })
-        .collect()
-}
-
 fn status_word(status: AgentStatus) -> &'static str {
     match status {
         AgentStatus::Working => "working",
@@ -2283,14 +2223,6 @@ fn find(project: &str, slug: &str) -> Result<(Project, Feature), Reply> {
         .map_err(|why| Reply::error(502, &why))?
         .ok_or_else(|| Reply::error(404, "No such feature"))?;
     Ok((project, feature))
-}
-
-/// The page of a feature being made, from gerdr's `offer` for it.
-fn starting_of(mut offer: Value, project_name: &str) -> Option<Value> {
-    let starting = offer["starting"].take();
-    starting
-        .is_object()
-        .then(|| json!({ "starting": starting, "projectName": project_name }))
 }
 
 /// Feature `slug`'s Code review figures as the flow daemon reads its diff
@@ -2317,115 +2249,6 @@ fn code_counts(
         changed: n("changed"),
         comments: n("comments"),
     })
-}
-
-/// A feature's page: what the list shows, its history, and the page of
-/// its `stage` (by its place in `Stage::ALL`, else the one it is at) as
-/// gerdr's feature tab says it, with that stage's files. A feature being
-/// made shows its start's steps.
-fn feature_page(project: &str, slug: &str, stage: Option<usize>) -> Reply {
-    let project = match project_of(project) {
-        Ok(project) => project,
-        Err(reply) => return reply,
-    };
-    let store = projects::Store::load().0;
-    // shortcut: no tail of the stage agent's pane on its card (a desktop
-    // shows one only for the feature its tab shows); read it here if missed.
-    let code_counts = code_counts(&project.id, slug, stage);
-    let client = crate::features::page_state::ClientPage {
-        code_review: code_counts
-            .as_ref()
-            .and_then(crate::features::stages::code_review::line),
-        code_counts,
-        ..Default::default()
-    };
-    let built =
-        flow_link::with_view(|view| page_built(view, &store, &project, slug, stage, client));
-    let built = match built {
-        Err(why) => return Reply::error(502, &why),
-        Ok(Err(reply)) => return reply,
-        Ok(Ok(built)) => built,
-    };
-    let mut page = match page_of(built, &project, slug) {
-        Ok(page) => page,
-        Err(reply) => return reply,
-    };
-    let _ = flow_link::with_view(|v| add_reviews(v, &project.id, slug, &mut page));
-    page["now"] = crate::sys::clock::now_secs().into();
-    Reply::json(&page)
-}
-
-/// What a feature's page shows from the flow view, read under its lock:
-/// what the list shows, gerdr's offer, whether its fix plan waits, its
-/// history and whether it touched its code. A feature being made, its
-/// start's page.
-type Built = (Value, Value, bool, Vec<crate::feature::Event>, bool);
-
-fn page_built(
-    view: &crate::flow::view::View,
-    store: &projects::Store,
-    project: &Project,
-    slug: &str,
-    stage: Option<usize>,
-    client: crate::features::page_state::ClientPage,
-) -> Result<Built, Reply> {
-    let offer = view.phone_offer(store, &project.id, slug, stage, client);
-    let Some(f) = view.feature(&project.id, slug) else {
-        return Err(match starting_of(offer, &project.name) {
-            Some(page) => Reply::json(&page),
-            None => Reply::error(404, "No such feature"),
-        });
-    };
-    let status = |pane: &str| pane_status(view, &project.id, pane);
-    let mut page = summary(project, f, &status);
-    add_cards(view, store, std::slice::from_mut(&mut page));
-    let touched = f.touched().next().is_some();
-    page["removal"] = removal::offer(f);
-    Ok((page, offer, fix_plan_waits(f), f.history.clone(), touched))
-}
-
-/// `built` with its history and its stage's files, read from its folder.
-fn page_of(built: Built, project: &Project, slug: &str) -> Result<Value, Reply> {
-    let (mut page, mut offer, waits, history, touched) = built;
-    let history: Vec<Value> = (history.iter().rev().take(HISTORY))
-        .map(|e| json!({ "at": e.at, "what": e.what }))
-        .collect();
-    page["history"] = history.into();
-    let mut shown = offer["page"].take();
-    // Code review's page opens its code (`#/review`), once there is some.
-    let stage = (shown["stage"].as_u64()).and_then(|i| Stage::ALL.get(i as usize).copied());
-    shown["review_code"] = (touched && stage == Some(Stage::CodeReview)).into();
-    add_files(
-        &mut shown,
-        &store::dir(None, &project.id, slug),
-        waits,
-        (&project.id, slug),
-    );
-    if !shown.is_object() {
-        return Err(Reply::error(502, "The page came without its sections"));
-    }
-    page["page"] = shown;
-    page["offer"] = offer;
-    Ok(page)
-}
-
-/// The file waiting for review takes line comments where it shows on
-/// `page`, as the flow view has them.
-fn add_reviews(view: &crate::flow::view::View, project: &str, slug: &str, page: &mut Value) {
-    let Value::Object(parts) = &mut page["page"] else {
-        return;
-    };
-    let docs = (parts.iter_mut())
-        .filter(|(k, _)| *k == "sections" || *k == "files")
-        .filter_map(|(_, v)| v.as_array_mut())
-        .flatten()
-        .filter(|d| d["html"].is_string());
-    for d in docs {
-        let name = d["name"].as_str().unwrap_or_default().to_owned();
-        if let Some(review) = view.web_doc_review(project, slug, &name) {
-            d["review"] = review;
-        }
-    }
 }
 
 /// A stage's pages, the one to read first first: its own files' (as its
@@ -2467,79 +2290,6 @@ fn fix_plan_waits(f: &Feature) -> bool {
     f.fix_round.as_ref().is_some_and(|r| {
         !r.fixes_stopped() && r.phase == crate::feature::fix_round::FixPhase::Ready
     })
-}
-
-/// Put the files of stage page `page` on it: the one to read in its doc
-/// section, rendered, where gerdr's page has one; else the stage's first,
-/// after all else, unless the page already says what it holds (Build's
-/// milestones, Ship's recap). The others go under Latest files: the fix
-/// plan and evidence there rendered, folded, the plan open while it
-/// `waits`; the rest named, to open: the stage's others and those of no
-/// stage.
-fn add_files(page: &mut Value, dir: &Path, waits: bool, (project, slug): (&str, &str)) {
-    let stage = (page["stage"].as_u64()).and_then(|i| Stage::ALL.get(i as usize).copied());
-    let names = docs(dir);
-    let mine_too = |n: &str| stage.is_some_and(|s| stage_files(s).contains(&n));
-    let mut mine: Vec<&String> = names
-        .iter()
-        .filter(|n| {
-            stage.is_some_and(|s| file_stage(n) == Some(s))
-                || file_stage(n).is_none()
-                || mine_too(n)
-        })
-        .collect();
-    let order = |n: &str| (stage.map(stage_files).unwrap_or_default().iter()).position(|x| *x == n);
-    let first = |n: &str| (FOLDED.iter().position(|x| *x == n)).unwrap_or(usize::MAX);
-    mine.sort_by_key(|n| (first(n), order(n).unwrap_or(usize::MAX)));
-    let Some(sections) = page["sections"].as_array_mut() else {
-        return;
-    };
-    let kind = |s: &Value, k: &str| s["kind"].as_str() == Some(k);
-    let folded = |s: &Value| FOLDED.contains(&s["name"].as_str().unwrap_or_default());
-    // Code review's fix plan goes with the files, as on the other pages.
-    sections.retain(|s| !(kind(s, "doc") && folded(s)));
-    // Verify's and AI review's files are what a check or a fix round left:
-    // under Latest files, not shown as the page's.
-    let said = matches!(stage, Some(Stage::Verify | Stage::AiReview))
-        || sections
-            .iter()
-            .any(|s| kind(s, "milestones") || kind(s, "recap"));
-    if !said && !sections.iter().any(|s| kind(s, "doc")) {
-        let first = (mine.iter()).find(|n| order(n).is_some() && !FOLDED.contains(&n.as_str()));
-        sections.extend(first.map(|n| json!({ "kind": "doc", "name": n })));
-    }
-    let read_into = |s: &mut Value, name: &str| {
-        let text = (doc_name_ok(name))
-            .then(|| inside(dir, name))
-            .flatten()
-            .and_then(|path| std::fs::read_to_string(path).ok());
-        match text {
-            Some(text) => s["html"] = doc_html(project, slug, &text).into(),
-            None => s["error"] = format!("Couldn't read {name}").into(),
-        }
-    };
-    let mut read = Vec::new();
-    for s in sections.iter_mut().filter(|s| kind(s, "doc")) {
-        let name = s["name"].as_str().unwrap_or_default().to_owned();
-        read_into(s, &name);
-        read.push(name);
-    }
-    mine.retain(|n| !read.contains(n));
-    let mut files: Vec<Value> = (mine.into_iter())
-        .map(|n| {
-            let mut file = json!({ "name": n });
-            if FOLDED.contains(&n.as_str()) {
-                read_into(&mut file, n);
-                file["open"] = (waits && n == crate::feature::fix_round::FILE).into();
-            }
-            file
-        })
-        .collect();
-    // What setup printed, where a failed one is set up again.
-    if matches!(stage, Some(Stage::Build | Stage::Verify)) && dir.join(setup::LOG).is_file() {
-        files.push(json!({ "name": setup::LOG }));
-    }
-    page["files"] = files.into();
 }
 
 /// The markdown files in a feature's folder, by name: not the copies kept
@@ -2676,70 +2426,6 @@ fn doc_comment(project: &str, slug: &str, args: &Value) -> Reply {
         Err(why) => Reply::error(502, &why),
         Ok(Err(why)) => Reply::json(&json!({ "error": why })),
         Ok(Ok(act)) => said_reply(run_acts(project, slug, vec![act], None)),
-    }
-}
-
-/// Markdown file `name` of a feature, rendered, with its line comments if
-/// it takes them now; its setup log, as code.
-fn doc(project: &str, slug: &str, name: &str) -> Reply {
-    if name == crate::features::SANDBOX_LOG {
-        return sandbox_log(project, slug);
-    }
-    if !doc_name_ok(name) && name != setup::LOG {
-        return Reply::error(404, "No such file");
-    }
-    let (project, _) = match find(project, slug) {
-        Ok(found) => found,
-        Err(reply) => return reply,
-    };
-    let review = flow_link::with_view(|v| v.web_doc_review(&project.id, slug, name));
-    doc_read(&project.id, slug, name, review)
-}
-
-/// File `name` of feature `slug`'s folder, read, with `review`, the flow
-/// view's line comments on it (or why it couldn't be asked).
-fn doc_read(project: &str, slug: &str, name: &str, review: Result<Option<Value>, String>) -> Reply {
-    // Not through a link out of the folder, as an image isn't.
-    let Some(path) = inside(&store::dir(None, project, slug), name) else {
-        return Reply::error(404, &format!("Couldn't read {name}: no such file"));
-    };
-    match std::fs::read_to_string(path) {
-        Ok(text) if name == setup::LOG => {
-            Reply::json(&json!({ "html": markdown_html::render(&log_block(&text)) }))
-        }
-        Ok(text) => {
-            let html = doc_html(project, slug, &text);
-            match review {
-                Ok(review) => Reply::json(&json!({ "html": html, "review": review })),
-                Err(why) => {
-                    let why =
-                        format!("Can't reach the flow daemon, so its review isn't shown: {why}");
-                    Reply::json(&json!({ "html": html, "reviewError": why }))
-                }
-            }
-        }
-        Err(err) => Reply::error(404, &format!("Couldn't read {name}: {err}")),
-    }
-}
-
-/// The output of feature `slug`'s sandbox's failed Prepare step, as the
-/// desktop's Show log has it: read only from its own sandbox folder.
-fn sandbox_log(project: &str, slug: &str) -> Reply {
-    let (path, line) = match flow_link::with_view(|v| v.web_sandbox_log(project, slug)) {
-        Err(why) => return Reply::error(502, &why),
-        Ok(Err(why)) => return Reply::error(404, &why),
-        Ok(Ok(found)) => found,
-    };
-    match std::fs::read(&path) {
-        Ok(raw) => {
-            let text = String::from_utf8_lossy(&raw);
-            let text = crate::feature::sandbox_run::last_step_output(&text, &line);
-            Reply::json(&json!({ "html": markdown_html::render(&log_block(text)) }))
-        }
-        Err(err) => {
-            tracing::warn!("reading {}: {err}", path.display());
-            Reply::error(404, &format!("Couldn't read the sandbox's log: {err}"))
-        }
     }
 }
 
@@ -3021,7 +2707,7 @@ mod tests {
 
     #[test]
     fn a_request_gives_method_target_host_and_body() {
-        let head = "GET /api/feature?p=a&s=b HTTP/1.1\r\nhost: x.ts.net\r\nAccept: */*\r\n\r\n";
+        let head = "GET /p/a/feature/b?stage=2 HTTP/1.1\r\nhost: x.ts.net\r\nAccept: */*\r\n\r\n";
         let request = read_request(head.as_bytes()).expect("request");
         assert_eq!(
             (
@@ -3029,7 +2715,7 @@ mod tests {
                 request.target.as_str(),
                 request.host.as_str()
             ),
-            ("GET", "/api/feature?p=a&s=b", "x.ts.net")
+            ("GET", "/p/a/feature/b?stage=2", "x.ts.net")
         );
         assert!(!request.from_page && request.body.is_empty());
         assert_eq!(read_request("GET / HTTP/1.1\r\nHost: a".as_bytes()), None);
@@ -3059,17 +2745,6 @@ mod tests {
         let shell = format!("POST /p/a/file?name=a HTTP/1.1\r\nContent-Length: {}\r\n\r\n", BODY_LIMIT + 1);
         let fits = format!("{shell}{}", "x".repeat(BODY_LIMIT as usize + 1));
         assert!(read_request(fits.as_bytes()).is_some());
-    }
-
-    #[test]
-    fn a_feature_being_made_shows_its_start() {
-        let offer = json!({ "starting": { "title": "Dark mode", "acts": ["Stop"] } });
-        let page = starting_of(offer, "gerdr").expect("starting");
-        assert_eq!(page["starting"]["title"], "Dark mode");
-        assert_eq!(page["projectName"], "gerdr");
-        // Made, or gone: gerdr says so, and the page isn't a start's.
-        let gone = json!({ "error": "gerdr has no such feature" });
-        assert_eq!(starting_of(gone, "gerdr"), None);
     }
 
     #[test]
@@ -3217,78 +2892,8 @@ mod tests {
         assert!(!doc_name_ok("a/b.md"));
         assert!(!doc_name_ok(".hidden.md"));
         assert!(!doc_name_ok("feature.json"));
-        assert_eq!(doc("p", "s", "../../x.md").status, 404);
+        assert!(feature_tab::doc("p", "s", "../../x.md").is_err());
         assert_eq!(commands("no-such", "x", "p1").status, 404);
-    }
-
-    #[test]
-    fn a_stage_page_reads_its_first_file_and_names_the_rest() {
-        let dir = std::env::temp_dir().join(format!("gerdr-phone-files-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("dir");
-        for name in [
-            "brief.md",
-            "brief-written.md",
-            "research-R1.md",
-            "decisions.md",
-            "plan.md",
-            "notes.md",
-        ] {
-            std::fs::write(dir.join(name), "# Hi").expect("file");
-        }
-        let mut page = json!({ "stage": 0, "sections": [] });
-        add_files(&mut page, &dir, false, ("p", "s"));
-        assert_eq!(page["sections"][0]["name"], "brief.md");
-        assert!(
-            page["sections"][0]["html"]
-                .as_str()
-                .is_some_and(|h| h.contains("Hi"))
-        );
-        assert_eq!(
-            page["files"],
-            json!([{ "name": "decisions.md" }, { "name": "notes.md" }, { "name": "research-R1.md" }])
-        );
-        // Build's milestones say what its log holds: the log is only named.
-        let mut page = json!({ "stage": 3, "sections": [{ "kind": "milestones" }] });
-        add_files(&mut page, &dir, false, ("p", "s"));
-        assert_eq!(page["sections"].as_array().map(Vec::len), Some(1));
-        // Manual test's evidence folds under the fix plan, open while it waits.
-        std::fs::write(dir.join("evidence.md"), "# Ev").expect("file");
-        std::fs::write(dir.join("fix-plan.md"), "# Fix").expect("file");
-        let mut page = json!({ "stage": 7, "sections": [] });
-        add_files(&mut page, &dir, true, ("p", "s"));
-        assert_eq!(page["sections"], json!([]));
-        let files = page["files"].as_array().expect("files");
-        let names: Vec<&str> = files.iter().filter_map(|f| f["name"].as_str()).collect();
-        assert_eq!(names[..2], ["fix-plan.md", "evidence.md"]);
-        assert_eq!(
-            (files[0]["open"].clone(), files[1]["open"].clone()),
-            (json!(true), json!(false))
-        );
-        assert!(files[1]["html"].as_str().is_some_and(|h| h.contains("Ev")));
-        // Code review's fix plan leaves the page for the files, folded once made.
-        let doc = json!({ "kind": "doc", "name": "fix-plan.md" });
-        let mut page = json!({ "stage": 6, "sections": [doc] });
-        add_files(&mut page, &dir, false, ("p", "s"));
-        assert_eq!(page["sections"], json!([]));
-        assert_eq!(page["files"][0]["name"], "fix-plan.md");
-        assert_eq!(page["files"][0]["open"], false);
-        std::fs::remove_dir_all(&dir).expect("clean");
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_doc_linked_out_of_the_feature_folder_is_not_read() {
-        let root = std::env::temp_dir().join(format!("gerdr-web-doclink-{}", std::process::id()));
-        let dir = root.join("feature");
-        std::fs::create_dir_all(&dir).expect("dir");
-        std::fs::write(root.join("secret.md"), "SECRET").expect("file");
-        std::os::unix::fs::symlink(root.join("secret.md"), dir.join("brief.md")).expect("link");
-        // `/api/doc` reads through `inside` too.
-        assert_eq!(inside(&dir, "brief.md"), None);
-        let mut page = json!({ "stage": 0, "sections": [{ "kind": "doc", "name": "brief.md" }] });
-        add_files(&mut page, &dir, false, ("p", "s"));
-        assert!(!page.to_string().contains("SECRET"), "{page}");
-        std::fs::remove_dir_all(&root).expect("clean");
     }
 
     #[test]

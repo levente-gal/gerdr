@@ -12,8 +12,6 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
-use serde_json::{Value, json};
-
 use super::{Done, Seed};
 use crate::chrome::{
     ButtonStyle, CardTone, CheckLine, CheckTone, FeatureCard, NodeMark, PageButton, PageSection,
@@ -690,31 +688,51 @@ impl Starting {
         }
     }
 
-    /// What the phone shows of it: its steps with their marks and times,
+    /// What a browser shows of it: its steps with their marks and times,
     /// how it stands, and its buttons.
-    pub(crate) fn phone_json(&self, now: Instant) -> Value {
+    pub(crate) fn web_page(&self, now: Instant) -> StartingPage {
         let current = self.steps.iter().position(|s| s.ended.is_none());
-        let steps: Vec<Value> = (self.steps.iter().enumerate())
+        let steps = (self.steps.iter().enumerate())
             .map(|(i, s)| {
                 let mark = match (s.ended.is_some(), Some(i) == current) {
-                    (true, _) => "done",
-                    (false, true) if self.failed.is_some() => "failed",
-                    (false, true) => "running",
-                    (false, false) => "todo",
+                    (true, _) => StepMark::Done,
+                    (false, true) if self.failed.is_some() => StepMark::Failed,
+                    (false, true) => StepMark::Running,
+                    (false, false) => StepMark::Todo,
                 };
-                json!({ "text": self.row(s, now), "mark": mark })
+                (self.row(s, now), mark)
             })
             .collect();
-        let state = self.state();
-        json!({
-            "title": self.title,
-            "sub": self.sub(now),
-            "steps": steps,
-            "state": state.as_ref().map(|l| l.text.clone()),
-            "failed": self.failed.is_some(),
-            "acts": self.acts().iter().map(|a| a.label()).collect::<Vec<_>>(),
-        })
+        StartingPage {
+            title: self.title.clone(),
+            sub: self.sub(now),
+            steps,
+            state: self.state().map(|l| l.text),
+            failed: self.failed.is_some(),
+            acts: self.acts(),
+        }
     }
+}
+
+/// A feature being made as a browser shows it (`Starting::web_page`).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct StartingPage {
+    pub(crate) title: String,
+    pub(crate) sub: String,
+    /// Each step's line and how it stands.
+    pub(crate) steps: Vec<(String, StepMark)>,
+    pub(crate) state: Option<String>,
+    pub(crate) failed: bool,
+    pub(crate) acts: Vec<Act>,
+}
+
+/// How a step of a start stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StepMark {
+    Done,
+    Running,
+    Failed,
+    Todo,
 }
 
 #[cfg(test)]
@@ -909,10 +927,13 @@ mod tests {
         let mut s = Starting::new("ENG-142".into(), &steps, Then::Plain, t);
         s.end(Step::ReadIssue, at(t, 1));
         s.fail("no network".into());
-        let v = s.phone_json(at(t, 2));
-        assert_eq!(v["steps"][0]["mark"], "done");
-        assert_eq!(v["steps"][1]["mark"], "failed");
-        assert_eq!(v["acts"], json!(["Retry", "Discard"]));
-        assert_eq!(v["state"], "Make worktrees failed: no network");
+        let page = s.web_page(at(t, 2));
+        let marks: Vec<StepMark> = page.steps.iter().map(|(_, m)| *m).collect();
+        assert_eq!(marks, [StepMark::Done, StepMark::Failed]);
+        assert_eq!(page.acts, [Act::Retry, Act::Discard]);
+        assert_eq!(
+            page.state.as_deref(),
+            Some("Make worktrees failed: no network")
+        );
     }
 }

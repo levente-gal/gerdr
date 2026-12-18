@@ -729,7 +729,7 @@ pub(super) struct Listed {
 /// home has them), then its workspaces, each a block that folds, but those
 /// of a feature. Folds are the browser's (side.js): a block's
 /// `data-fold` names it, its `.fold-body` hides, its `.fold-only` shows.
-fn side(place: &Place, spaces: &Result<Vec<Space>, String>, features: &[Listed], cards: &[Value]) -> Region {
+fn side(place: &Place, spaces: &Result<Vec<Space>, String>, features: &[Listed], cards: &[super::feature_tab::FeatureCard]) -> Region {
     let id = place.project.as_str();
     let now = crate::sys::clock::now_secs();
     let page = |slug: &str, pane: Option<&str>| {
@@ -761,7 +761,7 @@ fn side(place: &Place, spaces: &Result<Vec<Space>, String>, features: &[Listed],
                 }
                 div.fold-body {
                     @for f in cards {
-                        @let slug = text(&f["slug"]);
+                        @let slug = f.slug.as_str();
                         @let on = place.feature.as_deref() == Some(slug);
                         (super::home_page::card(f, now, &|pane| page(slug, pane), true, on))
                     }
@@ -1597,9 +1597,10 @@ mod tests {
         second.open = false;
         let own = space("g3", "login", "/r/.features/login");
         let features = [Listed { slug: "login".into(), title: "Login".into(), dir: "/r/.features/login".into() }];
-        let cards = [serde_json::json!({ "project": "p", "slug": "login", "title": "Login <form>", "updated": 1,
-            "stages": [], "agents": [{ "label": "Build", "pane": "p7", "status": "working" }],
-            "card": { "tone": "working", "marks": ["done", "current"], "big": 1, "running": true, "line": "building" } })];
+        let card = super::super::feature_tab::FeatureCard::bare("login", "Login <form>");
+        let mut card = card.working("building").agent("Build", "p7", "working");
+        card.updated = 1;
+        let cards = [card];
         let at = Place { project: "p".into(), workspace: Some("g2".into()), ..Place::default() };
         let html = side(&at, &Ok(vec![first, second, own]), &features, &cards).html.into_string();
         assert!(html.starts_with("<nav id=\"side\""), "{html}");

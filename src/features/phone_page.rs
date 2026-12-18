@@ -24,27 +24,27 @@ use crate::{
 /// A button as the phone has it: what it says and does, how it stands, and
 /// what it asks first, if anything, with the text to start from.
 #[derive(Clone, Debug)]
-struct PhoneButton {
-    label: String,
+pub(crate) struct PhoneButton {
+    pub(crate) label: String,
     outcome: PanelOutcome,
-    primary: bool,
-    off: bool,
+    pub(crate) primary: bool,
+    pub(crate) off: bool,
     /// Why it is off, as its desktop tooltip says: pressed all the same,
     /// gerdr says what is left (Mark passed).
-    why: Option<String>,
+    pub(crate) why: Option<String>,
     /// How a pair's chosen one shows: `passed`, `failed`.
-    tone: Option<&'static str>,
-    asks: Option<&'static str>,
-    value: String,
+    pub(crate) tone: Option<&'static str>,
+    pub(crate) asks: Option<&'static str>,
+    pub(crate) value: String,
     /// The feature tab's key pressing it now, as its table writes it.
-    key: Option<&'static str>,
+    pub(crate) key: Option<&'static str>,
     /// One of a choice drawn as segments on the desktop (Same or Fresh
     /// agent): the one taken is primary and off.
-    pick: bool,
+    pub(crate) pick: bool,
 }
 
 impl PhoneButton {
-    fn new(label: &str, outcome: PanelOutcome, primary: bool) -> Self {
+    pub(crate) fn new(label: &str, outcome: PanelOutcome, primary: bool) -> Self {
         Self {
             label: label.to_owned(),
             asks: outcome.facts().phone.asks(),
@@ -61,24 +61,182 @@ impl PhoneButton {
 
     /// How the phone names it, to press it: what it does, so two of one
     /// label ("Run again" on each check) are told apart.
-    fn id(&self) -> String {
+    pub(crate) fn id(&self) -> String {
         format!("{:?}", self.outcome)
     }
+}
 
-    fn json(&self) -> Value {
-        json!({
-            "label": self.label,
-            "id": self.id(),
-            "primary": self.primary,
-            "off": self.off,
-            "why": self.why,
-            "tone": self.tone,
-            "asks": self.asks,
-            "value": self.value,
-            "key": self.key.and_then(crate::keys::web_chord),
-            "pick": self.pick,
-        })
+/// A stage's page as a browser draws it: the desktop's, its rail, the
+/// buttons a browser may press where they go, and what it adds.
+pub(crate) struct WebPage {
+    /// The stage shown, by its place in `Stage::ALL`.
+    pub(crate) stage: usize,
+    pub(crate) label: &'static str,
+    /// It is the page of the stage the feature is at.
+    pub(crate) own: bool,
+    pub(crate) about: String,
+    pub(crate) status: Option<chrome::CheckLine>,
+    pub(crate) sections: Vec<WebSection>,
+    pub(crate) sandbox: Option<WebSandbox>,
+    /// The page's buttons no section or the menu holds, under its agents:
+    /// Approve first.
+    pub(crate) buttons: Vec<PhoneButton>,
+    /// Its rare buttons, in its `⋯` menu.
+    pub(crate) menu: Vec<PhoneButton>,
+    pub(crate) send_back: Option<SendBack>,
+    /// The machine that writes the feature, when not this one: act there.
+    pub(crate) elsewhere: Option<String>,
+    pub(crate) rail: Vec<chrome::RailNode>,
+    pub(crate) back: Option<chrome::RailBack>,
+    /// Code review's page opens its code, once there is some.
+    pub(crate) review_code: bool,
+    /// The stage's other files, under Latest files (the web reads them).
+    pub(crate) files: Vec<WebDoc>,
+}
+
+/// A section of a stage's page as a browser draws it: the desktop's, with
+/// the buttons it holds and what the web adds to it.
+pub(crate) struct WebSection {
+    pub(crate) section: chrome::PageSection,
+    pub(crate) buttons: Vec<PhoneButton>,
+    /// A finding's buttons on its comment.
+    pub(crate) comment_buttons: Vec<PhoneButton>,
+    /// An agent card's agents to pick, Ship's ways.
+    pub(crate) picks: Vec<PhoneButton>,
+    pub(crate) model: Option<PhoneButton>,
+    pub(crate) effort: Option<PhoneButton>,
+    /// The pane of an agent card's agent, where the web can show it.
+    pub(crate) pane: Option<String>,
+    /// A research card's why, and its answer, to read on its own page.
+    pub(crate) why: Option<String>,
+    pub(crate) answer: Option<String>,
+    /// A review item's card: its id, and what it shows past the desktop's.
+    pub(crate) item: Option<(String, ItemDetail)>,
+    /// Ship's steps, each by its place: what pressing its tick box does,
+    /// where it has one, and its button.
+    pub(crate) steps: Vec<(Option<String>, Option<PhoneButton>)>,
+    /// A doc section's file, read (the web reads it).
+    pub(crate) doc: Option<WebDoc>,
+}
+
+impl WebSection {
+    pub(crate) fn of(section: chrome::PageSection) -> Self {
+        Self {
+            section,
+            buttons: Vec::new(),
+            comment_buttons: Vec::new(),
+            picks: Vec::new(),
+            model: None,
+            effort: None,
+            pane: None,
+            why: None,
+            answer: None,
+            item: None,
+            steps: Vec::new(),
+            doc: None,
+        }
     }
+
+    /// Whether it is a doc section, by the name of its file.
+    pub(crate) fn doc_name(&self) -> Option<&str> {
+        match &self.section {
+            chrome::PageSection::Doc { name, .. } => Some(name),
+            _ => None,
+        }
+    }
+}
+
+/// A file of a feature's folder as a page shows it.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct WebDoc {
+    pub(crate) name: String,
+    /// Its HTML, or why it couldn't be read; none for a file only named,
+    /// to open.
+    pub(crate) read: Option<Result<String, String>>,
+    /// Its line comments, while it waits for review.
+    pub(crate) review: Option<DocReview>,
+    /// It shows open: the fix plan, while it waits.
+    pub(crate) open: bool,
+}
+
+/// What a browser's card of a review item shows past the desktop card's
+/// words (`item_detail`).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct ItemDetail {
+    /// The review round that raised it last.
+    pub(crate) round: u32,
+    pub(crate) evidence: Vec<WebEvidence>,
+    /// The plan line a suggestion quotes.
+    pub(crate) plan_quote: Option<String>,
+}
+
+/// A quote a suggestion gives as its evidence.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct WebEvidence {
+    /// "api/src/cache.rs:40".
+    pub(crate) at: String,
+    pub(crate) found: Option<bool>,
+    /// The quote, coloured as code of its file.
+    pub(crate) html: String,
+}
+
+/// A stage's file to send back, with the line comments that go with it.
+pub(crate) struct SendBack {
+    pub(crate) name: Option<&'static str>,
+    pub(crate) comments: Vec<SentComment>,
+}
+
+/// A line comment as Send back lists it.
+pub(crate) struct SentComment {
+    pub(crate) line: Option<usize>,
+    pub(crate) quote: Option<String>,
+    pub(crate) text: String,
+}
+
+/// What the web shows of a feature's sandbox on a page (`web_sandbox`).
+pub(crate) struct WebSandbox {
+    /// Its app's pages here, by name, each a `localhost` address.
+    pub(crate) pages: Vec<(String, String)>,
+    /// Its failed step's log shows.
+    pub(crate) log: bool,
+}
+
+/// The line comments on a file waiting for review, for a browser
+/// (`View::web_doc_review`).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct DocReview {
+    pub(crate) comments: Vec<LineComment>,
+    /// How many are the user's own.
+    pub(crate) own: usize,
+    /// What Clear review asks first.
+    pub(crate) clear_ask: String,
+}
+
+/// A line comment on a file, by its place in those saved (`at`) and the
+/// lines it is on.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct LineComment {
+    pub(crate) at: usize,
+    pub(crate) first: Option<usize>,
+    pub(crate) last: Option<usize>,
+    /// The blocks it goes under, innermost first: its own line's.
+    pub(crate) under: Vec<String>,
+    pub(crate) quote: Option<String>,
+    pub(crate) text: String,
+}
+
+/// The words of a browser's review of a file, as the desktop's comment
+/// buttons and review tab say them.
+pub(crate) mod review_words {
+    pub(crate) const ADD: &str = "Comment";
+    pub(crate) const EDIT: &str = "Edit comment";
+    pub(crate) const DELETE: &str = "Delete";
+    pub(crate) const FIELD: &str = "Your comment";
+    pub(crate) const DELETE_ASK: &str = "Delete this comment?";
+    pub(crate) const APPROVE: &str = "Approve";
+    pub(crate) const SEND_BACK: &str = "Send back";
+    pub(crate) const SEND_BACK_FIELD: &str = "What should change";
+    pub(crate) const FILE: &str = "Comment on file";
 }
 
 /// A stage's page as the phone shows it: the desktop's, with the buttons
@@ -94,16 +252,12 @@ struct PhonePage {
     panes: Vec<(usize, String)>,
     /// The Ship page's rows, by their place (`ShipStepRow::row`).
     ship_rows: Vec<ShipRow>,
-    /// The screenshots of each criterion's card, by the card's place: their
-    /// paths in the feature's folder.
-    shots: Vec<(usize, Vec<String>)>,
 }
 
 impl PhonePage {
-    fn at(&self, indices: &[usize]) -> Vec<Value> {
+    fn at(&self, indices: &[usize]) -> Vec<PhoneButton> {
         (indices.iter())
-            .filter_map(|i| self.buttons.get(*i)?.as_ref())
-            .map(PhoneButton::json)
+            .filter_map(|i| self.buttons.get(*i)?.clone())
             .collect()
     }
 
@@ -121,13 +275,13 @@ impl PhonePage {
 
     /// The page's rare buttons, in the `⋯` menu at its top right as on the
     /// desktop: starting over, setting up again.
-    fn menu(&self) -> Vec<Value> {
+    fn menu(&self) -> Vec<PhoneButton> {
         self.at(&self.view.page.menu)
     }
 
     /// The page's buttons no section or the menu holds, for the row under
     /// its agents: Approve first.
-    fn loose(&self) -> Vec<Value> {
+    fn loose(&self) -> Vec<PhoneButton> {
         use chrome::PageSection as S;
         let mut held = Vec::new();
         for section in &self.view.page.sections {
@@ -148,234 +302,91 @@ impl PhonePage {
         let rest = (self.buttons.iter().enumerate())
             .filter(|(i, _)| !held.contains(i))
             .filter_map(|(_, b)| b.as_ref());
-        approve.chain(rest).map(PhoneButton::json).collect()
+        approve.chain(rest).cloned().collect()
     }
 
-    /// Section `i` as the phone shows it, with its buttons.
-    fn section(&self, i: usize, section: &chrome::PageSection) -> Option<Value> {
+    /// Section `i` as the phone shows it, with its buttons. None for a row
+    /// of buttons alone, or one folded away on the desktop too, until its
+    /// row shows it.
+    fn section(&self, i: usize, section: &chrome::PageSection) -> Option<WebSection> {
         use chrome::PageSection as S;
-        let mut value = section_json(section)?;
+        if matches!(section, S::Toolbar { .. } | S::Folded(_)) {
+            return None;
+        }
+        let mut web = WebSection::of(section.clone());
         match section {
             S::Agent { buttons, .. } => {
                 // Stopping research acts on its agent, as the card's own do.
                 let stops = |b: &&PhoneButton| matches!(b.outcome, PanelOutcome::StopResearch(_));
-                let mut own = self.at(buttons);
-                own.extend(self.added(i).filter(stops).map(PhoneButton::json));
-                let (models, picks): (Vec<&PhoneButton>, Vec<&PhoneButton>) =
-                    (self.added(i)).filter(|b| !stops(b)).partition(|b| {
-                        matches!(
-                            b.outcome,
-                            PanelOutcome::PickModel(_) | PanelOutcome::PickEffort(_)
-                        )
-                    });
-                let (models, efforts): (Vec<&PhoneButton>, Vec<&PhoneButton>) = (models
-                    .into_iter())
-                .partition(|b| matches!(b.outcome, PanelOutcome::PickModel(_)));
-                value["buttons"] = own.into();
-                value["picks"] = picks
-                    .into_iter()
-                    .map(PhoneButton::json)
-                    .collect::<Vec<_>>()
-                    .into();
-                value["model"] = models.first().map(|b| b.json()).into();
-                value["effort"] = efforts.first().map(|b| b.json()).into();
+                web.buttons = self.at(buttons);
+                web.buttons.extend(self.added(i).filter(stops).cloned());
+                let pick = |b: &&PhoneButton| !stops(b);
+                let is = |b: &PhoneButton, model: bool| match model {
+                    true => matches!(b.outcome, PanelOutcome::PickModel(_)),
+                    false => matches!(b.outcome, PanelOutcome::PickEffort(_)),
+                };
+                web.picks = (self.added(i).filter(pick))
+                    .filter(|b| !is(b, true) && !is(b, false))
+                    .cloned()
+                    .collect();
+                web.model = self.added(i).filter(pick).find(|b| is(b, true)).cloned();
+                web.effort = self.added(i).filter(pick).find(|b| is(b, false)).cloned();
                 let pane = self.panes.iter().find(|(at, _)| *at == i);
-                value["pane"] = pane.map(|(_, pane)| pane.as_str()).into();
+                web.pane = pane.map(|(_, pane)| pane.clone());
             }
             S::File { buttons, .. } | S::Milestones { buttons, .. } => {
-                value["buttons"] = self.at(buttons).into();
+                web.buttons = self.at(buttons);
             }
             S::Finding(c) => {
-                value["buttons"] = self.at(&c.buttons).into();
-                value["commentButtons"] = self.at(&c.comment_buttons).into();
-                if let Some((_, shots)) = self.shots.iter().find(|(at, _)| *at == i) {
-                    value["shots"] = shots.clone().into();
-                }
+                web.buttons = self.at(&c.buttons);
+                web.comment_buttons = self.at(&c.comment_buttons);
             }
             // Each tick box and the way presses as its row does on the desktop.
             S::ShipGroup(g) => {
                 let id =
                     |row: usize| (self.ship_rows.get(row)).map(|r| format!("{:?}", r.outcome()));
-                for (step, row) in (g.steps.iter()).zip(value["steps"].as_array_mut()?) {
-                    if !step.done && !step.bare {
-                        row["id"] = id(step.row).into();
-                    }
-                    row["button"] = (step.button).and_then(|b| self.at(&[b]).pop()).into();
-                }
+                web.steps = (g.steps.iter())
+                    .map(|step| {
+                        let id = (!step.done && !step.bare).then(|| id(step.row)).flatten();
+                        (id, (step.button).and_then(|b| self.at(&[b]).pop()))
+                    })
+                    .collect();
                 let routes = |b: &&PhoneButton| matches!(b.outcome, PanelOutcome::ShipRoute(..));
-                value["routes"] = (self.added(i).filter(routes).map(PhoneButton::json))
-                    .collect::<Vec<_>>()
-                    .into();
+                web.picks = self.added(i).filter(routes).cloned().collect();
                 let card = g.card.as_ref().map_or(&[][..], |c| c.buttons.as_slice());
-                value["buttons"] = self.at(card).into();
+                web.buttons = self.at(card);
             }
-            S::Round(r) => value["buttons"] = self.at(&r.buttons).into(),
-            S::MilestoneMode { .. } => {
-                value["buttons"] = self
-                    .added(i)
-                    .map(PhoneButton::json)
-                    .collect::<Vec<_>>()
-                    .into();
-            }
+            S::Round(r) => web.buttons = self.at(&r.buttons),
+            S::MilestoneMode { .. } => web.buttons = self.added(i).cloned().collect(),
             _ => {}
         }
-        Some(value)
+        Some(web)
     }
 }
 
 /// A stage's mark as the phone's styles name it: `done`, `current`,
 /// `waiting`.
-fn mark_word(mark: NodeMark) -> String {
+pub(crate) fn mark_word(mark: NodeMark) -> String {
     format!("{mark:?}").to_lowercase()
 }
 
-/// A page's line as the phone shows it: its words and their tone.
-fn check_json(line: &chrome::CheckLine) -> Value {
-    let tone = match line.tone {
+/// A line's tone as the browser's styles name it: `t-ready`.
+pub(crate) fn tone_word(tone: chrome::CheckTone) -> &'static str {
+    match tone {
         chrome::CheckTone::Blocker => "blocker",
         chrome::CheckTone::Ready => "ready",
         chrome::CheckTone::Note => "note",
         chrome::CheckTone::Failed => "failed",
-    };
-    json!({ "text": line.text, "tone": tone })
+    }
 }
 
 /// A dot as the phone's styles name it: `working`, `done`, `failed`.
-fn dot_word(dot: chrome::Dot) -> String {
+pub(crate) fn dot_word(dot: chrome::Dot) -> String {
     format!("{dot:?}").to_lowercase()
 }
 
-/// A page's section as the phone shows it: what it says, not its buttons
-/// or where it goes. None for a row of buttons alone.
-fn section_json(section: &chrome::PageSection) -> Option<Value> {
-    use chrome::PageSection as S;
-    let checks = |lines: &[chrome::CheckLine]| lines.iter().map(check_json).collect::<Vec<_>>();
-    Some(match section {
-        S::Agent {
-            name,
-            dot,
-            status,
-            tail,
-            waits,
-            ..
-        } => json!({
-            "kind": "agent",
-            "name": name,
-            "dot": dot_word(*dot),
-            "status": status,
-            "waits": waits,
-            "tail": tail,
-        }),
-        S::File { name, state, .. } => {
-            json!({ "kind": "file", "name": name, "state": check_json(state) })
-        }
-        S::Finding(c) => json!({
-            "kind": "finding",
-            "tag": c.tag.word(),
-            "dot": c.tag.dot().map(dot_word),
-            "title": c.title,
-            "state": c.state,
-            "clock": c.clock,
-            "place": c.place,
-            "body": c.body,
-            "preview": c.preview,
-            "fix": c.fix,
-            "note": c.note,
-            "comment": c.comment,
-            "steps": c.sheet.as_ref().map(|s| &s.steps),
-            "made": c.made,
-            "faded": c.faded,
-            "collapsed": c.collapsed,
-            "stripe": c.stripe.map(stripe_word),
-        }),
-        S::Round(r) => json!({
-            "kind": "round",
-            "label": r.label,
-            "dot": dot_word(r.dot),
-            "state": check_json(&r.state),
-            "meta": r.meta,
-            "askedCaption": r.asked_caption,
-            "asked": (r.asked.iter())
-                .map(|a| json!({ "id": a.id, "title": a.title, "note": a.note, "now": a.now.as_ref().map(check_json) }))
-                .collect::<Vec<_>>(),
-            "fixes": r.fixes,
-            "running": r.running,
-            "changed": r.changed,
-        }),
-        // Folded away on the desktop too, until its row shows it.
-        S::Toolbar { .. } | S::Folded(_) => return None,
-        S::Lines { label, lines } => {
-            json!({ "kind": "lines", "label": label, "lines": checks(lines) })
-        }
-        S::Doc { name, .. } => json!({ "kind": "doc", "name": name }),
-        S::MilestoneMode { fresh, fixes } => {
-            let (label, text) = match (fixes, fresh) {
-                (false, true) => ("Agents", "a fresh agent for each milestone"),
-                (false, false) => ("Agents", "one agent through all milestones"),
-                (true, true) => ("Fixes", "a fresh Build agent each round"),
-                (true, false) => ("Fixes", "the Build agent open, its chat kept"),
-            };
-            json!({ "kind": "lines", "label": label, "lines": [{ "text": text, "tone": "note" }] })
-        }
-        S::ShipGroup(g) => json!({
-            "kind": "ship",
-            "head": g.head,
-            "card": g.card.as_ref().map(|c| json!({
-                "dot": dot_word(c.dot),
-                "state": check_json(&c.state),
-                "meta": c.meta,
-                "base": c.base.as_ref().map(check_json),
-                "ci": c.ci.as_ref().map(check_json),
-            })),
-            "note": g.note,
-            "steps": (g.steps.iter())
-                .map(|s| json!({ "label": s.label, "detail": s.detail.as_ref().map(check_json), "ticked": s.ticked, "done": s.done, "off": s.off }))
-                .collect::<Vec<_>>(),
-        }),
-        S::Recap(r) => json!({
-            "kind": "recap",
-            "summary": r.summary,
-            "summaryNote": r.summary_note,
-            "figures": r.figures,
-            "stages": r.stages,
-            "lines": checks(&r.lines),
-        }),
-        S::Milestones {
-            label,
-            state,
-            done,
-            total,
-            items,
-            running,
-            ..
-        } => json!({
-            "kind": "milestones",
-            "label": label,
-            "state": state.as_ref().map(check_json),
-            "done": done,
-            "total": total,
-            "items": items,
-            "running": running,
-        }),
-        S::Review(r) => json!({
-            "kind": "review",
-            "label": r.label,
-            "words": r.words,
-            "decided": r.decided,
-            "refused": r.refused,
-            // A pill per tag: what is left of it to decide, of how many.
-            "counts": (r.counts.iter().zip(&r.open))
-                .filter_map(|((tag, n), open)| Some(json!([tag.word()?, n, open])))
-                .collect::<Vec<_>>(),
-            "total": r.total,
-            "notes": checks(&r.notes),
-        }),
-        S::Heading(text) => json!({ "kind": "heading", "text": text }),
-    })
-}
-
 /// A card's stripe as the browser's styles name it: `to-fix`, `sent`.
-fn stripe_word(stripe: chrome::CardStripe) -> &'static str {
+pub(crate) fn stripe_word(stripe: chrome::CardStripe) -> &'static str {
     match stripe {
         chrome::CardStripe::ToDecide => "to-decide",
         chrome::CardStripe::ToFix => "to-fix",
@@ -389,41 +400,32 @@ fn stripe_word(stripe: chrome::CardStripe) -> &'static str {
 /// evidence, each quote coloured as code of its file from its line, with
 /// the plan line it quotes. None for a card of no item (a check, a
 /// criterion).
-fn item_detail(feature: &Feature, id: &str) -> Option<Value> {
+fn item_detail(feature: &Feature, id: &str) -> Option<ItemDetail> {
     let found = (feature.review.as_ref()).and_then(|r| r.findings.iter().find(|f| f.id == id));
     if let Some(f) = found {
-        return Some(json!({ "round": f.run }));
+        return Some(ItemDetail {
+            round: f.run,
+            evidence: Vec::new(),
+            plan_quote: None,
+        });
     }
     let s = feature.plan_review.as_ref()?.suggestion(id)?;
-    let evidence: Vec<Value> = (s.evidence.iter())
-        .map(|e| {
-            let at = match e.repo.is_empty() {
+    let evidence = (s.evidence.iter())
+        .map(|e| WebEvidence {
+            at: match e.repo.is_empty() {
                 true => format!("{}:{}", e.file, e.line),
                 false => format!("{}/{}:{}", e.repo, e.file, e.line),
-            };
-            json!({
-                "at": at,
-                "found": e.found,
-                "html": crate::text::markdown_html::code_html(&e.file, &e.quote, e.line),
-            })
+            },
+            found: e.found,
+            html: crate::text::markdown_html::code_html(&e.file, &e.quote, e.line),
         })
         .collect();
-    Some(json!({
-        "round": s.run,
-        "evidence": evidence,
-        "planQuote": (!s.plan_quote.is_empty()).then_some(&s.plan_quote),
-    }))
+    Some(ItemDetail {
+        round: s.run,
+        evidence,
+        plan_quote: (!s.plan_quote.is_empty()).then(|| s.plan_quote.clone()),
+    })
 }
-
-/// The words of a browser's line comments on a file, as the desktop's
-/// comment buttons say them.
-const LINE_COMMENT_WORDS: [(&str, &str); 5] = [
-    ("add", "Comment"),
-    ("edit", "Edit comment"),
-    ("delete", "Delete"),
-    ("field", "Your comment"),
-    ("deleteAsk", "Delete this comment?"),
-];
 
 /// The file of `feature` named `name` that takes line comments now: the one
 /// waiting for the user's review (`review_waiting`), as before Approve or
@@ -439,45 +441,38 @@ impl crate::flow::view::View {
     /// each by its place in those saved (`at`) and the lines it is on, in
     /// the words of the desktop's buttons. None for a file that takes none
     /// now (`commented_file`).
-    pub(crate) fn web_doc_review(&self, project: &str, slug: &str, name: &str) -> Option<Value> {
+    pub(crate) fn web_doc_review(
+        &self,
+        project: &str,
+        slug: &str,
+        name: &str,
+    ) -> Option<DocReview> {
         let file = commented_file(self.feature(project, slug)?, name)?;
         let review = doc_comments(project, slug, file);
         let dir = crate::feature::store::dir(None, project, slug);
         let text = (file.path(&dir)).and_then(|p| std::fs::read_to_string(p).ok());
-        let comments: Vec<Value> = (review.comments.iter().enumerate())
+        let comments = (review.comments.iter().enumerate())
             .filter(|(_, c)| c.flag.is_none())
             .map(|(at, c)| {
                 let last = c.lines.last().map(|q| q.number);
-                // The blocks it goes under, innermost first: its own line's.
-                let under = (text.as_deref().zip(last))
-                    .map(|(text, n)| crate::text::markdown_html::blocks_at(text, n))
-                    .unwrap_or_default();
-                json!({
-                    "at": at,
-                    "first": c.lines.first().map(|q| q.number),
-                    "last": last,
-                    "under": under,
-                    "quote": c.lines.first().map(|q| q.text.trim()),
-                    "text": c.text,
-                })
+                LineComment {
+                    at,
+                    first: c.lines.first().map(|q| q.number),
+                    last,
+                    under: (text.as_deref().zip(last))
+                        .map(|(text, n)| crate::text::markdown_html::blocks_at(text, n))
+                        .unwrap_or_default(),
+                    quote: c.lines.first().map(|q| q.text.trim().to_owned()),
+                    text: c.text.clone(),
+                }
             })
             .collect();
-        let mut words: serde_json::Map<String, Value> = (LINE_COMMENT_WORDS.iter())
-            .map(|(k, v)| ((*k).to_owned(), (*v).into()))
-            .collect();
-        // The file's own actions, in its review tab's words.
         let own = review.own();
-        for (k, v) in [
-            ("approve", "Approve".to_owned()),
-            ("sendBack", "Send back".to_owned()),
-            ("sendBackField", "What should change".to_owned()),
-            ("file", "Comment on file".to_owned()),
-            ("clear", "Clear review".to_owned()),
-            ("clearAsk", clear_ask(own)),
-        ] {
-            words.insert(k.to_owned(), v.into());
-        }
-        Some(json!({ "comments": comments, "words": words, "own": own }))
+        Some(DocReview {
+            comments,
+            own,
+            clear_ask: clear_ask(own),
+        })
     }
 
     /// What a browser's Approve on file `name` of feature `slug` (waiting
@@ -653,25 +648,19 @@ fn review_waiting(feature: &Feature) -> Option<DocFile> {
     .then_some(DocFile::FixPlan)
 }
 
-/// The line comments on a file to review, as the phone lists them.
-fn comments_json(review: &crate::git::repos::review::Review) -> Vec<Value> {
+/// The line comments on a file to review, as Send back lists them.
+fn sent_comments(review: &crate::git::repos::review::Review) -> Vec<SentComment> {
     (review.comments.iter())
         .filter(|c| c.flag.is_none())
         .map(|c| {
             let line = c.lines.first();
-            json!({
-                "line": line.map(|q| q.number),
-                "quote": line.map(|q| q.text.trim()),
-                "text": c.text,
-            })
+            SentComment {
+                line: line.map(|q| q.number),
+                quote: line.map(|q| q.text.trim().to_owned()),
+                text: c.text.clone(),
+            }
         })
         .collect()
-}
-
-/// What the phone shows of a feature being made: its start's steps and
-/// the buttons it offers, pressed by their labels (see `starting_press`).
-fn starting_offer(s: &starting::Starting, now: std::time::Instant) -> Value {
-    json!({ "starting": s.phone_json(now) })
 }
 
 /// The act of a Starting page's button `id`, if it offers it now: a
@@ -935,27 +924,7 @@ impl crate::flow::view::View {
         let mut extra = Vec::new();
         let probe = self.features.last_probe(project, slug);
         let ship_rows = ship_rows(feature, probe);
-        let mut shots = Vec::new();
         for (i, section) in view.page.sections.iter().enumerate() {
-            // A criterion's screenshots, as its card shows them on the desktop.
-            if let chrome::PageSection::Finding(c) = section {
-                let of =
-                    (c.buttons.iter()).find_map(|b| match &buttons.get(*b)?.as_ref()?.outcome {
-                        PanelOutcome::Manual(Manual::Toggle(n) | Manual::Write(n)) => {
-                            criteria.get(*n)
-                        }
-                        _ => None,
-                    });
-                let check =
-                    of.and_then(|c| crate::feature::manual::check(feature.manual.as_ref(), c));
-                let paths: Vec<String> = (check.iter().flat_map(|k| &k.shots))
-                    .map(|name| format!("{}/{name}", crate::feature::manual::SHOTS_DIR))
-                    .collect();
-                if !paths.is_empty() {
-                    shots.push((i, paths));
-                }
-                continue;
-            }
             // Each of the Ship page's ticks and ways is pressed as its row.
             if let chrome::PageSection::ShipGroup(g) = section {
                 for step in g.steps.iter().filter(|s| !s.done && !s.bare) {
@@ -1088,146 +1057,118 @@ impl crate::flow::view::View {
             extra,
             panes,
             ship_rows,
-            shots,
         })
     }
 
-    /// What the phone may do to feature `slug`, for its page, with its
-    /// rail and the page of `stage` (by its place in `Stage::ALL`), the
-    /// one the feature is at when none is asked; with `client`'s own.
-    pub(crate) fn phone_offer(
+    /// Feature `slug`'s page of `stage` (by its place in `Stage::ALL`, the
+    /// one the feature is at when none is asked) as a browser draws it, with
+    /// its rail and what a browser may press, with `client`'s own. None for
+    /// a feature gerdr has not.
+    pub(crate) fn web_page(
         &self,
         projects: &crate::projects::Store,
         project: &str,
         slug: &str,
         stage: Option<usize>,
         client: super::page_state::ClientPage,
-    ) -> Value {
-        if self.feature(project, slug).is_none()
-            && let Some(s) = self.starting(project, slug)
-        {
-            return starting_offer(s, std::time::Instant::now());
-        }
-        let (Some(feature), Some(page)) = (
-            self.feature(project, slug),
-            self.phone_page(projects, project, slug, stage, client),
-        ) else {
-            return json!({ "error": "gerdr has no such feature" });
-        };
+    ) -> Option<WebPage> {
+        let feature = self.feature(project, slug)?;
+        let page = self.phone_page(projects, project, slug, stage, client)?;
         let elsewhere = feature.writer.clone();
         // The file to send back, with the line comments that go with it.
         let send_back = (review_waiting(feature))
             .filter(|_| page.shown == own_page(feature) && elsewhere.is_none())
-            .map(|file| {
-                let review = doc_comments(project, slug, file);
-                json!({
-                    "name": file.name(),
-                    "comments": comments_json(&review),
-                    "error": Value::Null,
-                })
+            .map(|file| SendBack {
+                name: file.name(),
+                comments: sent_comments(&doc_comments(project, slug, file)),
             });
-        let view = &page.view;
-        let nodes: Vec<Value> = (view.rail.iter())
-            .map(|n| {
-                json!({
-                    "label": n.label,
-                    "line": n.line,
-                    "mark": mark_word(n.mark),
-                    "word": n.mark.word(),
-                    "agent": n.agent.as_ref().map(|(_, what)| what),
-                })
-            })
-            .collect();
-        let rail = json!({
-            "nodes": nodes,
-            "back": view.back.as_ref().map(|b| json!({ "from": b.from, "to": b.to })),
-        });
         let shown = page.shown;
-        let p = &view.page;
-        let mut sections: Vec<Value> = (p.sections.iter().enumerate())
+        let p = &page.view.page;
+        let mut sections: Vec<WebSection> = (p.sections.iter().enumerate())
             .filter_map(|(i, s)| page.section(i, s))
             .collect();
         for s in &mut sections {
-            match s["kind"].as_str() {
+            match &s.section {
                 // A review item's card starts its place with its id.
-                Some("finding") => {
-                    let place = s["place"].as_str().unwrap_or_default();
-                    let id = place
-                        .split(" \u{b7} ")
-                        .next()
-                        .unwrap_or_default()
-                        .to_owned();
-                    if let Some(detail) = item_detail(feature, &id) {
-                        s["id"] = id.into();
-                        s["detail"] = detail;
-                    }
+                chrome::PageSection::Finding(c) => {
+                    let id = c.place.split(" \u{b7} ").next().unwrap_or_default();
+                    s.item = item_detail(feature, id).map(|detail| (id.to_owned(), detail));
                 }
                 // A research card's why, and its answer to read on its own page.
-                Some("agent") => {
-                    let name = s["name"].as_str().unwrap_or_default();
+                chrome::PageSection::Agent { name, .. } => {
                     let run =
-                        (feature.research.iter()).find(|r| name == format!("Research R{}", r.id));
-                    if let Some(r) = run {
-                        s["why"] = r.why.clone().into();
-                    }
-                    if let Some(r) = run.filter(|r| r.done.is_some()) {
+                        (feature.research.iter()).find(|r| *name == format!("Research R{}", r.id));
+                    s.why = run.and_then(|r| r.why.clone());
+                    s.answer = run.filter(|r| r.done.is_some()).map(|r| {
                         let path = crate::feature::artifacts::research_path("".as_ref(), r.id);
-                        s["answer"] = path.to_string_lossy().into_owned().into();
-                    }
+                        path.to_string_lossy().into_owned()
+                    });
                 }
                 _ => {}
             }
         }
-        let page_json = json!({
-            "stage": Stage::ALL.iter().position(|s| *s == shown),
-            "label": shown.label(),
-            "own": shown == own_page(feature),
-            "title": p.title,
-            "about": p.about,
-            "status": p.status.as_ref().map(check_json),
-            "sections": sections,
-            "sandbox": self.web_sandbox(projects, feature, shown),
-        });
-        json!({
-            "buttons": page.loose(),
-            "menu": page.menu(),
-            "sendBack": send_back,
-            "elsewhere": elsewhere,
-            "rail": rail,
-            "page": page_json,
+        Some(WebPage {
+            stage: Stage::ALL
+                .iter()
+                .position(|s| *s == shown)
+                .unwrap_or_default(),
+            label: shown.label(),
+            own: shown == own_page(feature),
+            about: p.about.clone(),
+            status: p.status.clone(),
+            sections,
+            sandbox: self.web_sandbox(projects, feature, shown),
+            buttons: page.loose(),
+            menu: page.menu(),
+            send_back,
+            elsewhere,
+            rail: page.view.rail.clone(),
+            back: page.view.back.clone(),
+            review_code: false,
+            files: Vec::new(),
         })
     }
 
-    /// The sidebar cards of the features asked for, by `project/slug`:
-    /// each stage's mark, the line, the tone, and the stage dot that is
-    /// big and whether it blinks.
-    pub(crate) fn phone_cards(
+    /// Feature `slug`'s sidebar card as gerdr draws it: each stage's mark,
+    /// the line, the tone, and the stage dot that is big and whether it
+    /// blinks.
+    pub(crate) fn web_card(
         &self,
         projects: &crate::projects::Store,
-        features: &[(String, String)],
-    ) -> Value {
-        let cards: serde_json::Map<String, Value> = (features.iter())
-            .filter_map(|(project, slug)| {
-                let f = self.feature(project, slug)?;
-                let card = self.feature_card(f, self.row_ctx(projects, f, 0, false), None);
-                let tone = match card.tone {
-                    chrome::CardTone::Idle => "idle",
-                    chrome::CardTone::Working => "working",
-                    chrome::CardTone::Waits => "waits",
-                    chrome::CardTone::Failed => "failed",
-                };
-                let marks: Vec<String> = card.marks.iter().map(|m| mark_word(*m)).collect();
-                let value = json!({
-                    "line": card.line,
-                    "tone": tone,
-                    "marks": marks,
-                    "big": card.big_dot(),
-                    "running": card.running_dot().is_some(),
-                });
-                Some((format!("{project}/{slug}"), value))
-            })
-            .collect();
-        json!({ "cards": cards })
+        project: &str,
+        slug: &str,
+    ) -> Option<WebCard> {
+        let f = self.feature(project, slug)?;
+        let card = self.feature_card(f, self.row_ctx(projects, f, 0, false), None);
+        Some(WebCard {
+            line: card.line.clone(),
+            tone: card.tone,
+            marks: card.marks.clone(),
+            big: card.big_dot(),
+            running: card.running_dot().is_some(),
+        })
+    }
+}
+
+/// A feature's sidebar card, as a browser draws it (`View::web_card`).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct WebCard {
+    pub(crate) line: String,
+    pub(crate) tone: chrome::CardTone,
+    pub(crate) marks: Vec<NodeMark>,
+    /// The stage whose dot is big.
+    pub(crate) big: Option<usize>,
+    /// That dot blinks: an agent is at work.
+    pub(crate) running: bool,
+}
+
+/// A card's tone as the browser's styles name it: `waits`, `failed`.
+pub(crate) fn card_tone_word(tone: chrome::CardTone) -> &'static str {
+    match tone {
+        chrome::CardTone::Idle => "idle",
+        chrome::CardTone::Working => "working",
+        chrome::CardTone::Waits => "waits",
+        chrome::CardTone::Failed => "failed",
     }
 }
 
@@ -1404,14 +1345,14 @@ impl crate::flow::view::View {
         projects: &crate::projects::Store,
         feature: &Feature,
         stage: Stage,
-    ) -> Option<Value> {
+    ) -> Option<WebSandbox> {
         if !offers_sandbox(feature, stage) {
             return None;
         }
         let run = feature.sandbox.as_ref();
         let here = !sandbox_elsewhere(feature);
         // shortcut: another machine's pages are relayed by a desktop only.
-        let pages: Vec<Value> = match run.filter(|r| here && r.alive()) {
+        let pages: Vec<(String, String)> = match run.filter(|r| here && r.alive()) {
             Some(run) => {
                 let ports = run.listening();
                 let set = (projects.project(&feature.project))
@@ -1426,17 +1367,16 @@ impl crate::flow::view::View {
                         } else {
                             page.name.as_str()
                         };
-                        Some(json!({ "name": name, "url": url }))
+                        Some((name.to_owned(), url))
                     })
                     .collect()
             }
             None => Vec::new(),
         };
-        Some(json!({
-            "pages": pages,
-            "log": here && sandbox_step_failed(feature),
-            "logName": SANDBOX_LOG,
-        }))
+        Some(WebSandbox {
+            pages,
+            log: here && sandbox_step_failed(feature),
+        })
     }
 }
 
@@ -1523,14 +1463,14 @@ mod tests {
             ..Feature::default()
         };
         let detail = item_detail(&feature, "r2-1").expect("an item's card");
-        assert_eq!(detail["round"], 2);
-        assert_eq!(detail["planQuote"], "- Store it in Redis");
-        let ev = &detail["evidence"][0];
+        assert_eq!(detail.round, 2);
+        assert_eq!(detail.plan_quote.as_deref(), Some("- Store it in Redis"));
+        let ev = &detail.evidence[0];
         assert_eq!(
-            (ev["at"].as_str(), ev["found"].as_bool()),
-            (Some("api/src/cache.rs:40"), Some(false))
+            (ev.at.as_str(), ev.found),
+            ("api/src/cache.rs:40", Some(false))
         );
-        let html = ev["html"].as_str().unwrap_or_default();
+        let html = &ev.html;
         assert!(html.contains("data-line=\"40\""), "{html}");
         assert!(
             html.contains("<span class=\"c-keyword\">fn</span>"),
@@ -1625,7 +1565,7 @@ mod tests {
         let first = PhoneButton::new("Run again", PanelOutcome::RerunCheck(0), false);
         let second = PhoneButton::new("Run again", PanelOutcome::RerunCheck(1), false);
         assert_ne!(first.id(), second.id());
-        assert_eq!(second.json()["id"], "RerunCheck(1)");
+        assert_eq!(second.id(), "RerunCheck(1)");
     }
 
     #[test]
@@ -1636,10 +1576,10 @@ mod tests {
         let t = std::time::Instant::now();
         let steps = [starting::Step::Worktrees];
         let mut s = starting::Starting::new("Dark mode".into(), &steps, starting::Then::Plain, t);
-        let page = starting_offer(&s, t);
-        assert_eq!(page["starting"]["title"], "Dark mode");
-        assert_eq!(page["starting"]["steps"][0]["mark"], "running");
-        assert_eq!(page["starting"]["acts"], json!(["Stop"]));
+        let page = s.web_page(t);
+        assert_eq!(page.title, "Dark mode");
+        assert_eq!(page.steps[0].1, starting::StepMark::Running);
+        assert_eq!(page.acts, [starting::Act::Stop]);
         // Only what it offers presses: Retry once it failed.
         assert_eq!(starting_press(&s, "Stop"), Some(starting::Act::Stop));
         assert_eq!(starting_press(&s, "Retry"), None);

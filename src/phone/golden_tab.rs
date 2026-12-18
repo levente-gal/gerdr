@@ -49,7 +49,7 @@ fn render(
     slug: &str,
     look: Look,
 ) -> String {
-    let built = page_built(
+    let mut tab = feature_tab::built(
         view,
         store,
         project,
@@ -57,14 +57,11 @@ fn render(
         look.stage,
         ClientPage::default(),
     );
-    let reply = match built.and_then(|b| page_of(b, project, slug)) {
-        Ok(mut page) => {
-            add_reviews(view, &project.id, slug, &mut page);
-            page["now"] = t(2_100).into();
-            Reply::json(&page)
-        }
-        Err(reply) => reply,
-    };
+    if let feature_tab::FeatureTab::Page(page) = &mut tab {
+        feature_tab::add_files(page, &project.id, slug);
+        feature_tab::add_reviews(view, &project.id, slug, page);
+        page.now = t(2_100);
+    }
     let place = Place {
         project: project.id.clone(),
         workspace: None,
@@ -76,9 +73,9 @@ fn render(
     };
     let doc = |name: &str| {
         let review = view.web_doc_review(&project.id, slug, name);
-        doc_read(&project.id, slug, name, Ok(review))
+        feature_tab::doc_read(&project.id, slug, name, Ok(review))
     };
-    shell_feature::tab_of(&place, slug, &reply, &doc).into_string()
+    shell_feature::tab_of(&place, slug, &tab, &doc).into_string()
 }
 
 fn run(agent: &str, pane: Option<&str>, ready: Option<u64>) -> StageRun {
