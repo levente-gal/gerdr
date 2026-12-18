@@ -1124,7 +1124,7 @@ impl crate::flow::view::View {
             send_back,
             elsewhere,
             rail: page.view.rail.clone(),
-            back: page.view.back.clone(),
+            back: page.view.back,
             review_code: false,
             files: Vec::new(),
         })

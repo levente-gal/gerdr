@@ -256,7 +256,13 @@ pub(super) fn feature_tab(project: &str, slug: &str, stage: Option<usize>) -> Fe
     };
     if let FeatureTab::Page(page) = &mut tab {
         add_files(page, &project.id, slug);
-        let _ = flow_link::with_view(|v| add_reviews(v, &project.id, slug, page));
+        let reviews = flow_link::with_view(|v| add_reviews(v, &project.id, slug, page));
+        if let Err(why) = reviews {
+            tracing::warn!(
+                "web: {}/{slug}: its file's line comments: {why}",
+                project.id
+            );
+        }
         page.now = crate::sys::clock::now_secs();
     }
     tab
