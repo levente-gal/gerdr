@@ -24,8 +24,7 @@ use std::{
 };
 
 use crate::{
-    feature::Feature,
-    flow::{Act, ClientKind, Held, Reply, Request, client::Conn, outcome::Outcome, view::View},
+    flow::{Act, ClientKind, Reply, Request, client::Conn, outcome::Outcome, view::View},
     projects::{home_setup::Ask, keeper::Kept, settings::ProjectSettings},
     sys::ipc::Stream,
 };
@@ -262,10 +261,7 @@ fn connect() -> Result<Link, String> {
             project: project.clone(),
         };
         match conn.call(&load, LOAD_TIME)? {
-            Reply::Loaded { features, .. } => {
-                let features = features.into_iter().map(|h| h.feature).collect();
-                view.features.all.insert(project.clone(), features);
-            }
+            Reply::Loaded { features, .. } => view.take_loaded(project, features),
             Reply::Error { why } => tracing::warn!("web: reading {project}: {why}"),
             other => tracing::warn!("web: reading {project} answered {other:?}"),
         }
@@ -336,33 +332,18 @@ fn subscribe(
 fn took(view: &mut View, reply: Reply) {
     match reply {
         Reply::Changed { held } => {
-            let Held { feature, .. } = *held;
-            let all = view
-                .features
-                .all
-                .entry(feature.project.clone())
-                .or_default();
-            match all.iter_mut().find(|f| f.slug == feature.slug) {
-                Some(here) => *here = feature,
-                None => all.push(feature),
+            if !view.take_record(*held) {
+                return;
             }
         }
         Reply::Gone { project, slug } => {
-            if let Some(all) = view.features.all.get_mut(&project) {
-                all.retain(|f: &Feature| f.slug != slug);
+            if !view.take_gone(&project, &slug) {
+                return;
             }
         }
+        // Its other parts show on the pages too: they look again.
         Reply::Mirror { mirror } => {
-            view.features.seen = mirror.seen.clone();
-            view.features.code_here = mirror.code_here.iter().cloned().collect();
-            let mut viewed = mirror.viewed.clone();
-            for f in viewed.values_mut().flatten() {
-                f.writer = (mirror.writers.iter())
-                    .find(|((p, s), _)| *p == f.project && *s == f.slug)
-                    .map(|(_, writer)| writer.clone());
-            }
-            view.features.viewed = viewed;
-            view.mirror = *mirror;
+            view.take_mirror(*mirror);
         }
         Reply::Probed {
             project,
@@ -617,6 +598,7 @@ pub(crate) fn chat_of(project: &str, pane: &str) -> Result<serde_json::Value, St
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{feature::Feature, flow::Held};
 
     #[test]
     fn only_what_a_web_client_does_is_forwarded() {
@@ -693,21 +675,24 @@ mod tests {
     #[test]
     fn the_view_follows_what_the_subscription_tells() {
         let mut view = View::default();
+        view.take_loaded("p", Vec::new());
         let feature = |slug: &str, title: &str| Feature {
             project: "p".into(),
             slug: slug.into(),
             title: title.into(),
             ..Default::default()
         };
-        let held = |f: Feature| Reply::Changed {
+        let held = |f: Feature, n: u64| Reply::Changed {
             held: Box::new(Held {
                 feature: f,
-                version: crate::flow::Version { boot: 1, n: 1 },
+                version: crate::flow::Version { boot: 1, n },
             }),
         };
-        took(&mut view, held(feature("a", "One")));
-        took(&mut view, held(feature("a", "Two")));
-        took(&mut view, held(feature("b", "Bee")));
+        took(&mut view, held(feature("a", "One"), 1));
+        took(&mut view, held(feature("a", "Two"), 3));
+        // Sent before the one held, it came late.
+        took(&mut view, held(feature("a", "Late"), 2));
+        took(&mut view, held(feature("b", "Bee"), 4));
         let titles: Vec<&str> = view.features.all["p"]
             .iter()
             .map(|f| f.title.as_str())
