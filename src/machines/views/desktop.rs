@@ -72,24 +72,18 @@ impl Gerdr {
 
     /// What the flow daemon views of other machines came as it mirrors it:
     /// the workspaces of those gone with no word close.
-    pub(crate) fn viewed_came(&mut self, mirror: &crate::features::Mirror) {
+    pub(crate) fn viewed_came(&mut self, mirror: crate::features::Mirror) {
         for (id, name) in &mirror.names {
             (self.machines.names)
                 .entry(id.clone())
                 .or_insert_with(|| name.clone());
         }
-        self.view.features.seen = mirror.seen.clone();
-        self.view.features.code_here = mirror.code_here.iter().cloned().collect();
-        let mut viewed = mirror.viewed.clone();
-        for f in viewed.values_mut().flatten() {
-            f.writer = (mirror.writers.iter())
-                .find(|((p, s), _)| *p == f.project && *s == f.slug)
-                .map(|(_, writer)| writer.clone());
-        }
-        if self.view.features.viewed == viewed {
+        let changed = self.view.take_mirror(mirror);
+        // The daemon's, with this desktop's own work beside it.
+        self.mirror_own_work();
+        if !changed {
             return;
         }
-        self.view.features.viewed = viewed;
         self.seen_folders_changed();
         self.prune();
         self.sync_feature_panel();

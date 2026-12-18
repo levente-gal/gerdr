@@ -20,22 +20,19 @@ impl Gerdr {
         if !self.flow_start() {
             return;
         }
-        let mut all = BTreeMap::new();
+        let mut read = BTreeSet::new();
         for (id, name) in ids {
             match self.flow_load(&id) {
-                Ok(features) => {
-                    all.insert(id, features);
-                }
+                Ok(held) => self.view.take_loaded(&id, held),
+                // What is here of it stays.
                 Err(why) => {
                     tracing::warn!("reading the features of {id}: {why}");
                     self.show_error(format!("Couldn't read the features of {name}: {why}"));
-                    if let Some(kept) = self.view.features.all.remove(&id) {
-                        all.insert(id, kept);
-                    }
                 }
             }
+            read.insert(id);
         }
-        self.view.features.all = all;
+        self.view.features.all.retain(|id, _| read.contains(id));
         self.flow_subscribe();
         self.flow_take_settings();
         match store::take_moved() {

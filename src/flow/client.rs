@@ -5,7 +5,6 @@
 mod desktop;
 
 use std::{
-    collections::HashMap,
     io::{BufRead, BufReader, Write},
     sync::{Mutex, PoisonError},
     time::{Duration, Instant},
@@ -13,9 +12,8 @@ use std::{
 
 use calloop::channel;
 
-use super::{Act, Display, Held, PROTOCOL, Reply, Request, Version};
+use super::{Act, Display, Held, PROTOCOL, Reply, Request};
 use crate::{
-    feature::Feature,
     projects::keeper::Kept,
     sys::ipc::Stream,
     ui::{menu::MenuAction, toast::Level},
@@ -272,8 +270,6 @@ pub struct Client {
     sub: Option<Stream>,
     /// Which subscription is the live one: a lost older one says nothing.
     sub_gen: u64,
-    /// The version each feature here was read or saved at.
-    versions: HashMap<(String, String), Version>,
     /// The toast for a daemon not running was shown, and nothing was saved since.
     told: bool,
     /// This desktop's display, told the daemon with each hello.

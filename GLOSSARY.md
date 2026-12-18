@@ -83,7 +83,7 @@ _Avoid_: bootstrap, init, scaffold.
 
 **Flow daemon**: `gerdr --flow`, one per user: the one writer of features' `feature.json` and of projects' files (ADR 0024). A gerdr loads features from it, changes them only by commands, and hears every change. It also runs the flow: its engine watches the stage agents and starts them, on a gerdr's commands and on its own. It links to other machines' flow daemons, and ends after 10 minutes with nothing to do. See ADRs 0013, 0014, 0015 and 0016.
 
-**Flow view**: what a client holds of the flow: the records, the mirror and the flow settings, as the flow daemon sends them (`flow::View`). A client reads it and changes it only by commands; the daemon's engine holds one too and keeps it current. See ADR 0016.
+**Flow view**: what a client holds of the flow: the records, the mirror and the flow settings, as the flow daemon sends them (`flow::View`). A client reads it and changes it only by commands; the daemon's engine holds one too and keeps it current. The view takes what the daemon sends itself (`View::take_record`, `take_gone`, `take_mirror`): one version rule for every client. See ADR 0016.
 _Avoid_: cache, snapshot, client engine.
 
 **Web view**: `gerdr --web` (`--phone` the same), the page a phone or a browser reaches over the tailnet. A flow view client of kind web: it says so in its hello, forwards only `Load`, `Subscribe`, `Command`, `DiffOf` and `Chat`, and is never asked to do what the flow says; what its commands ask of herdr or a desktop is done by the desktop running the project's flow or the daemon. Nothing of it reaches a desktop but through the daemon. Linked to the daemon only while a page asks. See ADR 0018.
