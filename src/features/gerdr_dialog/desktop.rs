@@ -214,7 +214,7 @@ impl Gerdr {
             names: vec![found.name],
         };
         let act = crate::flow::Act::LinkRepos { adds: vec![add] };
-        self.flow_act::<()>(project, slug, act);
+        self.flow_do(project, slug, act);
     }
 
     /// Let agents of feature `slug` read repository `key`'s main checkout:
@@ -456,7 +456,7 @@ impl Gerdr {
                     let act = crate::flow::Act::Starting {
                         act: starting::Act::Stop,
                     };
-                    self.flow_act::<()>(&dialog.project, &slug, act);
+                    self.flow_do(&dialog.project, &slug, act);
                 }
                 return;
             }
@@ -481,7 +481,7 @@ impl Gerdr {
                     picks,
                     title,
                 };
-                self.flow_act::<()>(&dialog.project, &slug, act);
+                self.flow_do(&dialog.project, &slug, act);
                 return;
             }
             DialogOutcome::Review {
@@ -501,7 +501,7 @@ impl Gerdr {
                     title,
                     reviewer,
                 };
-                self.flow_act::<()>(&project, "", act);
+                self.flow_do(&project, "", act);
                 return;
             }
         };

@@ -25,7 +25,7 @@ use std::{
 
 use crate::{
     feature::Feature,
-    flow::{Act, ClientKind, Held, Reply, Request, client::Conn, view::View},
+    flow::{Act, ClientKind, Held, Reply, Request, client::Conn, outcome::Outcome, view::View},
     projects::{home_setup::Ask, keeper::Kept, settings::ProjectSettings},
     sys::ipc::Stream,
 };
@@ -392,10 +392,13 @@ pub(crate) fn with_view<T>(read: impl FnOnce(&View) -> T) -> Result<T, String> {
     Ok(read(&view))
 }
 
-/// Have the flow do `act` to feature `slug` of `project`: what it answered.
+/// Have the flow do `act` to feature `slug` of `project`: what came of it.
 /// The records it changed are in the view before this returns.
-pub(crate) fn command(project: &str, slug: &str, act: Act) -> Result<Reply, String> {
-    let link = link()?;
+pub(crate) fn command(project: &str, slug: &str, act: Act) -> Outcome {
+    let link = match link() {
+        Ok(link) => link,
+        Err(why) => return Outcome::NotDone(why),
+    };
     let request = Request::Command {
         project: project.to_owned(),
         slug: slug.to_owned(),
@@ -408,12 +411,13 @@ pub(crate) fn command(project: &str, slug: &str, act: Act) -> Result<Reply, Stri
         Err(why) => {
             // The next request links again.
             link.lost.store(true, Ordering::Relaxed);
-            return Err(format!("The flow daemon didn't answer: {why}"));
+            return Outcome::NotDone(format!("The flow daemon didn't answer: {why}"));
         }
     };
-    if let Reply::Done { changed, .. } = &reply {
+    let outcome = Outcome::of(Ok(reply));
+    if let Outcome::Done(done) = &outcome {
         let mut view = link.view.lock().unwrap_or_else(PoisonError::into_inner);
-        for held in changed {
+        for held in &done.changed {
             took(
                 &mut view,
                 Reply::Changed {
@@ -422,7 +426,7 @@ pub(crate) fn command(project: &str, slug: &str, act: Act) -> Result<Reply, Stri
             );
         }
     }
-    Ok(reply)
+    outcome
 }
 
 /// Feature `slug`'s diff as the flow daemon reads it now
@@ -539,11 +543,8 @@ pub(crate) fn git(work: crate::git::work::Work) -> Result<crate::git::repos::Rep
 /// Do `ask` of the review comments the flow daemon keeps (ADR 0026): the
 /// review as it is now, or why not.
 pub(crate) fn review(ask: crate::git::repos::review::Ask) -> Result<crate::git::repos::review::Review, String> {
-    match asked(Request::Review { ask })? {
-        Reply::Done { value, .. } => serde_json::from_value(value).map_err(|e| e.to_string()),
-        Reply::Refused { why, .. } | Reply::Error { why } => Err(why),
-        other => Err(format!("The flow daemon answered {other:?}")),
-    }
+    let value = Outcome::of(asked(Request::Review { ask })).value()?;
+    serde_json::from_value(value).map_err(|e| e.to_string())
 }
 
 /// Do `ask` of project `project`'s run commands: what it answers.
@@ -552,22 +553,35 @@ pub(crate) fn run_commands(
     ask: crate::projects::run_commands::Ask,
 ) -> Result<serde_json::Value, String> {
     let project = project.to_owned();
-    match asked(Request::RunCommands { project, ask })? {
-        Reply::Done { value, .. } => Ok(value),
-        Reply::Refused { why, .. } | Reply::Error { why } => Err(why),
-        other => Err(format!("The flow daemon answered {other:?}")),
-    }
+    Outcome::of(asked(Request::RunCommands { project, ask })).value()
+}
+
+/// How project `project`'s run commands stand, or why that isn't known.
+pub(crate) fn run_standing(
+    project: &str,
+) -> Result<crate::projects::run_commands::RunStanding, String> {
+    let value = run_commands(project, crate::projects::run_commands::Ask::Standing)?;
+    serde_json::from_value(value).map_err(|e| e.to_string())
+}
+
+/// Command `only` of project `project` with the end of its console's
+/// output, or why that isn't known.
+pub(crate) fn run_console(
+    project: &str,
+    only: String,
+) -> Result<crate::projects::run_commands::RunConsole, String> {
+    let value = run_commands(
+        project,
+        crate::projects::run_commands::Ask::Console { only },
+    )?;
+    serde_json::from_value(value).map_err(|e| e.to_string())
 }
 
 /// Ask `ask` of gerdr's live hooks: how they stand after it, or why not.
 pub(crate) fn live_hooks(
     ask: crate::agents::integrations::live_hooks::Ask,
 ) -> Result<serde_json::Value, String> {
-    match asked(Request::LiveHooks { ask })? {
-        Reply::Done { value, .. } => Ok(value),
-        Reply::Refused { why, .. } | Reply::Error { why } => Err(why),
-        other => Err(format!("The flow daemon answered {other:?}")),
-    }
+    Outcome::of(asked(Request::LiveHooks { ask })).value()
 }
 
 /// Ask `ask` of project `project`'s home setup: done, or why not.
@@ -576,11 +590,7 @@ pub(crate) fn home_setup(project: &str, ask: Ask) -> Result<(), String> {
         project: project.to_owned(),
         ask,
     };
-    match asked(request)? {
-        Reply::Done { .. } => Ok(()),
-        Reply::Refused { why, .. } | Reply::Error { why } => Err(why),
-        other => Err(format!("The flow daemon answered {other:?}")),
-    }
+    Outcome::of(asked(request)).value().map(drop)
 }
 
 /// What agent pane `pane` of `project` says for its chat, as the flow

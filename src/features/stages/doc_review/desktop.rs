@@ -372,7 +372,7 @@ impl Gerdr {
         // The plan is approved already: what its suggestions come to is the
         // final plan.
         if doc.file == DocFile::Suggestions {
-            return self.flow_act::<()>(&doc.project, &doc.slug, crate::flow::Act::WriteFinalPlan);
+            return self.flow_do(&doc.project, &doc.slug, crate::flow::Act::WriteFinalPlan);
         }
         // A plan of conflicts approved: resolved as planned.
         if let DocFile::ConflictPlan(_) = doc.file {
@@ -469,7 +469,7 @@ impl Gerdr {
             return;
         }
         if file == DocFile::FixPlan {
-            return self.flow_act::<()>(
+            return self.flow_do(
                 project,
                 slug,
                 crate::flow::Act::FixPlanSendBack { comments },
@@ -477,7 +477,7 @@ impl Gerdr {
         }
         // The suggestions' notes go back to their reviewer.
         if file == DocFile::Suggestions {
-            return self.flow_act::<()>(project, slug, crate::flow::Act::AskReviewer);
+            return self.flow_do(project, slug, crate::flow::Act::AskReviewer);
         }
         if let DocFile::ConflictPlan(_) = file {
             return self.send_back_conflict_plan(project, slug, file, comments);
@@ -489,7 +489,7 @@ impl Gerdr {
         if waiting {
             self.doc_done(project, slug, file);
         }
-        self.flow_act::<()>(
+        self.flow_do(
             project,
             slug,
             crate::flow::Act::SendBack {
@@ -499,7 +499,7 @@ impl Gerdr {
         );
         let stage = file.stage();
         let act = crate::flow::Act::SentBackComments { stage, sent };
-        self.flow_act::<()>(project, slug, act);
+        self.flow_do(project, slug, act);
     }
 
     /// `file` of feature `slug` is approved or sent back: its comments

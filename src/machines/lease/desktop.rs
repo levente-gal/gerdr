@@ -100,7 +100,7 @@ impl Gerdr {
 
     /// Stop taking this feature over (the tasks panel).
     pub(crate) fn stop_take(&mut self, project: &str, slug: &str) {
-        self.flow_act::<()>(project, slug, crate::flow::Act::StopTake);
+        self.flow_do(project, slug, crate::flow::Act::StopTake);
     }
 
     /// The features the flow daemon takes over: by project and slug, where

@@ -20,7 +20,6 @@ use crate::{
         runner::{Failed, Failure, Pull, Verdict},
         work::Work,
     },
-    projects::run_commands::Ask,
 };
 
 /// What a stopped operation is called.
@@ -282,15 +281,12 @@ fn failed(failed: Failed) -> String {
 /// The run commands of repository `name` running now: started before a
 /// switch or pull, they still run what was there.
 fn running_in(id: &str, name: &str) -> Vec<Value> {
-    let Ok(standing) = flow_link::run_commands(id, Ask::Standing) else {
+    let Ok(standing) = flow_link::run_standing(id) else {
         return Vec::new();
     };
-    let all = standing["commands"].as_array().cloned().unwrap_or_default();
-    (all.into_iter())
-        .filter(|c| {
-            c["repo"] == name && matches!(c["state"].as_str(), Some("running" | "starting" | "elsewhere"))
-        })
-        .map(|c| json!({ "id": c["id"], "command": c["command"] }))
+    (standing.commands.into_iter())
+        .filter(|c| c.repo == name && c.shown_running())
+        .map(|c| json!({ "id": c.id, "command": c.command }))
         .collect()
 }
 

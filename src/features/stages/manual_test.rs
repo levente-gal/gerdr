@@ -468,6 +468,8 @@ pub enum ManualChange {
         patch: String,
         note: Option<String>,
     },
+    /// Take criterion `id`'s mark back: answers false, warning, when it
+    /// has none.
     Clear {
         id: String,
     },
@@ -704,7 +706,10 @@ impl crate::flow::engine::Engine {
             }
             ManualChange::Clear { id } => {
                 if !manual::clear(test, &id) {
-                    return Value::Null;
+                    // Cleared already, as another client may have: said, so
+                    // the press stops there.
+                    self.show_warning(format!("{id} has no mark to clear"));
+                    return json!(false);
                 }
                 (Value::Null, false)
             }

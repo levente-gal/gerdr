@@ -6,7 +6,7 @@ use crate::{Gerdr, projects::settings_panel::List, ui::menu::MenuAction};
 impl Gerdr {
     /// Have the flow daemon do `act` to feature `slug`'s sandbox.
     pub(crate) fn sandbox_act(&mut self, project: &str, slug: &str, act: SandboxAct) {
-        self.flow_act::<()>(
+        self.flow_do(
             project,
             slug,
             crate::flow::Act::SandboxRun {
@@ -188,7 +188,7 @@ impl Gerdr {
         let picks = (picks.iter())
             .map(|(line, on)| (line.repo.clone(), line.words.clone(), *on))
             .collect();
-        self.sandbox_change::<()>(project, slug, SandboxChange::Picked { picks });
+        let _: bool = self.sandbox_change(project, slug, SandboxChange::Picked { picks });
         self.sandbox_act(project, slug, SandboxAct::Start);
     }
 

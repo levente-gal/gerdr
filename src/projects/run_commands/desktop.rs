@@ -6,15 +6,9 @@
 use std::{path::Path, time::Instant};
 
 use calloop::timer::{TimeoutAction, Timer};
-use serde_json::Value;
 
-use super::{Ask, POLL, PROJECT_STOP_WAIT};
+use super::{Ask, CommandState, POLL, PROJECT_STOP_WAIT, RunNow};
 use crate::Gerdr;
-
-/// Whether a command, as `runs_standing` tells it, runs or is starting.
-pub(crate) fn up(command: &Value) -> bool {
-    command["state"] == "running" || command["state"] == "starting"
-}
 
 impl Gerdr {
     /// How the shown project's run commands stand, asked of the daemon and
@@ -22,7 +16,7 @@ impl Gerdr {
     pub(crate) fn runs_look(&mut self) {
         let id = (self.project.clone())
             .filter(|id| (self.projects.project(id)).is_some_and(|p| !p.workflow.run.is_empty()));
-        self.life.runs = id.and_then(|id| Some((id.clone(), self.flow_runs(&id, Ask::Standing)?)));
+        self.life.runs = id.and_then(|id| Some((id.clone(), self.flow_standing(&id)?)));
     }
 
     /// Whether workspace `w` is the "Run" workspace the daemon's consoles
@@ -49,13 +43,10 @@ impl Gerdr {
                 super::bound_id(p, ws, record)
             })
         });
-        let standing = self.flow_runs(&project, Ask::Standing)?;
-        let all = standing["commands"].as_array()?;
-        let booked = (all.iter().find(|c| c["pane"] == pane))
-            .and_then(|c| c["id"].as_str())
-            .map(str::to_owned);
+        let all = self.flow_standing(&project)?.commands;
+        let booked = (all.iter().find(|c| c.pane.as_deref() == Some(pane))).map(|c| c.id.clone());
         let id = booked.or(recorded)?;
-        let runs = (all.iter()).any(|c| c["id"] == id.as_str() && c["pane"] == pane && up(c));
+        let runs = (all.iter()).any(|c| c.id == id && c.pane.as_deref() == Some(pane) && c.up());
         Some((project, id, runs))
     }
 
@@ -64,9 +55,8 @@ impl Gerdr {
     pub(crate) fn run_command_of(&self, pane: &str) -> Option<String> {
         let (of, standing) = self.life.runs.as_ref()?;
         (self.project.as_deref() == Some(of.as_str())).then_some(())?;
-        let all = standing["commands"].as_array()?;
-        let command = all.iter().find(|c| c["pane"] == pane)?;
-        command["command"].as_str().map(str::to_owned)
+        let command = (standing.commands.iter()).find(|c| c.pane.as_deref() == Some(pane))?;
+        Some(command.command.clone())
     }
 
     /// The herdr panes of the shown project's commands: they come back from
@@ -75,11 +65,8 @@ impl Gerdr {
         let Some(project) = self.runs_project() else {
             return Vec::new();
         };
-        let standing = self.flow_runs(&project, Ask::Standing);
-        let all = standing.as_ref().and_then(|s| s["commands"].as_array());
-        (all.into_iter().flatten())
-            .filter_map(|c| c["pane"].as_str().map(str::to_owned))
-            .collect()
+        let all = self.flow_standing(&project).map(|s| s.commands);
+        (all.into_iter().flatten()).filter_map(|c| c.pane).collect()
     }
 
     /// Prefix S or A, or a pane bar's Stop or Restart, on a command's pane:
@@ -125,25 +112,19 @@ impl Gerdr {
     pub(crate) fn run_command_picked(&mut self, project: &str, id: &str) {
         let standing = (self.life.runs.as_ref())
             .filter(|(of, _)| of == project)
-            .and_then(|(_, v)| {
-                v["commands"]
-                    .as_array()?
-                    .iter()
-                    .find(|c| c["id"] == id)
-                    .cloned()
-            });
+            .and_then(|(_, s)| s.commands.iter().find(|c| c.id == id).cloned());
         let Some(command) = standing else {
             return self.show_warning("That command is gone: look again".into());
         };
-        if command["state"] == "elsewhere" {
+        if command.state == RunNow::Elsewhere {
             return self.show_notice(
                 "It runs in a terminal gerdr didn't start: gerdr can't show or stop it".into(),
             );
         }
-        if !up(&command) {
+        if !command.up() {
             return self.run_start(project, Some(id.to_owned()));
         }
-        let pane = command["pane"].as_str().unwrap_or_default();
+        let pane = command.pane.as_deref().unwrap_or_default();
         let found = (self.workspaces.iter().enumerate())
             .find_map(|(w, ws)| {
                 let t = (ws.tabs.iter())
@@ -215,10 +196,9 @@ impl Gerdr {
         let mut then = Some(then);
         let timer = Timer::from_duration(POLL);
         let inserted = self.loop_handle.insert_source(timer, move |_, _, gerdr| {
-            let standing = gerdr.flow_runs(&project, Ask::Standing);
-            let up = standing.as_ref().is_some_and(|s| {
-                !s["doing"].is_null() || (s["commands"].as_array().into_iter().flatten()).any(up)
-            });
+            let standing = gerdr.flow_standing(&project);
+            let up = (standing.as_ref())
+                .is_some_and(|s| s.doing.is_some() || s.commands.iter().any(CommandState::up));
             if up && Instant::now() < deadline {
                 return TimeoutAction::ToDuration(POLL);
             }

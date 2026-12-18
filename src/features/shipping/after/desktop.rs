@@ -46,7 +46,7 @@ impl Gerdr {
         heads: Vec<feature::KeptHead>,
     ) {
         let change = ShipChange::AfterRan { step, tabs, heads };
-        self.ship_change::<()>(project, slug, change);
+        let _: bool = self.ship_change(project, slug, change);
     }
 
     /// Say `text`, a success of shipping feature `slug`: with a Reopen

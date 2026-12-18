@@ -392,7 +392,7 @@ impl Gerdr {
             Then::TakeOver(project, slug) => self.take_feature_anyway(&project, &slug),
             Then::EndStarting { project, slug } => {
                 let act = crate::features::starting::Act::Stop;
-                self.flow_act::<()>(&project, &slug, crate::flow::Act::Starting { act });
+                self.flow_do(&project, &slug, crate::flow::Act::Starting { act });
             }
             Then::OpenSandboxLan(project, slug) => self.open_sandbox_lan(&project, &slug),
             Then::RaiseInotifyLimit => self.raise_inotify_limit(),
@@ -468,19 +468,19 @@ impl Gerdr {
             Then::ShipFeature { project, slug } => self.ship_feature(&project, &slug, None),
             Then::FileProposals(origin) => self.file_proposals(origin),
             Then::RetroFeature { project, slug } => {
-                self.flow_act::<()>(&project, &slug, crate::flow::Act::RetroFeature)
+                self.flow_do(&project, &slug, crate::flow::Act::RetroFeature)
             }
             Then::RunFeature(id) => self.run_feature(id),
             Then::StartRun(kind) => self.start_run_without_skills(kind),
             Then::StartRetro { project, slug } => {
-                self.flow_act::<()>(&project, &slug, crate::flow::Act::StartRetro { sent: None })
+                self.flow_do(&project, &slug, crate::flow::Act::StartRetro { sent: None })
             }
             Then::RetroAgain { project, slug } => self.retro_again(&project, &slug),
             Then::StartStage {
                 project,
                 slug,
                 stage,
-            } => self.flow_act::<()>(
+            } => self.flow_do(
                 &project,
                 &slug,
                 crate::flow::Act::Start {

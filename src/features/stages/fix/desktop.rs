@@ -13,7 +13,7 @@ impl Gerdr {
                 if let FixStart::Findings { .. } = start {
                     self.feature_save_review();
                 }
-                self.flow_act::<()>(project, slug, start.act());
+                self.flow_do(project, slug, start.act());
             }
         }
     }
@@ -32,7 +32,7 @@ impl Gerdr {
             fresh,
             picked: true,
         };
-        self.flow_act::<()>(project, slug, picked);
+        self.flow_do(project, slug, picked);
         self.start_fixes(project, slug, again);
     }
 

@@ -50,10 +50,13 @@ pub fn run(args: &[String]) -> i32 {
         return 1;
     };
     let answer = match ask.call(&request(project, slug, act), ASK_TIME) {
-        Ok(Reply::Done { value, .. }) => serde_json::from_value::<Result<Asked, String>>(value)
-            .unwrap_or_else(|err| Err(format!("gerdr answered what this one doesn't read: {err}"))),
-        Ok(Reply::Refused { why, .. } | Reply::Error { why }) => Err(why),
-        Ok(other) => Err(format!("gerdr answered {other:?}")),
+        Ok(reply) => super::outcome::Outcome::of(Ok(reply))
+            .value()
+            .and_then(|value| {
+                serde_json::from_value::<Result<Asked, String>>(value).unwrap_or_else(|err| {
+                    Err(format!("gerdr answered what this one doesn't read: {err}"))
+                })
+            }),
         Err(_) => Err(NOT_RUNNING.to_owned()),
     };
     match answer {

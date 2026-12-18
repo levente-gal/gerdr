@@ -240,7 +240,7 @@ pub(crate) fn keep(request: &Request) -> Result<Result<Kept, String>, String> {
 /// `wait` for them to end: on a connection of its own, for a thread that
 /// stops the project. Why not, if it couldn't be asked.
 pub(crate) fn stop_runs(project: &str, wait: Duration) -> Result<(), String> {
-    use crate::projects::run_commands::Ask;
+    use crate::projects::run_commands::{Ask, CommandState, RunStanding};
     let (mut conn, ours) = Conn::open(None).map_err(|e| e.to_string())?;
     ours?;
     let mut ask = |ask| {
@@ -248,23 +248,16 @@ pub(crate) fn stop_runs(project: &str, wait: Duration) -> Result<(), String> {
             project: project.to_owned(),
             ask,
         };
-        match conn
-            .call(&request, COMMAND_TIME)
-            .map_err(|e| e.to_string())?
-        {
-            Reply::Done { value, .. } => Ok(value),
-            Reply::Refused { why, .. } | Reply::Error { why } => Err(why),
-            other => Err(unexpected(&other)),
-        }
+        let reply = conn.call(&request, COMMAND_TIME).map_err(|e| e.to_string());
+        super::outcome::Outcome::of(reply).value()
     };
     ask(Ask::Stop { only: None })?;
     let deadline = std::time::Instant::now() + wait;
     while std::time::Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(200));
-        let standing = ask(Ask::Standing)?;
-        let up = (standing["commands"].as_array().into_iter().flatten())
-            .any(|c| c["state"] == "running" || c["state"] == "starting");
-        if !up && standing["doing"].is_null() {
+        let standing: RunStanding =
+            serde_json::from_value(ask(Ask::Standing)?).map_err(|e| e.to_string())?;
+        if !standing.commands.iter().any(CommandState::up) && standing.doing.is_none() {
             return Ok(());
         }
     }

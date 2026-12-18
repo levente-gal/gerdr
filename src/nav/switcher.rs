@@ -50,7 +50,11 @@ use crate::{
         launch::{self, Place},
         profile_import,
     },
-    projects::{Project, list::RowTops},
+    projects::{
+        Project,
+        list::RowTops,
+        run_commands::{CommandState, RunNow, RunStanding},
+    },
     sys::paths::tilde,
     text::fuzzy,
     ui::{
@@ -1153,31 +1157,28 @@ fn frecency_key(
 /// The run prompt's rows of project `project`'s run commands, as the flow
 /// daemon tells how they stand (`runs_standing`): one each, then a row to
 /// start those Start would, and one to stop those running.
-pub(crate) fn run_rows(project: &str, standing: &serde_json::Value) -> Vec<Item> {
-    let all = standing["commands"].as_array().cloned().unwrap_or_default();
-    let state = |c: &serde_json::Value| c["state"].as_str().unwrap_or_default().to_owned();
-    let up = |c: &serde_json::Value| matches!(&*state(c), "running" | "starting");
+pub(crate) fn run_rows(project: &str, standing: &RunStanding) -> Vec<Item> {
+    let all = &standing.commands;
     let mut items: Vec<Item> = (all.iter())
         .map(|c| {
-            let said = match &*state(c) {
-                "running" => "running".to_owned(),
-                "starting" => "starting".to_owned(),
-                "elsewhere" => "running in a terminal".to_owned(),
-                "ended" => format!("ended with code {}", c["code"]),
-                "stopped" => "stopped".to_owned(),
-                _ => "not started".to_owned(),
+            let said = match c.state {
+                RunNow::Running => "running".to_owned(),
+                RunNow::Starting => "starting".to_owned(),
+                RunNow::Elsewhere => "running in a terminal".to_owned(),
+                // An ended command has its code.
+                RunNow::Ended => format!("ended with code {}", c.code.unwrap_or_default()),
+                RunNow::Stopped => "stopped".to_owned(),
+                RunNow::Idle => "not started".to_owned(),
             };
-            let detail = format!("{} · {said}", c["repo"].as_str().unwrap_or_default());
+            let detail = format!("{} · {said}", c.repo);
             let target = Target::RunCommand {
                 project: project.to_owned(),
-                id: c["id"].as_str().unwrap_or_default().to_owned(),
+                id: c.id.clone(),
             };
-            let command = c["command"].as_str().unwrap_or_default();
-            Item::new(ItemIcon::Command, command, detail, target)
+            Item::new(ItemIcon::Command, &c.command, detail, target)
         })
         .collect();
-    let startable = |c: &&serde_json::Value| c["on"] == true && !up(c) && state(c) != "elsewhere";
-    if all.iter().any(|c| startable(&c)) {
+    if all.iter().any(|c| c.on && !c.shown_running()) {
         items.push(Item::new(
             ItemIcon::Command,
             "Start all run commands",
@@ -1188,7 +1189,7 @@ pub(crate) fn run_rows(project: &str, standing: &serde_json::Value) -> Vec<Item>
             },
         ));
     }
-    if all.iter().any(up) {
+    if all.iter().any(CommandState::up) {
         items.push(Item::new(
             ItemIcon::Command,
             "Stop all run commands",
@@ -1371,14 +1372,19 @@ pub(crate) struct SwitcherPopup;
 mod tests {
     #[test]
     fn the_run_prompt_offers_to_start_only_what_start_would() {
-        let standing = |states: &[(&str, bool)]| {
-            let commands: Vec<_> = (states.iter().enumerate())
-                .map(|(n, (state, on))| {
-                    serde_json::json!({"id": n.to_string(), "repo": "api", "command": "make",
-                        "on": on, "state": state, "code": 2})
+        let standing = |states: &[(RunNow, bool)]| RunStanding {
+            commands: (states.iter().enumerate())
+                .map(|(n, &(state, on))| CommandState {
+                    id: n.to_string(),
+                    repo: "api".into(),
+                    command: "make".into(),
+                    on,
+                    state,
+                    code: Some(2),
+                    pane: None,
                 })
-                .collect();
-            serde_json::json!({ "commands": commands })
+                .collect(),
+            ..Default::default()
         };
         let labels = |v| -> Vec<String> {
             let rows = run_rows("p", &v);
@@ -1387,7 +1393,7 @@ mod tests {
                 .collect()
         };
         assert_eq!(
-            labels(standing(&[("running", true), ("ended", true)])),
+            labels(standing(&[(RunNow::Running, true), (RunNow::Ended, true)])),
             [
                 "make api · running",
                 "make api · ended with code 2",
@@ -1397,7 +1403,10 @@ mod tests {
         );
         // Typed by hand, or turned off: Start all would start none.
         assert_eq!(
-            labels(standing(&[("elsewhere", true), ("idle", false)])),
+            labels(standing(&[
+                (RunNow::Elsewhere, true),
+                (RunNow::Idle, false)
+            ])),
             ["make api · running in a terminal", "make api · not started"]
         );
     }

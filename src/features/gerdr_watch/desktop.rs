@@ -239,7 +239,7 @@ impl Gerdr {
         self.view.load_criteria(project, slug);
         let key = (project.to_owned(), slug.to_owned());
         self.view.features.probes.entry(key).or_default().at = Some(Instant::now());
-        let () = self.flow_act(project, slug, crate::flow::Act::Probe { prs, fetch });
+        self.flow_do(project, slug, crate::flow::Act::Probe { prs, fetch });
     }
 
     /// A probe of feature `slug` of `project` came back: what it read shows.

@@ -19,6 +19,7 @@ pub mod client;
 pub mod engine;
 mod lines;
 mod live;
+pub(crate) mod outcome;
 pub mod sandbox_ask;
 pub mod spaces;
 pub mod view;
@@ -326,20 +327,11 @@ pub enum Act {
         only: Option<Vec<String>>,
     },
     SetUpAgain,
-    /// Its sandbox starts on machine `machine`: set it up there first if
-    /// it has to be. Answers whether the sandbox waits for that setup.
-    SandboxSetUpOn {
-        machine: String,
-    },
     RunVerify,
     Recheck,
     BackToVerify,
     LoadCriteria,
     StopChecks {
-        index: Option<usize>,
-    },
-    /// Answers whether any was running.
-    HaltChecks {
         index: Option<usize>,
     },
     RerunFailedChecks,
@@ -463,17 +455,6 @@ pub enum Act {
     },
     /// Make the feature's approved retro a new feature.
     RetroFeature,
-    /// Keep a new feature's record, its worktrees made: answers whether
-    /// it was kept. The one act for a slug not held yet.
-    Create {
-        new: Box<crate::features::gerdr_dialog::NewFeature>,
-    },
-    /// Projects linked (`made`) and repositories joined: answers the keys
-    /// joined and the ignore files changed.
-    Linked {
-        made: Vec<(crate::feature::Link, crate::feature::layout::Created)>,
-        repos: Vec<crate::feature::Repo>,
-    },
     /// Let the feature's agents read `repo`'s main checkout.
     AddContext {
         repo: crate::feature::ContextRepo,
@@ -591,11 +572,6 @@ pub enum Act {
     /// feature's record.
     Pr {
         change: Box<crate::features::pr::change::PrChange>,
-    },
-    /// Keep a new pull request review's record, made off the thread:
-    /// answers whether it was kept. Like `Create`, for a slug not held yet.
-    CreateReview {
-        feature: Box<crate::feature::Feature>,
     },
     /// A change the user makes to the feature's manual test.
     Manual {
@@ -1886,9 +1862,7 @@ impl Daemon {
         }
         let new = matches!(
             act,
-            Act::Create { .. }
-                | Act::CreateReview { .. }
-                | Act::MakeFeature { .. }
+            Act::MakeFeature { .. }
                 | Act::StartFromIssue { .. }
                 | Act::Starting { .. }
                 | Act::StartReview { .. }

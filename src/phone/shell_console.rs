@@ -5,36 +5,39 @@
 use std::ops::Range;
 
 use maud::{Markup, html};
-use serde_json::Value;
 
-use super::shell::{Place, post, state_word, text};
-use crate::panes::scrollback::{Style, parse_ansi};
+use super::shell::{Place, post, state_word};
+use crate::{
+    panes::scrollback::{Style, parse_ansi},
+    projects::run_commands::{RunConsole, RunNow},
+};
 
 /// The console tab of `place`, from what the flow daemon said of it.
-pub(super) fn tab(place: &Place, console: Result<Value, String>) -> Markup {
+pub(super) fn tab(place: &Place, console: Result<RunConsole, String>) -> Markup {
     let page = match console {
         Ok(page) => page,
         Err(why) => return html! { p.error { "Couldn't read the console: " (why) } },
     };
     let id = place.project.as_str();
-    let cid = text(&page["id"]);
-    let (word, class) = state_word(&page);
+    let c = &page.command;
+    let cid = c.id.as_str();
+    let (word, class) = state_word(c);
     html! {
         div.console-head {
-            span.repo.quiet { (text(&page["repo"])) }
-            code { (text(&page["command"])) }
+            span.repo.quiet { (c.repo) }
+            code { (c.command) }
             span class=(format!("state {class}")) { (word) }
-            @if page["state"] == "elsewhere" {
-            } @else if matches!(text(&page["state"]), "running" | "starting") {
+            @if c.state == RunNow::Elsewhere {
+            } @else if c.up() {
                 button type="button" data-on:click=(post(id, "stop", cid)) { "Stop" }
                 button type="button" data-on:click=(post(id, "restart", cid)) { "Restart" }
             } @else {
                 button type="button" data-on:click=(post(id, "start", cid)) { "Start" }
             }
         }
-        @if let Some(doing) = page["doing"].as_str() { p.quiet { (doing) } }
-        @if let Some(failed) = page["failed"].as_str() { p.error { (failed) } }
-        @match (page["text"].as_str(), page["gone"].as_str()) {
+        @if let Some(doing) = &page.doing { p.quiet { (doing) } }
+        @if let Some(failed) = &page.failed { p.error { (failed) } }
+        @match (&page.text, &page.gone) {
             (Some(output), _) => div.console { pre { (output_html(output)) } },
             (None, Some(why)) => p.quiet { (why) },
             (None, None) => p.quiet { "No output" },
@@ -148,13 +151,14 @@ mod tests {
     #[test]
     fn a_console_tab_shows_its_command_its_actions_and_why_there_is_no_output() {
         let place = Place { project: "p".into(), workspace: Some("w".into()), tab: None, ..Place::default() };
-        let page = serde_json::json!({ "id": "c1", "repo": "api", "command": "make <up>", "state": "running", "text": "hi\n" });
-        let html = tab(&place, Ok(page)).into_string();
+        let read = |v| serde_json::from_value::<RunConsole>(v).unwrap();
+        let page = serde_json::json!({ "id": "c1", "repo": "api", "command": "make <up>", "on": true, "state": "running", "text": "hi\n" });
+        let html = tab(&place, Ok(read(page))).into_string();
         assert!(html.contains("make &lt;up&gt;"), "{html}");
         assert!(html.contains("@post('/p/p/run?what=stop&amp;only=c1')"), "{html}");
         assert!(html.contains("<pre>hi\n</pre>"), "{html}");
-        let gone = serde_json::json!({ "id": "c1", "state": "idle", "gone": "It wasn't started yet" });
-        let html = tab(&place, Ok(gone)).into_string();
+        let gone = serde_json::json!({ "id": "c1", "repo": "api", "command": "make", "on": true, "state": "idle", "gone": "It wasn't started yet" });
+        let html = tab(&place, Ok(read(gone))).into_string();
         assert!(html.contains("It wasn't started yet") && html.contains("what=start"), "{html}");
         assert!(tab(&place, Err("down".into())).into_string().contains("Couldn't read the console: down"));
     }

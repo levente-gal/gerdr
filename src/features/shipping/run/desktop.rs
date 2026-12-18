@@ -5,7 +5,7 @@ use super::*;
 impl crate::Gerdr {
     /// Have the flow daemon run `run` for feature `slug`.
     pub(crate) fn ship_run(&mut self, project: &str, slug: &str, run: ShipRun) {
-        self.flow_act::<()>(
+        self.flow_do(
             project,
             slug,
             crate::flow::Act::ShipRun { run: Box::new(run) },

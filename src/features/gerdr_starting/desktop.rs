@@ -228,7 +228,7 @@ impl Gerdr {
             slug: slug.to_owned(),
         };
         match s.asks(act) {
-            None => self.flow_act::<()>(project, slug, crate::flow::Act::Starting { act }),
+            None => self.flow_do(project, slug, crate::flow::Act::Starting { act }),
             Some((title, body, go)) => self.ask(title, body, go, then),
         }
     }

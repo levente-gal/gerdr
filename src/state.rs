@@ -427,7 +427,7 @@ pub struct Life {
     /// How the shown project's run commands stood when the flow daemon was
     /// last asked, by project id: for the run prompt and the workspace
     /// card's restart. Asked again at each change the daemon tells.
-    pub runs: Option<(String, serde_json::Value)>,
+    pub runs: Option<(String, crate::projects::run_commands::RunStanding)>,
     /// The projects whose run commands this window asked the flow daemon to
     /// start, stop or restart, until the daemon is done: what fails is told.
     pub runs_asked: std::collections::BTreeSet<String>,
