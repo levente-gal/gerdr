@@ -21,7 +21,7 @@ impl Gerdr {
     }
 
     /// Project `project`'s features, read from disk again by the daemon.
-    pub(crate) fn flow_load(&mut self, project: &str) -> Result<Vec<Feature>, String> {
+    pub(crate) fn flow_load(&mut self, project: &str) -> Result<Vec<Held>, String> {
         let request = Request::Load {
             project: project.to_owned(),
         };
@@ -32,14 +32,7 @@ impl Gerdr {
                 moved,
             } => {
                 told(project, problems, moved);
-                Ok(features
-                    .into_iter()
-                    .map(|held| {
-                        let key = (held.feature.project.clone(), held.feature.slug.clone());
-                        self.flow.versions.insert(key, held.version);
-                        held.feature
-                    })
-                    .collect())
+                Ok(features)
             }
             Reply::Error { why } => Err(why),
             other => Err(unexpected(&other)),
@@ -109,9 +102,8 @@ impl Gerdr {
                     let texts = mirror.problems.get(source).cloned().unwrap_or_default();
                     crate::problems::set(source, texts);
                 }
-                self.viewed_came(&mirror);
-                self.desktop.pushed = *mirror;
-                self.mirror_own_work();
+                self.desktop.pushed = (*mirror).clone();
+                self.viewed_came(*mirror);
                 self.starts_came();
             }
             Push::Probed {
@@ -152,9 +144,7 @@ impl Gerdr {
             FileRead::Changed => {}
             FileRead::Added => {
                 match self.flow_load(id) {
-                    Ok(features) => {
-                        self.view.features.all.insert(id.to_owned(), features);
-                    }
+                    Ok(held) => self.view.take_loaded(id, held),
                     Err(why) => {
                         self.show_error(format!("Couldn't read the features of {id}: {why}"));
                     }
@@ -818,20 +808,8 @@ impl Gerdr {
     /// it is already the one here. `told`: what the user is told it changed.
     fn flow_take(&mut self, held: Held, told: Option<String>) {
         let key = (held.feature.project.clone(), held.feature.slug.clone());
-        if self.flow.versions.get(&key) == Some(&held.version) {
+        if !self.view.take_record(held) {
             return;
-        }
-        let Some(all) = self.view.features.all.get_mut(&key.0) else {
-            return;
-        };
-        self.flow.versions.insert(key.clone(), held.version);
-        let mut feature = held.feature;
-        match all.iter_mut().find(|f| f.slug == key.1) {
-            Some(here) => {
-                feature.keep_unsaved(here);
-                *here = feature;
-            }
-            None => all.push(feature),
         }
         if let Some(text) = told {
             self.show_warning(text);
@@ -856,10 +834,7 @@ impl Gerdr {
     /// moved, or its record went aside. What shows it here goes with it.
     fn flow_gone(&mut self, project: &str, slug: &str) {
         let key = (project.to_owned(), slug.to_owned());
-        self.flow.versions.remove(&key);
-        if let Some(all) = self.view.features.all.get_mut(project) {
-            all.retain(|f| f.slug != slug);
-        }
+        self.view.take_gone(project, slug);
         // Only the writer opens its sandbox to the network.
         self.desktop.sandbox_lan.remove(&key);
         self.seen_folders_changed();
@@ -1013,10 +988,7 @@ impl Gerdr {
                 LOAD_TIME,
             ) {
                 told(&project, problems, moved);
-                for held in features {
-                    let key = (held.feature.project, held.feature.slug);
-                    self.flow.versions.insert(key, held.version);
-                }
+                self.view.know_versions(features);
             }
         }
         self.flow_subscribe();
