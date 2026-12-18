@@ -4,8 +4,13 @@
 //! links to other machines are the flow daemon's alone (ADR 0016): a client
 //! only reads how a pane stands, from the mirror.
 
+use crate::ai_work::{SendKind, Via};
+use crate::chat::LineFor;
 use crate::feature::agents::StageRun;
 use crate::feature::run::Agent;
+use crate::features::stages::build::AGENT_QUIT;
+use crate::features::stages::tell::Told;
+use crate::flow::engine::Engine;
 use crate::flow::view::View;
 use crate::machines::work::{qualified, split_pane};
 use crate::panes::herdr::AgentStatus;
@@ -40,6 +45,14 @@ impl AgentPane {
         }
     }
 
+    /// How a line reaches it.
+    pub(crate) fn via(&self) -> Via {
+        match self {
+            Self::Here(_) => Via::Pane,
+            Self::There { .. } => Via::Machine,
+        }
+    }
+
     /// The id of the machine it is on, unless here.
     pub(crate) fn machine(&self) -> Option<&str> {
         match self {
@@ -53,6 +66,23 @@ impl StageRun {
     /// Where its agent's pane is, if it has one.
     pub(crate) fn agent_pane(&self) -> Option<AgentPane> {
         self.pane.as_deref().map(AgentPane::of)
+    }
+}
+
+impl Engine {
+    /// Type `told` to the agent in `pane`. Here, only if something still
+    /// runs there, a nudge aside (it reaches a fresh agent): a pane back at
+    /// its shell's prompt would run the line as a command. There, in the
+    /// machine's turn: a failure comes later, as a warning.
+    pub(crate) fn tell_agent_pane(&mut self, pane: &AgentPane, told: &Told) -> Result<(), String> {
+        let here = match pane {
+            AgentPane::There { .. } => return self.tell_machine_pane(&pane.kept(), told),
+            AgentPane::Here(here) => here,
+        };
+        if told.kind != SendKind::Nudge && !self.pane_runs(here)? {
+            return Err(AGENT_QUIT.into());
+        }
+        self.type_to_agent(here, &told.text, LineFor::Told(Box::new(told.clone())))
     }
 }
 

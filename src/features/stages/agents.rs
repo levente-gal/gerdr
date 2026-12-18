@@ -2123,8 +2123,8 @@ impl crate::flow::engine::Engine {
         let Some(level) = run.asked_effort.clone() else {
             return;
         };
-        let remote = crate::machines::work::split_pane(pane).is_some();
-        if !agent.effort_args(&level).is_empty() || remote {
+        let there = crate::flow::agent_pane::AgentPane::of(pane).machine().is_some();
+        if !agent.effort_args(&level).is_empty() || there {
             return;
         }
         let act = crate::chat::drive::Act::Effort(level);

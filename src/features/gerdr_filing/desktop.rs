@@ -295,7 +295,8 @@ impl Gerdr {
         then: crate::chat::LineFor,
     ) -> Result<(), String> {
         let there = self.view.pane_there(project, pane);
-        if !there || crate::machines::work::split_pane(pane).is_some() {
+        let here = crate::flow::agent_pane::AgentPane::of(pane).machine().is_none();
+        if !there || !here {
             return Err(crate::features::stages::build::TAB_GONE.into());
         }
         let herdr = self.session.herdr.as_mut().ok_or("herdr isn't connected")?;
