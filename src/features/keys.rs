@@ -1327,6 +1327,29 @@ pub(super) fn chain<'a>() -> &'a [Link<'a>] {
                         })
                     }
                 ),
+                // A fix round's next group, its agent full: as its ask.
+                row!(
+                    "Ctrl+Enter",
+                    "make a fix round's next fix group with a fresh agent, its agent being full",
+                    |t| {
+                        let on = t.focus == TabArea::Stages || (t.findings() && t.criteria > 0);
+                        let asking =
+                            fix_round_on(t.feature, t.stage).is_some_and(|r| r.asking.is_some());
+                        (on && asking)
+                            .then_some(TabKey::Out(PanelOutcome::FixGroup { fresh: true }))
+                    }
+                ),
+                row!(
+                    "Ctrl+Shift+Enter",
+                    "make it with the agent there, full as it is",
+                    |t| {
+                        let on = t.focus == TabArea::Stages || (t.findings() && t.criteria > 0);
+                        let asking =
+                            fix_round_on(t.feature, t.stage).is_some_and(|r| r.asking.is_some());
+                        (on && asking)
+                            .then_some(TabKey::Out(PanelOutcome::FixGroup { fresh: false }))
+                    }
+                ),
                 // The file's review has it too.
                 row!(
                     "Ctrl+Enter",
@@ -2213,6 +2236,8 @@ fn page_hints(f: &Footer, choices: AgentChoices) -> Vec<(String, String)> {
                     _ => String::new(),
                 };
                 h.extend(f.says("Ctrl+Enter", &make, is(TabKey::Out(O::MakeFixes))));
+                h.extend(f.said_key("Ctrl+Enter", |o| *o == O::FixGroup { fresh: true }));
+                h.extend(f.said_key("Ctrl+Shift+Enter", |o| *o == O::FixGroup { fresh: false }));
                 h.extend(f.said_key(START_OVER_KEY, |o| *o == O::DropFixPlan));
             }
             h.extend(f.said_key("Ctrl+Enter", |o| matches!(o, O::ApproveDoc(_))));

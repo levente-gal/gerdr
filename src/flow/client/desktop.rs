@@ -818,6 +818,7 @@ impl Gerdr {
         self.plan_doc_follows();
         self.feature_diff_stands(&key.0, &key.1);
         self.sync_feature_panel();
+        self.fix_group_ask_here();
     }
 
     /// Have the flow daemon connect machine `name` again.

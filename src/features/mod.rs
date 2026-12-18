@@ -314,6 +314,10 @@ pub struct Desktop {
     pub(crate) sandbox_pages: BTreeMap<(String, String), usize>,
     /// Sandboxes open to the network, for a phone (see `sandbox_lan`).
     pub(crate) sandbox_lan: BTreeMap<(String, String), crate::phone::sandbox_lan::LanOpen>,
+    /// The ask for who makes a fix group last popped up, by workspace,
+    /// project, slug and when it was asked: it pops up again only on the
+    /// next entry to its workspace (`Gerdr::fix_group_ask_here`).
+    pub(crate) fix_group_shown: Option<(usize, String, String, u64)>,
     /// Whether the patch watch's timer runs.
     pub(crate) watching: bool,
     /// What the flow daemon asked of this desktop, to do once the event
@@ -1570,6 +1574,11 @@ pub enum PanelOutcome {
     ReviewFixPlan,
     /// The user approved the fix plan: the agent makes the fixes.
     MakeFixes,
+    /// The next fix group of a round whose agent is full goes to a fresh
+    /// agent (`fresh`), or to the one there (`FixRound::asking`).
+    FixGroup {
+        fresh: bool,
+    },
     /// The fixes of the last round, over, go once more, unticked
     /// (`Gerdr::resend_fixes`).
     ResendFixes,

@@ -2895,6 +2895,9 @@ fn checks_failing_on_a_pull_request_go_to_build_from_its_card() {
         give_back: Default::default(),
         items: Vec::new(),
         done: 0,
+        groups: Vec::new(),
+        group: 0,
+        asking: None,
         ended: None,
         trail: Default::default(),
     });

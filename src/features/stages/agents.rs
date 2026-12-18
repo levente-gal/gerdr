@@ -91,6 +91,10 @@ pub enum GateKind {
     VerifyFailed,
     /// A fix plan waits to be read (any stage: the one that asked).
     FixPlan,
+    /// A fix round's agent is full with fix group `group` of `groups`, from
+    /// one, to make: the user says who makes it (any stage: the one that
+    /// asked).
+    FixAgentFull { group: u32, groups: u32 },
     /// AI review found `open` findings to decide (Fix or Dismiss), and
     /// `fix` the user wants fixed, not sent to Build yet (stage: AI
     /// review).
@@ -566,6 +570,13 @@ pub(crate) fn gate_of(
     }
     // A round open holds what its stage waited for.
     if let Some(round) = &f.fix_round {
+        if let Some(ask) = round.asking {
+            let kind = GateKind::FixAgentFull {
+                group: u32::try_from(ask.group + 1).unwrap_or(u32::MAX),
+                groups: u32::try_from(round.group_count()).unwrap_or(u32::MAX),
+            };
+            return Some((round.stage, ask.at, kind));
+        }
         if round.fixes_stopped() {
             let since = round.ready.unwrap_or(round.asked);
             return Some((round.stage, since, GateKind::FixesStopped));
@@ -1356,6 +1367,8 @@ pub(crate) fn vars(
         ("fixes.what", String::new()),
         ("fixes.section", String::new()),
         ("fixes.left", String::new()),
+        // The fix group sent, where the round has several: "2 of 3".
+        ("fixes.group", String::new()),
         // Fixes say which acceptance criteria they change: Manual test tries
         // those again.
         (
@@ -5255,6 +5268,9 @@ mod tests {
             give_back: Default::default(),
             items: Vec::new(),
             done: 0,
+            groups: Vec::new(),
+            group: 0,
+            asking: None,
             ended: None,
             trail: Default::default(),
         };

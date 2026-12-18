@@ -1097,6 +1097,9 @@ pub(super) fn card_rounds(feature: &Feature, stage: Stage, probe: Option<&Probe>
         give_back: Default::default(),
         items: Vec::new(),
         done: 0,
+        groups: Vec::new(),
+        group: 0,
+        asking: None,
         ended: None,
         trail: feature::fix_round::Trail {
             dropped,
@@ -1454,6 +1457,19 @@ fn fix_card(
         }
     }
     meta.extend(round.trail.context.map(|c| c.said()));
+    let short = crate::ai_work::context::short;
+    if let Some(plan) = round.trail.plan_context {
+        meta.push(format!("plan {}", short(plan.used)));
+    }
+    if round.group_count() > 1 {
+        meta.push(plural(round.group_count(), "fix group"));
+    }
+    let spent: Vec<u64> = (round.trail.groups.iter())
+        .filter_map(|g| g.used())
+        .collect();
+    if !spent.is_empty() {
+        meta.push(format!("{} tokens", short(spent.iter().sum())));
+    }
     // Verify's next run says whether the fixes did it.
     if let Some((n, passed)) = verify.and_then(|fix| fix.next) {
         let how = if passed { "passed" } else { "failed" };
@@ -1513,7 +1529,10 @@ fn fix_card(
         PanelOutcome::RoundDiff(n)
         | PanelOutcome::OpenRoundPlan(n)
         | PanelOutcome::FoldFixRound(n) => *n == round.n,
-        PanelOutcome::MakeFixes | PanelOutcome::AskFixPlan | PanelOutcome::DropFixPlan => is_open,
+        PanelOutcome::MakeFixes
+        | PanelOutcome::AskFixPlan
+        | PanelOutcome::DropFixPlan
+        | PanelOutcome::FixGroup { .. } => is_open,
         // Open, or over and the last: its plan.
         PanelOutcome::ReviewFixPlan => is_open || is_last,
         PanelOutcome::ResendFixes => is_last,
@@ -1541,6 +1560,7 @@ fn fix_card(
         fixes,
         running,
         changed,
+        groups: round.group_lines(),
         open: true,
         nested: false,
         buttons,
@@ -2261,6 +2281,7 @@ pub(super) fn draft_cards(
             fixes: Vec::new(),
             running: Vec::new(),
             changed: Vec::new(),
+            groups: Vec::new(),
             open: fix_round_open(Some(newest), draft.k, &state.fix_rounds_flipped),
             nested: false,
             buttons,

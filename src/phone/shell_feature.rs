@@ -149,6 +149,7 @@ fn page(p: &TabPage, at: &dyn Fn(Option<usize>) -> String, links: &Links) -> Mar
             @if elsewhere.is_none() { (stage_menu(p)) }
         }
         (waits(p, at))
+        @if let Some(ask) = web.and_then(|w| w.asks.as_ref()) { (feature_ask(ask)) }
         (stage_page(p, at, links))
         @if !others.is_empty() {
             h2 { (if on_page.is_empty() { "Agents" } else { "Other agents" }) " " span.count { (others.len()) } }
@@ -165,6 +166,27 @@ fn page(p: &TabPage, at: &dyn Fn(Option<usize>) -> String, links: &Links) -> Mar
             p.quiet.small { "No agent running for it here." }
         }
         (history(&p.history, p.now))
+    }
+}
+
+/// What the feature asks as its page opens, over it: its answers press as
+/// the page's buttons do. Esc or Later closes it for this question until the
+/// page is opened anew; the round's card keeps the same answers.
+fn feature_ask(ask: &crate::features::phone_page::WebAsk) -> Markup {
+    let shut = format!("$askshut = '{}'", ask.key);
+    html! {
+        div #feature-ask data-signals:askshut__ifmissing="''"
+            data-show=(format!("$askshut !== '{}'", ask.key)) {
+            div.ask role="dialog" aria-modal="true" aria-labelledby="feature-ask-title"
+                data-on:keydown__window=(format!("evt.key === 'Escape' && ({shut})")) {
+                h2 #feature-ask-title { (ask.title) }
+                p.ask-body { (ask.body) }
+                div.buttons {
+                    button type="button" data-on:click=(shut) { "Later" }
+                    @for b in ask.buttons.iter().rev() { (button(b, "")) }
+                }
+            }
+        }
     }
 }
 
@@ -652,6 +674,10 @@ fn section(x: &WebSection, links: &Links) -> Markup {
                         h3 { "Fixes " span.count { (made) " of " (r.fixes.len()) } }
                         (meter(made, r.fixes.len() as u64, ""))
                         (ticks(&r.fixes, &r.running))
+                    }
+                    @if !r.groups.is_empty() {
+                        h3 { "Fix groups" }
+                        ul.lines { @for g in &r.groups { li { (g) } } }
                     }
                     @if !r.changed.is_empty() {
                         h3 { "Changed" }
@@ -1219,6 +1245,7 @@ mod tests {
             back: None,
             review_code: false,
             files: Vec::new(),
+            asks: None,
         };
         TabPage::of(card, web)
     }

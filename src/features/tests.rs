@@ -459,6 +459,9 @@ fn manual_round(n: u32, ended: Option<u64>, from: Option<&str>) -> FixRound {
         give_back: Default::default(),
         items: vec!["Keep the title".into()],
         done: u32::from(ended.is_some()),
+        groups: Vec::new(),
+        group: 0,
+        asking: None,
         ended,
         trail,
     }

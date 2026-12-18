@@ -179,6 +179,8 @@ impl PanelOutcome {
             O::ReviewFixPlan => desk("review fix plan").during(),
             O::MakeFixes | O::MakeVerifyFixes => phone("make fixes", PRESS),
             O::ResendFixes => phone("send the fixes again", PRESS),
+            O::FixGroup { fresh: true } => phone("fresh agent", PRESS),
+            O::FixGroup { fresh: false } => phone("keep this agent", PRESS),
             O::OpenRoundPlan(_) => desk("open the round's plan"),
             O::RoundDiff(_) => desk("show what the fixes changed"),
             O::FoldFixRound(_) => desk(""),

@@ -178,6 +178,11 @@ pub(super) fn opens_fix_plan(feature: &Feature, stage: Stage) -> bool {
         || fix_round_on(feature, stage).is_some_and(|r| !r.before_fixing())
 }
 
+/// The buttons of a fix round whose agent is full before its next fix
+/// group, as its ask says them.
+pub(crate) const FRESH_AGENT: &str = "Fresh agent";
+pub(crate) const KEEP_AGENT: &str = "Keep this agent";
+
 /// The buttons of `round`, what Enter does first: what it waits for.
 fn fix_round_buttons(
     feature: &Feature,
@@ -213,6 +218,16 @@ fn fix_round_buttons(
             button("Ask again", ButtonStyle::Primary),
             PanelOutcome::AskFixPlan,
         )),
+        FixPhase::Fixing if round.asking.is_some() => {
+            out.push((
+                button(FRESH_AGENT, ButtonStyle::Primary),
+                PanelOutcome::FixGroup { fresh: true },
+            ));
+            out.push((
+                button(KEEP_AGENT, ButtonStyle::Plain),
+                PanelOutcome::FixGroup { fresh: false },
+            ));
+        }
         FixPhase::Fixing if round.stalled.is_some() => out.push((
             button("Make fixes again", ButtonStyle::Primary),
             PanelOutcome::MakeFixes,

@@ -97,6 +97,11 @@
 //! # the open Build agent should take it, as it knows the code. By default
 //! # 50000.
 //! same_below = 30000
+//! # How near, in percent, the Build agent's context may come to
+//! # fresh_above before a fix round between fix groups asks for a fresh
+//! # agent: 10 asks from 135000 with fresh_above 150000. 0 to 90. By
+//! # default 10.
+//! ask_within = 10
 //!
 //! [chat]
 //! # Tokens in an agent's context from which its chat's Send compacts the
@@ -253,6 +258,7 @@ pub fn terminal_from_text(text: &str) -> TerminalSettings {
 struct FixesConfig {
     fresh_above: Option<u64>,
     same_below: Option<u64>,
+    ask_within: Option<u64>,
 }
 
 /// Which agent the context of the Build agent suggests for fix rounds,
@@ -263,6 +269,9 @@ pub struct FixesSettings {
     pub fresh_above: u64,
     /// Tokens under which the open agent is better kept.
     pub same_below: u64,
+    /// Percent under `fresh_above` from which the agent counts as full
+    /// (`feature::fix_round::full`).
+    pub ask_within: u64,
 }
 
 impl Default for FixesSettings {
@@ -270,18 +279,28 @@ impl Default for FixesSettings {
         Self {
             fresh_above: 150_000,
             same_below: 50_000,
+            ask_within: 10,
         }
     }
 }
 
-/// The `[fixes]` settings `text` describes. What is wrong with them is
-/// `from_text`'s to say.
-pub fn fixes_from_text(text: &str) -> FixesSettings {
+/// The `[fixes]` settings `text` describes. An `ask_within` over 90 goes
+/// to `problems`, the default standing for it; what else is wrong with
+/// them is `from_text`'s to say.
+pub fn fixes_from_text(text: &str, problems: &mut Vec<String>) -> FixesSettings {
     let table = Config::read(text, &mut Vec::new()).fixes;
     let default = FixesSettings::default();
+    let ask_within = match table.ask_within {
+        Some(n) if n > 90 => {
+            problems.push(format!("[fixes] ask_within: {n} isn't from 0 to 90"));
+            None
+        }
+        n => n,
+    };
     FixesSettings {
         fresh_above: table.fresh_above.unwrap_or(default.fresh_above),
         same_below: table.same_below.unwrap_or(default.same_below),
+        ask_within: ask_within.unwrap_or(default.ask_within),
     }
 }
 
@@ -1091,7 +1110,7 @@ pub fn load() -> Settings {
     let (services, service_problems) = services_from_text(&text);
     problems.extend(service_problems);
     let terminal = terminal_from_text(&text);
-    let fixes = fixes_from_text(&text);
+    let fixes = fixes_from_text(&text, &mut problems);
     let chat = chat_from_text(&text);
     let notifications = notifications_from_text(&text);
     let sounds = sounds_from_text(&text);
@@ -1400,6 +1419,11 @@ const TEMPLATE: &str = "\
 # # the open Build agent should take it, as it knows the code. By default
 # # 50000.
 # same_below = 30000
+# # How near, in percent, the Build agent's context may come to
+# # fresh_above before a fix round between fix groups asks for a fresh
+# # agent: 10 asks from 135000 with fresh_above 150000. 0 to 90. By
+# # default 10.
+# ask_within = 10
 #
 # [chat]
 # # Tokens in an agent's context from which its chat's Send compacts the
@@ -1516,11 +1540,19 @@ mod tests {
         assert!(!services.patterns.is_error("ERROR DeprecationWarning"));
         assert!(!services.patterns.is_error("a 500 FATAL"));
         assert_eq!(
-            super::fixes_from_text(TEMPLATE),
+            super::fixes_from_text(TEMPLATE, &mut problems),
             super::FixesSettings::default()
         );
-        let set = super::fixes_from_text("[fixes]\nfresh_above = 90000\n");
+        let set = super::fixes_from_text("[fixes]\nfresh_above = 90000\n", &mut problems);
         assert_eq!((set.fresh_above, set.same_below), (90_000, 50_000));
+        assert_eq!(set.ask_within, 10);
+        let set = super::fixes_from_text("[fixes]\nask_within = 25\n", &mut problems);
+        assert_eq!(set.ask_within, 25);
+        assert!(problems.is_empty(), "{problems:?}");
+        let set = super::fixes_from_text("[fixes]\nask_within = 95\n", &mut problems);
+        assert_eq!(set.ask_within, 10);
+        assert_eq!(problems, ["[fixes] ask_within: 95 isn't from 0 to 90"]);
+        problems.clear();
         assert_eq!(
             super::chat_from_text(TEMPLATE),
             super::ChatSettings::default()
