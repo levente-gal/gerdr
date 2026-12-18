@@ -91,6 +91,40 @@ impl Feature {
             .filter(|d| d.step == ShipStep::PushBase)
             .map(|d| d.repo.clone())
             .collect();
+        // A review's pull requests (ADR 0032): its fixes on GitHub are its
+        // head now, its merges said.
+        let mut pulls_said = Vec::new();
+        for done in &ran.done {
+            let Some(pull) = self.pulls_mut().iter_mut().find(|p| p.repo == done.repo) else {
+                continue;
+            };
+            match (done.step, done.sha.as_deref()) {
+                (ShipStep::PushPr, Some(head)) => {
+                    let base = pull.base_ref.clone();
+                    pull.moved_to(head, &base);
+                    // GitHub has it now: no move to update to; its checks
+                    // are to read again.
+                    if let Some(remote) = pull.remote.as_mut() {
+                        head.clone_into(&mut remote.head_sha);
+                        remote.checks.clear();
+                    }
+                    pulls_said.push(format!(
+                        "pushed to {} at {}",
+                        pull.head_ref,
+                        pull.short_head()
+                    ));
+                }
+                (ShipStep::MergePr, _) => {
+                    pulls_said.push(format!("merged #{} into {}", pull.number, pull.base_ref));
+                }
+                _ => {}
+            }
+        }
+        for number in &ran.waiting {
+            pulls_said.push(format!(
+                "#{number} waits for its checks: Ship merges it once they pass"
+            ));
+        }
         for done in ran.done {
             self.ship_ran(done);
         }
@@ -111,12 +145,21 @@ impl Feature {
             }
         }
         if let Some(why) = failed {
+            if !pulls_said.is_empty() {
+                self.log(now, super::workspace::capitalized(&pulls_said.join("; ")));
+            }
             self.log(now, format!("Shipping stopped: {why}"));
             self.shipping.problem = Some(feature::ShipProblem {
                 at: now,
                 why: why.clone(),
             });
             return Shipped::Failed { why };
+        }
+        // Only a review's pull requests: what went to them says it all.
+        if n == 0 && pushed.is_empty() && bases.is_empty() && !pulls_said.is_empty() {
+            let text = format!("\u{201c}{title}\u{201d}: {}", pulls_said.join("; "));
+            self.log(now, super::workspace::capitalized(&pulls_said.join("; ")));
+            return Shipped::Opened { text, done: false };
         }
         if n == 0 && pushed.is_empty() && !bases.is_empty() {
             let text = format!(
@@ -129,10 +172,13 @@ impl Feature {
         if n == 0 && pushed.is_empty() {
             return Shipped::SquashOnly;
         }
-        let text = match n {
+        let mut text = match n {
             0 => format!("Pushed {} for \u{201c}{title}\u{201d}", pushed.join(", ")),
             _ => opened_text(&title, n - updated, updated),
         };
+        if !pulls_said.is_empty() {
+            text = format!("{text}; {}", pulls_said.join("; "));
+        }
         // Those pushed before stay pushed.
         for key in pushed {
             if !self.shipping.pushed.contains(&key) {
@@ -309,8 +355,9 @@ pub(super) fn ship_steps(
             _ => a.label(&branch, one),
         })
         .collect();
-    let removing = check.is_some_and(|c| ship::removable(feature, c));
-    steps.extend(ship_after_line(feature, removing, running));
+    // A review's Ship ends nothing: its Finish does (ADR 0032).
+    let removing = check.is_some_and(|c| ship::removable(feature, c)) && feature.pull().is_none();
+    steps.extend(ship_after_line(feature, removing, running).filter(|_| feature.pull().is_none()));
     let no_retro = removing && feature.ship_plan.remove_worktrees && retro_on;
     steps.extend(no_retro.then(|| NO_RETRO.to_owned()));
     let squashes = (asked.actions.iter()).any(|a| matches!(a, Action::Squash { .. }));

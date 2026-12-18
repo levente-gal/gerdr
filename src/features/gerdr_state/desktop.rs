@@ -440,7 +440,6 @@ impl Gerdr {
             | Done::ReviewAdded { .. }
             | Done::PrReview { .. }
             | Done::ReviewPosted { .. }
-            | Done::PrPushed { .. }
             | Done::Linked { .. } => tracing::warn!("a flow result came to a desktop"),
             Done::AiStats { scope, result } => self.ai_stats_read(scope, result),
             Done::AiWork(report) => self.ai_work_done(report),

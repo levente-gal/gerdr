@@ -56,7 +56,7 @@ fn card(page: &chrome::StagePage) -> (&CheckLine, Vec<&str>) {
 
 fn page_of(f: &Feature, stage: Stage) -> chrome::StagePage {
     let mut actions = page_actions(f, stage, RowCtx::default());
-    with_pull_actions(&mut actions, f, stage, RowCtx::default(), None);
+    with_pull_actions(&mut actions, f, stage, RowCtx::default());
     stage_page(f, stage, &PanelState::default(), &actions, 2_000)
 }
 
@@ -401,7 +401,7 @@ fn ship_submits_the_review() {
     );
     assert_eq!(submit_line(&f, with).as_deref(), Some("2 comments to post"));
     let mut actions = page_actions(&f, Stage::Ship, with);
-    with_pull_actions(&mut actions, &f, Stage::Ship, with, None);
+    with_pull_actions(&mut actions, &f, Stage::Ship, with);
     let labels: Vec<&str> = actions.iter().map(|(b, _)| b.label.as_str()).collect();
     for want in [
         "Comment\u{2026}",
@@ -486,7 +486,8 @@ fn its_own_repositories_ship_as_a_features_do() {
         ..Default::default()
     });
     assert!(on_head(&f, Some(&reading)));
-    // Fixes pushed first, its own shipped next, the review posted last.
+    // Ship runs what is ticked first, fixes not on GitHub yet too; the
+    // review is posted after.
     let own = RowCtx {
         on_head: true,
         ship_left: 2,
@@ -497,15 +498,9 @@ fn its_own_repositories_ship_as_a_features_do() {
         on_head: false,
         ..own
     };
-    assert_eq!(
-        page_enter(&f, Stage::Ship, moved),
-        Some(PanelOutcome::PushPr(None))
-    );
+    assert_eq!(page_enter(&f, Stage::Ship, moved), Some(PanelOutcome::Ship));
     assert_eq!(page_enter(&f, Stage::Ship, own), Some(PanelOutcome::Ship));
-    assert_eq!(
-        submit_line(&f, own).as_deref(),
-        Some("your repositories to ship")
-    );
+    assert_eq!(submit_line(&f, own).as_deref(), Some("2 steps to ship"));
     let blocked = RowCtx {
         ship_left: 0,
         ship_blocked: true,
@@ -526,14 +521,16 @@ fn its_own_repositories_ship_as_a_features_do() {
     // Its buttons: shipping, its summary written and edited, the review's
     // text apart.
     let mut actions = page_actions(&f, Stage::Ship, own);
-    with_pull_actions(&mut actions, &f, Stage::Ship, own, None);
+    with_pull_actions(&mut actions, &f, Stage::Ship, own);
     let has = |o: PanelOutcome| actions.iter().any(|(_, x)| *x == o);
     assert!(has(PanelOutcome::Ship));
+    // No finishing while a step ticked is left.
+    assert!(!has(PanelOutcome::FinishReview));
     assert!(has(PanelOutcome::WriteSummary));
     assert!(has(PanelOutcome::EditOwnSummary));
     assert!(has(PanelOutcome::EditSummary));
     let mut reviewed = page_actions(&at_ship(), Stage::Ship, own);
-    with_pull_actions(&mut reviewed, &at_ship(), Stage::Ship, own, None);
+    with_pull_actions(&mut reviewed, &at_ship(), Stage::Ship, own);
     assert!(
         !reviewed
             .iter()
@@ -547,8 +544,8 @@ fn its_own_repositories_ship_as_a_features_do() {
             .map(|k| k.outcome.clone())
     };
     assert_eq!(chord("Ctrl+Alt+E"), Some(PanelOutcome::EditOwnSummary));
-    // Ship… has its own key while Enter still pushes the fixes.
-    assert_eq!(chord("Ctrl+Alt+S"), Some(PanelOutcome::Ship));
+    // Enter is Ship: it has no other key.
+    assert_eq!(chord("Ctrl+Alt+S"), None);
     let all = ModifiersState {
         ctrl: true,
         alt: true,
@@ -576,17 +573,17 @@ fn its_own_repositories_ship_as_a_features_do() {
 }
 
 #[test]
-fn ones_own_is_pushed_then_finished() {
+fn ones_own_ships_then_finishes() {
     let mut f = at_ship();
     let Some(pull) = f.pulls_mut().first_mut() else {
         unreachable!()
     };
     pull.mine = true;
-    let moved = RowCtx::default();
-    assert_eq!(
-        page_enter(&f, Stage::Ship, moved),
-        Some(PanelOutcome::PushPr(None))
-    );
+    let moved = RowCtx {
+        ship_left: 1,
+        ..RowCtx::default()
+    };
+    assert_eq!(page_enter(&f, Stage::Ship, moved), Some(PanelOutcome::Ship));
     let head = RowCtx {
         on_head: true,
         ..RowCtx::default()
@@ -596,7 +593,7 @@ fn ones_own_is_pushed_then_finished() {
         Some(PanelOutcome::FinishReview)
     );
     let mut actions = page_actions(&f, Stage::Ship, head);
-    with_pull_actions(&mut actions, &f, Stage::Ship, head, None);
+    with_pull_actions(&mut actions, &f, Stage::Ship, head);
     let labels: Vec<&str> = actions.iter().map(|(b, _)| b.label.as_str()).collect();
     assert!(!labels.contains(&"Approve\u{2026}"), "{labels:?}");
     assert!(labels.contains(&"Comment\u{2026}"));
@@ -609,7 +606,7 @@ fn ones_own_is_pushed_then_finished() {
 }
 
 #[test]
-fn someone_elses_can_be_fixed_here_and_pushed() {
+fn someone_elses_can_be_fixed_here_and_shipped() {
     let mut f = at_ship();
     let head = RowCtx {
         on_head: true,
@@ -617,7 +614,7 @@ fn someone_elses_can_be_fixed_here_and_pushed() {
     };
     // Commented: the card offers to fix it here.
     let mut actions = page_actions(&f, Stage::AiReview, head);
-    with_pull_actions(&mut actions, &f, Stage::AiReview, head, None);
+    with_pull_actions(&mut actions, &f, Stage::AiReview, head);
     assert!(
         actions
             .iter()
@@ -634,26 +631,26 @@ fn someone_elses_can_be_fixed_here_and_pushed() {
     let (state, buttons) = card(&page);
     assert!(state.text.ends_with("fixing here"), "{}", state.text);
     assert_eq!(buttons, vec![COMMENT_INSTEAD, EDIT_PULLS, OPEN_PULL]);
-    // Fixed here: Ship pushes, then finishes without a review.
-    assert_eq!(
-        page_enter(&f, Stage::Ship, RowCtx::default()),
-        Some(PanelOutcome::PushPr(None))
-    );
+    // Fixed here: Ship pushes them, then it finishes without a review.
+    let left = RowCtx {
+        ship_left: 1,
+        ..RowCtx::default()
+    };
+    assert_eq!(page_enter(&f, Stage::Ship, left), Some(PanelOutcome::Ship));
     assert_eq!(
         page_enter(&f, Stage::Ship, head),
         Some(PanelOutcome::FinishReview)
     );
-    assert_eq!(
-        submit_line(&f, RowCtx::default()).as_deref(),
-        Some("fixes here not on GitHub: push them")
-    );
-    let mut actions = page_actions(&f, Stage::Ship, head);
-    with_pull_actions(&mut actions, &f, Stage::Ship, head, None);
+    assert_eq!(submit_line(&f, left).as_deref(), Some("1 step to ship"));
+    let mut actions = page_actions(&f, Stage::Ship, left);
+    with_pull_actions(&mut actions, &f, Stage::Ship, left);
     let labels: Vec<&str> = actions.iter().map(|(b, _)| b.label.as_str()).collect();
     assert!(
-        labels.contains(&"Push\u{2026}") && labels.contains(&"Approve\u{2026}"),
+        labels.contains(&"Ship\u{2026}") && labels.contains(&"Approve\u{2026}"),
         "{labels:?}"
     );
+    assert!(!labels.contains(&"Push\u{2026}"), "{labels:?}");
+    assert!(!labels.contains(&"Finish\u{2026}"), "{labels:?}");
 }
 
 fn feature_agents_gate(
@@ -673,7 +670,7 @@ fn a_review_ended_before_ship_closes_from_where_it_ended() {
     let close = |stage: Stage| {
         let page = page_of(&f, stage);
         let mut actions = page_actions(&f, stage, RowCtx::default());
-        with_pull_actions(&mut actions, &f, stage, RowCtx::default(), None);
+        with_pull_actions(&mut actions, &f, stage, RowCtx::default());
         let row = page.sections.iter().find_map(|s| match s {
             PageSection::ShipGroup(g) if g.head == "Afterwards" => g
                 .steps
@@ -720,35 +717,44 @@ fn each_pull_request_with_commits_here_has_its_push() {
     assert_eq!(numbers(Some(&reading)), vec![13]);
     // Not read yet: both may have commits to push, each by its own branch.
     assert_eq!(numbers(None), vec![12, 13]);
-    let page = page_of(&f, Stage::Ship);
-    let pushes: Vec<&str> = (page.sections.iter())
-        .filter_map(|s| match s {
-            PageSection::File { name, buttons, .. } => {
-                let mut held = buttons.iter().map(|i| &page.buttons[*i].label);
-                held.any(|l| l == PUSH).then_some(name.as_str())
-            }
-            _ => None,
-        })
-        .collect();
+    // Ship's check has a row for each: its fixes to push, and its merge.
+    let check = crate::feature::ship::ShipCheck {
+        pulls: vec![
+            pull_check(&f, "api", 12, false),
+            pull_check(&f, "web", 13, true),
+        ],
+        ..Default::default()
+    };
+    let probe = super::tests::probe(Some(check));
+    let rows = crate::features::ship_page::ship_rows(&f, Some(&probe));
+    let step = |repo: &str, step| ShipRow::Step {
+        repo: repo.into(),
+        step,
+    };
     assert_eq!(
-        pushes,
-        vec!["Pull request #12 \u{b7} api", "Pull request #13 \u{b7} web"]
-    );
-    let branch: Vec<&str> = (page.sections.iter())
-        .find_map(|s| match s {
-            PageSection::Lines { label, lines } if label == "Branch" => {
-                Some(lines.iter().map(|l| l.text.as_str()).collect())
-            }
-            _ => None,
-        })
-        .expect("the branch line");
-    assert_eq!(
-        branch,
+        rows,
         vec![
-            "#12 \u{b7} commits here not on fix yet",
-            "#13 \u{b7} commits here not on web-fix yet"
+            step("api", ShipStep::MergePr),
+            step("web", ShipStep::PushPr),
+            step("web", ShipStep::MergePr),
         ]
     );
+}
+
+/// Reviewed pull request `number` of `f`'s repository `key` as Ship's
+/// check finds it, its fixes made here when `ahead`.
+fn pull_check(f: &Feature, key: &str, number: u64, ahead: bool) -> crate::feature::ship::PullCheck {
+    let pull = f.pull_of(key).expect("its pull request");
+    crate::feature::ship::PullCheck {
+        key: key.into(),
+        number,
+        head_ref: pull.head_ref.clone(),
+        base_ref: pull.base_ref.clone(),
+        ahead,
+        open: true,
+        no_push: None,
+        no_merge: None,
+    }
 }
 
 #[test]
@@ -795,7 +801,7 @@ fn a_review_from_before_at_verify_goes_on_at_ai_review() {
 }
 
 #[test]
-fn a_web_client_posts_pushes_and_finishes_a_review_as_the_desktop_asks() {
+fn a_web_client_posts_and_finishes_a_review_as_the_desktop_asks() {
     use crate::feature::pr_submit::Event;
     let mut f = review();
     github(&mut f, "fff0000999", "MERGED");
@@ -819,10 +825,6 @@ fn a_web_client_posts_pushes_and_finishes_a_review_as_the_desktop_asks() {
     // Not at Ship yet: said why, as the desktop's warning.
     match press(&view, PanelOutcome::SubmitReview(Event::Approve)) {
         Press::Refused(why) => assert!(why.contains("first"), "{why}"),
-        other => panic!("{other:?}"),
-    }
-    match press(&view, PanelOutcome::PushPr(None)) {
-        Press::Refused(why) => assert_eq!(why, "Nothing fixed here to push"),
         other => panic!("{other:?}"),
     }
     // An open one isn't finished.

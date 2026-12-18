@@ -681,12 +681,6 @@ pub(crate) enum Done {
         slug: String,
         results: Vec<(String, u64, feature::pr::Access)>,
     },
-    /// The user's own pull request's commits were pushed, or not: the head.
-    PrPushed {
-        project: String,
-        slug: String,
-        results: Vec<(String, u64, Result<String, String>)>,
-    },
     /// A pull request's failed runs were asked to run again on GitHub:
     /// how many went, and why the others didn't.
     CiRerun {
@@ -1695,9 +1689,6 @@ pub enum PanelOutcome {
     /// A pull request's review: submit it to GitHub as this, after asking
     /// (see `pr_post`).
     SubmitReview(feature::pr_submit::Event),
-    /// The user's own pull request's review: push its commits, after asking;
-    /// only the pull request of this repository (`PullRef::repo`), when given.
-    PushPr(Option<String>),
     /// Someone else's pull request's review: fix it here, after asking, or
     /// comment on it again (see `pr_post::toggle_fix_here`).
     FixHere,

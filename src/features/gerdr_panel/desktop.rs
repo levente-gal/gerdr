@@ -297,8 +297,8 @@ impl Gerdr {
         {
             return Some(outcome);
         }
-        // A review's own repositories ship as a feature's (ADR 0032).
-        if at_ship && (!reviews || feature.ships_own()) {
+        // A review ships as a feature does, by Ship's keys too (ADR 0032).
+        if at_ship {
             let repo = ship_row_repo(on, &ships);
             let ship = keys::ShipCtx::new(&feature, ctx, probe, repo.as_deref());
             if let Some(outcome) = crate::ui::key_table::press(keys::SHIP_KEYS, &ship, mods, sym) {
@@ -594,7 +594,7 @@ impl Gerdr {
             }
             PanelOutcome::OpenPr(url) => self.open_feature_page(&project, &slug, url),
             PanelOutcome::OpenRepos(key) => self.open_feature_repos(&project, &slug, &key),
-            PanelOutcome::SubmitReview(_) | PanelOutcome::PushPr(_) => {
+            PanelOutcome::SubmitReview(_) => {
                 self.press_planned(&project, &slug, &outcome, "");
             }
             PanelOutcome::FixHere => self.toggle_fix_here(&project, &slug),

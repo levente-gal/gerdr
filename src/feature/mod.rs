@@ -523,6 +523,8 @@ impl ShipDone {
             ShipStep::OpenPr => "opened a pull request".to_owned(),
             ShipStep::Merge => format!("squashed into {base}"),
             ShipStep::PushBase => format!("pushed {base}"),
+            ShipStep::PushPr => "pushed to its pull request's branch".to_owned(),
+            ShipStep::MergePr => format!("merged its pull request into {base}"),
         }
     }
 }
@@ -591,6 +593,11 @@ pub enum ShipStep {
     PushBranch,
     Merge,
     PushBase,
+    /// Push a reviewed pull request's fixes made here to its branch on
+    /// GitHub: a review's (ADR 0032). No undo: its branch is the author's.
+    PushPr,
+    /// Merge a reviewed pull request on GitHub: a review's (ADR 0032).
+    MergePr,
 }
 
 /// What a repository does when its feature ships. Every route's ticks are
@@ -609,6 +616,10 @@ pub struct RepoPlan {
     pub merge: bool,
     /// Push the base to origin after: needs `merge`.
     pub push_base: bool,
+    /// A reviewed pull request's repository: merge it on GitHub (its push
+    /// is `push`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub merge_pr: bool,
 }
 
 impl RepoPlan {
@@ -621,6 +632,7 @@ impl RepoPlan {
             push_branch: false,
             merge: true,
             push_base: false,
+            merge_pr: false,
         }
     }
 
@@ -632,6 +644,8 @@ impl RepoPlan {
             ShipStep::PushBranch => self.push_branch,
             ShipStep::Merge => self.merge,
             ShipStep::PushBase => self.merge && self.push_base,
+            ShipStep::PushPr => self.push,
+            ShipStep::MergePr => self.merge_pr,
         }
     }
 
@@ -664,6 +678,8 @@ impl RepoPlan {
                     self.merge = true;
                 }
             }
+            ShipStep::PushPr => self.push = on,
+            ShipStep::MergePr => self.merge_pr = on,
         }
     }
 
@@ -1776,6 +1792,7 @@ impl Feature {
                 self.shipping.squash_shas.remove(repo);
             }
             ShipStep::PushBase => self.shipping.push_base.retain(|r| r != repo),
+            ShipStep::PushPr | ShipStep::MergePr => {}
         }
     }
 

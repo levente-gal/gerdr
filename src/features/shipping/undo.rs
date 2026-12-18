@@ -19,6 +19,8 @@ fn question(repo: &str, step: ShipStep) -> String {
         ShipStep::OpenPr => format!("Close the pull request of {repo}?"),
         ShipStep::Merge => format!("Undo the squash of {repo}?"),
         ShipStep::PushBase => format!("Undo the push of {repo}'s base?"),
+        // Never offered (`ship::undo_of`): what went to GitHub stays.
+        ShipStep::PushPr | ShipStep::MergePr => format!("Undo what went to {repo}'s pull request?"),
     }
 }
 

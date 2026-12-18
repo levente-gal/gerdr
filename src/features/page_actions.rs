@@ -896,6 +896,7 @@ fn writers_page_actions(
                     ShipStep::OpenPr => "pull request",
                     ShipStep::Merge => "merge",
                     ShipStep::PushBase => "base push",
+                    ShipStep::PushPr | ShipStep::MergePr => "pull request push",
                 };
                 let label = match feature.many_repos() {
                     true => format!("Undo {what} in {}\u{2026}", done.repo),

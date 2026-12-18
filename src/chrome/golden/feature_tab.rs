@@ -1262,16 +1262,27 @@ pub(super) fn feature_tab_ship_finish() -> crate::chrome::FeatureTabView {
 }
 
 /// A pull request's review at Ship with a repository of its own: what the
-/// review posts, then "Your changes", aft-backend to push under the pull
-/// request's branch and to open its own pull request (ADR 0032).
+/// review posts, then what Ship runs: its fixes pushed to the pull request's
+/// branch and its merge on GitHub, ticked, waiting on its checks; then "Your
+/// changes", aft-backend to push under the pull request's branch and to open
+/// its own pull request (ADR 0032).
 pub(super) fn feature_tab_ship_review_own() -> crate::chrome::FeatureTabView {
     use crate::chrome::{ButtonStyle, CheckTone, NodeMark, PageButton, PageSection, StagePage};
     use crate::feature::Stage;
     let mut view = feature_tab();
-    at_stage(&mut view, 8, NodeMark::Current, "your repositories to ship");
+    at_stage(&mut view, 8, NodeMark::Current, "4 steps to ship");
     let button = |label: &str, style| PageButton {
         label: label.into(),
         style,
+    };
+    let caption = |head: &str, steps| crate::chrome::ShipGroup {
+        head: head.into(),
+        caption: true,
+        card: None,
+        route: None,
+        note: None,
+        steps,
+        selected: None,
     };
     view.page = StagePage {
         primary: None,
@@ -1298,17 +1309,38 @@ pub(super) fn feature_tab_ship_review_own() -> crate::chrome::FeatureTabView {
                 groups: vec![(String::new(), vec![1, 2, 3, 4])],
             },
             PageSection::Lines {
-                label: "Your changes".into(),
+                label: "Ship check".into(),
                 lines: vec![tab_line("Ready to ship", CheckTone::Ready)],
             },
+            PageSection::ShipGroup(caption(
+                "Pull requests",
+                vec![
+                    ship_row(
+                        0,
+                        "Push the fixes of #516 to tideform-confidence-bands",
+                        None,
+                        true,
+                    ),
+                    ship_row(
+                        1,
+                        "Merge #516 into dev on GitHub",
+                        Some((
+                            "After the push: its checks run again first if GitHub asks for them",
+                            false,
+                        )),
+                        true,
+                    ),
+                ],
+            )),
+            PageSection::ShipGroup(caption("Your changes", Vec::new())),
             PageSection::ShipGroup(ship_group(
                 "aft-backend \u{b7} 2 commits \u{b7} +38 \u{2212}112 \u{b7} into dev",
                 0,
-                0,
+                2,
                 None,
                 vec![
-                    ship_row(1, "Push tideform-confidence-bands to origin", None, false),
-                    ship_row(2, "Open a pull request into dev", None, false),
+                    ship_row(3, "Push tideform-confidence-bands to origin", None, true),
+                    ship_row(4, "Open a pull request into dev", None, true),
                 ],
             )),
         ],

@@ -300,12 +300,12 @@ pub(super) fn stage_page(
                 // Its CI is its Verify: how GitHub's checks stand, above what goes.
                 sections.extend(ci_sections(feature, state.ctx, actions));
                 sections.extend(submit_sections(feature, state, actions, now));
-                // Its own repositories ship as a feature's do (ADR 0032).
-                if feature.ships_own() {
-                    sections.extend(ship_head(feature, state, actions, now, OWN_CHANGES));
-                    let (cards, rest) = ship_tail(feature, state, actions, now);
-                    sections.extend(cards.into_iter().chain(rest));
-                }
+                // Ship pushes its fixes and merges its pull requests as
+                // ticked, its own repositories shipping as a feature's do
+                // (ADR 0032).
+                sections.extend(ship_head(feature, state, actions, now, "Ship check"));
+                let (cards, rest) = ship_tail(feature, state, actions, now);
+                sections.extend(cards.into_iter().chain(rest));
                 sections.extend(shipped_after_group(feature, actions, now));
             }
             Stage::Ship => {
@@ -1119,7 +1119,7 @@ pub(super) fn tab_view(
                 state.place.as_deref(),
                 state.fix_place.as_deref(),
             ));
-            with_pull_actions(&mut actions, feature, stage, state.ctx, state.probe);
+            with_pull_actions(&mut actions, feature, stage, state.ctx);
             actions.extend(editing_actions(panel.note.is_some()));
             stage_page(feature, stage, state, &actions, now)
         }
@@ -1484,10 +1484,6 @@ fn ship_tail(
     }
     (cards, rest)
 }
-
-/// What a pull request's review's own repositories' part of Ship's page is
-/// titled (ADR 0032).
-const OWN_CHANGES: &str = "Your changes";
 
 /// The buttons of Ship's recap: its summary written again, or by hand; a
 /// pull request's `review` has its own text under Submit, its summary being

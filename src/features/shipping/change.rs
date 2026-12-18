@@ -79,8 +79,6 @@ pub enum ShipChange {
         manual: bool,
         posted: Posted,
     },
-    /// Pull requests by repository moved to these heads: answers what to say.
-    PrPushed { heads: Vec<(String, String)> },
     /// Fix the pull requests here (their branches' repositories by key),
     /// or comment again: answers what to say, whether AI review opened
     /// again and whether it goes on.
@@ -314,24 +312,6 @@ impl crate::flow::engine::Engine {
                 f.log(now, text.clone());
                 f.shipping.reviews.push(posted);
                 json!(text)
-            }
-            ShipChange::PrPushed { heads } => {
-                let mut done = Vec::new();
-                for (key, head) in heads {
-                    let Some(pull) = f.pulls_mut().iter_mut().find(|p| p.repo == key) else {
-                        continue;
-                    };
-                    let base = pull.base_ref.clone();
-                    pull.moved_to(&head, &base);
-                    let text = format!("Pushed to {} at {}", pull.head_ref, pull.short_head());
-                    f.log(now, text.clone());
-                    done.push(text);
-                }
-                let out = json!(done);
-                if done.is_empty() {
-                    return out;
-                }
-                out
             }
             ShipChange::FixHere { head_repos } => {
                 let on = head_repos.is_some();

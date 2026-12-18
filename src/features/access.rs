@@ -57,11 +57,14 @@ impl crate::flow::engine::Engine {
         repo: &str,
     ) -> Option<&mut feature::RepoPlan> {
         let key = (project.to_owned(), slug.to_owned());
-        let default = (self.view.features.probes.get(&key))
+        let check = (self.view.features.probes.get(&key))
             .and_then(|p| p.last.as_ref())
-            .and_then(|p| p.ship.as_ref())
-            .and_then(|c| c.repos.iter().find(|r| r.key == repo))?
-            .plan();
+            .and_then(|p| p.ship.as_ref())?;
+        // A review's pull request's ticks go with its repository too.
+        let default = match check.repos.iter().find(|r| r.key == repo) {
+            Some(r) => r.plan(),
+            None => check.pulls.iter().find(|p| p.key == repo)?.plan(),
+        };
         let feature = self.feature_mut(project, slug)?;
         let plans = &mut feature.ship_plan.repos;
         Some(plans.entry(repo.to_owned()).or_insert(default))

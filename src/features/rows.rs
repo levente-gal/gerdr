@@ -1782,7 +1782,6 @@ pub(super) fn stage_button(feature: &Feature, stage: Stage, ctx: RowCtx) -> Opti
         PanelOutcome::Finish => Some("Finish\u{2026}"),
         PanelOutcome::UpdatePrHead => Some(UPDATE_HEAD),
         PanelOutcome::SubmitReview(event) => Some(event.label()),
-        PanelOutcome::PushPr(_) => Some("Push\u{2026}"),
         PanelOutcome::OpenPr(_) => Some("Open checks"),
         PanelOutcome::FinishReview => Some("Finish\u{2026}"),
         PanelOutcome::Untick(_) => Some("Reopen"),

@@ -22,6 +22,11 @@
 //! - nothing: it stays as it is. With no step ticked anywhere, the feature
 //!   finishes without shipping, once the user says so.
 //!
+//! A pull request's review ships the same way (ADR 0032): each pull request
+//! it reviews has its fixes pushed to its branch first, its own
+//! repositories go as above, and the pull requests ticked to merge merge on
+//! GitHub last (`PullCheck`).
+//!
 //! Runs git and gh: call it off the UI thread (checklist D3).
 
 use std::{
@@ -63,6 +68,20 @@ pub enum Action {
     Squash { repo: String, base: String },
     /// Push `base` of `repo` to origin, once squashed.
     PushBase { repo: String, base: String },
+    /// Push the fixes made in `repo` to reviewed pull request `number`'s
+    /// branch `head_ref` on GitHub (ADR 0032): first of all.
+    PushPr {
+        repo: String,
+        number: u64,
+        head_ref: String,
+    },
+    /// Merge reviewed pull request `number` of `repo` into `base` on GitHub:
+    /// last of all, once the rest went.
+    MergePr {
+        repo: String,
+        number: u64,
+        base: String,
+    },
 }
 
 impl Action {
@@ -93,6 +112,12 @@ impl Action {
             Self::PushBase { repo, base } => {
                 format!("Push {base}{} to origin", named("of", repo))
             }
+            Self::PushPr {
+                number, head_ref, ..
+            } => format!("Push the fixes of #{number} to {head_ref}"),
+            Self::MergePr { number, base, .. } => {
+                format!("Merge #{number} into {base} on GitHub")
+            }
         }
     }
 }
@@ -105,6 +130,9 @@ pub struct ShipCheck {
     pub blockers: Vec<String>,
     /// The repositories it can ship: those with commits, not merged yet.
     pub repos: Vec<RepoCheck>,
+    /// A pull request's review: the pull requests it reviews (ADR 0032).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pulls: Vec<PullCheck>,
     /// What is worth knowing but stops nothing ("aft-backend has no
     /// commits: left out").
     pub notes: Vec<String>,
@@ -166,6 +194,7 @@ impl RepoCheck {
                 self.no_origin.as_deref()
             }
             ShipStep::Merge => self.no_merge.as_deref(),
+            ShipStep::PushPr | ShipStep::MergePr => None,
         }
     }
 
@@ -174,6 +203,57 @@ impl RepoCheck {
     pub fn pulls_base(&self) -> bool {
         (self.no_merge.as_deref()).is_some_and(|why| why.ends_with(&pull_first(&self.base)))
     }
+}
+
+/// A pull request a review reviews, as `ShipCheck` found it: what its Push
+/// and Merge ticks can do (ADR 0032).
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PullCheck {
+    /// Its repository's `Repo::key`.
+    pub key: String,
+    pub number: u64,
+    /// Its branch on GitHub, and the branch it merges into.
+    pub head_ref: String,
+    pub base_ref: String,
+    /// Its fixes made here: commits its branch on GitHub lacks.
+    pub ahead: bool,
+    /// It is open on GitHub, and wasn't merged from here.
+    pub open: bool,
+    /// Why its fixes can't be pushed, if so.
+    pub no_push: Option<String>,
+    /// Why it can't be merged, if so.
+    pub no_merge: Option<String>,
+}
+
+impl PullCheck {
+    /// What it does until a tick says otherwise: its fixes pushed, not
+    /// merged.
+    pub fn plan(&self) -> RepoPlan {
+        RepoPlan::new(Route::Pr)
+    }
+
+    /// Whether `step`, one of `ShipStep::PushPr` and `ShipStep::MergePr`, is
+    /// there to run: fixes to push, an open pull request to merge.
+    pub fn offers(&self, step: ShipStep) -> bool {
+        match step {
+            ShipStep::PushPr => self.ahead,
+            ShipStep::MergePr => self.open,
+            _ => false,
+        }
+    }
+
+    /// Why `step` can't run, if so.
+    pub fn why_not(&self, step: ShipStep) -> Option<&str> {
+        match step {
+            ShipStep::PushPr => self.no_push.as_deref(),
+            _ => self.no_merge.as_deref(),
+        }
+    }
+}
+
+/// What reviewed pull request `pull` of `feature` does, by the page's ticks.
+pub fn pull_plan(feature: &Feature, pull: &PullCheck) -> RepoPlan {
+    (feature.ship_plan.repos.get(&pull.key).cloned()).unwrap_or_else(|| pull.plan())
 }
 
 /// How the squash's blocker ends when `base` lacks what origin's has.
@@ -255,7 +335,7 @@ pub fn step_done(feature: &Feature, repo: &RepoCheck, step: ShipStep) -> Option<
             None => repo.pushed.is_some() && repo.pushed == repo.head,
         },
         ShipStep::Merge => repo.merged,
-        ShipStep::OpenPr | ShipStep::PushBase => true,
+        ShipStep::OpenPr | ShipStep::PushBase | ShipStep::PushPr | ShipStep::MergePr => true,
     };
     holds.then_some(done)
 }
@@ -276,16 +356,50 @@ pub fn plan_actions(feature: &Feature, check: &ShipCheck) -> Planned {
     let plans: Vec<(&RepoCheck, RepoPlan)> = (check.repos.iter())
         .map(|repo| (repo, repo_plan(feature, repo)))
         .collect();
-    out.nothing = plans.iter().all(|(_, plan)| plan.steps().is_empty());
+    // A review's pull requests: their pushes first, their merges last.
+    let pull_steps: Vec<(&PullCheck, ShipStep)> = (check.pulls.iter())
+        .flat_map(|pull| {
+            let plan = pull_plan(feature, pull);
+            [ShipStep::PushPr, ShipStep::MergePr]
+                .into_iter()
+                .filter(move |step| plan.ticked(*step) && pull.offers(*step))
+                .map(move |step| (pull, step))
+        })
+        .collect();
+    out.nothing = pull_steps.is_empty() && plans.iter().all(|(_, plan)| plan.steps().is_empty());
     if out.nothing {
         return out;
     }
     out.blockers = check.blockers.clone();
     let mut through_origin = Vec::new();
     let mut squashes = Vec::new();
+    let mut pull_pushes = Vec::new();
+    let mut merges = Vec::new();
     let mut prs = 0;
     let mut fresh = 0;
     let mut new_prs = 0;
+    for (pull, step) in &pull_steps {
+        fresh += 1;
+        if let Some(why) = pull.why_not(*step) {
+            if !out.blockers.iter().any(|b| b == why) {
+                out.blockers.push(why.to_owned());
+            }
+            continue;
+        }
+        let (repo, number) = (pull.key.clone(), pull.number);
+        match step {
+            ShipStep::PushPr => pull_pushes.push(Action::PushPr {
+                repo,
+                number,
+                head_ref: pull.head_ref.clone(),
+            }),
+            _ => merges.push(Action::MergePr {
+                repo,
+                number,
+                base: pull.base_ref.clone(),
+            }),
+        }
+    }
     for (repo, plan) in &plans {
         let mut reattach = repo.reattach;
         for step in plan.steps() {
@@ -337,6 +451,8 @@ pub fn plan_actions(feature: &Feature, check: &ShipCheck) -> Planned {
                 }
                 ShipStep::Merge => squashes.push(Action::Squash { repo: key, base }),
                 ShipStep::PushBase => squashes.push(Action::PushBase { repo: key, base }),
+                // A review's pull requests' steps, above: never a route's.
+                ShipStep::PushPr | ShipStep::MergePr => {}
             }
         }
     }
@@ -347,11 +463,13 @@ pub fn plan_actions(feature: &Feature, check: &ShipCheck) -> Planned {
         out.all_done = true;
         return out;
     }
-    out.actions = through_origin;
+    out.actions = pull_pushes;
+    out.actions.extend(through_origin);
     // Those linked already stay as they are.
     if prs >= 2 && new_prs > 0 {
         out.actions.push(Action::LinkPrs);
     }
+    out.actions.extend(merges);
     out.actions.extend(squashes);
     out
 }
@@ -637,10 +755,9 @@ pub fn probe(feature: &Feature, modes: &Modes) -> Probe {
             (repo.key(), guard_of(repo, &branch))
         })
         .collect();
-    // A pull request's review submits it instead (`pr_post`): only its own
-    // repositories ship (ADR 0032).
-    let own = feature.pull().is_none() || feature.ships_own();
-    let ship = (feature.ships() && own).then(|| check(feature, &reading, modes));
+    // A pull request's review ships its pull requests' fixes and merges, and
+    // its own repositories (ADR 0032).
+    let ship = feature.ships().then(|| check(feature, &reading, modes));
     let merged =
         feature.shipping.squash_at.is_some() && reading.as_ref().is_ok_and(|r| merged(feature, r));
     Probe {
@@ -793,7 +910,7 @@ fn check(feature: &Feature, reading: &Result<Reading, String>, modes: &Modes) ->
         out.blockers
             .push(format!("Code changed since {} was marked", stage.label()));
     }
-    // A pull request's own fixes go by its review (`pr_post`).
+    // A pull request's own fixes go to its branch (`PullCheck`).
     for name in reading
         .dirty
         .iter()
@@ -856,7 +973,39 @@ fn check(feature: &Feature, reading: &Result<Reading, String>, modes: &Modes) ->
             records: home.as_deref() == Some(repo.key().as_str()),
         });
     }
+    out.pulls = pull_checks(feature, reading);
     out
+}
+
+/// What `feature`'s reviewed pull requests can do on Ship, as `reading`
+/// found its code (ADR 0032).
+fn pull_checks(feature: &Feature, reading: &Reading) -> Vec<PullCheck> {
+    (feature.pulls().iter())
+        .filter_map(|pull| {
+            let key = feature.repo(&pull.repo).or(feature.repos.first())?.key();
+            let moved = pull.moved().is_some().then(|| {
+                format!(
+                    "#{} moved on GitHub: update to its new head first",
+                    pull.number
+                )
+            });
+            let dirty =
+                (reading.dirty.contains(&key)).then(|| format!("{key} has uncommitted changes"));
+            let open =
+                pull.ended().is_none() && feature.ship_done(&key, ShipStep::MergePr).is_none();
+            Some(PullCheck {
+                number: pull.number,
+                head_ref: pull.head_ref.clone(),
+                base_ref: pull.base_ref.clone(),
+                // Its fixes go to it only while it is open.
+                ahead: open && pull.works_here() && reading.heads.get(&key) != Some(&pull.head_sha),
+                open,
+                no_push: moved.clone().or(dirty),
+                no_merge: moved,
+                key,
+            })
+        })
+        .collect()
 }
 
 /// What stops repository `key`'s first push to `branch` on origin, which
@@ -1047,6 +1196,10 @@ pub struct Ran {
     /// The repository the feature's record for the team was committed in
     /// before its push (`record`), by key.
     pub recorded: Option<String>,
+    /// The pull requests ticked to merge that GitHub holds for their checks:
+    /// the next Ship merges them (ADR 0032).
+    #[serde(default)]
+    pub waiting: Vec<u64>,
 }
 
 /// Run `actions` of `feature` that go through origin, at unix seconds
@@ -1074,6 +1227,24 @@ pub fn run_steps(
         url,
         undone: None,
     };
+    // A pull request that can't merge stops it all before anything goes;
+    // one waiting on its checks only stays for the next Ship.
+    for action in actions {
+        let Action::MergePr { repo, .. } = action else {
+            continue;
+        };
+        let (Some(r), Some(pull)) = (repo_of(repo), feature.pull_of(repo)) else {
+            continue;
+        };
+        // Fixes going to it first: its checks so far are of the old head.
+        let pushing =
+            (actions.iter()).any(|a| matches!(a, Action::PushPr { repo: to, .. } if to == repo));
+        let read = read_merge(&r.worktree, pull, gh);
+        if let Err(why) = read.and_then(|v| v.refusal(pull, pushing)) {
+            return (ran, Some(why));
+        }
+    }
+    let mut pushed_to: BTreeMap<String, String> = BTreeMap::new();
     for action in actions {
         let missing = || {
             format!(
@@ -1190,10 +1361,234 @@ pub fn run_steps(
                     }
                 }
             }
+            Action::PushPr { repo, head_ref, .. } => {
+                let (Some(r), Some(pull)) = (repo_of(repo), feature.pull_of(repo)) else {
+                    return (ran, Some(missing()));
+                };
+                match push_pull(r, pull) {
+                    Ok(sha) => {
+                        pushed_to.insert(repo.clone(), sha.clone());
+                        ran.done.push(done(repo, ShipStep::PushPr, Some(sha), None));
+                    }
+                    Err(why) => {
+                        return (ran, Some(format!("Couldn't push to {head_ref}: {why}")));
+                    }
+                }
+            }
+            Action::MergePr { repo, number, .. } => {
+                let (Some(r), Some(pull)) = (repo_of(repo), feature.pull_of(repo)) else {
+                    return (ran, Some(missing()));
+                };
+                let head = pushed_to.get(repo).map(String::as_str);
+                match merge_pull(r, pull, head, gh) {
+                    Ok(true) => {
+                        ran.done
+                            .push(done(repo, ShipStep::MergePr, None, Some(pull.url.clone())))
+                    }
+                    Ok(false) => ran.waiting.push(*number),
+                    Err(why) => return (ran, Some(format!("Couldn't merge #{number}: {why}"))),
+                }
+            }
             Action::Squash { .. } | Action::PushBase { .. } => {}
         }
     }
     (ran, None)
+}
+
+/// Push `repo`'s HEAD to `pull`'s branch, only while GitHub's is at the head
+/// last seen of it: the head pushed.
+/// Someone else's goes to their branch, in a fork when it is one's, past
+/// the guard on gerdr's branch for it (`hook`) for this push only; what
+/// was fetched of it moves along, as it is GitHub's now.
+pub(crate) fn push_pull(repo: &Repo, pull: &super::pr::PullRef) -> Result<String, String> {
+    let dir = &repo.worktree;
+    // Not while the panel or Ship writes there: the push and the ref it
+    // moves after it are one.
+    let _turn = runner::Turn::take(&runner::common_dir(dir), "the push");
+    let origin = runner::run(dir, &["remote", "get-url", "origin"], Reach::Read)?;
+    let Some(remote) = pull.push_remote(&origin) else {
+        return Err(format!("couldn't tell the address of {}", pull.head_repo));
+    };
+    let head = runner::run(dir, &["rev-parse", "HEAD"], Reach::Read)?
+        .trim()
+        .to_owned();
+    let to = format!("HEAD:refs/heads/{}", pull.head_ref);
+    let lease = format!(
+        "--force-with-lease=refs/heads/{}:{}",
+        pull.head_ref, pull.head_sha
+    );
+    let branch = pull.branch();
+    let guarded = !pull.own();
+    if guarded {
+        hook::allow(&repo.main, &branch, &head)?;
+    }
+    let pushed = runner::run(dir, &["push", "-q", &lease, &remote, &to], Reach::Network);
+    if guarded && let Err(err) = hook::guard(&repo.main, &branch) {
+        tracing::warn!("guarding {branch} again: {err}");
+    }
+    pushed?;
+    if guarded
+        && let Err(err) = runner::run(dir, &["update-ref", &pull.fetch_ref(), &head], Reach::Local)
+    {
+        tracing::warn!("moving {}: {err}", pull.fetch_ref());
+    }
+    Ok(head)
+}
+
+/// A pull request as GitHub has it, for merging it.
+#[derive(Debug, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MergeView {
+    #[serde(default)]
+    state: String,
+    #[serde(default)]
+    is_draft: bool,
+    #[serde(default)]
+    mergeable: String,
+    #[serde(default)]
+    review_decision: Option<String>,
+    #[serde(default)]
+    status_check_rollup: serde_json::Value,
+    #[serde(default)]
+    head_ref_oid: String,
+}
+
+impl MergeView {
+    /// Its checks, each as it stands.
+    fn checks(&self) -> Vec<crate::github::ci::CiState> {
+        (crate::github::ci::rollup_checks(self.status_check_rollup.clone()).into_iter())
+            .map(|c| c.state)
+            .collect()
+    }
+
+    /// Why `pull`, as GitHub has it here, can't merge from Ship, if so: all
+    /// but its checks still running, which only wait. Its checks don't
+    /// count while fixes go to it first (`pushing`): they are the old head's.
+    fn refusal(&self, pull: &super::pr::PullRef, pushing: bool) -> Result<(), String> {
+        use crate::github::ci::CiState;
+        let n = pull.number;
+        let failed = (self.checks().into_iter())
+            .filter(|c| *c == CiState::Failed && !pushing)
+            .count();
+        let why = match () {
+            _ if self.state != "OPEN" => format!("#{n} isn't open on GitHub"),
+            _ if self.head_ref_oid != pull.head_sha => {
+                format!("#{n} moved on GitHub: update to its new head first")
+            }
+            _ if self.is_draft => format!("#{n} is a draft on GitHub"),
+            _ if self.mergeable == "CONFLICTING" => {
+                format!("#{n} conflicts with {} on GitHub", pull.base_ref)
+            }
+            _ if failed > 0 => match failed {
+                1 => format!("#{n} can't merge: 1 check failed"),
+                k => format!("#{n} can't merge: {k} checks failed"),
+            },
+            _ => match self.review_decision.as_deref() {
+                Some("CHANGES_REQUESTED") => format!("#{n} can't merge: changes were requested"),
+                Some("REVIEW_REQUIRED") => {
+                    format!("#{n} can't merge: it needs an approving review")
+                }
+                _ => return Ok(()),
+            },
+        };
+        Err(why)
+    }
+
+    /// Whether checks of it still run.
+    fn running(&self) -> bool {
+        (self.checks().into_iter()).any(|c| c == crate::github::ci::CiState::Running)
+    }
+}
+
+/// Read `pull` on GitHub for merging it, from `dir`.
+fn read_merge(dir: &Path, pull: &super::pr::PullRef, gh: &str) -> Result<MergeView, String> {
+    let number = pull.number.to_string();
+    let fields = "state,isDraft,mergeable,reviewDecision,statusCheckRollup,headRefOid";
+    let args = [
+        "pr",
+        "view",
+        &number,
+        "-R",
+        &pull.repo_arg(),
+        "--json",
+        fields,
+    ];
+    let out = run_gh(gh, dir, &args)?;
+    serde_json::from_str(&out).map_err(|err| format!("couldn't read #{}: {err}", pull.number))
+}
+
+/// The way `pull`'s repository merges on GitHub, read there: a squash, else a
+/// merge commit, else a rebase, whichever it allows first.
+fn merge_way(dir: &Path, pull: &super::pr::PullRef, gh: &str) -> Result<&'static str, String> {
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Allowed {
+        #[serde(default)]
+        squash_merge_allowed: bool,
+        #[serde(default)]
+        merge_commit_allowed: bool,
+        #[serde(default)]
+        rebase_merge_allowed: bool,
+    }
+    let fields = "squashMergeAllowed,mergeCommitAllowed,rebaseMergeAllowed";
+    let out = run_gh(
+        gh,
+        dir,
+        &["repo", "view", &pull.repo_arg(), "--json", fields],
+    )?;
+    let allowed: Allowed = serde_json::from_str(&out)
+        .map_err(|err| format!("couldn't read how {} merges: {err}", pull.slug))?;
+    match allowed {
+        Allowed {
+            squash_merge_allowed: true,
+            ..
+        } => Ok("--squash"),
+        Allowed {
+            merge_commit_allowed: true,
+            ..
+        } => Ok("--merge"),
+        Allowed {
+            rebase_merge_allowed: true,
+            ..
+        } => Ok("--rebase"),
+        _ => Err(format!("{} allows no way to merge", pull.slug)),
+    }
+}
+
+/// Merge `pull` on GitHub, at the head `pushed` just now or else the one
+/// reviewed: whether it merged. GitHub holding it for its checks (they still
+/// run, or start on the head just pushed) isn't a failure: it waits for the
+/// next Ship. No `--auto`, `--admin` or `--delete-branch`: the branch is
+/// its author's, and the rules are the repository's.
+fn merge_pull(
+    repo: &Repo,
+    pull: &super::pr::PullRef,
+    pushed: Option<&str>,
+    gh: &str,
+) -> Result<bool, String> {
+    let dir = &repo.worktree;
+    let way = merge_way(dir, pull, gh)?;
+    let number = pull.number.to_string();
+    let head = pushed.unwrap_or(&pull.head_sha);
+    let args = [
+        "pr",
+        "merge",
+        &number,
+        "-R",
+        &pull.repo_arg(),
+        way,
+        "--match-head-commit",
+        head,
+    ];
+    let Err(why) = run_gh(gh, dir, &args) else {
+        return Ok(true);
+    };
+    let checking = pushed.is_some() || read_merge(dir, pull, gh).is_ok_and(|v| v.running());
+    if checking {
+        tracing::info!("#{} waits for its checks: {why}", pull.number);
+        return Ok(false);
+    }
+    Err(why)
 }
 
 /// How a repository's branch stands against its base on origin.
@@ -1631,6 +2026,10 @@ pub fn undo_of(feature: &Feature, repo: &str, step: ShipStep) -> Result<Vec<Undo
         ShipStep::PushBase => Err(format!(
             "{base} of {repo} is on origin: that can't be undone here"
         )),
+        // The pull request's branch is its author's, its merge GitHub's.
+        ShipStep::PushPr | ShipStep::MergePr => Err(format!(
+            "what went to {repo}'s pull request on GitHub can't be undone here"
+        )),
     }
 }
 
@@ -1778,7 +2177,9 @@ pub(crate) fn action_repo(action: &Action) -> &str {
         | Action::OpenPr { repo, .. }
         | Action::KeepPr { repo, .. }
         | Action::Squash { repo, .. }
-        | Action::PushBase { repo, .. } => repo,
+        | Action::PushBase { repo, .. }
+        | Action::PushPr { repo, .. }
+        | Action::MergePr { repo, .. } => repo,
         Action::LinkPrs => "",
     }
 }
@@ -2280,6 +2681,213 @@ mod tests {
             );
             run(&repo.main, &["push", "-q", "origin", "main"]);
         }
+    }
+
+    /// Reviewed pull request #12 of `api`, fixes made here (`ahead`).
+    fn pull_check(ahead: bool) -> PullCheck {
+        PullCheck {
+            key: "api".into(),
+            number: 12,
+            head_ref: "fix".into(),
+            base_ref: "dev".into(),
+            ahead,
+            open: true,
+            no_push: None,
+            no_merge: None,
+        }
+    }
+
+    #[test]
+    fn a_review_pushes_its_fixes_first_and_merges_last() {
+        let f = Feature::default();
+        let own = RepoCheck {
+            key: "aft".into(),
+            base: "dev".into(),
+            tree: PathBuf::new(),
+            commits: 1,
+            route: Route::Pr,
+            no_origin: None,
+            no_merge: None,
+            merged: false,
+            head: None,
+            pushed: None,
+            reattach: false,
+            unpushed: None,
+            records: false,
+        };
+        let mut check = ShipCheck {
+            repos: vec![own],
+            pulls: vec![pull_check(true)],
+            ..ShipCheck::default()
+        };
+        let push = Action::PushPr {
+            repo: "api".into(),
+            number: 12,
+            head_ref: "fix".into(),
+        };
+        let merge = Action::MergePr {
+            repo: "api".into(),
+            number: 12,
+            base: "dev".into(),
+        };
+        // By default its fixes are pushed, and it isn't merged.
+        let planned = plan_actions(&f, &check);
+        assert_eq!(planned.actions.first(), Some(&push));
+        assert!(!planned.actions.contains(&merge));
+        // Ticked, its merge goes last of all, after its own repositories'.
+        let mut f = f;
+        let mut plan = check.pulls[0].plan();
+        plan.toggle(ShipStep::MergePr);
+        f.ship_plan.repos.insert("api".into(), plan);
+        let planned = plan_actions(&f, &check);
+        assert_eq!(
+            planned.actions,
+            vec![
+                push.clone(),
+                Action::Push { repo: "aft".into() },
+                Action::OpenPr {
+                    repo: "aft".into(),
+                    base: "dev".into()
+                },
+                merge.clone()
+            ]
+        );
+        assert_eq!(planned.steps(), 4);
+        // Nothing fixed here: only its merge is left of it.
+        check.pulls[0].ahead = false;
+        assert!(!plan_actions(&f, &check).actions.contains(&push));
+        // Moved on GitHub: neither runs, and it says why.
+        let why = "#12 moved on GitHub: update to its new head first".to_owned();
+        check.pulls[0].no_merge = Some(why.clone());
+        let planned = plan_actions(&f, &check);
+        assert!(planned.actions.is_empty());
+        assert_eq!(planned.blockers, vec![why]);
+        // Unticked, nothing of it is left: the review can finish.
+        let only = ShipCheck {
+            pulls: vec![pull_check(true)],
+            ..ShipCheck::default()
+        };
+        let mut plan = only.pulls[0].plan();
+        plan.toggle(ShipStep::PushPr);
+        f.ship_plan.repos.insert("api".into(), plan);
+        assert!(plan_actions(&f, &only).nothing);
+        // No undo of what went to the pull request.
+        assert!(undo_of(&f, "api", ShipStep::MergePr).is_err());
+    }
+
+    #[test]
+    fn a_merge_is_refused_for_all_but_checks_that_still_run() {
+        let pull = super::super::pr::PullRef {
+            number: 12,
+            head_sha: "abc".into(),
+            base_ref: "dev".into(),
+            ..Default::default()
+        };
+        let check = |status: &str, conclusion: &str| serde_json::json!([{"__typename":"CheckRun","name":"build","status":status,"conclusion":conclusion}]);
+        let open = MergeView {
+            state: "OPEN".into(),
+            mergeable: "MERGEABLE".into(),
+            head_ref_oid: "abc".into(),
+            status_check_rollup: check("IN_PROGRESS", ""),
+            ..MergeView::default()
+        };
+        // Its checks still running only wait.
+        assert_eq!(open.refusal(&pull, false), Ok(()));
+        assert!(open.running());
+        let failed = MergeView {
+            status_check_rollup: check("COMPLETED", "FAILURE"),
+            ..open
+        };
+        assert_eq!(
+            failed.refusal(&pull, false),
+            Err("#12 can't merge: 1 check failed".into())
+        );
+        // Fixes going to it first: those were the old head's.
+        assert_eq!(failed.refusal(&pull, true), Ok(()));
+        let draft = MergeView {
+            is_draft: true,
+            ..MergeView::default()
+        };
+        let draft = MergeView {
+            state: "OPEN".into(),
+            head_ref_oid: "abc".into(),
+            ..draft
+        };
+        assert_eq!(
+            draft.refusal(&pull, false),
+            Err("#12 is a draft on GitHub".into())
+        );
+        let moved = MergeView {
+            state: "OPEN".into(),
+            head_ref_oid: "def".into(),
+            ..MergeView::default()
+        };
+        assert!(moved.refusal(&pull, false).unwrap_err().contains("moved"));
+        let asked = MergeView {
+            state: "OPEN".into(),
+            head_ref_oid: "abc".into(),
+            review_decision: Some("REVIEW_REQUIRED".into()),
+            ..MergeView::default()
+        };
+        assert_eq!(
+            asked.refusal(&pull, false),
+            Err("#12 can't merge: it needs an approving review".into())
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_merge_held_for_its_checks_waits_for_the_next_ship() {
+        let t = Temp::new();
+        let gh = t.0.join("gh");
+        let script = format!(
+            r#"#!/bin/sh
+dir={dir}
+printf '%s|' "$@" >> "$dir/gh.log"
+echo >> "$dir/gh.log"
+case "$1 $2" in
+"repo view") echo '{{"squashMergeAllowed":false,"mergeCommitAllowed":true,"rebaseMergeAllowed":true}}' ;;
+"pr view") echo '{{"state":"OPEN","headRefOid":"abc","statusCheckRollup":[{{"__typename":"CheckRun","name":"build","status":"IN_PROGRESS","conclusion":""}}]}}' ;;
+"pr merge")
+	if [ -e "$dir/hold" ]; then echo "the base branch policy prohibits the merge" >&2; exit 1; fi ;;
+esac
+"#,
+            dir = t.0.display()
+        );
+        std::fs::write(&gh, script).unwrap();
+        std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let gh = gh.to_str().unwrap();
+        let repo = Repo {
+            name: "api".into(),
+            main: t.0.clone(),
+            worktree: t.0.clone(),
+            base: "dev".into(),
+            base_commit: String::new(),
+            touched: true,
+            branch: None,
+            project: None,
+        };
+        let pull = super::super::pr::PullRef {
+            host: "github.com".into(),
+            slug: "o/api".into(),
+            number: 12,
+            head_sha: "abc".into(),
+            ..Default::default()
+        };
+        // Merged, by a merge commit: squashing isn't allowed there.
+        assert_eq!(merge_pull(&repo, &pull, None, gh), Ok(true));
+        let log = std::fs::read_to_string(t.0.join("gh.log")).unwrap();
+        assert!(
+            log.contains("pr|merge|12|-R|o/api|--merge|--match-head-commit|abc|"),
+            "{log}"
+        );
+        assert!(
+            !log.contains("--auto") && !log.contains("--delete-branch"),
+            "{log}"
+        );
+        // Held while its checks run: no failure, it waits.
+        std::fs::write(t.0.join("hold"), "").unwrap();
+        assert_eq!(merge_pull(&repo, &pull, None, gh), Ok(false));
     }
 
     /// What `f`'s ticks ask, by a fresh probe.
