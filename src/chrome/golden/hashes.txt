@@ -734,6 +734,14 @@ tab_findings_860 dark 1 0x3737b9baae03c632
 tab_findings_860 dark 2 0x86ff08dfea4438a6
 tab_findings_860 light 1 0xe853efee026bfd5f
 tab_findings_860 light 2 0x067865e04113e28a
+tab_fix_groups_1180 dark 1 0x7317fd56f33429aa
+tab_fix_groups_1180 dark 2 0x8a2663cc190e473a
+tab_fix_groups_1180 light 1 0xcf1feea4adb728f1
+tab_fix_groups_1180 light 2 0x420ab6ece687c628
+tab_fix_groups_860 dark 1 0x5e69c0704d798165
+tab_fix_groups_860 dark 2 0x4c22f3143c62afef
+tab_fix_groups_860 light 1 0x7e7871b61d469d9e
+tab_fix_groups_860 light 2 0xddabb31806109a2c
 tab_fix_picks_1180 dark 1 0xd127751e4c30fc92
 tab_fix_picks_1180 dark 2 0xc35f10fd308e662a
 tab_fix_picks_1180 light 1 0x1a1ec68efd2ab6d1

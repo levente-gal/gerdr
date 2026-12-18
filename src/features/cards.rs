@@ -558,7 +558,7 @@ fn fix_round_state(feature: &Feature, round: &FixRound) -> CheckLine {
     let waits = (feature.runs.get(&Stage::Build)).is_some_and(|run| run.waits_to_send());
     // One colour per state, as on the rail and the sidebar's card.
     let tone = match (round.phase, round.stalled.is_some()) {
-        _ if waits => CheckTone::Blocker,
+        _ if waits || round.asking.is_some() => CheckTone::Blocker,
         (_, true) => CheckTone::Failed,
         (FixPhase::Ready, _) => CheckTone::Blocker,
         _ => CheckTone::Note,
@@ -1382,6 +1382,7 @@ fn fix_card(
         (true, ..) => {
             let line = fix_round_state(feature, round);
             let dot = match (round.phase, round.stalled.is_some()) {
+                _ if round.asking.is_some() => Dot::Blocked,
                 (_, true) => Dot::Blocked,
                 (FixPhase::Ready, false) => Dot::Idle,
                 _ => Dot::Working,

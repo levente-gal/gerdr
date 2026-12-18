@@ -407,6 +407,9 @@ impl FixRound {
             (FixPhase::Fixing, true) => {
                 format!("fixes stopped \u{b7} {} of {total} made", self.done)
             }
+            (FixPhase::Fixing, false) if self.asking.is_some() => {
+                format!("agent full \u{b7} {} of {total} made", self.done)
+            }
             (FixPhase::Fixing, false) if total == 0 => "making fixes".into(),
             (FixPhase::Fixing, false) => {
                 format!("making fixes \u{b7} {} of {total} made", self.done)

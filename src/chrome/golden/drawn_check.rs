@@ -452,6 +452,7 @@ fn cases() -> Vec<Case> {
             feature_tab_manual_hand_back(),
         ),
         ("feature_tab_manual_rounds", feature_tab_manual_rounds()),
+        ("feature_tab_fix_groups", feature_tab_fix_groups()),
         (
             "feature_tab_ai_review_history",
             feature_tab_ai_review_history(),
