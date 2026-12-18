@@ -139,7 +139,7 @@ pub struct StartJob {
 
 /// What a link's jobs thread is asked for.
 #[derive(Debug)]
-enum Job {
+pub(crate) enum Job {
     Start(Box<StartJob>),
     /// Type `line` to the agent in `pane`, once what's new of its files is
     /// there.
@@ -1953,6 +1953,97 @@ impl crate::flow::view::View {
     }
 }
 
+/// A machine for tests: its link is up with nothing behind it. What the
+/// flow asks of it comes out of the receiver, and a test says what came of
+/// it as its threads would (`Engine::machine_work_event`).
+#[cfg(test)]
+pub(crate) mod fake {
+    use super::*;
+
+    /// A link's work, machine `m` at `ana@box`, and its jobs.
+    pub(crate) fn work() -> (Work, mpsc::Receiver<Job>) {
+        let (jobs, rx) = mpsc::channel();
+        let (tx, _) = channel::channel();
+        let work = Work {
+            tx,
+            flow: None,
+            peer: Default::default(),
+            views: Arc::default(),
+            load: None,
+            id: "m".into(),
+            target: "ana@box".into(),
+            info: LinkInfo {
+                site: crate::machines::Site {
+                    config: "/home/ana/.config".into(),
+                    herdr: Some("/home/ana/.local/bin/herdr".into()),
+                    ..Default::default()
+                },
+                socket: "/run/s.sock".into(),
+                control: "/run/s.ctl".into(),
+            },
+            panes: None,
+            jobs,
+            stop: Arc::default(),
+            shared: Arc::default(),
+            pulled: HashMap::new(),
+            dirty: HashMap::new(),
+            rested: HashMap::new(),
+        };
+        (work, rx)
+    }
+
+    /// Machine `id`, called `name`, is up in `machines`, its panes listed as
+    /// `panes`: its jobs.
+    pub(crate) fn machine(
+        machines: &mut Machines,
+        id: &str,
+        name: &str,
+        panes: &[&str],
+    ) -> mpsc::Receiver<Job> {
+        let (mut work, jobs) = work();
+        work.id = id.to_owned();
+        work.panes = Some(
+            (panes.iter())
+                .map(|p| {
+                    let listed = Listed {
+                        terminal: format!("t-{p}"),
+                        status: Some(AgentStatus::Idle),
+                    };
+                    ((*p).to_owned(), listed)
+                })
+                .collect(),
+        );
+        machines.links.insert(
+            name.to_owned(),
+            crate::machines::Link::for_test(LinkState::Off, Some(work)),
+        );
+        machines.names.insert(id.to_owned(), name.to_owned());
+        jobs
+    }
+
+    /// What `job` asks, in short: `start p/s Build 1`, `tell w1:p1: line`,
+    /// `close w1:p1`, `forget`.
+    pub(crate) fn said(job: &Job) -> String {
+        match job {
+            Job::Start(job) => format!(
+                "start {}/{} {} {}",
+                job.project,
+                job.slug,
+                job.stage.label(),
+                job.n
+            ),
+            Job::Tell { pane, line, .. } => format!("tell {pane}: {line}"),
+            Job::Close { pane } => format!("close {pane}"),
+            Job::Forget { .. } => "forget".into(),
+        }
+    }
+
+    /// Everything asked of the machine so far, in short.
+    pub(crate) fn asked(jobs: &mpsc::Receiver<Job>) -> Vec<String> {
+        jobs.try_iter().map(|job| said(&job)).collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2032,33 +2123,7 @@ mod tests {
     }
 
     fn work() -> Work {
-        let (jobs, _rx) = mpsc::channel();
-        let (tx, _) = channel::channel();
-        Work {
-            tx,
-            flow: None,
-            peer: Default::default(),
-            views: Arc::default(),
-            load: None,
-            id: "m".into(),
-            target: "ana@box".into(),
-            info: LinkInfo {
-                site: crate::machines::Site {
-                    config: "/home/ana/.config".into(),
-                    herdr: Some("/home/ana/.local/bin/herdr".into()),
-                    ..Default::default()
-                },
-                socket: "/run/s.sock".into(),
-                control: "/run/s.ctl".into(),
-            },
-            panes: None,
-            jobs,
-            stop: Arc::default(),
-            shared: Arc::default(),
-            pulled: HashMap::new(),
-            dirty: HashMap::new(),
-            rested: HashMap::new(),
-        }
+        fake::work().0
     }
 
     #[test]

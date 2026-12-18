@@ -2094,9 +2094,12 @@ impl Daemon {
 }
 
 impl Daemon {
-    /// Close pane `pane` of project `project`'s session, with no desktop
-    /// to close it.
+    /// Close pane `pane` of project `project`'s session, or on its machine,
+    /// with no desktop to close it.
     fn close_pane(&mut self, project: &str, pane: &str) {
+        if agent_pane::AgentPane::of(pane).machine().is_some() {
+            return self.engine.close_machine_pane(pane);
+        }
         let Some(session) = self.engine.session(project) else {
             return;
         };
@@ -3617,6 +3620,38 @@ mod tests {
         state.load("p").unwrap();
         assert!(state.problems("p").is_empty());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn with_no_desktop_the_daemon_closes_a_pane_on_its_machine() {
+        let herdr = engine::Fake::default();
+        let sessions = herdr.sessions.clone();
+        let mut daemon = Daemon {
+            state: State::new(Some(root()), 1),
+            engine: engine::Engine::new(Box::new(herdr)),
+            synced: None,
+            settings_at: settings_changed(),
+            listed: None,
+            notifier: None,
+            pusher: None,
+            kept_read: BTreeSet::new(),
+            settings_files: Default::default(),
+            settings_broken: BTreeSet::new(),
+            idle_since: None,
+            lines: None,
+            live: Default::default(),
+        };
+        let jobs =
+            crate::machines::work::fake::machine(&mut daemon.engine.machines, "m", "box", &[]);
+        let mut seen = engine::Seen::default();
+        seen.panes.insert("w1:p1".into());
+        sessions.lock().unwrap().insert("gerdr-p".into(), seen);
+        // As a stage closes its agent's old tab (`agents.rs`, `build.rs`).
+        daemon.engine.close_herdr_pane("m/w1:p1");
+        daemon.said("p");
+        assert_eq!(crate::machines::work::fake::asked(&jobs), ["close w1:p1"]);
+        // A pane here of the same name stays.
+        assert!(sessions.lock().unwrap()["gerdr-p"].panes.contains("w1:p1"));
     }
 
     #[test]
