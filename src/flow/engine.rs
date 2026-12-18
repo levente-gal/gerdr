@@ -2534,6 +2534,7 @@ mod tests {
             dirs: vec!["/x".into()],
             called: "Ship fix agent".into(),
             picked: "fix agent".into(),
+            behind: true,
         };
         let act = Act::OwnAgent {
             command: "claude".into(),

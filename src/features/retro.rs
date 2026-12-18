@@ -11,7 +11,7 @@ use crate::{
     feature::{
         filing::Progress,
         proposals,
-        watch::{Look, REST, Work},
+        watch::{Look, STABLE, Work},
     },
     projects::Retro,
 };
@@ -55,12 +55,13 @@ impl RetroAgent {
 
 /// How a retro agent stands, as its watch sees it (`look`), its retro
 /// written since it started or not (`wrote`). Quiet counts only once it
-/// rested for `REST`: herdr can show one idle for a moment between steps.
+/// rested for `STABLE`: herdr can show one idle for a moment between steps,
+/// and the user waits on the retro once it is written.
 pub(crate) fn judge(look: &Look, wrote: bool) -> RetroAgent {
     match look.status {
         Some(AgentStatus::Blocked) => RetroAgent::Asks,
         _ if look.working() => RetroAgent::Writing,
-        _ if look.rested.is_some_and(|r| r >= REST) && wrote => RetroAgent::Written,
+        _ if look.rested.is_some_and(|r| r >= STABLE) && wrote => RetroAgent::Written,
         _ if look.resting() && !wrote && look.since >= Work::Retro.starts() => RetroAgent::Stopped,
         // herdr can't say what it does: its retro unchanged long enough.
         _ if !look.resting() && wrote && look.still >= Work::Retro.quiet() => RetroAgent::Written,
@@ -326,6 +327,7 @@ impl crate::flow::engine::Engine {
             vars,
             called: "Retro agent".into(),
             picked: "AI review agent".into(),
+            behind: true,
         };
         // One retro agent at a time: a quiet one gives way to the new one,
         // closed after it starts: herdr ends a workspace with its last tab.
@@ -571,7 +573,7 @@ mod watch_tests {
             RetroAgent::Writing
         );
         assert_eq!(
-            stands(seen(AgentStatus::Done), 100, true),
+            stands(seen(AgentStatus::Done), 80, true),
             RetroAgent::Written
         );
         assert_eq!(

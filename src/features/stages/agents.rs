@@ -1753,6 +1753,10 @@ pub struct OwnTask {
     pub called: String,
     /// The pick it comes from, in the words of the page.
     pub picked: String,
+    /// Its tab opens behind what shows: its card on the feature's page
+    /// says how it stands.
+    #[serde(default)]
+    pub behind: bool,
 }
 
 /// Write prompt `text` as `<data>/prompts/<name>`, through a temporary
@@ -2474,8 +2478,9 @@ impl crate::flow::engine::Engine {
 
 impl crate::flow::engine::Engine {
     /// Start agent CLI `command` for feature `slug` in a new tab of its
-    /// workspace, shown: told what the feature is (`agent.md`) where gerdr knows
-    /// how to give it a prompt, then left to the user. The feature keeps it
+    /// workspace, shown unless its task opens it behind: told what the
+    /// feature is (`agent.md`) where gerdr knows how to give it a prompt,
+    /// then left to the user. The feature keeps it
     /// (`Feature::own_agents`), its log says so and its page shows it. Whether
     /// it started one: not for a feature that isn't written here.
     pub(crate) fn start_own_agent(
@@ -2513,6 +2518,7 @@ impl crate::flow::engine::Engine {
             .as_ref()
             .map_or("Own agent".to_owned(), |t| t.called.clone());
         let template = task.as_ref().map(|t| t.template.clone());
+        let behind = task.as_ref().is_some_and(|t| t.behind);
         let run = feature::agents::OwnRun {
             n,
             agent: agent.clone(),
@@ -2543,7 +2549,9 @@ impl crate::flow::engine::Engine {
                 return true;
             }
         };
-        self.focus_agent(&agents::AgentKey::Herdr(pane.clone()));
+        if !behind {
+            self.focus_agent(&agents::AgentKey::Herdr(pane.clone()));
+        }
         let now = run.started;
         let Some(f) = self.feature_mut(project, slug) else {
             return true;

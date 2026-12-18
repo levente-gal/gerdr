@@ -89,6 +89,7 @@ impl crate::flow::engine::Engine {
             vars: vars.into_iter().map(|(k, v)| (k.to_owned(), v)).collect(),
             called: "Ship fix agent".into(),
             picked: "fix agent".into(),
+            behind: false,
         };
         // Its tab opens in front, the feature's log saying so.
         self.start_own_agent(project, slug, &command, Some(task));
