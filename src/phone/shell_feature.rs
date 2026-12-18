@@ -29,6 +29,12 @@ pub(super) struct Links<'a> {
 /// The body of feature `slug`'s tab at `place`.
 pub(super) fn tab(place: &Place, slug: &str) -> Markup {
     let reply = super::feature_page(&place.project, slug, place.look.stage);
+    tab_of(place, slug, &reply, &|name| super::doc(&place.project, slug, name))
+}
+
+/// The body of feature `slug`'s tab at `place`, from its page as `reply`
+/// has it; `read_doc` reads a file of its folder.
+pub(super) fn tab_of(place: &Place, slug: &str, reply: &super::Reply, read_doc: &dyn Fn(&str) -> super::Reply) -> Markup {
     let f: Value = serde_json::from_slice(&reply.body).unwrap_or_default();
     if reply.status != 200 {
         return html! { p.error { "Couldn't read the feature: " (text(&f["error"])) } };
@@ -56,7 +62,7 @@ pub(super) fn tab(place: &Place, slug: &str) -> Markup {
     if let Some(name) = &place.look.doc {
         return html! {
             div.feature data-project=(place.project) data-slug=(slug) {
-                (doc_page(&f, name, &at(place.look.stage), &links))
+                (doc_page(&f, name, &read_doc(name), &at(place.look.stage), &links))
             }
         };
     }
@@ -434,8 +440,7 @@ fn line_comment(c: &Value, w: &Value) -> Markup {
 
 /// File `name` of the feature's folder, as its own page: when it waits for
 /// review, its review's buttons over it.
-fn doc_page(f: &Value, name: &str, back: &str, links: &Links) -> Markup {
-    let reply = super::doc(links.project, links.slug, name);
+fn doc_page(f: &Value, name: &str, reply: &super::Reply, back: &str, links: &Links) -> Markup {
     let mut d: Value = serde_json::from_slice(&reply.body).unwrap_or_default();
     d["name"] = name.into();
     let w = &d["review"]["words"];

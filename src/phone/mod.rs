@@ -18,6 +18,8 @@ mod clone;
 pub(crate) mod control;
 pub(crate) mod devices;
 mod flow_link;
+#[cfg(test)]
+mod golden_tab;
 mod home;
 mod manage;
 mod removal;
@@ -2330,35 +2332,61 @@ fn feature_page(project: &str, slug: &str, stage: Option<usize>) -> Reply {
     // shortcut: no tail of the stage agent's pane on its card (a desktop
     // shows one only for the feature its tab shows); read it here if missed.
     let code_counts = code_counts(&project.id, slug, stage);
-    let client = || crate::features::page_state::ClientPage {
+    let client = crate::features::page_state::ClientPage {
         code_review: code_counts
             .as_ref()
             .and_then(crate::features::stages::code_review::line),
         code_counts,
         ..Default::default()
     };
-    let built = flow_link::with_view(|view| {
-        let offer = view.phone_offer(&store, &project.id, slug, stage, client());
-        let Some(f) = view.feature(&project.id, slug) else {
-            return Err(offer);
-        };
-        let status = |pane: &str| pane_status(view, &project.id, pane);
-        let mut page = summary(&project, f, &status);
-        add_cards(view, &store, std::slice::from_mut(&mut page));
-        let touched = f.touched().next().is_some();
-        page["removal"] = removal::offer(f);
-        Ok((page, offer, fix_plan_waits(f), f.history.clone(), touched))
-    });
-    let (mut page, mut offer, waits, history, touched) = match built {
+    let built =
+        flow_link::with_view(|view| page_built(view, &store, &project, slug, stage, client));
+    let built = match built {
         Err(why) => return Reply::error(502, &why),
-        Ok(Err(offer)) => {
-            return match starting_of(offer, &project.name) {
-                Some(page) => Reply::json(&page),
-                None => Reply::error(404, "No such feature"),
-            };
-        }
+        Ok(Err(reply)) => return reply,
         Ok(Ok(built)) => built,
     };
+    let mut page = match page_of(built, &project, slug) {
+        Ok(page) => page,
+        Err(reply) => return reply,
+    };
+    let _ = flow_link::with_view(|v| add_reviews(v, &project.id, slug, &mut page));
+    page["now"] = crate::sys::clock::now_secs().into();
+    Reply::json(&page)
+}
+
+/// What a feature's page shows from the flow view, read under its lock:
+/// what the list shows, gerdr's offer, whether its fix plan waits, its
+/// history and whether it touched its code. A feature being made, its
+/// start's page.
+type Built = (Value, Value, bool, Vec<crate::feature::Event>, bool);
+
+fn page_built(
+    view: &crate::flow::view::View,
+    store: &projects::Store,
+    project: &Project,
+    slug: &str,
+    stage: Option<usize>,
+    client: crate::features::page_state::ClientPage,
+) -> Result<Built, Reply> {
+    let offer = view.phone_offer(store, &project.id, slug, stage, client);
+    let Some(f) = view.feature(&project.id, slug) else {
+        return Err(match starting_of(offer, &project.name) {
+            Some(page) => Reply::json(&page),
+            None => Reply::error(404, "No such feature"),
+        });
+    };
+    let status = |pane: &str| pane_status(view, &project.id, pane);
+    let mut page = summary(project, f, &status);
+    add_cards(view, store, std::slice::from_mut(&mut page));
+    let touched = f.touched().next().is_some();
+    page["removal"] = removal::offer(f);
+    Ok((page, offer, fix_plan_waits(f), f.history.clone(), touched))
+}
+
+/// `built` with its history and its stage's files, read from its folder.
+fn page_of(built: Built, project: &Project, slug: &str) -> Result<Value, Reply> {
+    let (mut page, mut offer, waits, history, touched) = built;
     let history: Vec<Value> = (history.iter().rev().take(HISTORY))
         .map(|e| json!({ "at": e.at, "what": e.what }))
         .collect();
@@ -2373,9 +2401,19 @@ fn feature_page(project: &str, slug: &str, stage: Option<usize>) -> Reply {
         waits,
         (&project.id, slug),
     );
-    // The file waiting for review takes line comments where it shows.
-    let Value::Object(parts) = &mut shown else {
-        return Reply::error(502, "The page came without its sections");
+    if !shown.is_object() {
+        return Err(Reply::error(502, "The page came without its sections"));
+    }
+    page["page"] = shown;
+    page["offer"] = offer;
+    Ok(page)
+}
+
+/// The file waiting for review takes line comments where it shows on
+/// `page`, as the flow view has them.
+fn add_reviews(view: &crate::flow::view::View, project: &str, slug: &str, page: &mut Value) {
+    let Value::Object(parts) = &mut page["page"] else {
+        return;
     };
     let docs = (parts.iter_mut())
         .filter(|(k, _)| *k == "sections" || *k == "files")
@@ -2384,16 +2422,10 @@ fn feature_page(project: &str, slug: &str, stage: Option<usize>) -> Reply {
         .filter(|d| d["html"].is_string());
     for d in docs {
         let name = d["name"].as_str().unwrap_or_default().to_owned();
-        if let Ok(Some(review)) =
-            flow_link::with_view(|v| v.web_doc_review(&project.id, slug, &name))
-        {
+        if let Some(review) = view.web_doc_review(project, slug, &name) {
             d["review"] = review;
         }
     }
-    page["page"] = shown;
-    page["offer"] = offer;
-    page["now"] = crate::sys::clock::now_secs().into();
-    Reply::json(&page)
 }
 
 /// A stage's pages, the one to read first first: its own files' (as its
@@ -2660,8 +2692,15 @@ fn doc(project: &str, slug: &str, name: &str) -> Reply {
         Ok(found) => found,
         Err(reply) => return reply,
     };
+    let review = flow_link::with_view(|v| v.web_doc_review(&project.id, slug, name));
+    doc_read(&project.id, slug, name, review)
+}
+
+/// File `name` of feature `slug`'s folder, read, with `review`, the flow
+/// view's line comments on it (or why it couldn't be asked).
+fn doc_read(project: &str, slug: &str, name: &str, review: Result<Option<Value>, String>) -> Reply {
     // Not through a link out of the folder, as an image isn't.
-    let Some(path) = inside(&store::dir(None, &project.id, slug), name) else {
+    let Some(path) = inside(&store::dir(None, project, slug), name) else {
         return Reply::error(404, &format!("Couldn't read {name}: no such file"));
     };
     match std::fs::read_to_string(path) {
@@ -2669,8 +2708,8 @@ fn doc(project: &str, slug: &str, name: &str) -> Reply {
             Reply::json(&json!({ "html": markdown_html::render(&log_block(&text)) }))
         }
         Ok(text) => {
-            let html = doc_html(&project.id, slug, &text);
-            match flow_link::with_view(|v| v.web_doc_review(&project.id, slug, name)) {
+            let html = doc_html(project, slug, &text);
+            match review {
                 Ok(review) => Reply::json(&json!({ "html": html, "review": review })),
                 Err(why) => {
                     let why =
