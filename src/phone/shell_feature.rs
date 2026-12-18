@@ -488,7 +488,7 @@ fn doc_page(back_label: &str, name: &str, read: &Result<DocPage, String>, back: 
             Err(why) => p.error { (why) },
             Ok(d) => {
                 @if let Some(why) = &d.review_error { p.error.small { (why) } }
-                @if d.doc.review.is_some() {
+                @if let Some(review) = &d.doc.review {
                     // The keys of the desktop's review of a file.
                     @let k = |hint| super::shell::keyed(hint, None);
                     div.buttons.doc-acts data-doc=(name) {
@@ -498,6 +498,10 @@ fn doc_page(back_label: &str, name: &str, read: &Result<DocPage, String>, back: 
                         button data-docact="back" data-field=(words::SEND_BACK_FIELD) data-chord=[key] title=[tip] { (words::SEND_BACK) "…" }
                         @let (key, tip) = k(crate::git::diff_view::button_chord(crate::chrome::ReposButton::CommentFile));
                         button data-docact="file" data-field=(words::FIELD) data-chord=[key] title=[tip] { (words::FILE) "…" }
+                        @if review.own > 0 {
+                            @let (key, tip) = k(crate::git::repos::CLEAR_REVIEW_KEY);
+                            button data-docact="clear" data-ask=(review.clear_ask) data-chord=[key] title=[tip] { (words::CLEAR) "…" }
+                        }
                     }
                 }
                 (doc(&d.doc, "doc", links))
@@ -736,13 +740,20 @@ fn finding(x: &WebSection, c: &crate::chrome::FindingCard) -> Markup {
                 pre { code { (PreEscaped(&ev.html)) } }
             }
         }
-        p { (c.fix) }
-        p.quiet { (c.note) }
-        p { b { "Your comment:" } " " (c.comment) }
+        @if !c.fix.is_empty() { p { (c.fix) } }
+        @if !c.note.is_empty() { p.quiet { (c.note) } }
+        @if !c.comment.is_empty() { p { b { "Your comment:" } " " (c.comment) } }
         @if !c.preview.is_empty() {
             pre.tail { (plain(&c.preview.join("\n"))) }
         }
     };
+    let has_more = !path.is_empty()
+        || !steps.is_empty()
+        || detail.is_some_and(|d| d.plan_quote.is_some())
+        || !body.is_empty()
+        || !cites.is_empty()
+        || [&c.fix, &c.note, &c.comment].iter().any(|t| !t.is_empty())
+        || !c.preview.is_empty();
     let lead = match (c.tag.dot(), c.tag.word()) {
         (Some(d), _) => dot(d),
         (None, Some(tag)) => html! { span class=(format!("sev {tag}")) { (tag) } },
@@ -780,10 +791,14 @@ fn finding(x: &WebSection, c: &crate::chrome::FindingCard) -> Markup {
     let id = x.item.as_ref().map(|(id, _)| id);
     html! {
         div class=(cls) {
-            // Its id keeps how this browser folded it across pushes.
-            details.in id=[id.map(|i| format!("card-{i}"))] open[open] data-preserve-attr="open" {
-                summary { (head) }
-                (more)
+            @if has_more {
+                // Its id keeps how this browser folded it across pushes.
+                details.in id=[id.map(|i| format!("card-{i}"))] open[open] data-preserve-attr="open" {
+                    summary { (head) }
+                    (more)
+                }
+            } @else {
+                (head)
             }
             (row(&x.buttons))
             (row(&said))
@@ -1274,6 +1289,27 @@ mod tests {
         x.answer = Some("plan.md".into());
         let card = section(&x, &links()).into_string();
         assert!(card.contains(r#"<a class="open" href="/doc/plan.md">"#), "{card}");
+    }
+
+    #[test]
+    fn a_finding_folds_only_what_it_has_and_clear_shows_with_comments() {
+        let bare = WebSection::of(finding("Bare", false));
+        let html = section(&bare, &links()).into_string();
+        assert!(!html.contains("<details") && !html.contains("Your comment"), "{html}");
+        assert!(!html.contains("<p></p>") && !html.contains(r#"<p class="quiet"></p>"#), "{html}");
+        let mut said = finding("Said", false);
+        if let S::Finding(c) = &mut said {
+            c.comment = "Fix <it>".into();
+        }
+        let html = section(&WebSection::of(said), &links()).into_string();
+        assert!(html.contains("<details") && html.contains("Your comment:</b> Fix &lt;it&gt;"), "{html}");
+        let review = |own| DocReview { comments: Vec::new(), own, clear_ask: "Delete them?".into() };
+        let page = |own| {
+            let doc = WebDoc { name: "plan.md".into(), read: Some(Ok(String::new())), review: Some(review(own)), open: false };
+            doc_page("Plan", "plan.md", &Ok(DocPage { doc, review_error: None }), "/back", &links()).into_string()
+        };
+        assert!(page(2).contains(r#"data-docact="clear" data-ask="Delete them?""#), "{}", page(2));
+        assert!(!page(0).contains("data-docact=\"clear\""), "{}", page(0));
     }
 
     #[test]

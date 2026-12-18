@@ -237,6 +237,7 @@ pub(crate) mod review_words {
     pub(crate) const SEND_BACK: &str = "Send back";
     pub(crate) const SEND_BACK_FIELD: &str = "What should change";
     pub(crate) const FILE: &str = "Comment on file";
+    pub(crate) const CLEAR: &str = "Clear review";
 }
 
 /// A stage's page as the phone shows it: the desktop's, with the buttons
