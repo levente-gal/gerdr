@@ -547,6 +547,8 @@ fn its_own_repositories_ship_as_a_features_do() {
             .map(|k| k.outcome.clone())
     };
     assert_eq!(chord("Ctrl+Alt+E"), Some(PanelOutcome::EditOwnSummary));
+    // Ship… has its own key while Enter still pushes the fixes.
+    assert_eq!(chord("Ctrl+Alt+S"), Some(PanelOutcome::Ship));
     let all = ModifiersState {
         ctrl: true,
         alt: true,

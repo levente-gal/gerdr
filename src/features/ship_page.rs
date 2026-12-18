@@ -233,6 +233,9 @@ pub(super) fn check_lines(
             line(MERGED_DONE.into(), CheckTone::Ready)
         }
         (true, _, true) => line(TICK_MORE.into(), CheckTone::Note),
+        (false, true, false) if feature.pull().is_some() => {
+            line(REVIEW_ALL_RAN.into(), CheckTone::Ready)
+        }
         (false, true, false) => line(ALL_RAN.into(), CheckTone::Ready),
         (false, true, true) => line(ALL_RAN_DONE.into(), CheckTone::Note),
         (false, false, false) => line("Ready to ship".into(), CheckTone::Ready),
@@ -416,6 +419,10 @@ const TICK_MORE: &str = "Shipped: tick a step to ship more";
 
 /// What it says when every step ticked ran already, before Ship is done.
 const ALL_RAN: &str = "Every step ticked ran: Ship marks it shipped";
+
+/// What a review's says then of its own repositories: Finish, not Ship,
+/// ends it (ADR 0032).
+const REVIEW_ALL_RAN: &str = "Every step ticked ran: Finish ends the review";
 
 /// And once it is.
 const ALL_RAN_DONE: &str = "Shipped: every step ticked ran";
