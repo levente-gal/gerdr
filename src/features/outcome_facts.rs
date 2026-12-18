@@ -262,6 +262,7 @@ impl PanelOutcome {
             // It asks what to ship next, in the Ship sheet (`features::press`).
             O::PushBase(_) => phone("", PRESS),
             O::EditSummary => desk("edit the summary"),
+            O::EditOwnSummary => desk("edit the summary"),
 
             // Stages.
             O::Untick(_) => phone("reopen", PRESS),

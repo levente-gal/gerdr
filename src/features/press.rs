@@ -1062,6 +1062,7 @@ fn decide(
         | PanelOutcome::EditFinding(..)
         | PanelOutcome::EditPulls
         | PanelOutcome::EditSummary
+        | PanelOutcome::EditOwnSummary
         | PanelOutcome::Evidence
         | PanelOutcome::FindingRefused(..)
         | PanelOutcome::Findings
@@ -1146,6 +1147,11 @@ pub(super) fn ship_press(
     let check = probe.and_then(|p| p.ship.as_ref());
     match ship_ask(feature, probe) {
         ShipAsk::Checking => Press::Refused(checking_text(title)),
+        // A pull request's review ships its own repositories only: Finish
+        // ends it (ADR 0032).
+        ShipAsk::Finish(_) | ShipAsk::AllRan if feature.pull().is_some() => Press::Refused(
+            format!("Nothing left to ship in \u{201c}{title}\u{201d}'s own repositories"),
+        ),
         ShipAsk::Blocked(why) => match pull_first_of(feature, probe) {
             Some((repo, base, said)) => {
                 let (question, body) = pull_first_words(&repo, &base, &said);

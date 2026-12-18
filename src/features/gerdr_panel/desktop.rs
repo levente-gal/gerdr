@@ -290,11 +290,15 @@ impl Gerdr {
         let on = self.ui.overlays.feature_tab.panel.as_ref()?;
         let quiet = on.keys || on.note.is_some() || on.focus == TabArea::Repos;
         let reviews = feature.pull().is_some();
-        if !quiet && on.page_stage(&feature) == Stage::Ship && reviews {
-            if let Some(outcome) = submit_key(&feature, mods, sym) {
-                return Some(outcome);
-            }
-        } else if !quiet && on.page_stage(&feature) == Stage::Ship {
+        let at_ship = !quiet && on.page_stage(&feature) == Stage::Ship;
+        if at_ship
+            && reviews
+            && let Some(outcome) = submit_key(&feature, mods, sym)
+        {
+            return Some(outcome);
+        }
+        // A review's own repositories ship as a feature's (ADR 0032).
+        if at_ship && (!reviews || feature.ships_own()) {
             let repo = ship_row_repo(on, &ships);
             let ship = keys::ShipCtx::new(&feature, ctx, probe, repo.as_deref());
             if let Some(outcome) = crate::ui::key_table::press(keys::SHIP_KEYS, &ship, mods, sym) {
@@ -610,7 +614,8 @@ impl Gerdr {
             PanelOutcome::FixShipProblem(planning) => {
                 self.fix_ship_problem(&project, &slug, planning);
             }
-            PanelOutcome::EditSummary => self.edit_ship_summary(&project, &slug),
+            PanelOutcome::EditSummary => self.edit_ship_summary(&project, &slug, false),
+            PanelOutcome::EditOwnSummary => self.edit_ship_summary(&project, &slug, true),
             PanelOutcome::PickAgent(stage, name) => {
                 self.pick_stage_agent(&project, &slug, stage, &name);
             }

@@ -146,6 +146,27 @@ fn all_prs_open_tick_ship_unless_a_squash_follows() {
 }
 
 #[test]
+fn a_reviews_own_pull_request_open_leaves_finishing_to_the_review() {
+    let mut f = at_ship();
+    f.kind = crate::feature::Kind::PrReview(vec![crate::feature::pr::PullRef {
+        repo: "api".into(),
+        number: 12,
+        ..Default::default()
+    }]);
+    let out = f.shipped(
+        3_000,
+        Some("p"),
+        false,
+        vec!["web".into()],
+        ship::Ran::default(),
+        Ok(vec![pr("web")]),
+    );
+    assert!(matches!(out, Shipped::Opened { done: false, .. }));
+    assert_eq!(f.current(), Some(Stage::Ship));
+    assert_eq!(f.shipping.prs, vec![pr("web")]);
+}
+
+#[test]
 fn prs_open_already_count_as_updated() {
     let mut f = at_ship();
     f.shipping.prs = vec![pr("api")];

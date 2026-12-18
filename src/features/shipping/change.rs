@@ -207,7 +207,7 @@ impl crate::flow::engine::Engine {
                 json!(true)
             }
             ShipChange::Undone { undone, failed } => {
-                let branch = f.branch();
+                let branch = f.push_branch();
                 let mut said = Vec::new();
                 for (repo, step) in &undone {
                     let base = f.repo(repo).map_or("its base", |r| r.base.as_str());

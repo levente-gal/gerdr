@@ -457,6 +457,122 @@ fn ship_submits_the_review() {
     assert_eq!(stage_button(&f, Stage::Ship, head), None);
 }
 
+/// `at_ship()` fixed here, with a repository of its own, web, no pull
+/// request behind it.
+fn with_own() -> Feature {
+    let mut f = at_ship();
+    let Some(pull) = f.pulls_mut().first_mut() else {
+        unreachable!()
+    };
+    pull.fix_here = true;
+    f.repos.push(repo("web", true));
+    f
+}
+
+#[test]
+fn its_own_repositories_ship_as_a_features_do() {
+    use crate::feature::pr_submit::Event;
+    let f = with_own();
+    assert!(f.ships_own());
+    assert!(!at_ship().ships_own());
+    // Its own repository, moved and changed, keeps it at the head reviewed.
+    let reading = Ok(crate::feature::patch::Reading {
+        heads: [
+            ("api".to_owned(), "abc1234567".to_owned()),
+            ("web".to_owned(), "fff".to_owned()),
+        ]
+        .into(),
+        dirty: vec!["web".to_owned()],
+        ..Default::default()
+    });
+    assert!(on_head(&f, Some(&reading)));
+    // Fixes pushed first, its own shipped next, the review posted last.
+    let own = RowCtx {
+        on_head: true,
+        ship_left: 2,
+        comments: 1,
+        ..RowCtx::default()
+    };
+    let moved = RowCtx {
+        on_head: false,
+        ..own
+    };
+    assert_eq!(
+        page_enter(&f, Stage::Ship, moved),
+        Some(PanelOutcome::PushPr(None))
+    );
+    assert_eq!(page_enter(&f, Stage::Ship, own), Some(PanelOutcome::Ship));
+    assert_eq!(
+        submit_line(&f, own).as_deref(),
+        Some("your repositories to ship")
+    );
+    let blocked = RowCtx {
+        ship_left: 0,
+        ship_blocked: true,
+        ..own
+    };
+    assert_eq!(
+        page_enter(&f, Stage::Ship, blocked),
+        Some(PanelOutcome::Ship)
+    );
+    let shipped = RowCtx {
+        ship_left: 0,
+        ..own
+    };
+    assert_eq!(
+        page_enter(&f, Stage::Ship, shipped),
+        Some(PanelOutcome::SubmitReview(Event::Comment))
+    );
+    // Its buttons: shipping, its summary written and edited, the review's
+    // text apart.
+    let mut actions = page_actions(&f, Stage::Ship, own);
+    with_pull_actions(&mut actions, &f, Stage::Ship, own, None);
+    let has = |o: PanelOutcome| actions.iter().any(|(_, x)| *x == o);
+    assert!(has(PanelOutcome::Ship));
+    assert!(has(PanelOutcome::WriteSummary));
+    assert!(has(PanelOutcome::EditOwnSummary));
+    assert!(has(PanelOutcome::EditSummary));
+    let mut reviewed = page_actions(&at_ship(), Stage::Ship, own);
+    with_pull_actions(&mut reviewed, &at_ship(), Stage::Ship, own, None);
+    assert!(
+        !reviewed
+            .iter()
+            .any(|(_, o)| *o == PanelOutcome::WriteSummary)
+    );
+    // The review keeps its chords; its own repositories' summary has its own.
+    let keys = ship_keys(&f, own, None, None);
+    let chord = |c: &str| {
+        keys.iter()
+            .find(|k| k.chord == c)
+            .map(|k| k.outcome.clone())
+    };
+    assert_eq!(chord("Ctrl+Alt+E"), Some(PanelOutcome::EditOwnSummary));
+    let all = ModifiersState {
+        ctrl: true,
+        alt: true,
+        shift: true,
+        ..ModifiersState::default()
+    };
+    assert!(crate::ui::key_table::is(
+        "Ctrl+Alt+Shift+Enter",
+        &all,
+        Keysym::Return
+    ));
+    assert_eq!(chord("Ctrl+E"), None);
+    let ctrl = ModifiersState {
+        ctrl: true,
+        ..ModifiersState::default()
+    };
+    assert_eq!(
+        submit_key(&f, &ctrl, Keysym::e),
+        Some(PanelOutcome::EditSummary)
+    );
+    // A feature's page has neither of a review's.
+    let plain = feature("x", vec![repo("api", true)], 7);
+    let keys = ship_keys(&plain, RowCtx::default(), None, None);
+    assert!(!keys.iter().any(|k| k.chord.starts_with("Ctrl+Alt+")));
+}
+
 #[test]
 fn ones_own_is_pushed_then_finished() {
     let mut f = at_ship();

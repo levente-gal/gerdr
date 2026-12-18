@@ -1748,8 +1748,11 @@ pub enum PanelOutcome {
     /// Have an agent fix why shipping last stopped (`Shipping::problem`):
     /// plan first (`.0`), or fix at once.
     FixShipProblem(bool),
-    /// Open the feature's summary to edit.
+    /// Open the feature's summary to edit; a pull request's review's text.
     EditSummary,
+    /// Open the summary of a pull request's review's own repositories to
+    /// edit: the body of their pull requests (ADR 0032).
+    EditOwnSummary,
     /// Reopen this done stage, once it isn't locked (see
     /// `Gerdr::reopen_stage`).
     Untick(Stage),

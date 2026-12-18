@@ -233,11 +233,13 @@ impl Feature {
     /// or, shipped already, logged. None when no squash is going, or a later
     /// one finishes nothing.
     pub(crate) fn squash_merged(&mut self, now: u64, patch: Option<&str>) -> Option<Merged> {
-        let finishing = self.status == Status::Open && self.current() == Some(Stage::Ship);
+        let at_ship = self.status == Status::Open && self.current() == Some(Stage::Ship);
         let later = self.status == Status::Done;
-        if !self.squash_going() || !(finishing || later) {
+        if !self.squash_going() || !(at_ship || later) {
             return None;
         }
+        // A pull request's review is done once finished (ADR 0032).
+        let finishing = at_ship && self.pull().is_none();
         let mut shas = std::mem::take(&mut self.shipping.squash_shas);
         for key in self.shipping.squash_repos.clone() {
             self.ship_ran(feature::ShipDone {

@@ -619,7 +619,7 @@ fn ship_step_row(
 ) -> chrome::ShipStepRow {
     let plan = ship::repo_plan(feature, repo);
     let base = &repo.base;
-    let branch = feature.branch();
+    let branch = feature.push_branch();
     // What ran says so, and when; it is no tick box any more.
     let ran = ship::step_done(feature, repo, step).or_else(|| {
         (step == ShipStep::Merge && repo.merged).then(|| feature::ShipDone {
@@ -685,7 +685,7 @@ fn ship_step_row(
         ShipStep::Push | ShipStep::PushBranch if pushed => {
             format!("Push {branch} to origin again: it moved since")
         }
-        ShipStep::Push | ShipStep::PushBranch => format!("Push {} to origin", feature.branch()),
+        ShipStep::Push | ShipStep::PushBranch => format!("Push {branch} to origin"),
         ShipStep::OpenPr => match feature.shipping.prs.iter().find(|p| p.repo == repo.key) {
             Some(pr) => format!("Keep its pull request open: {}", pr_tail(&pr.url)),
             None => format!("Open a pull request into {base}"),
@@ -756,7 +756,7 @@ fn checking_cards(feature: &Feature, probe: Option<&Probe>) -> Option<Vec<PageSe
             selected: None,
         })
     };
-    Some(feature.touched().map(card).collect())
+    Some(feature.own_repos().map(card).collect())
 }
 
 /// Under a repository's name while Ship's first check runs.
@@ -1069,7 +1069,7 @@ pub(super) const ONLY_ONCE_MERGING: &str = "Only when every repository merges in
 /// The steps `feature`'s shipping ran, newest first: "2h ago \u{b7} api:
 /// pushed feature/x \u{b7} a1b2c3d".
 pub(super) fn ship_log_lines(feature: &Feature, now: u64) -> Vec<CheckLine> {
-    let branch = feature.branch();
+    let branch = feature.push_branch();
     let short = |sha: &str| sha.chars().take(7).collect::<String>();
     let steps = (feature.ship_log().into_iter().rev()).map(|done| {
         let base = feature

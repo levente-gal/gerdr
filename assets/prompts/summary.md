@@ -2,6 +2,11 @@ Please write a short summary of the feature “{{feature.title}}” for the peop
 
 Read the brief at {{brief.path}} and the plan at {{plan.path}}. Then read what the feature changed, in each repository it changes:
 {{summary.diffs}}
+{{#if summary.context}}
+
+These pull requests are under review, not part of this change: read them for context only, and leave them out of the summary. Say only that the change goes with them.
+{{summary.context}}
+{{/if}}
 
 Write the summary to exactly {{summary.path}}, in Markdown, and nothing else in that file:
 - First a paragraph of two or three sentences: what the feature does for its users, in plain words.

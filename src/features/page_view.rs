@@ -294,112 +294,31 @@ pub(super) fn stage_page(
             }
             Stage::Ship if feature.pull().is_some() => {
                 sections.extend(card());
-                sections.push(PageSection::Recap(recap_card(feature, state, now)));
+                let mut recap = recap_card(feature, state, now);
+                recap.buttons = summary_buttons(actions, true);
+                sections.push(PageSection::Recap(recap));
                 // Its CI is its Verify: how GitHub's checks stand, above what goes.
                 sections.extend(ci_sections(feature, state.ctx, actions));
                 sections.extend(submit_sections(feature, state, actions, now));
+                // Its own repositories ship as a feature's do (ADR 0032).
+                if feature.ships_own() {
+                    sections.extend(ship_head(feature, state, actions, now, OWN_CHANGES));
+                    let (cards, rest) = ship_tail(feature, state, actions, now);
+                    sections.extend(cards.into_iter().chain(rest));
+                }
                 sections.extend(shipped_after_group(feature, actions, now));
             }
             Stage::Ship => {
                 sections.extend(card());
                 sections.extend(danger_section(feature));
-                sections.extend(resolving_card(feature, state, actions, now));
-                let check = check_lines(feature, state.probe, state.shipping, now);
-                if !check.is_empty() {
-                    sections.push(lines("Ship check", check));
-                }
-                // What takes every repository's base in at once, then the
-                // check read again.
-                let of = |want: fn(&PanelOutcome) -> bool| -> Vec<usize> {
-                    (actions.iter().enumerate())
-                        .filter(|(_, (_, o))| want(o))
-                        .map(|(i, _)| i)
-                        .collect()
-                };
-                let all = of(|o| {
-                    matches!(
-                        o,
-                        PanelOutcome::UpdateAllBases | PanelOutcome::ResolveAllConflicts(_)
-                    )
-                });
-                let again = of(|o| *o == PanelOutcome::CheckShip);
-                let groups: Vec<(String, Vec<usize>)> = [all, again]
-                    .into_iter()
-                    .filter(|g| !g.is_empty())
-                    .map(|g| (String::new(), g))
-                    .collect();
-                if !groups.is_empty() {
-                    sections.push(PageSection::Toolbar { groups });
-                }
-                // Why shipping last stopped, until it runs again, and an
-                // agent to fix it.
-                if let Some(problem) = &feature.shipping.problem {
-                    let when = crate::sys::clock::ago(now, problem.at);
-                    let whose = match crate::features::shipping::fix::by_hook(&problem.why) {
-                        true => {
-                            "A hook refused the code: the Build agent fixes it, then Verify and the reviews run again"
-                        }
-                        false => {
-                            "An agent looks into git and this machine; press Ship again once it is fixed"
-                        }
-                    };
-                    sections.push(lines(
-                        "Shipping stopped",
-                        vec![
-                            line(format!("{} \u{b7} {when}", problem.why), CheckTone::Failed),
-                            line(whose, CheckTone::Note),
-                        ],
-                    ));
-                    let fix = of(|o| matches!(o, PanelOutcome::FixShipProblem(_)));
-                    if !fix.is_empty() {
-                        sections.push(PageSection::Toolbar {
-                            groups: vec![(String::new(), fix)],
-                        });
-                    }
-                }
+                sections.extend(ship_head(feature, state, actions, now, "Ship check"));
                 let mut recap = recap_card(feature, state, now);
-                recap.buttons = (actions.iter().enumerate())
-                    .filter(|(_, (_, o))| {
-                        matches!(o, PanelOutcome::WriteSummary | PanelOutcome::EditSummary)
-                    })
-                    .map(|(i, _)| i)
-                    .collect();
+                recap.buttons = summary_buttons(actions, false);
                 sections.push(PageSection::Recap(recap));
-                let cards = ship_sections(feature, state, actions, now);
-                let carded = !cards.is_empty();
+                let (cards, rest) = ship_tail(feature, state, actions, now);
                 sections.extend(cards);
                 sections.extend(shipped_after_group(feature, actions, now));
-                // The bases it pushed, CI and all, its worktrees gone or not.
-                let base_ci = base_ci_lines(state.probe);
-                if !base_ci.is_empty() {
-                    sections.push(lines("Base CI", base_ci));
-                    let rerun = (actions.iter().enumerate())
-                        .filter(|(_, (_, o))| {
-                            matches!(o, PanelOutcome::RerunShipCi(r)
-                                if feature.ship_done(r, ShipStep::OpenPr).is_none())
-                        })
-                        .map(|(i, _)| i)
-                        .collect::<Vec<usize>>();
-                    if !rerun.is_empty() {
-                        sections.push(PageSection::Toolbar {
-                            groups: vec![(String::new(), rerun)],
-                        });
-                    }
-                }
-                // Without cards, as once its worktrees are gone, its pull
-                // requests are listed.
-                let prs: Vec<CheckLine> = (feature.shipping.prs.iter())
-                    .filter(|_| !carded)
-                    .map(|pr| line(pr_tail(&pr.url), CheckTone::Note))
-                    .collect();
-                if !prs.is_empty() {
-                    sections.push(lines("Pull requests", prs));
-                }
-                // The cards' rows say what ran: the log only without them.
-                let log = ship_log_lines(feature, now);
-                if !log.is_empty() && !carded {
-                    sections.push(lines("Ship log", log));
-                }
+                sections.extend(rest);
             }
             Stage::ManualTest => {
                 if offers_sandbox(feature, stage) {
@@ -1456,6 +1375,133 @@ pub(super) fn tab_view(
         view.review_keys = !panel.rail_keys;
     }
     view
+}
+
+/// What heads Ship's part of the code going out, under `title`: an agent on
+/// its conflicts, the Ship check, taking every base in at once and checking
+/// again, and why shipping last stopped, until it runs again, with an agent
+/// to fix it.
+fn ship_head(
+    feature: &Feature,
+    state: &PanelState,
+    actions: &[(PageButton, PanelOutcome)],
+    now: u64,
+    title: &str,
+) -> Vec<PageSection> {
+    let mut sections = Vec::new();
+    sections.extend(resolving_card(feature, state, actions, now));
+    let check = check_lines(feature, state.probe, state.shipping, now);
+    if !check.is_empty() {
+        sections.push(lines(title, check));
+    }
+    // What takes every repository's base in at once, then the check read
+    // again.
+    let of = |want: fn(&PanelOutcome) -> bool| -> Vec<usize> {
+        (actions.iter().enumerate())
+            .filter(|(_, (_, o))| want(o))
+            .map(|(i, _)| i)
+            .collect()
+    };
+    let all = of(|o| {
+        matches!(
+            o,
+            PanelOutcome::UpdateAllBases | PanelOutcome::ResolveAllConflicts(_)
+        )
+    });
+    let again = of(|o| *o == PanelOutcome::CheckShip);
+    let groups: Vec<(String, Vec<usize>)> = [all, again]
+        .into_iter()
+        .filter(|g| !g.is_empty())
+        .map(|g| (String::new(), g))
+        .collect();
+    if !groups.is_empty() {
+        sections.push(PageSection::Toolbar { groups });
+    }
+    if let Some(problem) = &feature.shipping.problem {
+        let when = crate::sys::clock::ago(now, problem.at);
+        let whose = match crate::features::shipping::fix::by_hook(&problem.why) {
+            true => {
+                "A hook refused the code: the Build agent fixes it, then Verify and the reviews run again"
+            }
+            false => "An agent looks into git and this machine; press Ship again once it is fixed",
+        };
+        sections.push(lines(
+            "Shipping stopped",
+            vec![
+                line(format!("{} \u{b7} {when}", problem.why), CheckTone::Failed),
+                line(whose, CheckTone::Note),
+            ],
+        ));
+        let fix = of(|o| matches!(o, PanelOutcome::FixShipProblem(_)));
+        if !fix.is_empty() {
+            sections.push(PageSection::Toolbar {
+                groups: vec![(String::new(), fix)],
+            });
+        }
+    }
+    sections
+}
+
+/// The repositories' cards on Ship's page, and what goes under what follows
+/// shipping: the bases it pushed with their CI, its worktrees gone or not;
+/// without cards, as once its worktrees are gone, its pull requests and the
+/// log of what ran (the cards' rows say that otherwise).
+fn ship_tail(
+    feature: &Feature,
+    state: &PanelState,
+    actions: &[(PageButton, PanelOutcome)],
+    now: u64,
+) -> (Vec<PageSection>, Vec<PageSection>) {
+    let cards = ship_sections(feature, state, actions, now);
+    let carded = !cards.is_empty();
+    let mut rest = Vec::new();
+    let base_ci = base_ci_lines(state.probe);
+    if !base_ci.is_empty() {
+        rest.push(lines("Base CI", base_ci));
+        let rerun = (actions.iter().enumerate())
+            .filter(|(_, (_, o))| {
+                matches!(o, PanelOutcome::RerunShipCi(r)
+                    if feature.ship_done(r, ShipStep::OpenPr).is_none())
+            })
+            .map(|(i, _)| i)
+            .collect::<Vec<usize>>();
+        if !rerun.is_empty() {
+            rest.push(PageSection::Toolbar {
+                groups: vec![(String::new(), rerun)],
+            });
+        }
+    }
+    let prs: Vec<CheckLine> = (feature.shipping.prs.iter())
+        .filter(|_| !carded)
+        .map(|pr| line(pr_tail(&pr.url), CheckTone::Note))
+        .collect();
+    if !prs.is_empty() {
+        rest.push(lines("Pull requests", prs));
+    }
+    let log = ship_log_lines(feature, now);
+    if !log.is_empty() && !carded {
+        rest.push(lines("Ship log", log));
+    }
+    (cards, rest)
+}
+
+/// What a pull request's review's own repositories' part of Ship's page is
+/// titled (ADR 0032).
+const OWN_CHANGES: &str = "Your changes";
+
+/// The buttons of Ship's recap: its summary written again, or by hand; a
+/// pull request's `review` has its own text under Submit, its summary being
+/// its own repositories' (ADR 0032).
+fn summary_buttons(actions: &[(PageButton, PanelOutcome)], review: bool) -> Vec<usize> {
+    (actions.iter().enumerate())
+        .filter(|(_, (_, o))| match o {
+            PanelOutcome::WriteSummary => true,
+            PanelOutcome::EditSummary => !review,
+            PanelOutcome::EditOwnSummary => review,
+            _ => false,
+        })
+        .map(|(i, _)| i)
+        .collect()
 }
 
 /// What AI review says merging `feature` risks, where it says it: in the

@@ -240,7 +240,11 @@ pub(super) fn stage_line(feature: &Feature, stage: Stage, state: &PanelState) ->
         && feature.status == Status::Open
         && feature.current() == Some(Stage::Ship)
     {
-        return submit_line(feature, state.ctx);
+        let line = submit_line(feature, state.ctx)?;
+        return Some(match own_pr_words(feature, state.probe) {
+            Some(own) => format!("{line} \u{b7} {own}"),
+            None => line,
+        });
     }
     let current = stage_mark(feature, stage) == StageMark::Current;
     let agent = state.agent.as_deref().filter(|_| current);
@@ -558,10 +562,16 @@ pub(super) fn current_line(feature: &Feature, stage: Stage, state: &LineState, n
             Some((passed, total)) if total > 0 => format!("{passed} of {total} passed"),
             _ => String::new(),
         },
-        Stage::Ship if feature.pull().is_some() => match feature.shipping.reviews.last() {
-            Some(r) => r.event.done().to_owned(),
-            None => "to submit".into(),
-        },
+        Stage::Ship if feature.pull().is_some() => {
+            let review = match feature.shipping.reviews.last() {
+                Some(r) => r.event.done().to_owned(),
+                None => "to submit".into(),
+            };
+            match own_pr_words(feature, state.probe) {
+                Some(own) => format!("{review} \u{b7} {own}"),
+                None => review,
+            }
+        }
         Stage::Ship => {
             let planned = ship_planned(feature, state.probe);
             if state.shipping {
@@ -697,9 +707,15 @@ fn to_post(feature: &Feature, ctx: RowCtx) -> usize {
     findings + ctx.comments + ctx.manual.failed.saturating_sub(ctx.manual.sent)
 }
 
+/// Whether `feature`'s own repositories, of a pull request's review, have
+/// something to ship, or would but for what stops it (ADR 0032).
+fn ships_own(ctx: RowCtx) -> bool {
+    ctx.ship_left > 0 || ctx.ship_blocked
+}
+
 /// What Enter does on Ship's page of `feature`, a pull request's review:
-/// push the user's own fixes, post what waits, finish once a review went,
-/// else approve someone else's.
+/// push the user's own fixes, ship its own repositories, post what waits,
+/// finish once a review went, else approve someone else's.
 pub(super) fn submit_action(feature: &Feature, ctx: RowCtx) -> PanelOutcome {
     use feature::pr_submit::Event;
     if feature.pull().is_none() {
@@ -709,6 +725,8 @@ pub(super) fn submit_action(feature: &Feature, ctx: RowCtx) -> PanelOutcome {
     let waiting = to_post(feature, ctx) > 0;
     match () {
         _ if works && !ctx.on_head => PanelOutcome::PushPr(None),
+        // Its own pull requests first, for the review to link them.
+        _ if ships_own(ctx) => PanelOutcome::Ship,
         _ if waiting => PanelOutcome::SubmitReview(Event::Comment),
         // Pushed, a review is up to the user: Finish needs none.
         _ if works || !feature.shipping.reviews.is_empty() => PanelOutcome::FinishReview,
@@ -735,6 +753,12 @@ fn submit_actions(feature: &Feature, ctx: RowCtx) -> Vec<(PageButton, PanelOutco
     if works {
         out.push((button(PUSH, ButtonStyle::Plain), PanelOutcome::PushPr(None)));
     }
+    if ships_own(ctx) {
+        out.push((
+            button("Ship\u{2026}", ButtonStyle::Plain),
+            PanelOutcome::Ship,
+        ));
+    }
     let events: &[Event] = match mine {
         true => &[Event::Comment],
         false => &[Event::Comment, Event::Approve, Event::RequestChanges],
@@ -758,6 +782,22 @@ fn submit_actions(feature: &Feature, ctx: RowCtx) -> Vec<(PageButton, PanelOutco
     out
 }
 
+/// How the pull requests `feature`'s own repositories opened stand, as
+/// `probe` read them: "aft-backend: open · 2 checks passed". A pull
+/// request's review's (ADR 0032); none for a feature, whose Ship says so
+/// its own way.
+pub(super) fn own_pr_words(feature: &Feature, probe: Option<&Probe>) -> Option<String> {
+    feature.pull()?;
+    let prs = probe.and_then(|p| p.prs.as_ref());
+    let said: Vec<String> = (feature.shipping.prs.iter())
+        .map(|pr| match prs.and_then(|prs| prs.get(&pr.repo)) {
+            Some(Ok(state)) => format!("{}: {}", pr.repo, state.words()),
+            _ => format!("{}: pull request open", pr.repo),
+        })
+        .collect();
+    (!said.is_empty()).then(|| said.join(", "))
+}
+
 /// What Ship's line says of `feature`, a pull request's review.
 pub(super) fn submit_line(feature: &Feature, ctx: RowCtx) -> Option<String> {
     feature.pull()?;
@@ -767,6 +807,8 @@ pub(super) fn submit_line(feature: &Feature, ctx: RowCtx) -> Option<String> {
     let last = feature.shipping.reviews.last();
     Some(match () {
         _ if works && !ctx.on_head => "fixes here not on GitHub: push them".into(),
+        _ if ctx.ship_blocked => "your repositories can't ship yet".into(),
+        _ if ctx.ship_left > 0 => "your repositories to ship".into(),
         _ if n > 0 => format!("{} to post", plural(n, "comment")),
         _ => match last {
             Some(r) => format!(
@@ -904,8 +946,18 @@ pub(super) fn with_pull_actions(
         && feature.status == Status::Open
         && feature.writer.is_none()
     {
-        // No summary of an agent's: the review's text is the user's.
-        actions.retain(|(_, o)| *o != PanelOutcome::WriteSummary);
+        // No summary of an agent's: the review's text is the user's. Its own
+        // repositories' pull requests take one (ADR 0032).
+        match feature.ships_own() {
+            false => actions.retain(|(_, o)| *o != PanelOutcome::WriteSummary),
+            true => actions.push((
+                PageButton {
+                    label: "Edit".to_owned(),
+                    style: ButtonStyle::Quiet,
+                },
+                PanelOutcome::EditOwnSummary,
+            )),
+        }
         for (button, outcome) in submit_actions(feature, ctx) {
             match actions.iter_mut().find(|(_, o)| *o == outcome) {
                 Some((had, _)) => had.label = button.label,
@@ -954,8 +1006,8 @@ pub(super) fn with_pull_actions(
 }
 
 /// Whether `feature`, a pull request's review, is at the head reviewed with
-/// nothing changed, as `reading` found its code: every worktree at it,
-/// clean.
+/// nothing changed, as `reading` found its code: every pull request's
+/// worktree at it, clean. Its own repositories don't count (ADR 0032).
 pub(super) fn on_head(
     feature: &Feature,
     reading: Option<&Result<feature::patch::Reading, String>>,
@@ -963,12 +1015,12 @@ pub(super) fn on_head(
     let (true, Some(Ok(reading))) = (feature.pull().is_some(), reading) else {
         return false;
     };
-    reading.dirty.is_empty()
-        && (feature.repos.iter()).all(|repo| {
-            let head = reading.heads.get(&repo.key());
-            feature
-                .pull_of(&repo.key())
-                .is_some_and(|p| head == Some(&p.head_sha))
+    // Its own repositories ship as a feature's do (ADR 0032).
+    let reviewed = |key: &String| feature.pull_of(key).is_some();
+    !reading.dirty.iter().any(reviewed)
+        && (feature.repos.iter()).all(|repo| match feature.pull_of(&repo.key()) {
+            Some(p) => reading.heads.get(&repo.key()) == Some(&p.head_sha),
+            None => true,
         })
 }
 

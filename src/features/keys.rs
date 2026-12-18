@@ -1,8 +1,9 @@
 //! The feature tab's keys as tables (`key_table`): the handler, the footer,
 //! a click on a hint and F1 all read the same rows (checklist K3).
 //!
-//! - `SHIP_KEYS`: Ship's page's buttons, by their keys; `SUBMIT_KEYS` in
-//!   their place while a pull request's review submits.
+//! - `SHIP_KEYS`: Ship's page's buttons, by their keys; `SUBMIT_KEYS` first
+//!   while a pull request's review submits, its own repositories keeping
+//!   the rest (ADR 0032).
 
 use super::*;
 use crate::ui::key_table::{self, Binding};
@@ -13,6 +14,9 @@ use crate::ui::key_table::{self, Binding};
 pub(super) struct ShipCtx {
     offered: Vec<(PageButton, PanelOutcome, Option<String>)>,
     repo: Option<String>,
+    /// A pull request's review: its own repositories' keys are not its
+    /// review's (`SUBMIT_KEYS`, ADR 0032).
+    review: bool,
 }
 
 impl ShipCtx {
@@ -25,6 +29,8 @@ impl ShipCtx {
         repo: Option<&str>,
     ) -> Self {
         let mut offered = page_actions(feature, Stage::Ship, ctx);
+        // A review's: its own repositories' summary among them.
+        with_pull_actions(&mut offered, feature, Stage::Ship, ctx, probe);
         offered.retain(|(_, o)| !undoes_merged(o, probe));
         offered.extend(ship_base_actions(feature, probe));
         let offered = (offered.into_iter())
@@ -36,7 +42,20 @@ impl ShipCtx {
         Self {
             offered,
             repo: repo.map(str::to_owned),
+            review: feature.pull().is_some(),
         }
+    }
+
+    /// `find`, but only off a pull request's review: its review has the
+    /// chord (`SUBMIT_KEYS`).
+    fn feature_only(&self, want: impl Fn(&PanelOutcome) -> bool) -> Option<PanelOutcome> {
+        self.find(want).filter(|_| !self.review)
+    }
+
+    /// `find`, but only on a pull request's review, for its own
+    /// repositories: the chord a feature's page has for it is the review's.
+    fn review_only(&self, want: impl Fn(&PanelOutcome) -> bool) -> Option<PanelOutcome> {
+        self.find(want).filter(|_| self.review)
     }
 
     /// The first button offered that `want`s: one acting on a repository
@@ -123,8 +142,8 @@ pub(super) const SHIP_KEYS: &[Binding<ShipCtx, PanelOutcome>] = &[
     Binding {
         chord: "Ctrl+Enter",
         does: |c| {
-            c.find(|o| matches!(o, PanelOutcome::FixCi(_, false)))
-                .or_else(|| c.find(|o| *o == PanelOutcome::FixShipProblem(false)))
+            c.feature_only(|o| matches!(o, PanelOutcome::FixCi(_, false)))
+                .or_else(|| c.feature_only(|o| *o == PanelOutcome::FixShipProblem(false)))
         },
         footer: true,
         f1: "Ship: have the Build agent fix the checks failing on every pull request at once, then back through Verify and the reviews; else, shipping stopped, have an agent fix why (Fix directly)",
@@ -132,11 +151,29 @@ pub(super) const SHIP_KEYS: &[Binding<ShipCtx, PanelOutcome>] = &[
     Binding {
         chord: "Ctrl+Shift+Enter",
         does: |c| {
-            c.find(|o| matches!(o, PanelOutcome::FixCi(_, true)))
-                .or_else(|| c.find(|o| *o == PanelOutcome::FixShipProblem(true)))
+            c.feature_only(|o| matches!(o, PanelOutcome::FixCi(_, true)))
+                .or_else(|| c.feature_only(|o| *o == PanelOutcome::FixShipProblem(true)))
         },
         footer: true,
         f1: "Ship: have the Build agent plan fixes for the checks failing on every pull request first; else, shipping stopped, have an agent plan how to fix why (Plan fix)",
+    },
+    Binding {
+        chord: "Ctrl+Alt+Enter",
+        does: |c| {
+            c.review_only(|o| matches!(o, PanelOutcome::FixCi(_, false)))
+                .or_else(|| c.review_only(|o| *o == PanelOutcome::FixShipProblem(false)))
+        },
+        footer: true,
+        f1: "reviewing a pull request, on Ship's page: have the Build agent fix the checks failing on your own repositories' pull requests; else, their shipping stopped, have an agent fix why (Fix directly)",
+    },
+    Binding {
+        chord: "Ctrl+Alt+Shift+Enter",
+        does: |c| {
+            c.review_only(|o| matches!(o, PanelOutcome::FixCi(_, true)))
+                .or_else(|| c.review_only(|o| *o == PanelOutcome::FixShipProblem(true)))
+        },
+        footer: true,
+        f1: "reviewing a pull request, on Ship's page: have the Build agent plan fixes for the checks failing on your own repositories' pull requests first; else, their shipping stopped, have an agent plan how to fix why (Plan fix)",
     },
     Binding {
         chord: "Alt+R",
@@ -164,9 +201,15 @@ pub(super) const SHIP_KEYS: &[Binding<ShipCtx, PanelOutcome>] = &[
     },
     Binding {
         chord: "Ctrl+E",
-        does: |c| c.find(|o| matches!(o, PanelOutcome::EditSummary)),
+        does: |c| c.feature_only(|o| matches!(o, PanelOutcome::EditSummary)),
         footer: true,
         f1: "Ship: edit the summary",
+    },
+    Binding {
+        chord: "Ctrl+Alt+E",
+        does: |c| c.review_only(|o| matches!(o, PanelOutcome::EditOwnSummary)),
+        footer: true,
+        f1: "reviewing a pull request, on Ship's page: edit the summary of your own repositories, their pull requests' body",
     },
     Binding {
         chord: "F5",

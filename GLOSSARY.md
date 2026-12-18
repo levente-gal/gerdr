@@ -12,6 +12,9 @@ _Avoid_: step, phase (a phase is a stage run's), gate (a gate is an inbox item f
 **Review** (of a pull request): a feature of kind `PrReview`, reviewing pull requests on GitHub. Its author did Discover to Build and its CI is its Verify, so its review starts at AI review and goes through Code review, Manual test and Ship (ADR 0012). Code changed here goes back to Verify, run here, when its fixes are made here (ADR 0031).
 _Avoid_: PR feature.
 
+**Own repository** (of a review): a repository added to a review that no pull request under review is in. Ship ships it as a feature's repository: pushed under the first pull request's head branch, with a pull request of its own or a squash, its base taken in, its summary its pull request's body (ADR 0032). The review's pull requests still go by the review: pushed fixes, a comment or an approval, Finish.
+_Avoid_: extra repository, other repository.
+
 **Required checks**: the checks of a pull request its repository requires before a merge, or all of its checks when it requires none (`pr::required_ci`). A review is refused, and can't approve, while one failed.
 _Avoid_: CI status (the card's mark counts every check).
 
