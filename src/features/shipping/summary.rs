@@ -23,9 +23,10 @@ use crate::{
 };
 
 /// What tells each repository's diff, for the prompt: "- <worktree>: `git
-/// diff main...HEAD`".
+/// diff main...HEAD`". A pull request's review's own repositories only:
+/// the summary is the body of their pull requests (ADR 0032).
 fn diffs(feature: &Feature) -> String {
-    (feature.touched())
+    (feature.own_repos())
         .map(|repo| {
             format!(
                 "- {}: `git diff {}...HEAD` and `git log --oneline {}..HEAD`",
@@ -38,10 +39,29 @@ fn diffs(feature: &Feature) -> String {
         .join("\n")
 }
 
+/// The pull requests a review's own repositories go with, for the prompt to
+/// read as context only: "- <worktree>: #516 <url>". None for a feature.
+fn context(feature: &Feature) -> String {
+    (feature.pulls().iter())
+        .filter_map(|p| {
+            let repo = feature.repo(&p.repo)?;
+            Some(format!(
+                "- {}: #{} {}",
+                repo.worktree.display(),
+                p.number,
+                p.url
+            ))
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// Whether `feature` still wants a summary started on its own: at Ship or
-/// done here, with none written and none asked for.
+/// done here, with none written and none asked for. A pull request's
+/// review wants one only of its own repositories (ADR 0032).
 pub fn wants_summary(feature: &Feature, data: &Path) -> bool {
     feature.writer.is_none()
+        && (feature.pull().is_none() || feature.ships_own())
         && feature.shipping.summary.is_none()
         && (feature.status == Status::Open && feature.current() == Some(Stage::Ship))
         && !data.join(SUMMARY_FILE).exists()
@@ -78,6 +98,7 @@ impl crate::flow::engine::Engine {
             data.join(SUMMARY_FILE).display().to_string(),
         );
         values.insert("summary.diffs".into(), diffs(&feature));
+        values.insert("summary.context".into(), context(&feature));
         let danger = (feature.review.as_ref()).and_then(|r| r.danger.as_ref());
         values.insert(
             "summary.danger".into(),

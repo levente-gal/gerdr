@@ -152,10 +152,28 @@ impl crate::flow::view::View {
                 ));
             }
         };
-        let body = match ending {
+        let mut body = match ending {
             Some(then) => format!("{how}\n{then}; its worktree stays"),
             None => format!("{how}\nIts workspace and worktree stay"),
         };
+        // Its own repositories' work not shipped is asked about, not
+        // refused (ADR 0032).
+        let check = (self.features.last_probe(project, slug)).and_then(|p| p.ship.as_ref());
+        for repo in check.into_iter().flat_map(|c| &c.repos) {
+            let shipped = repo.merged
+                || f.ship_done(&repo.key, feature::ShipStep::OpenPr).is_some()
+                || f.ship_done(&repo.key, feature::ShipStep::Merge).is_some();
+            if !shipped {
+                let commits = match repo.commits {
+                    1 => "1 commit".to_owned(),
+                    n => format!("{n} commits"),
+                };
+                body = format!(
+                    "{}: {commits} not shipped; they stay on its branch\n{body}",
+                    repo.key
+                );
+            }
+        }
         Ok((format!("Finish \u{201c}{}\u{201d}?", f.title), body))
     }
 }

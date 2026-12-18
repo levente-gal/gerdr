@@ -1261,6 +1261,61 @@ pub(super) fn feature_tab_ship_finish() -> crate::chrome::FeatureTabView {
     view
 }
 
+/// A pull request's review at Ship with a repository of its own: what the
+/// review posts, then "Your changes", aft-backend to push under the pull
+/// request's branch and to open its own pull request (ADR 0032).
+pub(super) fn feature_tab_ship_review_own() -> crate::chrome::FeatureTabView {
+    use crate::chrome::{ButtonStyle, CheckTone, NodeMark, PageButton, PageSection, StagePage};
+    use crate::feature::Stage;
+    let mut view = feature_tab();
+    at_stage(&mut view, 8, NodeMark::Current, "your repositories to ship");
+    let button = |label: &str, style| PageButton {
+        label: label.into(),
+        style,
+    };
+    view.page = StagePage {
+        primary: None,
+        menu: Vec::new(),
+        title: "Ship".into(),
+        about: Stage::Ship.about().into(),
+        status: None,
+        buttons: vec![
+            button("Ship\u{2026}", ButtonStyle::Primary),
+            button("Comment\u{2026}", ButtonStyle::Plain),
+            button("Approve\u{2026}", ButtonStyle::Plain),
+            button("Request changes\u{2026}", ButtonStyle::Plain),
+            button("Edit text", ButtonStyle::Quiet),
+        ],
+        sections: vec![
+            PageSection::Lines {
+                label: "To post".into(),
+                lines: vec![tab_line(
+                    "src/bands.ts:42 \u{b7} Guard the empty range",
+                    CheckTone::Note,
+                )],
+            },
+            PageSection::Toolbar {
+                groups: vec![(String::new(), vec![1, 2, 3, 4])],
+            },
+            PageSection::Lines {
+                label: "Your changes".into(),
+                lines: vec![tab_line("Ready to ship", CheckTone::Ready)],
+            },
+            PageSection::ShipGroup(ship_group(
+                "aft-backend \u{b7} 2 commits \u{b7} +38 \u{2212}112 \u{b7} into dev",
+                0,
+                0,
+                None,
+                vec![
+                    ship_row(1, "Push tideform-confidence-bands to origin", None, false),
+                    ship_row(2, "Open a pull request into dev", None, false),
+                ],
+            )),
+        ],
+    };
+    view
+}
+
 /// The recap of a feature made in two days, its summary written.
 pub(super) fn recap() -> crate::chrome::RecapCard {
     let pair = |a: &str, b: &str| (a.to_owned(), b.to_owned());
@@ -3568,7 +3623,7 @@ pub(super) fn placed(mut view: crate::chrome::FeatureTabView) -> crate::chrome::
 }
 
 /// The feature tab's fixtures, by name.
-pub(super) fn feature_tabs() -> [(&'static str, crate::chrome::FeatureTabView); 65] {
+pub(super) fn feature_tabs() -> [(&'static str, crate::chrome::FeatureTabView); 66] {
     let views = [
         ("tab_build", feature_tab()),
         ("tab_verify_fixes", feature_tab_verify_fixes()),
@@ -3580,6 +3635,7 @@ pub(super) fn feature_tabs() -> [(&'static str, crate::chrome::FeatureTabView); 
         ("tab_ship_blocked", feature_tab_ship_blocked()),
         ("tab_ship_routes", feature_tab_ship_routes()),
         ("tab_ship_finish", feature_tab_ship_finish()),
+        ("tab_ship_review_own", feature_tab_ship_review_own()),
         ("tab_ship_live", feature_tab_ship_live()),
         ("tab_ship_cards", feature_tab_ship_cards()),
         ("tab_ship_conflicts", feature_tab_ship_conflicts()),
@@ -3708,7 +3764,7 @@ pub(super) fn tab_cases(
 /// Each feature tab fixture at the widths it shows best at, and Build at
 /// all three.
 pub(super) fn feature_tab_cases() -> Vec<Case> {
-    let widths: [(&str, &[i32]); 65] = [
+    let widths: [(&str, &[i32]); 66] = [
         ("tab_build", &[860, 1180, 1920]),
         ("tab_plan_ready", &[1180]),
         ("tab_verify_failed", &[1920]),
@@ -3717,6 +3773,7 @@ pub(super) fn feature_tab_cases() -> Vec<Case> {
         ("tab_ship_blocked", &[1180]),
         ("tab_ship_routes", &[1180, 860]),
         ("tab_ship_finish", &[1180]),
+        ("tab_ship_review_own", &[1180]),
         ("tab_done", &[1920]),
         ("tab_later", &[860]),
         ("tab_repos", &[1180]),

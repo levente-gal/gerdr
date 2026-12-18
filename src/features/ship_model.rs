@@ -140,7 +140,11 @@ impl Feature {
             }
         }
         self.log(now, text.clone());
-        let done = !squashing && self.status == Status::Open && self.current() == Some(Stage::Ship);
+        // A pull request's review is done once finished (ADR 0032).
+        let done = !squashing
+            && self.pull().is_none()
+            && self.status == Status::Open
+            && self.current() == Some(Stage::Ship);
         if done {
             self.tick(now, "gerdr", patch.as_deref());
         }
@@ -292,7 +296,7 @@ pub(super) fn ship_steps(
     running: Option<&[String]>,
     retro_on: bool,
 ) -> (Vec<String>, bool) {
-    let branch = feature.branch();
+    let (branch, remote) = (feature.branch(), feature.push_branch());
     let mut repos: Vec<&str> = (asked.actions.iter())
         .map(ship::action_repo)
         .filter(|r| !r.is_empty())
@@ -300,7 +304,10 @@ pub(super) fn ship_steps(
     repos.dedup();
     let one = repos.len() <= 1;
     let mut steps: Vec<String> = (asked.actions.iter())
-        .map(|a| a.label(&branch, one))
+        .map(|a| match a {
+            ship::Action::Push { .. } => a.label(&remote, one),
+            _ => a.label(&branch, one),
+        })
         .collect();
     let removing = check.is_some_and(|c| ship::removable(feature, c));
     steps.extend(ship_after_line(feature, removing, running));

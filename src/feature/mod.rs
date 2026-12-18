@@ -1629,6 +1629,28 @@ impl Feature {
         self.repos.iter().filter(|r| r.touched)
     }
 
+    /// The repositories it changes that Ship ships as a feature's: all of
+    /// a feature's; of a pull request's review, its own repositories, those
+    /// with no pull request behind them (ADR 0032).
+    pub fn own_repos(&self) -> impl Iterator<Item = &Repo> {
+        self.touched().filter(|r| self.pull_of(&r.key()).is_none())
+    }
+
+    /// Whether it has repositories to ship as a feature's (`own_repos`).
+    pub fn ships_own(&self) -> bool {
+        self.own_repos().next().is_some()
+    }
+
+    /// The branch its own repositories go to on origin: its branch; a pull
+    /// request's review's, the first pull request's head branch, so all of
+    /// its repositories have one name on GitHub (ADR 0032).
+    pub fn push_branch(&self) -> String {
+        match self.pull() {
+            None => self.branch(),
+            Some(pull) => pull.head_ref.clone(),
+        }
+    }
+
     /// Its branch name: `feature/<slug>`; a pull request's review has the
     /// first pull request's (`pr::PullRef::branch`): each repository's is
     /// its own `Repo::branch`.

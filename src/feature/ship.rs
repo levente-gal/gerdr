@@ -637,9 +637,10 @@ pub fn probe(feature: &Feature, modes: &Modes) -> Probe {
             (repo.key(), guard_of(repo, &branch))
         })
         .collect();
-    // A pull request's review submits it instead (`pr_post`).
-    let ship =
-        (feature.ships() && feature.pull().is_none()).then(|| check(feature, &reading, modes));
+    // A pull request's review submits it instead (`pr_post`): only its own
+    // repositories ship (ADR 0032).
+    let own = feature.pull().is_none() || feature.ships_own();
+    let ship = (feature.ships() && own).then(|| check(feature, &reading, modes));
     let merged =
         feature.shipping.squash_at.is_some() && reading.as_ref().is_ok_and(|r| merged(feature, r));
     Probe {
@@ -792,7 +793,12 @@ fn check(feature: &Feature, reading: &Result<Reading, String>, modes: &Modes) ->
         out.blockers
             .push(format!("Code changed since {} was marked", stage.label()));
     }
-    for name in &reading.dirty {
+    // A pull request's own fixes go by its review (`pr_post`).
+    for name in reading
+        .dirty
+        .iter()
+        .filter(|n| feature.pull_of(n).is_none())
+    {
         out.blockers.push(format!("{name} has uncommitted changes"));
     }
     for name in &reading.stray {
@@ -801,8 +807,9 @@ fn check(feature: &Feature, reading: &Result<Reading, String>, modes: &Modes) ->
         ));
     }
     let branch = feature.branch();
+    let remote = feature.push_branch();
     let home = super::record::home_repo(feature);
-    for repo in feature.touched() {
+    for repo in feature.own_repos() {
         let commits = reading.commits.get(&repo.key()).copied().unwrap_or(0);
         if commits == 0 {
             out.notes
@@ -820,6 +827,15 @@ fn check(feature: &Feature, reading: &Result<Reading, String>, modes: &Modes) ->
         // Put back first, the branch is where its worktree is: read that.
         let at = (head.as_deref()).filter(|_| reattach).unwrap_or(&branch);
         let merged = repo_merged(feature, repo, at);
+        let pushed = tracking(repo, &remote);
+        // Under another name on origin, as a review's own repository is: a
+        // branch there it never pushed is someone else's.
+        if remote != branch
+            && pushed.is_some()
+            && feature.ship_done(&repo.key(), ShipStep::Push).is_none()
+        {
+            out.blockers.push(taken_branch(&repo.key(), &remote));
+        }
         out.repos.push(RepoCheck {
             key: repo.key(),
             base: repo.base.clone(),
@@ -834,13 +850,19 @@ fn check(feature: &Feature, reading: &Result<Reading, String>, modes: &Modes) ->
                 .flatten(),
             merged,
             head,
-            pushed: tracking(repo, &branch),
+            pushed,
             reattach,
             unpushed: merged.then(|| unpushed(repo)).flatten(),
             records: home.as_deref() == Some(repo.key().as_str()),
         });
     }
     out
+}
+
+/// What stops repository `key`'s first push to `branch` on origin, which
+/// has a branch of that name already.
+fn taken_branch(key: &str, branch: &str) -> String {
+    format!("{key}: origin has a branch {branch} already, not pushed from here")
 }
 
 /// The commits of `repo`'s base that origin's base lacks, if read.
@@ -1038,6 +1060,7 @@ pub fn run_steps(
     now: u64,
 ) -> (Ran, Option<String>) {
     let branch = feature.branch();
+    let remote = feature.push_branch();
     let mut ran = Ran::default();
     let repo_of = |key: &str| feature.repo(key);
     let squashing = |key: &str| {
@@ -1093,12 +1116,23 @@ pub fn run_steps(
                         Err(why) => return (ran, Some(why)),
                     }
                 }
-                match push(r, &branch, feature.rebased_since_push(repo)) {
+                let lease = feature.rebased_since_push(repo);
+                // A review's own repository goes to origin under the name of
+                // the branch it goes with (ADR 0032).
+                let pushed = match remote == branch {
+                    true => push(r, &branch, lease),
+                    false => {
+                        let first = feature.ship_done(repo, ShipStep::Push).is_none();
+                        let local = r.branch.clone().unwrap_or_else(|| branch.clone());
+                        push_as(r, &local, &remote, lease, first)
+                    }
+                };
+                match pushed {
                     Ok(sha) => ran.done.push(done(repo, ShipStep::Push, Some(sha), None)),
                     Err(why) => {
                         return (
                             ran,
-                            Some(format!("Couldn't push {branch} of {repo}: {why}")),
+                            Some(format!("Couldn't push {remote} of {repo}: {why}")),
                         );
                     }
                 }
@@ -1111,7 +1145,7 @@ pub fn run_steps(
                 let Some(r) = repo_of(repo) else {
                     return (ran, Some(missing()));
                 };
-                match open_pr(feature, r, base, &branch, gh) {
+                match open_pr(feature, r, base, &remote, gh) {
                     Ok(url) => {
                         ran.done
                             .push(done(repo, ShipStep::OpenPr, None, Some(url.clone())));
@@ -1192,7 +1226,9 @@ impl BaseState {
 pub fn read_bases(feature: &Feature, fetch: bool) -> BTreeMap<String, BaseState> {
     let branch = feature.branch();
     let mut out = BTreeMap::new();
-    for repo in feature.touched().filter(|r| r.worktree.is_dir()) {
+    // A pull request's review takes no base into its pull requests' (ADR
+    // 0012): only into its own repositories'.
+    for repo in feature.own_repos().filter(|r| r.worktree.is_dir()) {
         if repo_merged(feature, repo, &branch) {
             continue;
         }
@@ -1606,6 +1642,7 @@ pub fn run_undo(
     gh: &str,
 ) -> (Vec<(String, ShipStep)>, Option<String>) {
     let branch = feature.branch();
+    let remote = feature.push_branch();
     let mut undone = Vec::new();
     for undo in undos {
         let (key, step) = undo.step();
@@ -1617,7 +1654,7 @@ pub fn run_undo(
         };
         let result = match undo {
             Undo::ClosePr { url, .. } => close_pr(repo, url, gh),
-            Undo::DeleteBranch { sha, .. } => delete_branch(repo, &branch, sha.as_deref()),
+            Undo::DeleteBranch { sha, .. } => delete_branch(repo, &remote, sha.as_deref()),
             Undo::ResetSquash { base, .. } => {
                 let made = feature.ship_done(key, ShipStep::Merge).and_then(|d| d.sha);
                 reset_squash(repo, base, &branch, made.as_deref())
@@ -1747,14 +1784,29 @@ pub(crate) fn action_repo(action: &Action) -> &str {
 }
 
 /// The body a feature's pull request starts with: its summary, if written,
-/// then what feature it is part of.
+/// then what feature it is part of; a pull request's review's own, the
+/// pull requests it goes with.
 fn pr_body(feature: &Feature) -> String {
-    let part = format!("Part of “{}”.", feature.title);
+    let part = match feature.pulls() {
+        [] => format!("Part of “{}”.", feature.title),
+        pulls => {
+            let with = (pulls.iter())
+                .map(|p| format!("- {} #{}: {}", p.repo, p.number, p.url))
+                .collect::<Vec<_>>();
+            format!("Goes with:\n{}", with.join("\n"))
+        }
+    };
     let body = match summary_text(feature) {
         Some(summary) => format!("{summary}\n\n{part}"),
         None => part,
     };
     closes(feature, body)
+}
+
+/// The title of `feature`'s pull requests: its title; a pull request's
+/// review's own, the title of the first pull request it goes with.
+fn pr_title(feature: &Feature) -> &str {
+    feature.pull().map_or(&feature.title, |p| &p.title)
 }
 
 /// `text`, then the line by which merging `feature` closes the GitHub
@@ -1904,6 +1956,45 @@ fn push(repo: &Repo, branch: &str, lease: bool) -> Result<String, String> {
     pushed.map(|_| head).map_err(|failed| failed.why)
 }
 
+/// Push `repo`'s HEAD, on local `branch`, to `remote` on origin, and track
+/// it there, allowed past `branch`'s guard for its HEAD alone; with
+/// `lease`, as `push` does. The `first` push refuses a `remote` origin has
+/// already: it would go on someone else's branch. The commit pushed.
+fn push_as(
+    repo: &Repo,
+    branch: &str,
+    remote: &str,
+    lease: bool,
+    first: bool,
+) -> Result<String, String> {
+    let dir = &repo.worktree;
+    if first {
+        let name = format!("refs/heads/{remote}");
+        let found = runner::run(dir, &["ls-remote", "origin", &name], Reach::Network)?;
+        if !found.trim().is_empty() {
+            return Err(format!(
+                "origin has a branch {remote} already, not pushed from here"
+            ));
+        }
+    }
+    let head = runner::run(dir, &["rev-parse", "HEAD"], Reach::Read)?;
+    let head = head.trim().to_owned();
+    let to = format!("HEAD:refs/heads/{remote}");
+    let lease: &[&str] = match lease {
+        true => &["--force-with-lease", "--force-if-includes"],
+        false => &[],
+    };
+    let args: Vec<&str> = ["push", "-q"]
+        .into_iter()
+        .chain(lease.iter().copied())
+        .chain(["-u", "origin", to.as_str()])
+        .collect();
+    hook::past_guard(&repo.main, branch, &head, || {
+        runner::run(dir, &args, Reach::Network)
+    })??;
+    Ok(head)
+}
+
 /// The open pull request of `branch` of `repo`, or a new one into `base`:
 /// its address.
 fn open_pr(
@@ -1938,7 +2029,7 @@ fn open_pr(
         "--head",
         branch,
         "--title",
-        feature.title.as_str(),
+        pr_title(feature),
         "--body",
         body.as_str(),
     ];
@@ -2352,6 +2443,86 @@ esac
         std::fs::remove_file(t.0.join("gh.log")).unwrap();
         assert_eq!(open_prs(&f, &check.actions, &gh).unwrap(), prs);
         assert_eq!(gh_log(&t), "");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_reviews_own_repository_ships_under_its_pull_requests_branch() {
+        let t = Temp::new();
+        let mut f = feature_over(&t, &["api", "web"], &[]);
+        origins(&t, &f);
+        commit(&wt(&f, "api"), "fix", "fix it");
+        commit(&wt(&f, "web"), "own", "own change");
+        mark_all(&mut f);
+        let head = run(&wt(&f, "api"), &["rev-parse", "HEAD"])
+            .trim()
+            .to_owned();
+        f.kind = super::super::Kind::PrReview(vec![super::super::pr::PullRef {
+            repo: "api".into(),
+            number: 12,
+            title: "Tide bands".into(),
+            url: "https://github.com/o/api/pull/12".into(),
+            base_ref: "main".into(),
+            head_ref: "tide".into(),
+            head_sha: head,
+            fix_here: true,
+            ..Default::default()
+        }]);
+        assert_eq!(f.current(), Some(Stage::Ship));
+        assert_eq!(f.push_branch(), "tide");
+        let own: Vec<String> = f.own_repos().map(Repo::key).collect();
+        assert_eq!(own, ["web"]);
+        let modes = Modes::all(Some(ShipMode::Pr));
+        let gh = fake_gh(&t);
+
+        // Only its own repository ships; its pull request's is reviewed.
+        let check = planned(&f, &modes);
+        assert!(check.blockers.is_empty(), "{:?}", check.blockers);
+        assert_eq!(
+            check.actions,
+            [
+                Action::Push { repo: "web".into() },
+                Action::OpenPr {
+                    repo: "web".into(),
+                    base: "main".into()
+                }
+            ]
+        );
+        // Origin has that branch already, someone else's: it stops.
+        let web = f.repos[1].main.clone();
+        run(&web, &["push", "-q", "origin", "main:tide"]);
+        let blockers = planned(&f, &modes).blockers;
+        assert_eq!(
+            blockers,
+            ["web: origin has a branch tide already, not pushed from here"]
+        );
+        let (why, _) = open_prs(&f, &check.actions, &gh).unwrap_err();
+        assert_eq!(
+            why,
+            "Couldn't push tide of web: origin has a branch tide already, not pushed from here"
+        );
+        run(&web, &["push", "-q", "origin", ":tide"]);
+
+        let prs = open_prs(&f, &check.actions, &gh).unwrap();
+        assert_eq!(prs[0].repo, "web");
+        let origin = t.0.join("web.git");
+        assert_eq!(
+            run(&origin, &["rev-parse", "tide"]),
+            run(&wt(&f, "web"), &["rev-parse", "HEAD"])
+        );
+        assert!(try_run(&origin, &["rev-parse", "-q", "--verify", "feature/f"]).is_err());
+        // The local branch tracks it, guarded again after.
+        let up = run(&wt(&f, "web"), &["rev-parse", "--abbrev-ref", "@{u}"]);
+        assert_eq!(up.trim(), "origin/tide");
+        let guard_file = f.repos[1].main.join(".git/gerdr/guard/feature/f");
+        assert_eq!(std::fs::read_to_string(&guard_file).unwrap(), "");
+        let log = gh_log(&t);
+        assert!(log.contains("|--head|tide|--title|Tide bands|"), "{log}");
+        assert!(
+            log.contains("Goes with:\n- api #12: https://github.com/o/api/pull/12|"),
+            "{log}"
+        );
+        assert!(!log.contains("Part of"), "{log}");
     }
 
     #[test]

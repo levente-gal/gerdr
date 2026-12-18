@@ -1804,8 +1804,10 @@ pub(super) fn ship_base_actions(
             PanelOutcome::FixShipProblem(false),
         ));
     }
-    // A pull request's review takes no base in: its author's branch is theirs.
-    if !feature.ships() || feature.squash_going() || feature.pull().is_some() {
+    // A pull request's review takes no base in: its author's branch is
+    // theirs. Its own repositories do (`ship::read_bases`, ADR 0032).
+    let reviews_only = feature.pull().is_some() && !feature.ships_own();
+    if !feature.ships() || feature.squash_going() || reviews_only {
         return out;
     }
     let button = |label: &str, style| PageButton {
@@ -2057,7 +2059,8 @@ pub(super) fn with_ship_hints(
     if stage != Stage::Ship || quiet {
         return hints;
     }
-    // A pull request's review submits instead: its own keys.
+    // A pull request's review submits instead: its own keys. Its own
+    // repositories ship as a feature's, by Ship's keys too (ADR 0032).
     if feature.pull().is_some() {
         let keys = crate::ui::key_table::hints(keys::SUBMIT_KEYS, feature, keys::submit_said);
         hints.retain(|(chord, _)| !keys.iter().any(|(k, _)| k == chord));
@@ -2065,7 +2068,9 @@ pub(super) fn with_ship_hints(
             .position(|(chord, _)| chord == "F1")
             .unwrap_or(hints.len());
         hints.splice(at..at, keys.into_iter().map(|(k, w)| (k.to_owned(), w)));
-        return hints;
+        if !feature.ships_own() {
+            return hints;
+        }
     }
     let repo = ship_row_repo(panel, ships);
     let keys = ship_keys(feature, ctx, probe, repo.as_deref());

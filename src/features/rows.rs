@@ -1932,10 +1932,11 @@ pub(super) fn recap_card(feature: &Feature, state: &PanelState, now: u64) -> chr
         since = since.max(mark.at);
         stages.push((stage.label().to_owned(), said.join(" \u{b7} ")));
     }
-    // A review's text is the user's, under Submit: no summary of an agent's.
-    let (summary, summary_note) = match feature.pull() {
-        Some(_) => (Vec::new(), None),
-        None => recap_summary(feature, probe),
+    // A review's text is the user's, under Submit: no summary of an agent's
+    // but of its own repositories (ADR 0032).
+    let (summary, summary_note) = match feature.pull().is_some() && !feature.ships_own() {
+        true => (Vec::new(), None),
+        false => recap_summary(feature, probe),
     };
     chrome::RecapCard {
         summary,

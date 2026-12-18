@@ -30,7 +30,7 @@ impl Gerdr {
             Ok(undos) => undos,
             Err(why) => return self.show_warning(why),
         };
-        let branch = feature.branch();
+        let branch = feature.push_branch();
         let body = (undos.iter())
             .map(|u| u.label(&branch))
             .collect::<Vec<_>>()

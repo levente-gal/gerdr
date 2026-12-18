@@ -28,7 +28,7 @@ pub(crate) fn by_hook(why: &str) -> bool {
 /// last read it (`RepoCheck::tree`), else its main worktree, one line each:
 /// "- api: dev in /w/api". No git runs here: it is called on the UI thread.
 fn bases(feature: &Feature, check: Option<&ship::ShipCheck>) -> String {
-    (feature.touched())
+    (feature.own_repos())
         .map(|r| {
             let read = (check.into_iter().flat_map(|c| &c.repos)).find(|c| c.key == r.key());
             let tree = read.map_or(&r.main, |c| &c.tree);
