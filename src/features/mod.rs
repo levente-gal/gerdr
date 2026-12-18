@@ -104,7 +104,7 @@ pub(crate) mod page_state;
 mod page_view;
 mod panel;
 mod panel_model;
-mod phone_page;
+pub(crate) mod phone_page;
 #[cfg(all(test, feature = "desktop"))]
 mod pr_page_tests;
 mod press;

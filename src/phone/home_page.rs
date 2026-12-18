@@ -11,6 +11,7 @@ use maud::{DOCTYPE, Markup, html};
 use serde_json::Value;
 
 use super::shell::{HEAR, KEEP_HEARD, Region, listen, said_html, text};
+use super::feature_tab::{FeatureCard, HomeAgent, HomeList, ProjectAgents};
 use super::{Reply, encode, flow_link, parse_query};
 
 /// Where the shell opens each workspace's agents: an agent's pane, to its
@@ -128,7 +129,7 @@ pub(super) fn get() -> Reply {
 /// The home page's one region, read now.
 pub(super) fn regions() -> Vec<Region> {
     let html = list(
-        &read(super::all_features()),
+        &super::all_features(),
         &read(super::manage::list()),
         &read(super::hooks("look")).unwrap_or_default(),
         &Spaces::read(),
@@ -173,12 +174,12 @@ pub(super) fn page(title: &str, init: Option<&str>, back: Option<(&str, &str)>, 
 }
 
 /// The home list from the features, projects and hooks read.
-fn list(features: &Result<Value, String>, projects: &Result<Value, String>, hooks: &Value, spaces: &Spaces) -> Markup {
+fn list(features: &Result<HomeList, String>, projects: &Result<Value, String>, hooks: &Value, spaces: &Spaces) -> Markup {
     let empty = Vec::new();
-    let all = features.as_ref().ok().and_then(|d| d["features"].as_array()).unwrap_or(&empty);
-    let agents = features.as_ref().ok().and_then(|d| d["agents"].as_array()).unwrap_or(&empty);
-    let now = features.as_ref().ok().and_then(|d| d["now"].as_u64()).unwrap_or_default();
-    let (waiting, rest): (Vec<&Value>, Vec<&Value>) = all.iter().partition(|f| !f["waits"].is_null());
+    let all = features.as_ref().map_or(&[][..], |d| &d.features);
+    let agents = features.as_ref().map_or(&[][..], |d| &d.agents);
+    let now = features.as_ref().map_or(0, |d| d.now);
+    let (waiting, rest): (Vec<&FeatureCard>, Vec<&FeatureCard>) = all.iter().partition(|f| f.waits.is_some());
     let projects_listed = projects.as_ref().ok().and_then(|d| d["projects"].as_array()).unwrap_or(&empty);
     html! {
         @if let Err(why) = features { p.error { "Couldn't read the features: " (why) } }
@@ -194,7 +195,7 @@ fn list(features: &Result<Value, String>, projects: &Result<Value, String>, hook
                 div.group {
                     @for x in projects_listed {
                         @let id = text(&x["id"]);
-                        @let mine = all.iter().filter(|f| f["project"] == id).count();
+                        @let mine = all.iter().filter(|f| f.project == id).count();
                         a.row href=(format!("/p/{}", encode(id))) {
                             span.two {
                                 span { b { (text(&x["name"])) } }
@@ -255,13 +256,12 @@ fn hooks_card(h: &Value) -> Markup {
 }
 
 /// A group of feature cards, with its count; none, nothing.
-fn group(name: &str, fs: &[&Value], now: u64) -> Markup {
+fn group(name: &str, fs: &[&FeatureCard], now: u64) -> Markup {
     html! {
         @if !fs.is_empty() {
             h2 { (name) " " span.count { (fs.len()) } }
             @for f in fs {
-                @let (project, slug) = (text(&f["project"]), text(&f["slug"]));
-                (card(f, now, &|pane| Spaces::feature(project, slug, pane), false, false))
+                (card(f, now, &|pane| Spaces::feature(&f.project, &f.slug, pane), false, false))
             }
         }
     }
@@ -272,40 +272,41 @@ fn group(name: &str, fs: &[&Value], now: u64) -> Markup {
 /// with no pane, and an agent's chip, with its pane. `compact`, the
 /// sidebar's: no project, and a chip says only the agent's name. `on`: its
 /// page is open.
-pub(super) fn card(f: &Value, now: u64, to: &dyn Fn(Option<&str>) -> String, compact: bool, on: bool) -> Markup {
-    let c = &f["card"];
-    let stages = f["stages"].as_array().cloned().unwrap_or_default();
-    let tone = c["tone"].as_str().map(str::to_owned).unwrap_or_else(|| {
-        let working = (f["agents"].as_array().into_iter().flatten()).any(|a| a["status"] == "working");
-        (if !f["waits"].is_null() { "waits" } else if working { "working" } else { "idle" }).to_owned()
-    });
-    let marks: Vec<String> = match c["marks"].as_array() {
-        Some(m) => m.iter().map(|m| text(m).to_owned()).collect(),
-        None => (stages.iter())
-            .map(|s| (if s["done"] == true { "done" } else if s["now"] == true { "current" } else { "later" }).to_owned())
+pub(super) fn card(f: &FeatureCard, now: u64, to: &dyn Fn(Option<&str>) -> String, compact: bool, on: bool) -> Markup {
+    use crate::features::phone_page::{card_tone_word, mark_word};
+    let c = f.card.as_ref();
+    let tone = c.map_or_else(
+        || {
+            let working = f.agents.iter().any(|a| a.status == "working");
+            if f.waits.is_some() { "waits" } else if working { "working" } else { "idle" }
+        },
+        |c| card_tone_word(c.tone),
+    );
+    let marks: Vec<String> = match c {
+        Some(c) => c.marks.iter().map(|m| mark_word(*m)).collect(),
+        None => (f.stages.iter())
+            .map(|s| (if s.done { "done" } else if s.now { "current" } else { "later" }).to_owned())
             .collect(),
     };
-    let big = c["big"].as_u64().map(|b| b as usize).or_else(|| stages.iter().position(|s| s["now"] == true));
-    let running = if c.is_null() { tone == "working" } else { c["running"] == true };
-    let line = c["line"].as_str().unwrap_or(text(&f["stage"]));
-    let busy: Vec<&Value> = (f["agents"].as_array().into_iter().flatten())
-        .filter(|a| !matches!(text(&a["status"]), "idle" | "unknown"))
-        .collect();
+    let big = c.and_then(|c| c.big).or_else(|| f.stages.iter().position(|s| s.now));
+    let running = c.map_or(tone == "working", |c| c.running);
+    let line = c.map_or(f.stage, |c| c.line.as_str());
+    let busy: Vec<_> = f.agents.iter().filter(|a| !matches!(a.status, "idle" | "unknown")).collect();
     // A block holding links, not a link holding links: its name's link
     // covers it (CSS), its chips over that.
     html! {
         div class=(format!("card tone-{tone}{}", if on { " on" } else { "" })) {
             div.top {
-                a.name href=(to(None)) title=(text(&f["title"])) aria-current=[on.then_some("page")] { (text(&f["title"])) }
-                span.ago { (crate::sys::clock::ago(now, f["updated"].as_u64().unwrap_or(now))) }
+                a.name href=(to(None)) title=(f.title) aria-current=[on.then_some("page")] { (f.title) }
+                span.ago { (crate::sys::clock::ago(now, f.updated)) }
             }
-            @if !compact { div.meta { (text(&f["projectName"])) } }
+            @if !compact { div.meta { (f.project_name) } }
             div.status {
                 span.dots {
                     @for (i, m) in marks.iter().enumerate() {
                         @let at = Some(i) == big;
                         span class=(format!("dot {m}{}{}", if at { " big" } else { "" }, if at && running { " blink" } else { "" }))
-                            title=(text(&stages.get(i).map_or(Value::Null, |s| s["label"].clone()))) {}
+                            title=(f.stages.get(i).map_or("", |s| s.label)) {}
                     }
                 }
                 span.line title=(line) { (line) }
@@ -313,9 +314,9 @@ pub(super) fn card(f: &Value, now: u64, to: &dyn Fn(Option<&str>) -> String, com
             @if !busy.is_empty() {
                 div.chips {
                     @for a in &busy {
-                        @let said = format!("{}: {}", text(&a["label"]), text(&a["status"]));
-                        a.chip-link href=(to(a["pane"].as_str().filter(|p| !p.is_empty()))) title=(said) {
-                            (chip(a, if compact { text(&a["label"]) } else { &said }))
+                        @let said = format!("{}: {}", a.label, a.status);
+                        a.chip-link href=(to(Some(a.pane.as_str()).filter(|p| !p.is_empty()))) title=(said) {
+                            (chip(a.status, if compact { &a.label } else { &said }))
                         }
                     }
                 }
@@ -325,8 +326,7 @@ pub(super) fn card(f: &Value, now: u64, to: &dyn Fn(Option<&str>) -> String, com
 }
 
 /// An agent: a dot that blinks while it works.
-fn chip(a: &Value, label: &str) -> Markup {
-    let status = text(&a["status"]);
+fn chip(status: &str, label: &str) -> Markup {
     let cls = match status {
         "waiting for you" => "waiting",
         s => s,
@@ -342,18 +342,16 @@ fn chip(a: &Value, label: &str) -> Markup {
 /// A project's agents in workspaces of no feature, one group per
 /// workspace: those with an agent waiting first, and in each, those
 /// waiting, then done, then at work.
-fn workspace_agents(w: &Value, spaces: &Spaces) -> Markup {
-    let rank = |a: &Value| match text(&a["status"]) {
+fn workspace_agents(w: &ProjectAgents, spaces: &Spaces) -> Markup {
+    let rank = |a: &HomeAgent| match a.status {
         "waiting for you" => 0,
         "done" => 1,
         "working" => 2,
         _ => 3,
     };
-    let project = text(&w["project"]);
-    let all: Vec<&Value> = w["agents"].as_array().into_iter().flatten().collect();
-    let mut groups: Vec<(&str, Vec<&Value>)> = Vec::new();
-    for a in &all {
-        let ws = text(&a["workspace"]);
+    let mut groups: Vec<(&str, Vec<&HomeAgent>)> = Vec::new();
+    for a in &w.agents {
+        let ws = a.workspace.as_deref().unwrap_or_default();
         match groups.iter_mut().find(|(k, _)| *k == ws) {
             Some((_, v)) => v.push(a),
             None => groups.push((ws, vec![a])),
@@ -364,17 +362,17 @@ fn workspace_agents(w: &Value, spaces: &Spaces) -> Markup {
     }
     groups.sort_by_key(|(_, v)| rank(v[0]));
     html! {
-        h2 { "Agents in " (text(&w["projectName"])) " " span.count { (all.len()) } }
+        h2 { "Agents in " (w.project_name) " " span.count { (w.agents.len()) } }
         @for (ws, agents) in &groups {
             h3 { (if ws.is_empty() { "No workspace" } else { ws }) " " span.count { (agents.len()) } }
             div.group {
                 @for a in agents {
-                    a.row href=(spaces.agent(project, text(&a["pane"]))) {
+                    a.row href=(spaces.agent(&w.project, &a.pane)) {
                         span.two {
-                            span { (text(&a["name"])) }
-                            @if let Some(t) = a["title"].as_str().filter(|t| !t.is_empty()) { span.quiet.small { (t) } }
+                            span { (a.name) }
+                            @if let Some(t) = a.title.as_deref().filter(|t| !t.is_empty()) { span.quiet.small { (t) } }
                         }
-                        (chip(a, text(&a["status"])))
+                        (chip(a.status, a.status))
                     }
                 }
             }
@@ -471,22 +469,35 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn features() -> Value {
-        json!({ "now": 7200, "problems": [], "features": [
-            { "project": "p", "projectName": "P", "slug": "a", "title": "Waits <a>", "updated": 3600,
-              "waits": { "since": 3600, "next": "review" }, "stage": "Plan",
-              "stages": [{ "label": "Discover", "done": true }, { "label": "Plan", "now": true }],
-              "agents": [{ "label": "Claude", "pane": "w:9", "status": "waiting for you" }, { "label": "Grok", "status": "idle" }],
-              "card": null },
-            { "project": "p", "projectName": "P", "slug": "b", "title": "Busy", "updated": 7100,
-              "waits": null, "stage": "Build", "stages": [], "agents": [],
-              "card": { "tone": "working", "marks": ["done", "current"], "big": 1, "running": true, "line": "building" } },
-          ],
-          "agents": [{ "project": "p", "projectName": "P", "agents": [
-            { "pane": "w:1", "workspace": "g1", "name": "claude", "title": "", "status": "working" },
-            { "pane": "w:2", "workspace": "g1", "name": "grok", "title": "t<x>", "status": "waiting for you" },
-          ]}]
-        })
+    fn features() -> HomeList {
+        use super::super::feature_tab::{StageDot, Waits};
+        let mut waits = FeatureCard::bare("a", "Waits <a>")
+            .agent("Claude", "w:9", "waiting for you")
+            .agent("Grok", "", "idle");
+        (waits.updated, waits.stage) = (3600, "Plan");
+        waits.waits = Some(Waits { next: "review".into(), since: 3600 });
+        waits.stages = vec![
+            StageDot { label: "Discover", done: true, now: false },
+            StageDot { label: "Plan", done: false, now: true },
+        ];
+        let mut busy = FeatureCard::bare("b", "Busy").working("building");
+        (busy.updated, busy.stage) = (7100, "Build");
+        let agent = |pane: &str, name: &str, title: &str, status| HomeAgent {
+            pane: pane.into(),
+            workspace: Some("g1".into()),
+            name: name.into(),
+            title: Some(title.into()),
+            status,
+        };
+        HomeList {
+            features: vec![waits, busy],
+            agents: vec![ProjectAgents {
+                project: "p".into(),
+                project_name: "P".into(),
+                agents: vec![agent("w:1", "claude", "", "working"), agent("w:2", "grok", "t<x>", "waiting for you")],
+            }],
+            now: 7200,
+        }
     }
 
     fn projects() -> Value {

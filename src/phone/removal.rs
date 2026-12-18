@@ -1,7 +1,7 @@
 //! Removing a feature's worktrees from the web, asked first as the
 //! desktop asks, and bringing them back.
 
-use serde_json::{Value, json};
+use serde_json::json;
 
 use super::{Reply, flow_link, run_acts, said_reply};
 use crate::feature::{AfterStep, Feature, Status, layout};
@@ -11,13 +11,20 @@ use crate::flow::Act;
 /// What the feature page's menu offers of these: Remove (named Abandon
 /// while it is open) while it has worktrees, Restore once they went and
 /// can come back.
-pub(super) fn offer(f: &Feature) -> Value {
+pub(super) fn offer(f: &Feature) -> Offer {
     let remove = (f.repos.iter().any(|r| r.worktree.is_dir())).then_some(match f.status {
         Status::Done => "Remove worktrees",
         _ => "Abandon",
     });
     let restore = after_refusal(f, AfterStep::Remove).is_none();
-    json!({ "remove": remove, "restore": restore })
+    Offer { remove, restore }
+}
+
+/// What the feature page's menu offers of removing its worktrees (`offer`).
+pub(super) struct Offer {
+    /// Remove's label, while it has worktrees.
+    pub(super) remove: Option<&'static str>,
+    pub(super) restore: bool,
 }
 
 /// Feature `slug`, when it may be acted on from here: written here, and
@@ -102,9 +109,10 @@ mod tests {
         let _ = std::fs::create_dir_all(&dir);
         let mut f = feature("s", vec![repo("api", true)], 1);
         f.repos[0].worktree = dir.clone();
-        assert_eq!(offer(&f), json!({ "remove": "Abandon", "restore": false }));
+        let o = offer(&f);
+        assert_eq!((o.remove, o.restore), (Some("Abandon"), false));
         f.status = Status::Done;
-        assert_eq!(offer(&f)["remove"], "Remove worktrees");
+        assert_eq!(offer(&f).remove, Some("Remove worktrees"));
         let _ = std::fs::remove_dir_all(&dir);
         f.after_ran(crate::feature::AfterDone {
             at: 1,
@@ -113,6 +121,7 @@ mod tests {
             heads: Vec::new(),
             undone: None,
         });
-        assert_eq!(offer(&f), json!({ "remove": null, "restore": true }));
+        let o = offer(&f);
+        assert_eq!((o.remove, o.restore), (None, true));
     }
 }

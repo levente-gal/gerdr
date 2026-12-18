@@ -27,8 +27,21 @@ use super::{Event, Feature, VERSION, review_import::ReviewRound};
 /// The folder of project `project`'s features under `root` (`None`: the
 /// data folder).
 pub fn project_dir(root: Option<&Path>, project: &str) -> PathBuf {
+    #[cfg(test)]
+    if root.is_none()
+        && let Some(own) = TEST_ROOT.with_borrow(Clone::clone)
+    {
+        return own.join("features").join(project);
+    }
     let root = root.map_or_else(crate::projects::data_dir, Path::to_path_buf);
     root.join("features").join(project)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// This test thread's data folder, in place of the user's: a test that
+    /// reads a feature's files with no root given reads those it wrote.
+    pub static TEST_ROOT: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
 }
 
 /// The copies of the features other machines write, by project and slug: where

@@ -1,14 +1,22 @@
 //! A feature's tab in the wide shell: its rail, the page of the stage it
-//! shows, as the desktop's feature tab has them, and its history. What it
-//! shows is the old web page's (`/api/feature`), drawn here with maud.
-//! Its buttons are pressed by `feature.js`, which asks what they ask.
+//! shows, as the desktop's feature tab has them, and its history, drawn
+//! with maud from what `feature_tab` built. Its buttons are pressed by
+//! `feature.js`, which asks what they ask.
 
 use maud::{Markup, PreEscaped, html};
 use serde_json::Value;
 
-use super::shell::{Look, Place, Tab, text};
-use crate::git::worktrees::diff;
+use super::feature_tab::{DocPage, FeatureCard, FeatureTab, TabPage};
+use super::shell::{Look, Place, Tab};
 use super::{encode, parse_query};
+use crate::chrome::{CheckLine, Dot, PageSection as S};
+use crate::feature::Event;
+use crate::features::phone_page::{
+    PhoneButton, WebDoc, WebPage, WebSection, dot_word, mark_word, review_words as words,
+    stripe_word, tone_word,
+};
+use crate::features::starting::{StartingPage, StepMark};
+use crate::git::worktrees::diff;
 use crate::sys::clock::ago;
 
 /// The width of a rail node, as the old page and its CSS have it.
@@ -28,10 +36,20 @@ pub(super) struct Links<'a> {
 
 /// The body of feature `slug`'s tab at `place`.
 pub(super) fn tab(place: &Place, slug: &str) -> Markup {
-    let reply = super::feature_page(&place.project, slug, place.look.stage);
-    let f: Value = serde_json::from_slice(&reply.body).unwrap_or_default();
-    if reply.status != 200 {
-        return html! { p.error { "Couldn't read the feature: " (text(&f["error"])) } };
+    let f = super::feature_tab::feature_tab(&place.project, slug, place.look.stage);
+    tab_of(place, slug, &f, &|name| super::feature_tab::doc(&place.project, slug, name))
+}
+
+/// The body of feature `slug`'s tab at `place`, from `f`; `read_doc`
+/// reads a file of its folder.
+pub(super) fn tab_of(
+    place: &Place,
+    slug: &str,
+    f: &FeatureTab,
+    read_doc: &dyn Fn(&str) -> Result<DocPage, String>,
+) -> Markup {
+    if let FeatureTab::Missing(why) = f {
+        return html! { p.error { "Couldn't read the feature: " (why) } };
     }
     let to = |look: Look| {
         let mut p = place.with(Some(Tab::Feature(slug.to_owned())));
@@ -54,15 +72,20 @@ pub(super) fn tab(place: &Place, slug: &str) -> Markup {
         };
     }
     if let Some(name) = &place.look.doc {
+        let label = match f {
+            FeatureTab::Page(p) => p.web.as_ref().map_or("Back", |w| w.label),
+            _ => "Back",
+        };
         return html! {
             div.feature data-project=(place.project) data-slug=(slug) {
-                (doc_page(&f, name, &at(place.look.stage), &links))
+                (doc_page(label, name, &read_doc(name), &at(place.look.stage), &links))
             }
         };
     }
-    let body = match f.get("starting").filter(|s| s.is_object()) {
-        Some(st) => starting(st),
-        None => page(&f, &at, &links),
+    let body = match f {
+        FeatureTab::Starting(st) => starting(st),
+        FeatureTab::Page(p) => page(p, &at, &links),
+        FeatureTab::Missing(_) => html! {},
     };
     html! {
         div.feature data-project=(place.project) data-slug=(slug)
@@ -74,88 +97,84 @@ pub(super) fn tab(place: &Place, slug: &str) -> Markup {
 
 /// A feature being made: its start's steps, and its Stop, or Retry and
 /// Discard once a step failed.
-fn starting(st: &Value) -> Markup {
-    let step = |mark: &str| match mark {
-        "done" => ("done", "✓", "done"),
-        "running" => ("at", "●", "running"),
-        "failed" => ("failed", "✗", "failed"),
-        _ => ("todo", "·", "to do"),
+fn starting(st: &StartingPage) -> Markup {
+    let step = |mark: StepMark| match mark {
+        StepMark::Done => ("done", "✓", "done"),
+        StepMark::Running => ("at", "●", "running"),
+        StepMark::Failed => ("failed", "✗", "failed"),
+        StepMark::Todo => ("todo", "·", "to do"),
     };
     html! {
         div.page-head {
-            h2 { (text(&st["title"])) }
-            div.quiet.small { (text(&st["sub"])) }
+            h2 { (st.title) }
+            div.quiet.small { (st.sub) }
         }
         ul.ticks {
-            @for x in list(&st["steps"]) {
-                @let (cls, mark, word) = step(text(&x["mark"]));
+            @for (line, mark) in &st.steps {
+                @let (cls, sign, word) = step(*mark);
                 li class=(cls) {
-                    span.tick.blink[text(&x["mark"]) == "running"] role="img" aria-label=(word) { (mark) }
-                    span { (text(&x["text"])) }
+                    span.tick.blink[*mark == StepMark::Running] role="img" aria-label=(word) { (sign) }
+                    span { (line) }
                 }
             }
         }
-        @if let Some(state) = st["state"].as_str() {
-            p.small.error[st["failed"] == true].quiet[st["failed"] != true] { (state) }
+        @if let Some(state) = &st.state {
+            p.small.error[st.failed].quiet[!st.failed] { (state) }
         }
         div.buttons {
-            @for a in list(&st["acts"]) {
-                @let a = text(a);
+            @for a in &st.acts {
+                @let a = a.label();
                 button.primary[a == "Retry" || a == "Continue"] data-press=(a) { (a) }
             }
         }
     }
 }
 
-fn list(v: &Value) -> &[Value] {
-    v.as_array().map(Vec::as_slice).unwrap_or_default()
-}
-
 /// The feature's page: its rail, what it waits for, the stage's page, its
 /// other agents and its history.
-fn page(f: &Value, at: &dyn Fn(Option<usize>) -> String, links: &Links) -> Markup {
-    let pg = &f["page"];
-    let offer = &f["offer"];
-    let elsewhere = offer["elsewhere"].as_str();
-    let on_page: Vec<&str> = (list(&pg["sections"]).iter())
-        .filter(|x| x["kind"] == "agent")
-        .map(|x| text(&x["pane"]))
+fn page(p: &TabPage, at: &dyn Fn(Option<usize>) -> String, links: &Links) -> Markup {
+    let web = p.web.as_ref().ok();
+    let elsewhere = web.and_then(|w| w.elsewhere.as_deref());
+    let sections = web.map_or(&[][..], |w| &w.sections);
+    let on_page: Vec<&str> = (sections.iter())
+        .filter(|x| matches!(x.section, S::Agent { .. }))
+        .map(|x| x.pane.as_deref().unwrap_or_default())
         .collect();
-    let agents = list(&f["agents"]);
-    let others: Vec<&Value> = agents.iter().filter(|a| !on_page.contains(&text(&a["pane"]))).collect();
+    let agents = &p.card.agents;
+    let others: Vec<_> = agents.iter().filter(|a| !on_page.contains(&a.pane.as_str())).collect();
     let agent_path = links.agent;
     html! {
         div.page-top {
-            (rail(f, at))
-            @if elsewhere.is_none() { (stage_menu(f)) }
+            (rail_of(p, at))
+            @if elsewhere.is_none() { (stage_menu(p)) }
         }
-        (waits(f, at))
-        (stage_page(f, at, links))
+        (waits(p, at))
+        (stage_page(p, at, links))
         @if !others.is_empty() {
             h2 { (if on_page.is_empty() { "Agents" } else { "Other agents" }) " " span.count { (others.len()) } }
             div.group {
                 @for a in &others {
-                    a.row href=(agent_path(text(&a["pane"]))) {
-                        span { (text(&a["label"])) }
-                        span.chip { (text(&a["status"])) }
+                    a.row href=(agent_path(&a.pane)) {
+                        span { (a.label) }
+                        span.chip { (a.status) }
                     }
                 }
             }
-        } @else if agents.is_empty() && (on_page.is_empty() || f["agentsError"].is_string()) {
+        } @else if agents.is_empty() && on_page.is_empty() {
             h2 { "Agents" }
-            p.quiet.small { (f["agentsError"].as_str().unwrap_or("No agent running for it here.")) }
+            p.quiet.small { "No agent running for it here." }
         }
-        (history(list(&f["history"]), f["now"].as_u64().unwrap_or(0)))
+        (history(&p.history, p.now))
     }
 }
 
 /// Each stage's mark, as gerdr's rail reads it; from the stages alone when
 /// gerdr couldn't be asked.
-fn marks(f: &Value) -> Vec<String> {
-    match f["card"]["marks"].as_array() {
-        Some(m) => m.iter().map(|x| text(x).to_owned()).collect(),
-        None => (list(&f["stages"]).iter())
-            .map(|s| match (s["done"] == true, s["now"] == true) {
+fn marks(c: &FeatureCard) -> Vec<String> {
+    match &c.card {
+        Some(card) => card.marks.iter().map(|m| mark_word(*m)).collect(),
+        None => (c.stages.iter())
+            .map(|s| match (s.done, s.now) {
                 (true, _) => "done",
                 (_, true) => "current",
                 _ => "later",
@@ -165,25 +184,54 @@ fn marks(f: &Value) -> Vec<String> {
     }
 }
 
-/// The rail: numbered nodes joined as the desktop joins them, the arch
-/// back to Build, and each stage's short line and agent.
-fn rail(f: &Value, at: &dyn Fn(Option<usize>) -> String) -> Markup {
-    let fallback: Vec<Value>;
-    let nodes = match f["offer"]["rail"]["nodes"].as_array() {
-        Some(n) => n.as_slice(),
-        None => {
-            let m = marks(f);
-            fallback = (list(&f["stages"]).iter().enumerate())
-                .map(|(i, s)| serde_json::json!({ "label": s["label"], "line": "", "mark": m.get(i) }))
+/// A node of the rail: its stage, its line, its mark and what that says,
+/// and the agent that ran it.
+struct Node<'a> {
+    label: &'a str,
+    line: &'a str,
+    mark: String,
+    word: Option<&'static str>,
+    agent: &'a str,
+}
+
+/// The feature's rail, as gerdr's page has it, else from its stages.
+fn rail_of(p: &TabPage, at: &dyn Fn(Option<usize>) -> String) -> Markup {
+    match &p.web {
+        Ok(web) => {
+            let nodes: Vec<Node> = (web.rail.iter())
+                .map(|n| Node {
+                    label: &n.label,
+                    line: &n.line,
+                    mark: mark_word(n.mark),
+                    word: Some(n.mark.word()),
+                    agent: n.agent.as_ref().map_or("", |(_, what)| what),
+                })
                 .collect();
-            &fallback
+            let back = web.back.as_ref().map(|b| (b.to as i64, b.from as i64));
+            rail(&nodes, back, Some(web.stage as i64), at)
         }
-    };
-    let back = &f["offer"]["rail"]["back"];
-    let back = back["to"].as_i64().zip(back["from"].as_i64());
-    let mark = |i: i64| usize::try_from(i).ok().and_then(|i| nodes.get(i)).map_or("", |n| text(&n["mark"]));
+        Err(_) => {
+            let m = marks(&p.card);
+            let nodes: Vec<Node> = (p.card.stages.iter().enumerate())
+                .map(|(i, s)| Node {
+                    label: s.label,
+                    line: "",
+                    mark: m.get(i).cloned().unwrap_or_default(),
+                    word: None,
+                    agent: "",
+                })
+                .collect();
+            rail(&nodes, None, None, at)
+        }
+    }
+}
+
+/// The rail: numbered nodes joined as the desktop joins them, the arch
+/// `back` (to, from) to Build, and each stage's short line and agent;
+/// `selected` the stage shown.
+fn rail(nodes: &[Node], back: Option<(i64, i64)>, selected: Option<i64>, at: &dyn Fn(Option<usize>) -> String) -> Markup {
+    let mark = |i: i64| usize::try_from(i).ok().and_then(|i| nodes.get(i)).map_or("", |n| n.mark.as_str());
     let ran = |i: i64| matches!(mark(i), "ran" | "paused");
-    let selected = f["page"]["stage"].as_i64();
     let fixing = (0..nodes.len() as i64).find(|&i| mark(i) == "fixing");
     let pulse = fixing.or_else(|| (0..nodes.len() as i64).find(|&i| mark(i) == "current"));
     let joins = (0..nodes.len().saturating_sub(1) as i64).map(|i| {
@@ -205,15 +253,15 @@ fn rail(f: &Value, at: &dyn Fn(Option<usize>) -> String) -> Markup {
                     span.back.held[held] style=(format!("left:{}px;width:{}px", 12 + to * NODE_W + NODE_W / 2, (from - to) * NODE_W)) {}
                 }
                 @for (i, x) in nodes.iter().enumerate() {
-                    @let m = text(&x["mark"]);
+                    @let m = x.mark.as_str();
                     @let disc = if matches!(m, "done" | "stale" | "ran") { "✓".to_owned() } else { (i + 1).to_string() };
                     @let i = i as i64;
                     @let cls = format!("node {m}{}{}", if Some(i) == pulse { " pulse" } else { "" }, if Some(i) == selected { " selected" } else { "" });
-                    a class=(cls) title=(x["word"].as_str().unwrap_or(m)) href=(at(Some(i as usize))) {
+                    a class=(cls) title=(x.word.unwrap_or(m)) href=(at(Some(i as usize))) {
                         div.disc { (disc) }
-                        div.label { (text(&x["label"])) }
-                        @if !text(&x["line"]).is_empty() { div.nline { (text(&x["line"])) } }
-                        @if !text(&x["agent"]).is_empty() { div.agent { (text(&x["agent"])) } }
+                        div.label { (x.label) }
+                        @if !x.line.is_empty() { div.nline { (x.line) } }
+                        @if !x.agent.is_empty() { div.agent { (x.agent) } }
                     }
                 }
             }
@@ -221,39 +269,38 @@ fn rail(f: &Value, at: &dyn Fn(Option<usize>) -> String) -> Markup {
     }
 }
 
-/// The stage the feature is at: its card's big one, else the current.
-fn at_stage(f: &Value) -> Option<usize> {
-    match f["card"]["big"].as_u64() {
-        Some(big) => Some(big as usize),
-        None => list(&f["stages"]).iter().position(|s| s["now"] == true),
-    }
-}
-
 /// What it waits for, from another stage's page: that stage, what to do
 /// and since when, a click away.
-fn waits(f: &Value, at: &dyn Fn(Option<usize>) -> String) -> Markup {
-    let w = &f["waits"];
-    let Some(i) = at_stage(f).filter(|_| w.is_object()) else {
+fn waits(p: &TabPage, at: &dyn Fn(Option<usize>) -> String) -> Markup {
+    let Some(w) = &p.card.waits else {
         return html! {};
     };
-    if f["page"]["stage"].as_u64() == Some(i as u64) {
+    let Some(i) = p.card.at_stage() else {
+        return html! {};
+    };
+    if p.web.as_ref().is_ok_and(|web| web.stage == i) {
         return html! {};
     }
-    let since = ago(f["now"].as_u64().unwrap_or(0), w["since"].as_u64().unwrap_or(0));
+    let since = ago(p.now, w.since);
     html! {
         a.waits href=(at(Some(i))) {
-            span { b { (text(&f["stages"][i]["label"])) " waits" } " · " (text(&w["next"])) " · " (since) }
+            span { b { (stage_label(&p.card, i)) " waits" } " · " (w.next) " · " (since) }
             span.chev { "›" }
         }
     }
 }
 
+/// The name of stage `i`, as the feature's stages have it.
+fn stage_label(c: &FeatureCard, i: usize) -> &str {
+    c.stages.get(i).map_or("", |s| s.label)
+}
+
 /// The stage's rare buttons, in a ⋯ menu: its own, its worktrees' Restore
 /// and Remove.
-fn stage_menu(f: &Value) -> Markup {
-    let menu = list(&f["offer"]["menu"]);
-    let removal = &f["removal"];
-    if menu.is_empty() && removal["restore"] != true && !removal["remove"].is_string() {
+fn stage_menu(p: &TabPage) -> Markup {
+    let menu = p.web.as_ref().map_or(&[][..], |w| &w.menu);
+    let removal = &p.removal;
+    if menu.is_empty() && !removal.restore && removal.remove.is_none() {
         return html! {};
     }
     html! {
@@ -261,8 +308,8 @@ fn stage_menu(f: &Value) -> Markup {
             summary aria-label="More" { "⋯" }
             div.menu-list {
                 @for b in menu { (button(b, "")) }
-                @if removal["restore"] == true { button data-removal="restore" { "Restore worktrees" } }
-                @if let Some(remove) = removal["remove"].as_str() {
+                @if removal.restore { button data-removal="restore" { "Restore worktrees" } }
+                @if let Some(remove) = removal.remove {
                     button.danger data-removal="remove" { (remove) "…" }
                 }
             }
@@ -274,47 +321,47 @@ fn stage_menu(f: &Value) -> Markup {
 /// that asks for text opens a field first; any other asks only what its
 /// press plan asks. One off with a reason looks off but presses, as on the
 /// desktop: gerdr says what is left.
-fn button(b: &Value, cls: &str) -> Markup {
-    let label = text(&b["label"]);
-    let asks = b["asks"].as_str();
+fn button(b: &PhoneButton, cls: &str) -> Markup {
+    let label = &b.label;
+    let asks = b.asks;
     let dots = if asks.is_some() && !label.ends_with('…') { "…" } else { "" };
-    let held = b["off"] == true && b["why"].is_string();
+    let held = b.off && b.why.is_some();
     let classes = [
-        (b["primary"] == true).then_some("primary"),
-        b["tone"].as_str(),
+        b.primary.then_some("primary"),
+        b.tone,
         held.then_some("held"),
         (!cls.is_empty()).then_some(cls),
     ];
     let classes: Vec<&str> = classes.into_iter().flatten().collect();
     // Its key on hover only, never on it (checklist K7).
-    let key = b["key"]["label"].as_str();
-    let tip = match (held.then(|| text(&b["why"])), key) {
+    let chord = b.key.and_then(crate::keys::web_chord);
+    let key = chord.as_ref().and_then(|c| c["label"].as_str());
+    let tip = match (b.why.as_deref().filter(|_| held), key) {
         (Some(why), Some(k)) => Some(format!("{why} ({k})")),
         (why, k) => why.or(k).map(str::to_owned),
     };
     html! {
-        button class=(classes.join(" ")) data-press=(text(&b["id"]))
-            data-asks=[asks] data-value=[asks.map(|_| text(&b["value"]))]
-            data-chord=[key.map(|_| b["key"].to_string())]
+        button class=(classes.join(" ")) data-press=(b.id())
+            data-asks=[asks] data-value=[asks.map(|_| &b.value)]
+            data-chord=[key.and(chord.as_ref()).map(Value::to_string)]
             title=[tip] aria-disabled=[held.then_some("true")]
-            disabled[b["off"] == true && !held] {
+            disabled[b.off && !held] {
             (label) (dots)
         }
     }
 }
 
 /// A pick among others: the one taken lit, none of them primary.
-fn pick(b: &Value) -> Markup {
-    let lit = b["primary"] == true;
+fn pick(b: &PhoneButton) -> Markup {
+    let lit = b.primary;
     let mut b = b.clone();
-    b["primary"] = false.into();
+    b.primary = false;
     button(&b, if lit { "pick lit" } else { "pick" })
 }
 
-fn row(bs: &Value) -> Markup {
-    let bs = list(bs);
+fn row(bs: &[PhoneButton]) -> Markup {
     // A choice (Same or Fresh agent) is a row of picks, the taken one lit.
-    let picks = bs.iter().any(|b| b["pick"] == true);
+    let picks = bs.iter().any(|b| b.pick);
     html! {
         @if picks {
             div.buttons.picks { @for b in bs { (pick(b)) } }
@@ -325,16 +372,14 @@ fn row(bs: &Value) -> Markup {
 }
 
 /// A line in its tone.
-fn toned(l: &Value) -> Markup {
-    html! {
-        @if l.is_object() { span class=(format!("t-{}", text(&l["tone"]))) { (text(&l["text"])) } }
-    }
+fn toned(l: &CheckLine) -> Markup {
+    html! { span class=(format!("t-{}", tone_word(l.tone))) { (l.text) } }
 }
 
 /// A dot for a state, its word for those who don't see its colour.
-fn dot(d: &Value) -> Markup {
-    let Some(d) = d.as_str() else { return html! {} };
-    let word = match d {
+fn dot(d: Dot) -> Markup {
+    let d = dot_word(d);
+    let word = match d.as_str() {
         "blocked" => "waiting",
         other => other,
     };
@@ -343,15 +388,14 @@ fn dot(d: &Value) -> Markup {
 }
 
 /// Things to do, ticked as they are done; those at work blink.
-fn ticks(items: &Value, running: &Value) -> Markup {
-    let runs = |i: usize| list(running).iter().any(|r| r.as_u64() == Some(i as u64));
+fn ticks(items: &[(bool, String)], running: &[usize]) -> Markup {
+    let runs = |i: usize| running.contains(&i);
     html! {
         ul.ticks {
-            @for (i, it) in list(items).iter().enumerate() {
-                @let done = it[0] == true;
-                li.done[done].at[runs(i)] {
-                    span.tick.blink[runs(i)] { @if done { "✓" } }
-                    span { (text(&it[1])) }
+            @for (i, (done, what)) in items.iter().enumerate() {
+                li.done[*done].at[runs(i)] {
+                    span.tick.blink[runs(i)] { @if *done { "✓" } }
+                    span { (what) }
                 }
             }
         }
@@ -387,215 +431,251 @@ fn plain(t: &str) -> String {
 
 /// A doc as gerdr renders it (its HTML is gerdr's own); one that takes
 /// line comments with them among its blocks, each with Edit and Delete.
-fn doc(d: &Value, cls: &str, links: &Links) -> Markup {
-    let Some(h) = d["html"].as_str() else {
-        return html! { p.error.small { (text(&d["error"])) } };
+fn doc(d: &WebDoc, cls: &str, links: &Links) -> Markup {
+    let h = match &d.read {
+        Some(Ok(h)) => h,
+        Some(Err(why)) => return html! { p.error.small { (why) } },
+        None => return html! { p.error.small {} },
     };
-    let r = &d["review"];
-    if !r.is_object() {
+    let Some(r) = &d.review else {
         return html! { article class=(cls) { (PreEscaped(h)) } };
-    }
-    let w = &r["words"];
-    let name = text(&d["name"]);
-    let boxes: Vec<_> = (list(&r["comments"]).iter())
+    };
+    let boxes: Vec<_> = (r.comments.iter())
         .map(|c| crate::text::markdown_html::Boxed {
-            under: list(&c["under"]).iter().map(|u| text(u).to_owned()).collect(),
-            last: c["last"].as_u64().map(|n| n as usize),
-            html: line_comment(c, w).into_string(),
+            under: c.under.clone(),
+            last: c.last,
+            html: line_comment(c).into_string(),
         })
         .collect();
-    let placed = super::doc_boxed(links.project, links.slug, name, &boxes);
+    let placed = super::doc_boxed(links.project, links.slug, &d.name, &boxes);
     html! {
-        article class=(format!("{cls} takes")) data-doc=(name) data-add=(text(&w["add"]))
-            data-field=(text(&w["field"])) data-delete-ask=(text(&w["deleteAsk"])) data-delete=(text(&w["delete"])) {
+        article class=(format!("{cls} takes")) data-doc=(d.name) data-add=(words::ADD)
+            data-field=(words::FIELD) data-delete-ask=(words::DELETE_ASK) data-delete=(words::DELETE) {
             (PreEscaped(placed.as_deref().unwrap_or(h)))
         }
     }
 }
 
 /// A line comment on a doc: where it is, what it says, Edit and Delete.
-fn line_comment(c: &Value, w: &Value) -> Markup {
-    let lines = match (c["first"].as_u64(), c["last"].as_u64()) {
+fn line_comment(c: &crate::features::phone_page::LineComment) -> Markup {
+    let lines = match (c.first, c.last) {
         (Some(a), Some(b)) if a == b => format!("line {a}"),
         (Some(a), Some(b)) => format!("lines {a}–{b}"),
         _ => "on the file".to_owned(),
     };
     html! {
-        div.line-comment data-was=(text(&c["text"])) {
-            div.where { (lines) @if let Some(q) = c["quote"].as_str().filter(|q| !q.is_empty()) { " · " (q) } }
-            div { (text(&c["text"])) }
+        div.line-comment data-was=(c.text) {
+            div.where { (lines) @if let Some(q) = c.quote.as_deref().filter(|q| !q.is_empty()) { " · " (q) } }
+            div { (c.text) }
             div.buttons {
-                button data-comment-edit=(c["at"]) { (text(&w["edit"])) "…" }
-                button data-comment-delete=(c["at"]) { (text(&w["delete"])) }
+                button data-comment-edit=(c.at) { (words::EDIT) "…" }
+                button data-comment-delete=(c.at) { (words::DELETE) }
             }
         }
     }
 }
 
-/// File `name` of the feature's folder, as its own page: when it waits for
-/// review, its review's buttons over it.
-fn doc_page(f: &Value, name: &str, back: &str, links: &Links) -> Markup {
-    let reply = super::doc(links.project, links.slug, name);
-    let mut d: Value = serde_json::from_slice(&reply.body).unwrap_or_default();
-    d["name"] = name.into();
-    let w = &d["review"]["words"];
+/// File `name` of the feature's folder, as its own page, back to the page
+/// called `back_label`: when it waits for review, its review's buttons
+/// over it.
+fn doc_page(back_label: &str, name: &str, read: &Result<DocPage, String>, back: &str, links: &Links) -> Markup {
     html! {
         div.page-head {
-            a.back-link href=(back) { "‹ " (f["page"]["label"].as_str().unwrap_or("Back")) }
+            a.back-link href=(back) { "‹ " (back_label) }
             h2 { (name) }
         }
-        @if reply.status != 200 {
-            p.error { (text(&d["error"])) }
-        } @else {
-            @if let Some(why) = d["reviewError"].as_str() { p.error.small { (why) } }
-            @if w.is_object() {
-                // The keys of the desktop's review of a file.
-                @let k = |hint| super::shell::keyed(hint, None);
-                div.buttons.doc-acts data-doc=(name) {
-                    @let (key, tip) = k(diff::APPROVE_KEY);
-                    button.primary data-docact="approve" data-chord=[key] title=[tip] { (text(&w["approve"])) }
-                    @let (key, tip) = k(diff::SEND_BACK_KEY);
-                    button data-docact="back" data-field=(text(&w["sendBackField"])) data-chord=[key] title=[tip] { (text(&w["sendBack"])) "…" }
-                    @let (key, tip) = k(crate::git::diff_view::button_chord(crate::chrome::ReposButton::CommentFile));
-                    button data-docact="file" data-field=(text(&w["field"])) data-chord=[key] title=[tip] { (text(&w["file"])) "…" }
-                    @if d["review"]["own"] == true {
-                        @let (key, tip) = k(crate::git::repos::CLEAR_REVIEW_KEY);
-                        button data-docact="clear" data-ask=(text(&w["clearAsk"])) data-chord=[key] title=[tip] { (text(&w["clear"])) "…" }
+        @match read {
+            Err(why) => p.error { (why) },
+            Ok(d) => {
+                @if let Some(why) = &d.review_error { p.error.small { (why) } }
+                @if let Some(review) = &d.doc.review {
+                    // The keys of the desktop's review of a file.
+                    @let k = |hint| super::shell::keyed(hint, None);
+                    div.buttons.doc-acts data-doc=(name) {
+                        @let (key, tip) = k(diff::APPROVE_KEY);
+                        button.primary data-docact="approve" data-chord=[key] title=[tip] { (words::APPROVE) }
+                        @let (key, tip) = k(diff::SEND_BACK_KEY);
+                        button data-docact="back" data-field=(words::SEND_BACK_FIELD) data-chord=[key] title=[tip] { (words::SEND_BACK) "…" }
+                        @let (key, tip) = k(crate::git::diff_view::button_chord(crate::chrome::ReposButton::CommentFile));
+                        button data-docact="file" data-field=(words::FIELD) data-chord=[key] title=[tip] { (words::FILE) "…" }
+                        @if review.own > 0 {
+                            @let (key, tip) = k(crate::git::repos::CLEAR_REVIEW_KEY);
+                            button data-docact="clear" data-ask=(review.clear_ask) data-chord=[key] title=[tip] { (words::CLEAR) "…" }
+                        }
                     }
                 }
+                (doc(&d.doc, "doc", links))
             }
-            (doc(&d, "doc", links))
         }
+    }
+}
+
+/// What a section is, as the page's styles and its folding name it.
+fn kind(x: &WebSection) -> &'static str {
+    match &x.section {
+        S::Agent { .. } => "agent",
+        S::File { .. } => "file",
+        S::Doc { .. } => "doc",
+        S::Lines { .. } | S::MilestoneMode { .. } => "lines",
+        S::Heading(_) => "heading",
+        S::Milestones { .. } => "milestones",
+        S::Round(_) => "round",
+        S::Finding(_) => "finding",
+        S::Review(_) => "review",
+        S::ShipGroup(_) => "ship",
+        S::Recap(_) => "recap",
+        S::Toolbar { .. } | S::Folded(_) => "",
+    }
+}
+
+/// What Build's choice says: whose the milestones or fixes are.
+fn milestone_mode(fresh: bool, fixes: bool) -> (&'static str, &'static str) {
+    match (fixes, fresh) {
+        (false, true) => ("Agents", "a fresh agent for each milestone"),
+        (false, false) => ("Agents", "one agent through all milestones"),
+        (true, true) => ("Fixes", "a fresh Build agent each round"),
+        (true, false) => ("Fixes", "the Build agent open, its chat kept"),
     }
 }
 
 /// A section of a stage's page, as the desktop has it.
-fn section(x: &Value, links: &Links) -> Markup {
+fn section(x: &WebSection, links: &Links) -> Markup {
     let agent_path = links.agent;
-    match text(&x["kind"]) {
-        "agent" => {
-            let pane = x["pane"].as_str().filter(|p| !p.is_empty());
+    match &x.section {
+        S::Agent { name, dot: d, status, tail, waits, .. } => {
+            let pane = x.pane.as_deref().filter(|p| !p.is_empty());
             let head = html! {
                 div.top {
-                    (dot(&x["dot"]))
-                    span.name { (x["name"].as_str().unwrap_or("Agent")) }
+                    (dot(*d))
+                    span.name { (name) }
                     @if pane.is_some() { span.chev { "›" } }
                 }
-                div.meta { (text(&x["status"])) }
-                @if let Some(why) = x["why"].as_str() { div.meta { (why) } }
-                @let tail = list(&x["tail"]);
+                div.meta { (status) }
+                @if let Some(why) = &x.why { div.meta { (why) } }
                 @if !tail.is_empty() {
-                    @let last: Vec<&str> = tail[tail.len().saturating_sub(4)..].iter().map(text).collect();
-                    pre.tail { (plain(&last.join("\n"))) }
+                    @let last = tail[tail.len().saturating_sub(4)..].join("\n");
+                    pre.tail { (plain(&last)) }
                 }
             };
-            let tone = if x["waits"] == true {
+            let tone = if *waits {
                 " tone-waits"
-            } else if x["dot"] == "working" {
+            } else if *d == Dot::Working {
                 " tone-working"
             } else {
                 ""
             };
             html! {
                 div class=(format!("card agent{tone}")) {
-                    @match (pane, x["answer"].as_str()) {
+                    @match (pane, x.answer.as_deref()) {
                         (Some(p), _) => a.open href=(agent_path(p)) { (head) },
                         (None, Some(doc)) => a.open href=((links.doc)(doc)) { (head) },
                         (None, None) => (head),
                     }
-                    (row(&x["buttons"]))
-                    @let picks = list(&x["picks"]);
-                    @if !picks.is_empty() || x["model"].is_object() || x["effort"].is_object() {
+                    (row(&x.buttons))
+                    @if !x.picks.is_empty() || x.model.is_some() || x.effort.is_some() {
                         div.buttons.picks {
-                            @for b in picks { (pick(b)) }
-                            @if x["model"].is_object() { (button(&x["model"], "pick")) }
-                            @if x["effort"].is_object() { (button(&x["effort"], "pick")) }
+                            @for b in &x.picks { (pick(b)) }
+                            @if let Some(b) = &x.model { (button(b, "pick")) }
+                            @if let Some(b) = &x.effort { (button(b, "pick")) }
                         }
                     }
                 }
             }
         }
-        "file" => html! {
-            div.fileline.small { b { (text(&x["name"])) } " · " (toned(&x["state"])) }
-            (row(&x["buttons"]))
+        S::File { name, state, .. } => html! {
+            div.fileline.small { b { (name) } " · " (toned(state)) }
+            (row(&x.buttons))
         },
-        "doc" => html! {
-            details.fold.doc-fold open data-preserve-attr="open" {
-                summary { h2 { (text(&x["name"])) } }
-                (doc(x, "doc card", links))
+        S::Doc { name, .. } => {
+            let unread = WebDoc { name: name.clone(), ..WebDoc::default() };
+            html! {
+                details.fold.doc-fold open data-preserve-attr="open" {
+                    summary { h2 { (name) } }
+                    (doc(x.doc.as_ref().unwrap_or(&unread), "doc card", links))
+                }
             }
+        }
+        S::Lines { label, lines } => html! {
+            h3 { (label) }
+            ul.lines { @for l in lines { li { (toned(l)) } } }
+            (row(&x.buttons))
         },
-        "lines" => html! {
-            h3 { (text(&x["label"])) }
-            ul.lines { @for l in list(&x["lines"]) { li { (toned(l)) } } }
-            (row(&x["buttons"]))
-        },
-        "heading" => html! { h3 { (text(&x["text"])) } },
-        "milestones" => {
-            let (done, total) = (x["done"].as_u64().unwrap_or(0), x["total"].as_u64().unwrap_or(0));
+        S::MilestoneMode { fresh, fixes } => {
+            let (label, says) = milestone_mode(*fresh, *fixes);
+            html! {
+                h3 { (label) }
+                ul.lines { li { span class="t-note" { (says) } } }
+                (row(&x.buttons))
+            }
+        }
+        S::Heading(text) => html! { h3 { (text) } },
+        S::Milestones { label, state, done, total, items, running, .. } => {
+            let (done, total) = (*done as u64, *total as u64);
             let head = html! {
-                div.top { span.name { (text(&x["label"])) } span.count { (done) " of " (total) } }
+                div.top { span.name { (label) } span.count { (done) " of " (total) } }
                 (meter(done, total, if done == total { "full" } else { "" }))
-                @if x["state"].is_object() { div.meta { (toned(&x["state"])) } }
+                @if let Some(state) = state { div.meta { (toned(state)) } }
             };
             html! {
-                @if list(&x["items"]).is_empty() {
+                @if items.is_empty() {
                     div.card.milestones { (head) }
                 } @else {
                     details.card.milestones data-preserve-attr="open" {
                         summary { (head) }
-                        (ticks(&x["items"], &x["running"]))
+                        (ticks(items, running))
                     }
                 }
-                (row(&x["buttons"]))
+                (row(&x.buttons))
             }
         }
-        "round" => {
-            let fixes = list(&x["fixes"]);
-            let made = fixes.iter().filter(|f| f[0] == true).count() as u64;
+        S::Round(r) => {
+            let made = r.fixes.iter().filter(|(made, _)| *made).count() as u64;
             html! {
                 details.card.round data-preserve-attr="open" {
                     summary {
-                        div.top { (dot(&x["dot"])) span.name { (text(&x["label"])) } (toned(&x["state"])) }
-                        @if let Some(meta) = x["meta"].as_str() { div.meta { (meta) } }
+                        div.top { (dot(r.dot)) span.name { (r.label) } (toned(&r.state)) }
+                        div.meta { (r.meta) }
                     }
-                    @if !list(&x["asked"]).is_empty() {
-                        h3 { (text(&x["askedCaption"])) }
+                    @if !r.asked.is_empty() {
+                        h3 { (r.asked_caption) }
                         ul.lines {
-                            @for a in list(&x["asked"]) {
+                            @for a in &r.asked {
                                 li {
-                                    b { (text(&a["id"])) } " " (text(&a["title"]))
-                                    @if a["now"].is_object() { " · " (toned(&a["now"])) }
-                                    @if let Some(note) = a["note"].as_str() { div.quiet.small { (note) } }
+                                    b { (a.id) } " " (a.title)
+                                    @if let Some(now) = &a.now { " · " (toned(now)) }
+                                    div.quiet.small { (a.note) }
                                 }
                             }
                         }
                     }
-                    @if !fixes.is_empty() {
-                        h3 { "Fixes " span.count { (made) " of " (fixes.len()) } }
-                        (meter(made, fixes.len() as u64, ""))
-                        (ticks(&x["fixes"], &x["running"]))
+                    @if !r.fixes.is_empty() {
+                        h3 { "Fixes " span.count { (made) " of " (r.fixes.len()) } }
+                        (meter(made, r.fixes.len() as u64, ""))
+                        (ticks(&r.fixes, &r.running))
                     }
-                    @if !list(&x["changed"]).is_empty() {
+                    @if !r.changed.is_empty() {
                         h3 { "Changed" }
-                        ul.lines.quiet { @for c in list(&x["changed"]) { li { (text(c)) } } }
+                        ul.lines.quiet { @for c in &r.changed { li { (c) } } }
                     }
                 }
-                (row(&x["buttons"]))
+                (row(&x.buttons))
             }
         }
-        "finding" => finding(x),
-        "review" => {
-            let total = x["total"].as_u64().unwrap_or(0);
+        S::Finding(c) => finding(x, c),
+        S::Review(r) => {
+            let total = r.total as u64;
             let pct = |n: u64| (100 * n.min(total)).checked_div(total).unwrap_or(0);
-            let (decided, refused) = (x["decided"].as_u64().unwrap_or(0), x["refused"].as_u64().unwrap_or(0));
+            let (decided, refused) = (r.decided as u64, r.refused as u64);
+            // A pill per tag: what is left of it to decide.
+            let counts: Vec<(&str, usize)> = (r.counts.iter().zip(&r.open))
+                .filter_map(|((tag, _), open)| Some((tag.word()?, *open)))
+                .collect();
             html! {
                 div.card {
-                    div.top { span.name { (text(&x["label"])) } }
-                    @if !list(&x["counts"]).is_empty() {
+                    div.top { span.name { (r.label) } }
+                    @if !counts.is_empty() {
                         div.pills {
-                            @for c in list(&x["counts"]) {
-                                @let (word, open) = (text(&c[0]), c[2].as_u64().unwrap_or(0));
+                            @for (word, open) in counts {
                                 span class=(format!("pill {word}{}", if open == 0 { " faded" } else { "" })) {
                                     @if open > 0 { (open) " " (word) } @else { (word) " ✓" }
                                 }
@@ -608,116 +688,107 @@ fn section(x: &Value, links: &Links) -> Markup {
                             span.refused style=(format!("width:{}%", pct(refused))) {}
                         }
                     }
-                    div.meta { (text(&x["words"])) }
-                    @for l in list(&x["notes"]) { div.small { (toned(l)) } }
+                    div.meta { (r.words) }
+                    @for l in &r.notes { div.small { (toned(l)) } }
                 }
             }
         }
-        "ship" => ship(x),
-        "recap" => html! {
+        S::ShipGroup(g) => ship(x, g),
+        S::Recap(r) => html! {
             div.card.recap {
-                @if !list(&x["figures"]).is_empty() {
-                    div.figures { @for fig in list(&x["figures"]) { div { b { (text(&fig[0])) } span { (text(&fig[1])) } } } }
+                @if !r.figures.is_empty() {
+                    div.figures { @for (fig, what) in &r.figures { div { b { (fig) } span { (what) } } } }
                 }
-                @for t in list(&x["summary"]) { p { (text(t)) } }
-                @if let Some(n) = x["summaryNote"].as_str() { div.meta { (n) } }
-                @if !list(&x["stages"]).is_empty() {
-                    ul.lines { @for s in list(&x["stages"]) { li { b { (text(&s[0])) } " · " (text(&s[1])) } } }
+                @for t in &r.summary { p { (t) } }
+                @if let Some(n) = &r.summary_note { div.meta { (n) } }
+                @if !r.stages.is_empty() {
+                    ul.lines { @for (stage, said) in &r.stages { li { b { (stage) } " · " (said) } } }
                 }
-                @for l in list(&x["lines"]) { div.small { (toned(l)) } }
+                @for l in &r.lines { div.small { (toned(l)) } }
             }
         },
-        _ => html! {},
+        S::Toolbar { .. } | S::Folded(_) => html! {},
     }
 }
 
 /// A finding: an issue, a criterion, a suggestion, with what it says
 /// folded under its title while it has more.
-fn finding(x: &Value) -> Markup {
-    let steps = list(&x["steps"]);
-    let title = text(&x["title"]);
-    // An issue of one line, its title cut to the desktop's width: the line
-    // is the title.
-    let only = (steps.len() == 1 && !steps[0][0].is_string()).then(|| text(&steps[0][1]));
-    let whole = only.filter(|o| {
-        title.ends_with('…') && o.starts_with(title.trim_end_matches('…').trim_end())
-    });
-    let title = whole.unwrap_or(title);
-    let place = text(&x["place"]);
+fn finding(x: &WebSection, c: &crate::chrome::FindingCard) -> Markup {
+    let steps = c.sheet.as_ref().map_or(&[][..], |s| &s.steps);
+    let place = c.place.as_str();
     let path = if place.contains('/') { place } else { "" };
-    let dt = &x["detail"];
-    let cites = list(&dt["evidence"]);
-    let body = text(&x["body"]);
+    let detail = x.item.as_ref().map(|(_, d)| d);
+    let cites = detail.map_or(&[][..], |d| &d.evidence);
     let body = match cites.is_empty() {
-        true => body.to_owned(),
-        false => body.lines().filter(|l| !l.starts_with("Cited: ")).collect::<Vec<_>>().join("\n"),
+        true => c.body.clone(),
+        false => c.body.lines().filter(|l| !l.starts_with("Cited: ")).collect::<Vec<_>>().join("\n"),
     };
     let more = html! {
         @if !path.is_empty() { p.quiet.small { (path) } }
-        @if whole.is_none() && !steps.is_empty() {
+        @if !steps.is_empty() {
             dl.steps {
-                @for st in steps {
-                    div { @if let Some(w) = st[0].as_str() { dt { (w) } } dd { (text(&st[1])) } }
+                @for (word, said) in steps {
+                    div { dt { (word) } dd { (said) } }
                 }
             }
         }
-        @if let Some(q) = dt["planQuote"].as_str() { blockquote.small { (q) } }
+        @if let Some(q) = detail.and_then(|d| d.plan_quote.as_deref()) { blockquote.small { (q) } }
         @if !body.is_empty() { p { (body) } }
         @for ev in cites {
             div.evidence {
-                div.where { (text(&ev["at"])) @if ev["found"] == false { " · not found in the code" } }
-                pre { code { (PreEscaped(text(&ev["html"]))) } }
+                div.where { (ev.at) @if ev.found == Some(false) { " · not found in the code" } }
+                pre { code { (PreEscaped(&ev.html)) } }
             }
         }
-        @if let Some(fix) = x["fix"].as_str() { p { (fix) } }
-        @if let Some(note) = x["note"].as_str() { p.quiet { (note) } }
-        @if let Some(c) = x["comment"].as_str() { p { b { "Your comment:" } " " (c) } }
-        @if !list(&x["preview"]).is_empty() {
-            pre.tail { (plain(&list(&x["preview"]).iter().map(text).collect::<Vec<_>>().join("\n"))) }
+        @if !c.fix.is_empty() { p { (c.fix) } }
+        @if !c.note.is_empty() { p.quiet { (c.note) } }
+        @if !c.comment.is_empty() { p { b { "Your comment:" } " " (c.comment) } }
+        @if !c.preview.is_empty() {
+            pre.tail { (plain(&c.preview.join("\n"))) }
         }
     };
     let has_more = !path.is_empty()
-        || (whole.is_none() && !steps.is_empty())
-        || dt["planQuote"].is_string()
+        || !steps.is_empty()
+        || detail.is_some_and(|d| d.plan_quote.is_some())
         || !body.is_empty()
         || !cites.is_empty()
-        || ["fix", "note", "comment"].iter().any(|k| x[*k].is_string())
-        || !list(&x["preview"]).is_empty();
-    let lead = match (x["dot"].is_string(), x["tag"].as_str()) {
-        (true, _) => dot(&x["dot"]),
-        (false, Some(tag)) => html! { span class=(format!("sev {tag}")) { (tag) } },
+        || [&c.fix, &c.note, &c.comment].iter().any(|t| !t.is_empty())
+        || !c.preview.is_empty();
+    let lead = match (c.tag.dot(), c.tag.word()) {
+        (Some(d), _) => dot(d),
+        (None, Some(tag)) => html! { span class=(format!("sev {tag}")) { (tag) } },
         _ => html! {},
     };
-    let round = dt["round"].as_u64().map(|r| format!("round {r}"));
+    let round = detail.map(|d| format!("round {}", d.round));
     let short_place = if path.is_empty() { place.to_owned() } else { path.rsplit('/').next().unwrap_or(path).to_owned() };
-    let meta: Vec<String> = [Some(short_place), x["state"].as_str().map(str::to_owned), round, x["clock"].as_str().map(str::to_owned)]
+    let meta: Vec<String> = [Some(short_place), Some(c.state.clone()), round, Some(c.clock.clone())]
         .into_iter()
         .flatten()
         .filter(|s| !s.is_empty())
         .collect();
     let head = html! {
-        div.top { (lead) span.name { (title) } @if x["made"] == true { span.t-ready.small { "made" } } }
+        div.top { (lead) span.name { (c.title) } @if c.made { span.t-ready.small { "made" } } }
         @if !meta.is_empty() { div.meta { (meta.join(" · ")) } }
     };
     // A comment's buttons edit what it says: they start from that.
-    let said: Vec<Value> = (list(&x["commentButtons"]).iter())
+    let said: Vec<PhoneButton> = (x.comment_buttons.iter())
         .map(|b| {
             let mut b = b.clone();
-            if !b["value"].is_string() || b["value"] == "" {
-                b["value"] = x["comment"].clone();
+            if b.value.is_empty() {
+                b.value.clone_from(&c.comment);
             }
             b
         })
         .collect();
     let mut cls = "card finding".to_owned();
-    if x["faded"] == true {
+    if c.faded {
         cls.push_str(" faded");
     }
-    if let Some(stripe) = x["stripe"].as_str() {
-        cls.push_str(&format!(" stripe-{stripe}"));
+    if let Some(stripe) = c.stripe {
+        cls.push_str(&format!(" stripe-{}", stripe_word(stripe)));
     }
-    let open = x["collapsed"] != true && dt.is_object();
-    let id = x["id"].as_str();
+    let open = !c.collapsed && detail.is_some();
+    let id = x.item.as_ref().map(|(id, _)| id);
     html! {
         div class=(cls) {
             @if has_more {
@@ -729,56 +800,54 @@ fn finding(x: &Value) -> Markup {
             } @else {
                 (head)
             }
-            (row(&x["buttons"]))
-            (row(&Value::Array(said)))
+            (row(&x.buttons))
+            (row(&said))
         }
     }
 }
 
 /// Ship: its card, its way (Pull request, Merge only or Nothing, the one
 /// taken lit), its steps with their tick boxes and Undo, and its buttons.
-fn ship(x: &Value) -> Markup {
-    let c = &x["card"];
-    let routes = list(&x["routes"]);
+fn ship(x: &WebSection, g: &crate::chrome::ShipGroup) -> Markup {
     let inner = html! {
-        @if let Some(note) = x["note"].as_str() { div.meta { (note) } }
-        @if !routes.is_empty() {
+        @if let Some(note) = &g.note { div.meta { (note) } }
+        @if !x.picks.is_empty() {
             div.buttons.picks {
-                @for b in routes { (pick(b)) }
+                @for b in &x.picks { (pick(b)) }
             }
         }
-        @if !list(&x["steps"]).is_empty() {
+        @if !g.steps.is_empty() {
             ul.ticks {
-                @for st in list(&x["steps"]) {
-                    li.done[st["done"] == true].off[st["off"] == true] {
-                        @if let Some(id) = st["id"].as_str() {
+                @for (st, (id, own)) in g.steps.iter().zip(&x.steps) {
+                    li.done[st.done].off[st.off] {
+                        @if let Some(id) = id {
                             button.tick.box data-press=(id) role="checkbox"
-                                aria-checked=(if st["ticked"] == true { "true" } else { "false" })
-                                aria-label=(text(&st["label"])) { @if st["ticked"] == true { "✓" } }
+                                aria-checked=(if st.ticked { "true" } else { "false" })
+                                aria-label=(st.label) { @if st.ticked { "✓" } }
                         } @else {
-                            span.tick.box[st["done"] != true] { @if st["done"] == true || st["ticked"] == true { "✓" } }
+                            span.tick.box[!st.done] { @if st.done || st.ticked { "✓" } }
                         }
                         span {
-                            (text(&st["label"]))
-                            @if st["detail"].is_object() { div.small { (toned(&st["detail"])) } }
-                            @if st["button"].is_object() { (row(&Value::Array(vec![st["button"].clone()]))) }
+                            (st.label)
+                            @if let Some(detail) = &st.detail { div.small { (toned(detail)) } }
+                            @if let Some(b) = own { (row(std::slice::from_ref(b))) }
                         }
                     }
                 }
             }
         }
-        (row(&x["buttons"]))
+        (row(&x.buttons))
     };
     html! {
-        @if c.is_object() {
+        @if let Some(c) = &g.card {
             div.card {
-                div.top { (dot(&c["dot"])) span.name { (text(&x["head"])) } (toned(&c["state"])) }
-                @if let Some(meta) = c["meta"].as_str() { div.meta { (meta) } }
-                @for l in [&c["base"], &c["ci"]] { @if l.is_object() { div.small { (toned(l)) } } }
+                div.top { (dot(c.dot)) span.name { (g.head) } (toned(&c.state)) }
+                div.meta { (c.meta) }
+                @for l in [&c.base, &c.ci].into_iter().flatten() { div.small { (toned(l)) } }
                 (inner)
             }
         } @else {
-            h3 { (text(&x["head"])) }
+            h3 { (g.head) }
             (inner)
         }
     }
@@ -786,11 +855,11 @@ fn ship(x: &Value) -> Markup {
 
 /// What settled findings are, by their lit button: Passed, Done, else
 /// Decided.
-fn settled_word(xs: &[&Value]) -> String {
+fn settled_word(xs: &[&WebSection]) -> String {
     let mut words: Vec<&str> = Vec::new();
     for x in xs {
-        let lit = list(&x["buttons"]).iter().find(|b| b["tone"] == "passed");
-        let word = match lit.map(|b| text(&b["label"])) {
+        let lit = x.buttons.iter().find(|b| b.tone == Some("passed"));
+        let word = match lit.map(|b| b.label.as_str()) {
             Some("Pass") => "Passed",
             Some("Done") => "Done",
             _ => "Decided",
@@ -814,39 +883,57 @@ fn fold(label: &str, n: usize, inner: Markup) -> Markup {
     }
 }
 
+/// What a lines section or a fix round is called.
+fn label(x: &WebSection) -> &str {
+    match &x.section {
+        S::Lines { label, .. } => label,
+        S::Round(r) => &r.label,
+        _ => "",
+    }
+}
+
+/// Whether section `x` lists steps: a finding's sheet, Ship's.
+fn has_steps(x: &WebSection) -> bool {
+    match &x.section {
+        S::Finding(c) => c.sheet.is_some(),
+        S::ShipGroup(_) => true,
+        _ => false,
+    }
+}
+
 /// A stage's page: what it is for, how it stands, its agents, its buttons,
 /// its sections as the desktop's page has them (settled findings and
 /// earlier rounds folded), its sandbox's pages and its latest files.
-fn stage_page(f: &Value, at: &dyn Fn(Option<usize>) -> String, links: &Links) -> Markup {
-    let pg = &f["page"];
-    let offer = &f["offer"];
-    let sections = list(&pg["sections"]);
-    let (agents, rest): (Vec<&Value>, Vec<&Value>) = sections.iter().partition(|x| x["kind"] == "agent");
+fn stage_page(p: &TabPage, at: &dyn Fn(Option<usize>) -> String, links: &Links) -> Markup {
+    let web: Option<&WebPage> = p.web.as_ref().ok();
+    let sections = web.map_or(&[][..], |w| &w.sections);
+    let (agents, rest): (Vec<&WebSection>, Vec<&WebSection>) = sections.iter().partition(|x| kind(x) == "agent");
     // Adding an issue goes under the criteria it joins.
-    let last = rest.iter().rposition(|x| x["steps"].is_array());
-    let adds = |b: &Value| last.is_some() && b["id"] == "AddComment";
-    let (add_here, buttons): (Vec<Value>, Vec<Value>) = list(&offer["buttons"]).iter().cloned().partition(|b| adds(b));
-    let here = at_stage(f);
-    let own = pg["own"] == true;
+    let last = rest.iter().rposition(|x| has_steps(x));
+    let adds = |b: &PhoneButton| last.is_some() && b.id() == "AddComment";
+    let loose = web.map_or(&[][..], |w| &w.buttons);
+    let (add_here, buttons): (Vec<PhoneButton>, Vec<PhoneButton>) = loose.iter().cloned().partition(|b| adds(b));
+    let here = p.card.at_stage();
+    let own = web.is_some_and(|w| w.own);
     // A heading is a lines section with no lines: one over nothing is left out.
-    let heading = |x: Option<&&Value>| {
-        x.is_some_and(|x| x["kind"] == "lines" && list(&x["lines"]).is_empty() && list(&x["buttons"]).is_empty())
+    let heading = |x: Option<&&WebSection>| {
+        x.is_some_and(|x| matches!(&x.section, S::Lines { lines, .. } if lines.is_empty()) && x.buttons.is_empty())
     };
+    let faded = |x: &WebSection| matches!(&x.section, S::Finding(c) if c.faded);
     let bare = |i: usize| {
-        heading(rest.get(i)) && rest.get(i + 1).is_none_or(|n| matches!(text(&n["kind"]), "lines" | "heading"))
+        heading(rest.get(i)) && rest.get(i + 1).is_none_or(|n| matches!(kind(n), "lines" | "heading"))
     };
     let mut body = Vec::new();
-    let (mut settled, mut rounds, mut add_now): (Vec<&Value>, Vec<&Value>, bool) = (Vec::new(), Vec::new(), false);
+    let (mut settled, mut rounds, mut add_now): (Vec<&WebSection>, Vec<&WebSection>, bool) = (Vec::new(), Vec::new(), false);
     for (i, x) in rest.iter().enumerate() {
         if bare(i) {
             continue;
         }
-        let kind = text(&x["kind"]);
-        if heading(Some(x)) && text(&x["label"]) == "History" && rest.get(i + 1).is_some_and(|n| n["kind"] == "round") {
+        if heading(Some(x)) && label(x) == "History" && rest.get(i + 1).is_some_and(|n| kind(n) == "round") {
             body.push(html! { h3 { "Fix rounds" } });
-        } else if kind == "finding" && x["faded"] == true {
+        } else if kind(x) == "finding" && faded(x) {
             settled.push(x);
-        } else if kind == "round" && i > 0 && rest[i - 1]["kind"] == "round" {
+        } else if kind(x) == "round" && i > 0 && kind(rest[i - 1]) == "round" {
             rounds.push(x);
         } else {
             body.push(section(x, links));
@@ -854,63 +941,64 @@ fn stage_page(f: &Value, at: &dyn Fn(Option<usize>) -> String, links: &Links) ->
         if Some(i) == last {
             add_now = true;
         }
-        if rest.get(i + 1).is_none_or(|n| n["kind"] != x["kind"]) {
+        if rest.get(i + 1).is_none_or(|n| kind(n) != kind(x)) {
             if !settled.is_empty() {
                 let inner = html! { @for s in &settled { (section(s, links)) } };
                 body.push(fold(&settled_word(&settled), settled.len(), inner));
             }
             if !rounds.is_empty() {
                 // Named for what they are: "Fix round 17" folds under Earlier fix rounds.
-                let label = text(&rounds[0]["label"]).trim_end_matches(|c: char| c.is_ascii_digit()).trim_end().to_lowercase();
+                let label = label(rounds[0]).trim_end_matches(|c: char| c.is_ascii_digit()).trim_end().to_lowercase();
                 let inner = html! { @for r in &rounds { (section(r, links)) } };
                 body.push(fold(&format!("Earlier {label}s"), rounds.len(), inner));
             }
             if add_now {
-                body.push(row(&Value::Array(add_here.clone())));
+                body.push(row(&add_here));
             }
             (settled, rounds, add_now) = (Vec::new(), Vec::new(), false);
         }
     }
-    let sb = &pg["sandbox"];
+    let sb = web.and_then(|w| w.sandbox.as_ref());
+    let files = web.map_or(&[][..], |w| &w.files);
     html! {
         div.page-head {
-            h2 { (text(&pg["label"])) }
+            h2 { (web.map_or("", |w| w.label)) }
             @if !own && let Some(i) = here {
-                div.quiet.small { "The feature is at " a href=(at(Some(i))) { (text(&f["stages"][i]["label"])) } }
+                div.quiet.small { "The feature is at " a href=(at(Some(i))) { (stage_label(&p.card, i)) } }
             }
-            @if let Some(about) = pg["about"].as_str() { div.quiet.small { (about) } }
-            @if pg["status"].is_object() { div.pstatus { (toned(&pg["status"])) } }
+            @if let Some(w) = web { div.quiet.small { (w.about) } }
+            @if let Some(status) = web.and_then(|w| w.status.as_ref()) { div.pstatus { (toned(status)) } }
         }
         @for x in &agents { (section(x, links)) }
-        (actions(offer, &Value::Array(buttons)))
-        @if pg["review_code"] == true {
+        (actions(p, &buttons))
+        @if web.is_some_and(|w| w.review_code) {
             div.buttons { a.button.primary href=(links.review) { "Review code" } }
         }
         @for b in body { (b) }
-        @if !list(&sb["pages"]).is_empty() || sb["log"] == true {
+        @if let Some(sb) = sb.filter(|sb| !sb.pages.is_empty() || sb.log) {
             div.buttons {
-                @for x in list(&sb["pages"]) {
-                    a.button href=(text(&x["url"])) target="_blank" rel="noopener" { (text(&x["name"])) }
+                @for (name, url) in &sb.pages {
+                    a.button href=(url) target="_blank" rel="noopener" { (name) }
                 }
-                @if let Some(log) = sb["logName"].as_str().filter(|_| sb["log"] == true) {
-                    a.button href=((links.doc)(log)) { "Show log" }
+                @if sb.log {
+                    a.button href=((links.doc)(crate::features::SANDBOX_LOG)) { "Show log" }
                 }
             }
-            @if !list(&sb["pages"]).is_empty() {
+            @if !sb.pages.is_empty() {
                 p.quiet.small { "Pages are on this machine's addresses: from another device, put each port on your tailnet with " code { "tailscale serve" } ". Terminals and app windows open on the desktop." }
             }
         }
-        @if !list(&pg["files"]).is_empty() {
+        @if !files.is_empty() {
             h2 { "Latest files" }
             div.group {
-                @for d in list(&pg["files"]) {
-                    @if d["html"].is_string() || d["error"].is_string() {
-                        details.file-row id=(format!("file-{}", encode(text(&d["name"])))) open[d["open"] == true] data-preserve-attr="open" {
-                            summary.row { span { (text(&d["name"])) } span.mark {} }
+                @for d in files {
+                    @if d.read.is_some() {
+                        details.file-row id=(format!("file-{}", encode(&d.name))) open[d.open] data-preserve-attr="open" {
+                            summary.row { span { (d.name) } span.mark {} }
                             (doc(d, "doc", links))
                         }
                     } @else {
-                        a.row href=((links.doc)(text(&d["name"]))) { span { (text(&d["name"])) } span.chev { "›" } }
+                        a.row href=((links.doc)(&d.name)) { span { (d.name) } span.chev { "›" } }
                     }
                 }
             }
@@ -919,29 +1007,28 @@ fn stage_page(f: &Value, at: &dyn Fn(Option<usize>) -> String, links: &Links) ->
 }
 
 /// The stage's buttons, and its Send back with a comment.
-fn actions(offer: &Value, buttons: &Value) -> Markup {
-    if let Some(why) = offer["error"].as_str() {
-        return html! { p.quiet.small { "Actions need gerdr: " (why) } };
-    }
-    if let Some(who) = offer["elsewhere"].as_str() {
+fn actions(p: &TabPage, buttons: &[PhoneButton]) -> Markup {
+    let web = match &p.web {
+        Ok(web) => web,
+        Err(why) => return html! { p.quiet.small { "Actions need gerdr: " (why) } },
+    };
+    if let Some(who) = &web.elsewhere {
         return html! { p.quiet.small { (who) " writes it: act there." } };
     }
-    let back = &offer["sendBack"];
-    let lines = list(&back["comments"]);
+    let back = web.send_back.as_ref();
+    let lines = back.map_or(&[][..], |b| &b.comments);
     html! {
         (row(buttons))
-        @if back.is_object() {
+        @if let Some(back) = back {
             details.sendback open[!lines.is_empty()] data-preserve-attr="open" id="sendback" {
-                summary { "Send " (back["name"].as_str().unwrap_or("it")) " back with a comment" }
-                @if let Some(why) = back["error"].as_str() {
-                    p.error.small { (why) }
-                } @else if !lines.is_empty() {
+                summary { "Send " (back.name.unwrap_or("it")) " back with a comment" }
+                @if !lines.is_empty() {
                     div.small.quiet { (lines.len()) " line comment" (if lines.len() > 1 { "s go" } else { " goes" }) " with it:" }
                     ul.lines.small {
                         @for c in lines {
                             li {
-                                @if let Some(line) = c["line"].as_u64() { b { "line " (line) } " " span.quiet { (text(&c["quote"])) } br; }
-                                (text(&c["text"]))
+                                @if let Some(line) = c.line { b { "line " (line) } " " span.quiet { (c.quote.as_deref().unwrap_or_default()) } br; }
+                                (c.text)
                             }
                         }
                     }
@@ -954,20 +1041,20 @@ fn actions(offer: &Value, buttons: &Value) -> Markup {
 }
 
 /// A feature's history, folded: its last event in sight, the rest behind it.
-fn history(list_: &[Value], now: u64) -> Markup {
-    let Some(first) = list_.first() else {
+fn history(list: &[Event], now: u64) -> Markup {
+    let Some(first) = list.first() else {
         return html! { h2 { "History" } p.quiet.small { "Nothing yet." } };
     };
-    let when = |e: &Value| ago(now, e["at"].as_u64().unwrap_or(0));
-    let earlier = list_.len().saturating_sub(HISTORY_SHOWN);
+    let when = |e: &Event| ago(now, e.at);
+    let earlier = list.len().saturating_sub(HISTORY_SHOWN);
     html! {
         details.fold.history-fold id="history" data-preserve-attr="open" {
             summary {
-                h2 { "History " span.count { (list_.len()) } }
-                div.last.small { span.quiet { (when(first)) } " · " (text(&first["what"])) }
+                h2 { "History " span.count { (list.len()) } }
+                div.last.small { span.quiet { (when(first)) } " · " (first.what) }
             }
             ul.history {
-                @for e in list_.iter().take(HISTORY_SHOWN) { li { time { (when(e)) } (text(&e["what"])) } }
+                @for e in list.iter().take(HISTORY_SHOWN) { li { time { (when(e)) } (e.what) } }
             }
             @if earlier > 0 { p.quiet.small { (earlier) " earlier not shown here" } }
         }
@@ -998,17 +1085,25 @@ pub(super) fn act(project: &str, query: &str, body: &[u8]) -> super::Reply {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
+    use crate::chrome::{FindingCard, FindingTag};
+    use crate::features::PanelOutcome;
+    use crate::features::phone_page::{DocReview, LineComment};
+
+    fn pressed(label: &str, outcome: PanelOutcome, primary: bool) -> PhoneButton {
+        PhoneButton::new(label, outcome, primary)
+    }
 
     #[test]
     fn a_choice_shows_as_picks_the_taken_one_lit_not_primary() {
-        let same = json!({ "label": "Same agent", "id": "FreshFixes(false)", "primary": true, "off": true, "pick": true });
-        let fresh = json!({ "label": "Fresh agent", "id": "FreshFixes(true)", "primary": false, "off": false, "pick": true });
-        let html = row(&json!([same, fresh])).into_string();
+        let mut same = pressed("Same agent", PanelOutcome::FreshFixes(false), true);
+        (same.off, same.pick) = (true, true);
+        let mut fresh = pressed("Fresh agent", PanelOutcome::FreshFixes(true), false);
+        fresh.pick = true;
+        let html = row(&[same, fresh]).into_string();
         assert!(html.starts_with(r#"<div class="buttons picks">"#), "{html}");
         assert!(html.contains(r#"class="pick lit""#) && !html.contains("primary"), "{html}");
         // Plain buttons stay a plain row.
-        let plain = row(&json!([{ "label": "Fix all open", "id": "x", "primary": true }])).into_string();
+        let plain = row(&[pressed("Fix all open", PanelOutcome::Ship, true)]).into_string();
         assert!(plain.starts_with(r#"<div class="buttons"><button class="primary""#), "{plain}");
     }
 
@@ -1024,16 +1119,14 @@ mod tests {
         Links { agent: &agent_path, doc: &doc_path, project: "p", slug: "s", review: "/review".into() }
     }
 
+    fn node<'a>(label: &'a str, mark: &str, line: &'a str) -> Node<'a> {
+        Node { label, line, mark: mark.into(), word: None, agent: "" }
+    }
+
     #[test]
     fn its_rail_lights_the_stage_shown_and_links_each_stage() {
-        let f = json!({
-            "page": { "stage": 1 },
-            "offer": { "rail": { "nodes": [
-                { "label": "Discover", "mark": "done" },
-                { "label": "Plan <x>", "mark": "current", "line": "writing" },
-            ], "back": null } },
-        });
-        let html = rail(&f, &|s| format!("/f?stage={}", s.unwrap())).into_string();
+        let nodes = [node("Discover", "done", ""), node("Plan <x>", "current", "writing")];
+        let html = rail(&nodes, None, Some(1), &|s| format!("/f?stage={}", s.unwrap())).into_string();
         assert!(html.contains(r#"class="node done" title="done" href="/f?stage=0""#), "{html}");
         assert!(html.contains(r#"class="node current pulse selected""#), "{html}");
         assert!(html.contains("Plan &lt;x&gt;"), "{html}");
@@ -1044,48 +1137,125 @@ mod tests {
 
     #[test]
     fn a_button_says_what_it_asks_and_why_it_is_held() {
-        let asks = button(&json!({ "id": "Back", "label": "Send back", "asks": "What should change?" }), "");
-        let asks = asks.into_string();
-        assert!(asks.contains(r#"data-press="Back""#), "{asks}");
+        let mut asks = pressed("Send back", PanelOutcome::Ship, false);
+        asks.asks = Some("What should change?");
+        let asks = button(&asks, "").into_string();
+        assert!(asks.contains(r#"data-press="Ship""#), "{asks}");
         assert!(asks.contains(r#"data-asks="What should change?" data-value="""#), "{asks}");
         assert!(asks.contains("Send back…"), "{asks}");
-        let held = button(&json!({ "id": "Pass", "label": "Mark passed", "off": true, "why": "2 left" }), "");
-        let held = held.into_string();
-        assert!(held.contains(r#"class="held""#), "{held}");
-        assert!(held.contains(r#"title="2 left" aria-disabled="true""#), "{held}");
-        assert!(!held.contains("disabled>"), "{held}");
-        let off = button(&json!({ "id": "X", "label": "X", "off": true }), "").into_string();
-        assert!(off.contains(" disabled"), "{off}");
+        let mut held = pressed("Mark passed", PanelOutcome::Ship, false);
+        (held.off, held.why) = (true, Some("2 left".into()));
+        let held_html = button(&held, "").into_string();
+        assert!(held_html.contains(r#"class="held""#), "{held_html}");
+        assert!(held_html.contains(r#"title="2 left" aria-disabled="true""#), "{held_html}");
+        assert!(!held_html.contains("disabled>"), "{held_html}");
+        let mut off = pressed("X", PanelOutcome::Ship, false);
+        off.off = true;
+        assert!(button(&off, "").into_string().contains(" disabled"));
         // Its key in its tooltip and for keys.js, never in its label.
-        let key = json!({ "code": "Enter", "ctrl": true, "alt": false, "shift": false, "label": "Ctrl+Enter" });
-        let keyed = button(&json!({ "id": "Go", "label": "Approve", "key": key }), "").into_string();
+        let mut keyed = pressed("Approve", PanelOutcome::Ship, false);
+        keyed.key = Some("Ctrl+Enter");
+        let keyed = button(&keyed, "").into_string();
         assert!(keyed.contains(r#"title="Ctrl+Enter""#) && keyed.contains("data-chord=\"{&quot;"), "{keyed}");
         assert!(keyed.contains(">Approve</button>"), "{keyed}");
-        let held = json!({ "id": "P", "label": "Mark passed", "off": true, "why": "2 left", "key": key });
+        held.key = Some("Ctrl+Enter");
         assert!(button(&held, "").into_string().contains(r#"title="2 left (Ctrl+Enter)""#));
+    }
+
+    fn finding(title: &str, faded: bool) -> S {
+        S::Finding(FindingCard {
+            tag: FindingTag::Passed,
+            title: title.into(),
+            state: String::new(),
+            clock: String::new(),
+            place: String::new(),
+            body: String::new(),
+            preview: Vec::new(),
+            fix: String::new(),
+            note: String::new(),
+            comment: String::new(),
+            comment_buttons: Vec::new(),
+            head: 0,
+            made: false,
+            faded,
+            collapsed: false,
+            folds: false,
+            stripe: None,
+            field: None,
+            field_hint: "",
+            selected: false,
+            buttons: Vec::new(),
+            sheet: None,
+        })
+    }
+
+    /// A feature's page of Verify holding `sections`.
+    fn verify(sections: Vec<WebSection>) -> TabPage {
+        let card = FeatureCard {
+            project: "p".into(),
+            project_name: "P".into(),
+            slug: "s".into(),
+            title: "S".into(),
+            stage: "Verify",
+            stages: vec![super::super::feature_tab::StageDot { label: "Verify", done: false, now: true }],
+            waits: None,
+            agents: Vec::new(),
+            updated: 0,
+            card: None,
+        };
+        let web = WebPage {
+            stage: 0,
+            label: "Verify",
+            own: true,
+            about: String::new(),
+            status: None,
+            sections,
+            sandbox: None,
+            buttons: Vec::new(),
+            menu: Vec::new(),
+            send_back: None,
+            elsewhere: None,
+            rail: Vec::new(),
+            back: None,
+            review_code: false,
+            files: Vec::new(),
+        };
+        TabPage::of(card, web)
     }
 
     #[test]
     fn settled_findings_fold_under_the_open_ones() {
-        let f = json!({
-            "stages": [{ "label": "Verify", "now": true }],
-            "page": { "label": "Verify", "own": true, "sections": [
-                { "kind": "finding", "title": "Open one", "id": "a" },
-                { "kind": "finding", "title": "Passed one", "faded": true,
-                  "buttons": [{ "id": "P", "label": "Pass", "tone": "passed" }] },
-            ] },
-            "offer": { "buttons": [] },
-        });
-        let html = stage_page(&f, &|_| String::new(), &links()).into_string();
+        let mut passed = WebSection::of(finding("Passed one", true));
+        let mut pass = pressed("Pass", PanelOutcome::Ship, false);
+        pass.tone = Some("passed");
+        passed.buttons = vec![pass];
+        let p = verify(vec![WebSection::of(finding("Open one", false)), passed]);
+        let html = stage_page(&p, &|_| String::new(), &links()).into_string();
         let open = html.find("Open one").unwrap();
         let fold = html.find("Passed <span class=\"count\">1</span>").expect(&html);
         assert!(open < fold && fold < html.find("Passed one").unwrap(), "{html}");
     }
 
+    fn agent(name: &str, status: &str, dot: Dot, tail: &[&str]) -> WebSection {
+        WebSection::of(S::Agent {
+            stage: crate::feature::Stage::Build,
+            icon: crate::agents::icons::AgentIcon::Claude,
+            name: name.into(),
+            dot,
+            status: status.into(),
+            tail: tail.iter().map(|t| (*t).to_owned()).collect(),
+            buttons: Vec::new(),
+            picks: Vec::new(),
+            model: None,
+            effort: None,
+            waits: false,
+        })
+    }
+
     #[test]
     fn an_agent_card_opens_its_agent_tab_and_shows_its_tail_plain() {
-        let x = json!({ "kind": "agent", "name": "Builder", "pane": "w1:p2", "status": "working",
-            "dot": "working", "tail": ["a", "\u{1b}[31mred\u{1b}[0m <b>"] });
+        let mut x = agent("Builder", "working", Dot::Working, &["a", "\u{1b}[31mred\u{1b}[0m <b>"]);
+        x.pane = Some("w1:p2".into());
         let html = section(&x, &links()).into_string();
         assert!(html.contains(r#"<a class="open" href="/agent/w1:p2">"#), "{html}");
         assert!(html.contains("red &lt;b&gt;"), "{html}");
@@ -1094,25 +1264,58 @@ mod tests {
 
     #[test]
     fn a_doc_waiting_for_review_takes_comments_and_an_answer_links_its_doc() {
-        let d = json!({ "name": "plan.md", "html": "<p data-sourcepos=\"1:1-1:3\">Hi</p>",
-            "review": { "words": { "add": "Add", "field": "Comment", "edit": "Edit", "delete": "Delete",
-                "deleteAsk": "Delete it?" },
-                "comments": [{ "at": 2, "first": 1, "last": 1, "quote": "Hi", "text": "why <so>?", "under": ["1:1-1:3"] }] } });
+        let comment = LineComment {
+            at: 2,
+            first: Some(1),
+            last: Some(1),
+            under: vec!["1:1-1:3".into()],
+            quote: Some("Hi".into()),
+            text: "why <so>?".into(),
+        };
+        let d = WebDoc {
+            name: "plan.md".into(),
+            read: Some(Ok("<p data-sourcepos=\"1:1-1:3\">Hi</p>".into())),
+            review: Some(DocReview { comments: vec![comment.clone()], own: 1, clear_ask: String::new() }),
+            open: false,
+        };
         // No file to read in a test: its HTML as sent, marked to take comments.
         let html = doc(&d, "doc", &links()).into_string();
-        assert!(html.contains(r#"<article class="doc takes" data-doc="plan.md" data-add="Add""#), "{html}");
-        let c = line_comment(&d["review"]["comments"][0], &d["review"]["words"]).into_string();
+        assert!(html.contains(r#"<article class="doc takes" data-doc="plan.md" data-add="Comment""#), "{html}");
+        let c = line_comment(&comment).into_string();
         assert!(c.contains(r#"data-was="why &lt;so&gt;?""#), "{c}");
         assert!(c.contains("line 1 · Hi"), "{c}");
-        assert!(c.contains(r#"<button data-comment-edit="2">Edit…</button>"#), "{c}");
-        let x = json!({ "kind": "agent", "name": "Planner", "answer": "plan.md", "status": "done" });
+        assert!(c.contains(r#"<button data-comment-edit="2">Edit comment…</button>"#), "{c}");
+        let mut x = agent("Planner", "done", Dot::Done, &[]);
+        x.answer = Some("plan.md".into());
         let card = section(&x, &links()).into_string();
         assert!(card.contains(r#"<a class="open" href="/doc/plan.md">"#), "{card}");
     }
 
     #[test]
+    fn a_finding_folds_only_what_it_has_and_clear_shows_with_comments() {
+        let bare = WebSection::of(finding("Bare", false));
+        let html = section(&bare, &links()).into_string();
+        assert!(!html.contains("<details") && !html.contains("Your comment"), "{html}");
+        assert!(!html.contains("<p></p>") && !html.contains(r#"<p class="quiet"></p>"#), "{html}");
+        let mut said = finding("Said", false);
+        if let S::Finding(c) = &mut said {
+            c.comment = "Fix <it>".into();
+        }
+        let html = section(&WebSection::of(said), &links()).into_string();
+        assert!(html.contains("<details") && html.contains("Your comment:</b> Fix &lt;it&gt;"), "{html}");
+        let review = |own| DocReview { comments: Vec::new(), own, clear_ask: "Delete them?".into() };
+        let page = |own| {
+            let doc = WebDoc { name: "plan.md".into(), read: Some(Ok(String::new())), review: Some(review(own)), open: false };
+            doc_page("Plan", "plan.md", &Ok(DocPage { doc, review_error: None }), "/back", &links()).into_string()
+        };
+        assert!(page(2).contains(r#"data-docact="clear" data-ask="Delete them?""#), "{}", page(2));
+        assert!(!page(0).contains("data-docact=\"clear\""), "{}", page(0));
+    }
+
+    #[test]
     fn history_shows_its_last_event_folded_over_the_rest() {
-        let html = history(&[json!({ "at": 99, "what": "Built <it>" }), json!({ "at": 10, "what": "Planned" })], 100).into_string();
+        let e = |at, what: &str| Event { at, what: what.into() };
+        let html = history(&[e(99, "Built <it>"), e(10, "Planned")], 100).into_string();
         assert!(html.contains("History <span class=\"count\">2</span>"), "{html}");
         assert!(html.contains("just now</span> · Built &lt;it&gt;"), "{html}");
         assert_eq!(history(&[], 0).into_string(), "<h2>History</h2><p class=\"quiet small\">Nothing yet.</p>");
