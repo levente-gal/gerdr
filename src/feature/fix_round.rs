@@ -492,7 +492,7 @@ impl FixRound {
     pub fn group_said(&self, g: usize) -> String {
         let items = self.group_items(g);
         let ids: Vec<&str> = (items.iter())
-            .map(|item| item.split_whitespace().next().unwrap_or(item))
+            .map(|item| item_id(item).unwrap_or(item))
             .collect();
         match self.groups.get(g).map(|group| group.name.as_str()) {
             Some(name) if !name.is_empty() => format!("{name} ({})", ids.join(", ")),
@@ -714,17 +714,18 @@ pub fn items(text: &str, ids: &[String]) -> Vec<String> {
 /// names, by id or by heading. A fix no line names goes in a last group.
 /// With no such section, or none of its lines naming a fix, the fixes go
 /// `GROUP_SIZE` at a time in order.
+/// The id fix `item` starts with, like "F1" of "F1: Off by one": its first
+/// word when that has a digit.
+fn item_id(item: &str) -> Option<&str> {
+    let word = item.split_whitespace().next().unwrap_or_default();
+    let word = word.trim_matches(|c: char| !(c.is_alphanumeric() || c == '-'));
+    word.chars().any(|c| c.is_ascii_digit()).then_some(word)
+}
+
 pub fn groups(text: &str, items: &[String]) -> Vec<FixGroup> {
     let lines = artifacts::section(text, GROUPS).unwrap_or_default();
-    let id = |item: &str| {
-        let word = item.split_whitespace().next().unwrap_or_default();
-        let word = word.trim_matches(|c: char| !(c.is_alphanumeric() || c == '-'));
-        word.chars()
-            .any(|c| c.is_ascii_digit())
-            .then(|| word.to_owned())
-    };
-    let named = |line: &str, item: &str| match id(item) {
-        Some(id) => names(line, &id),
+    let named = |line: &str, item: &str| match item_id(item) {
+        Some(id) => names(line, id),
         None => line.to_lowercase().contains(&item.to_lowercase()),
     };
     let mut taken = vec![false; items.len()];
@@ -1458,6 +1459,20 @@ mod tests {
         assert_eq!(round.first_open_group(&left), Some(1));
         assert_eq!(round.group_said(0), "api (F1, F3)");
         assert_eq!(round.group_said(1), "F2 b");
+        // Its ids as the plan's headings write them, "C5: …", and none.
+        let said = |items: &[&str]| {
+            FixRound {
+                items: items.iter().map(|&i| i.into()).collect(),
+                groups: vec![FixGroup {
+                    name: "g".into(),
+                    items: (0..items.len()).collect(),
+                }],
+                ..round.clone()
+            }
+            .group_said(0)
+        };
+        assert_eq!(said(&["C5: as raised", "C6: too"]), "g (C5, C6)");
+        assert_eq!(said(&["Off by one"]), "g (Off by one)");
         round.trail.groups.push(GroupTokens {
             group: 0,
             run: 10,

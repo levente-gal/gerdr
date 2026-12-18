@@ -1312,21 +1312,6 @@ pub(super) fn chain<'a>() -> &'a [Link<'a>] {
                             .then_some(TabKey::Out(PanelOutcome::PlanFixes))
                     }
                 ),
-                // A locked stage's is refused when done, saying why; any
-                // other stage has nothing to reopen.
-                row!(
-                    "Ctrl+Shift+Enter",
-                    "reopen a done stage, unless it is locked",
-                    |t| {
-                        let on = t.focus == TabArea::Stages
-                            || (t.findings() && t.shown > 0 && t.criteria == 0);
-                        let done = stage_mark(t.feature, t.stage) == StageMark::Done;
-                        on.then_some(match done {
-                            true => TabKey::Out(PanelOutcome::Untick(t.stage)),
-                            false => TabKey::Swallow,
-                        })
-                    }
-                ),
                 // A fix round's next group, its agent full: as its ask.
                 row!(
                     "Ctrl+Enter",
@@ -1348,6 +1333,21 @@ pub(super) fn chain<'a>() -> &'a [Link<'a>] {
                             fix_round_on(t.feature, t.stage).is_some_and(|r| r.asking.is_some());
                         (on && asking)
                             .then_some(TabKey::Out(PanelOutcome::FixGroup { fresh: false }))
+                    }
+                ),
+                // A locked stage's is refused when done, saying why; any
+                // other stage has nothing to reopen.
+                row!(
+                    "Ctrl+Shift+Enter",
+                    "reopen a done stage, unless it is locked",
+                    |t| {
+                        let on = t.focus == TabArea::Stages
+                            || (t.findings() && t.shown > 0 && t.criteria == 0);
+                        let done = stage_mark(t.feature, t.stage) == StageMark::Done;
+                        on.then_some(match done {
+                            true => TabKey::Out(PanelOutcome::Untick(t.stage)),
+                            false => TabKey::Swallow,
+                        })
                     }
                 ),
                 // The file's review has it too.

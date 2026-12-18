@@ -990,7 +990,7 @@ pub(crate) fn group_ask_words(
         .filter(|a| !a.is_empty())
         .map_or_else(
             || "The Build agent".to_owned(),
-            |a| format!("The {a} Build agent"),
+            |a| format!("The Build agent ({a})"),
         );
     let left = count - ask.group;
     let groups = match left {
@@ -2066,7 +2066,7 @@ mod tests {
         );
         let open = feature::agents::StageRun {
             n: 4,
-            agent: "Grok".into(),
+            agent: "grok".into(),
             pane: Some("p1".into()),
             ..Default::default()
         };
@@ -2138,7 +2138,7 @@ mod tests {
             notes[0]
         );
         assert!(
-            notes[0].contains("The Grok Build agent is at 140k"),
+            notes[0].contains("The Build agent (grok) is at 140k"),
             "{}",
             notes[0]
         );
