@@ -358,7 +358,8 @@ impl Feature {
 
     /// GitHub moved its head, and its worktree to it: its author built that
     /// code and its CI verifies it, so the stages before `REVIEW_FROM` are
-    /// marked by `BY` again, for the next reading to bind (`invalidate`).
+    /// marked by `BY` again, for the next reading to bind (`invalidate`),
+    /// and the stages from it are to do again on the new code.
     pub fn head_moved(&mut self, now: u64) {
         for stage in (Stage::ALL.into_iter()).filter(|s| s.bound() && *s < REVIEW_FROM) {
             let mark = Mark {
@@ -369,6 +370,16 @@ impl Feature {
             };
             self.marks.insert(stage, mark);
         }
+        self.untick(REVIEW_FROM, now);
+    }
+
+    /// Whether a fresh AI review agent is to start on its new head: AI
+    /// review is its stage and no reviewer is at work. One at its gate, or
+    /// gone, reviewed older code: its chat is not the way to review again.
+    pub fn reviews_new_head(&self) -> bool {
+        self.status == super::Status::Open
+            && self.current() == Some(REVIEW_FROM)
+            && (self.runs.get(&REVIEW_FROM)).is_none_or(|r| r.ready().is_some() || !r.live())
     }
 
     /// Its pull requests worked on here whose repository's head, as
@@ -1436,6 +1447,37 @@ mod tests {
         assert_eq!(unread.invalidate("p1", 6), Some(Stage::AiReview));
         assert_eq!(unread.marks[&Stage::Verify].patch.as_deref(), Some("p1"));
         assert!(unread.verified_by_ci());
+    }
+
+    #[test]
+    fn a_new_head_is_reviewed_again_by_a_fresh_reviewer() {
+        use crate::feature::{agents::StageRun, run::Phase};
+        // Someone else's, reviewed and shipped as comments, then reopened.
+        let d = details_of(view("bob", false), "github.com", "o/r", "ann");
+        let mut f = review_of(&d, Some("p1"));
+        let gate = StageRun {
+            n: 1,
+            pane: Some("w1:p1".into()),
+            phase: Phase::Gate { at: 6 },
+            ..StageRun::default()
+        };
+        f.runs.insert(Stage::AiReview, gate);
+        for at in 6..9 {
+            f.tick(at, "you", Some("p1"));
+        }
+        assert_eq!(f.current(), Some(Stage::Ship));
+        f.head_moved(10);
+        assert_eq!(f.current(), Some(Stage::AiReview));
+        assert!(f.marks.contains_key(&Stage::Verify));
+        // Run 1's chat read older code: a fresh one reviews.
+        assert!(f.reviews_new_head());
+        let gone = f.runs.get_mut(&Stage::AiReview).unwrap();
+        gone.phase = Phase::default();
+        gone.pane = None;
+        assert!(f.reviews_new_head());
+        // One at work keeps it.
+        f.runs.get_mut(&Stage::AiReview).unwrap().pane = Some("w1:p1".into());
+        assert!(!f.reviews_new_head());
     }
 
     #[test]

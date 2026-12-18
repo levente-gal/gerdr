@@ -350,5 +350,13 @@ impl crate::flow::engine::Engine {
         // Its code is read: new code sends it back to AI review.
         self.probe_feature(project, slug);
         self.cursor_to_current(project, slug);
+        // A fresh reviewer goes over the new head, as a Verify pass starts
+        // one on a feature: GitHub's CI is its Verify.
+        let fresh = (self.feature(project, slug))
+            .filter(|f| f.reviews_new_head())
+            .map(|f| f.title.clone());
+        if let Some(title) = fresh {
+            self.start_reviewer(project, slug, &title);
+        }
     }
 }
