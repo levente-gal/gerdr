@@ -10,12 +10,16 @@
 //!
 //! It forwards only `Load`, `Subscribe`, `Command`, `DiffOf`, `Chat`,
 //! `Settings`, `SetSettings`, `SaveProject`, `ForgetProject`, `RunCommands`,
-//! `LiveHooks` and a new project's home setup: looked at, started, gone on
-//! with, its files copied and dismissed (after its `Hello`). `forwarded` is the one
-//! place that says so.
+//! `LiveHooks`, `Showing`, `RefreshGithub` and a new project's home setup:
+//! looked at, started, gone on with, its files copied and dismissed (after
+//! its `Hello`). `forwarded` is the one place that says so.
+//!
+//! The projects with an open shell page are its shown projects (ADR 0033):
+//! it says which on its subscription (`showing`), and again each time it
+//! links, and keeps the GitHub state the daemon sends of them.
 
 use std::{
-    io::BufRead,
+    io::{BufRead, Write},
     sync::{
         Arc, Condvar, LazyLock, Mutex, PoisonError,
         atomic::{AtomicBool, Ordering},
@@ -57,6 +61,8 @@ pub(crate) fn forwarded(request: &Request) -> bool {
             | Request::RunCommands { .. }
             | Request::LiveHooks { .. }
             | Request::Review { .. }
+            | Request::Showing { .. }
+            | Request::RefreshGithub { .. }
             | Request::HomeSetup {
                 ask: Ask::Look { .. }
                     | Ask::Start { .. }
@@ -99,6 +105,81 @@ impl Drop for Link {
 }
 
 static LINK: LazyLock<Mutex<Option<Arc<Link>>>> = LazyLock::new(Mutex::default);
+
+/// The projects this server shows, and the subscription's writing side
+/// they are said on while linked. One lock keeps what is said in order.
+struct Shown {
+    projects: Vec<String>,
+    sub: Option<Stream>,
+}
+
+static SHOWN: Mutex<Shown> = Mutex::new(Shown {
+    projects: Vec::new(),
+    sub: None,
+});
+
+/// Say `request` on the subscription `to`, if linked: one the daemon
+/// doesn't answer. A write that fails leaves it unlinked, until the next
+/// link.
+fn tell(to: &mut Option<Stream>, request: &Request) {
+    if !forwarded(request) {
+        tracing::error!("web: refused to send the flow daemon {request:?}");
+        return;
+    }
+    let Some(sub) = to else {
+        return;
+    };
+    let line = match serde_json::to_string(request) {
+        Ok(line) => line + "\n",
+        Err(err) => return tracing::warn!("web: {err}"),
+    };
+    if let Err(err) = sub.write_all(line.as_bytes()) {
+        tracing::warn!("web: telling the flow daemon: {err}");
+        *to = None;
+    }
+}
+
+/// The web shows `projects` now, those with an open page: said to the
+/// daemon when it changed, and again on each link.
+pub(super) fn showing(mut projects: Vec<String>) {
+    projects.sort();
+    let mut shown = SHOWN.lock().unwrap_or_else(PoisonError::into_inner);
+    if shown.projects == projects {
+        return;
+    }
+    shown.projects = projects.clone();
+    tell(&mut shown.sub, &Request::Showing { projects });
+}
+
+/// Ask the daemon for a GitHub round of project `project` now: what it
+/// reads comes on the subscription, if it changed.
+pub(crate) fn refresh_github(project: &str) {
+    if let Err(why) = keep() {
+        return tracing::warn!("web: asking for {project}'s GitHub state: {why}");
+    }
+    let project = project.to_owned();
+    let mut shown = SHOWN.lock().unwrap_or_else(PoisonError::into_inner);
+    tell(&mut shown.sub, &Request::RefreshGithub { project });
+}
+
+/// Project `project`'s GitHub state, after asking for a round: as held, or
+/// the first the daemon sends, waited for up to `wait`.
+pub(crate) fn github(
+    project: &str,
+    wait: Duration,
+) -> Result<Option<crate::github::state::GithubState>, String> {
+    refresh_github(project);
+    let until = Instant::now() + wait;
+    loop {
+        let seen = CHANGES.now();
+        let held = with_view(|view| view.github(project).cloned())?;
+        let left = until.saturating_duration_since(Instant::now());
+        if held.is_some() || left.is_zero() {
+            return Ok(held);
+        }
+        CHANGES.wait_past(seen, left);
+    }
+}
 
 /// How many times the flow view changed: a page's event stream waits on it
 /// (`/events`), and draws the page again.
@@ -269,6 +350,14 @@ fn connect() -> Result<Link, String> {
     let view = Arc::new(Mutex::new(view));
     let lost = Arc::new(AtomicBool::new(false));
     let sub = subscribe(projects, view.clone(), lost.clone())?;
+    // A new subscription shows nothing until it is told.
+    let mut shown = SHOWN.lock().unwrap_or_else(PoisonError::into_inner);
+    shown.sub = (sub.try_clone())
+        .inspect_err(|err| tracing::warn!("web: the shown projects can't be told: {err}"))
+        .ok();
+    let projects = shown.projects.clone();
+    tell(&mut shown.sub, &Request::Showing { projects });
+    drop(shown);
     Ok(Link {
         conn: Mutex::new(conn),
         view,
@@ -350,6 +439,15 @@ fn took(view: &mut View, reply: Reply) {
             slug,
             probe,
         } => view.features.took_probe(&(project, slug), *probe),
+        Reply::Github {
+            project,
+            version,
+            state,
+        } => {
+            if !view.take_github(&project, version, *state) {
+                return;
+            }
+        }
         // Read when a page shows them: it only has to look again.
         Reply::Settings { .. } => {}
         // What the flow said with no desktop there: the pages say it.
@@ -371,6 +469,14 @@ pub(crate) fn with_view<T>(read: impl FnOnce(&View) -> T) -> Result<T, String> {
     let link = link()?;
     let view = link.view.lock().unwrap_or_else(PoisonError::into_inner);
     Ok(read(&view))
+}
+
+/// Read the flow view if linked now; `None` if not, with no link made.
+pub(crate) fn held_view<T>(read: impl FnOnce(&View) -> T) -> Option<T> {
+    let held = LINK.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    let link = held.filter(|l| !l.lost.load(Ordering::Relaxed))?;
+    let view = link.view.lock().unwrap_or_else(PoisonError::into_inner);
+    Some(read(&view))
 }
 
 /// Have the flow do `act` to feature `slug` of `project`: what came of it.
@@ -640,6 +746,12 @@ mod tests {
         assert!(forwarded(&Request::Review {
             ask: crate::git::repos::review::Ask::Project { project: "p".into() },
         }));
+        assert!(forwarded(&Request::Showing {
+            projects: vec!["p".into()]
+        }));
+        assert!(forwarded(&Request::RefreshGithub {
+            project: "p".into()
+        }));
         let never = [
             Request::Quit,
             Request::HomeSetup {
@@ -715,5 +827,34 @@ mod tests {
             },
         );
         assert!(view.checks_under_way("p", "b"));
+        let github = |n, at| Reply::Github {
+            project: "p".into(),
+            version: crate::flow::Version { boot: 1, n },
+            state: Box::new(crate::github::state::GithubState {
+                at,
+                ..Default::default()
+            }),
+        };
+        took(&mut view, github(5, 50));
+        took(&mut view, github(4, 40));
+        assert_eq!(view.github("p").map(|g| g.at), Some(50));
+    }
+
+    #[test]
+    fn what_is_told_goes_as_a_line_and_only_what_may_be_forwarded() {
+        let (a, b) = Stream::pair().unwrap();
+        let mut to = Some(a);
+        tell(&mut to, &Request::Quit);
+        tell(
+            &mut to,
+            &Request::RefreshGithub {
+                project: "p".into(),
+            },
+        );
+        drop(to);
+        let mut line = String::new();
+        std::io::BufReader::new(b).read_line(&mut line).unwrap();
+        let told: Request = serde_json::from_str(&line).unwrap();
+        assert!(matches!(told, Request::RefreshGithub { project } if project == "p"));
     }
 }
