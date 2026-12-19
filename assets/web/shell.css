@@ -667,9 +667,11 @@ body.mobile .modes-row {
 body.mobile .modes { flex: 1 0 100%; padding: 2px; border: 0; border-radius: var(--button-radius); background: var(--raised); }
 body.mobile .modes button { flex: 1; min-height: 30px; border-radius: var(--button-radius); font-size: var(--fs-tiny); }
 body.mobile .modes-row > .quiet-chip, body.mobile .modes-row > details > summary.quiet-chip { min-height: 34px; padding: 0 8px; font-size: var(--fs-tiny); }
-body.mobile .modes-row .context { flex: 1 1 0; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+body.mobile .modes-row .context { flex: 1 1 0; min-width: min(6em, 100%); margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 body.mobile .modes button[aria-pressed="true"] { border-color: transparent; background: color-mix(in srgb, var(--accent) 22%, var(--card)); font-weight: 650; box-shadow: var(--shadow); }
-body.mobile .keys { display: none; }
+body.mobile .keys { width: auto; margin: 0; }
+body.mobile .keys[open] { flex-basis: 100%; }
+body.mobile .keys[open] button { min-width: 44px; min-height: 40px; }
 /* Menus and questions: a sheet from the bottom over a scrim. */
 body.mobile details.menu[open]::before { content: ""; position: fixed; inset: 0; z-index: 9; background: var(--scrim); }
 body.mobile .menu-list,

@@ -18,7 +18,7 @@ use super::{
 
 /// Keys for an agent's menus and prompts: herdr's name, the label, and
 /// the name a screen reader says.
-const KEYS: [(&str, &str, &str); 8] = [
+const KEYS: [(&str, &str, &str); 9] = [
     ("esc", "Esc", "Escape"),
     ("1", "1", "1"),
     ("2", "2", "2"),
@@ -26,6 +26,7 @@ const KEYS: [(&str, &str, &str); 8] = [
     ("Up", "↑", "Up"),
     ("Down", "↓", "Down"),
     ("Enter", "⏎", "Enter"),
+    ("backspace", "⌫", "Backspace"),
     // Opens a question Codex asked while it works on.
     ("shift+left", "Shift+←", "Shift Left"),
 ];
@@ -135,18 +136,12 @@ fn body(place: &Place, pane: &str, page: &Value) -> Markup {
             p.error role="alert" hidden {}
         }
         (controls(&go, page, held))
-        details.keys data-preserve-attr="open" {
-            summary.quiet-chip { "Keys" }
-            @for (key, label, name) in KEYS {
-                button type="button" aria-label=(name) data-on:click=(go("key", key)) { (label) }
-            }
-        }
     }
 }
 
 /// The row under the reply box, as on gerdr's chat: its modes, how full
-/// its context is, Compact and how Send sends, its model and effort, and
-/// Auto-approve.
+/// its context is, Compact and how Send sends, its model and effort,
+/// Auto-approve, and Keys for its screen's menus.
 fn controls(go: &dyn Fn(&str, &str) -> String, page: &Value, held: bool) -> Markup {
     let modes = page["modes"].as_array().map_or(&[][..], Vec::as_slice);
     let models: Vec<(&str, &str)> = (page["models"].as_array().into_iter().flatten())
@@ -192,6 +187,13 @@ fn controls(go: &dyn Fn(&str, &str) -> String, page: &Value, held: bool) -> Mark
                 button.quiet-chip.over[auto == "on"] type="button" data-chord=[auto_key] title=[auto_tip]
                     data-on:click=(go("auto_approve", if auto == "off" { "on" } else { "off" })) {
                     "Auto-approve " (if auto == "unknown" { "?" } else { auto })
+                }
+            }
+            // In the row, so the phone's dock holds it too.
+            details.keys data-preserve-attr="open" {
+                summary.quiet-chip { "Keys" }
+                @for (key, label, name) in KEYS {
+                    button type="button" aria-label=(name) data-on:click=(go("key", key)) { (label) }
                 }
             }
         }
