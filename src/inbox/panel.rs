@@ -1,8 +1,8 @@
 //! The inbox panel in gerdr: opening and closing it, its keys, clicks,
 //! hover and wheel, what it shows, and doing what it asks (see `inbox`).
-//! Also what the inbox reads for itself: the issues assigned to the user
-//! (`watch_issues`), and the last lines of agent panes
-//! (`request_pane_text`), both off the event loop.
+//! Also what the inbox reads for itself, off the event loop: the last
+//! lines of agent panes (`request_pane_text`). The issues assigned to the
+//! user are the shown project's GitHub state (ADR 0033).
 
 #[cfg(feature = "desktop")]
 mod desktop;
@@ -17,12 +17,8 @@ use crate::inbox::{
     store::{self, InboxFile, Todo, TodoId, Triage},
 };
 
-/// How often the issues are read while the panel is closed.
-const ISSUES_CLOSED: Duration = Duration::from_secs(300);
-/// How often while it is open, and how old they may be when it opens.
-const ISSUES_OPEN: Duration = Duration::from_secs(60);
-/// How often the inbox looks whether to read again: the issues, the
-/// selected agent's pane.
+/// How often the inbox looks whether to read the selected agent's pane
+/// again.
 const TICK: Duration = Duration::from_secs(1);
 /// How long a pane's text read is good for.
 const PANE_FRESH: Duration = Duration::from_secs(2);
