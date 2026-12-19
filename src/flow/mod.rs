@@ -1581,7 +1581,16 @@ impl Daemon {
         let making = (self.engine.jobs.starting.values()).any(|s| s.failed.is_none());
         let homes = self.state.homes.busy();
         let runs = self.state.runs.busy();
-        if self.state.root.is_some() || open || making || linked || connected || homes || runs {
+        let github = self.github_busy();
+        if self.state.root.is_some()
+            || open
+            || making
+            || linked
+            || connected
+            || homes
+            || runs
+            || github
+        {
             self.idle_since = None;
             return;
         }

@@ -96,6 +96,17 @@ impl Rounds {
         self.projects.get(project).is_some_and(|p| p.answering)
     }
 
+    /// A round runs, or one is asked for, or a project is polled for its
+    /// running CI (`running`) though no client shows it.
+    pub(crate) fn busy(&self, now: Instant, running: impl Fn(&str) -> bool) -> bool {
+        self.projects.iter().any(|(project, p)| {
+            let lately = p
+                .stirred
+                .is_some_and(|at| now.duration_since(at) < PENDING_FOR);
+            p.running || p.next.is_some() || p.after_push.is_some() || (lately && running(project))
+        })
+    }
+
     /// The projects whose round starts now, marked running: those asked
     /// for, and those polled whose last round is `EVERY` old. Polled are
     /// the `shown` projects, and those whose CI still runs (`running`) that
@@ -232,6 +243,12 @@ pub(crate) struct Round {
 
 /// Whether feature `f`'s GitHub state is read: written here, open or
 /// shipping more, with a pull request opened or a base pushed lately.
+/// Some CI of project `project` still runs, as `view` has it: its GitHub
+/// state's, or a review's checks.
+fn running(view: &crate::flow::view::View, project: &str) -> bool {
+    view.github(project).is_some_and(GithubState::running) || view.features.reviews_running(project)
+}
+
 pub(crate) fn shipped(f: &Feature, now: u64) -> bool {
     f.writer.is_none()
         && (f.status == feature::Status::Open || f.ships_more())
@@ -672,15 +689,20 @@ impl super::Daemon {
         }
         let secs = crate::sys::clock::now_secs();
         let view = &self.engine.view;
-        let running = |p: &str| {
-            view.github(p).is_some_and(GithubState::running) || view.features.reviews_running(p)
-        };
+        let running = |p: &str| running(view, p);
         let paused = |p: &str| {
             (view.github(p)).is_some_and(|s| s.paused_until.is_some_and(|until| until > secs))
         };
         for project in self.rounds.due(now, &shown, running, paused) {
             self.start_round(project);
         }
+    }
+
+    /// A GitHub round runs, or a project is polled with no client showing
+    /// it: the daemon stays up for its "CI finished" notice.
+    pub(super) fn github_busy(&self) -> bool {
+        self.rounds
+            .busy(Instant::now(), |p| running(&self.engine.view, p))
     }
 
     /// The projects holding the repository folder `dir` is in: one with a
@@ -939,6 +961,19 @@ mod tests {
         assert!(rounds.due(stale, &none, |_| true, |_| false).is_empty());
         // Paused for the rate limit, a shown one waits.
         assert!(rounds.due(stale, &p, |_| true, |_| true).is_empty());
+    }
+
+    #[test]
+    fn the_daemon_stays_up_while_unshown_ci_runs() {
+        let (mut rounds, t) = (Rounds::default(), Instant::now());
+        assert!(!rounds.busy(t, |_| true));
+        assert_eq!(rounds.due(t, &shown(&["p"]), |_| false, |_| false), ["p"]);
+        assert!(rounds.busy(t, |_| false), "a round runs");
+        rounds.ended("p", t, true, BTreeSet::new());
+        // No client shows it any more: up while its CI runs, not after.
+        assert!(rounds.busy(t + EVERY, |_| true));
+        assert!(!rounds.busy(t + EVERY, |_| false));
+        assert!(!rounds.busy(t + PENDING_FOR, |_| true));
     }
 
     #[test]
