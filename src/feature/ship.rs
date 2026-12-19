@@ -2472,6 +2472,7 @@ pub(crate) fn run_gh(gh: &str, dir: &Path, args: &[&str]) -> Result<String, Stri
         err => format!("gh {what}: {err}"),
     })?;
     if out.status.success() {
+        crate::github::state::gh_ran(dir, args);
         return Ok(String::from_utf8_lossy(&out.stdout).into_owned());
     }
     let stderr = String::from_utf8_lossy(&out.stderr);
