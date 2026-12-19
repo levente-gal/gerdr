@@ -60,6 +60,12 @@ impl crate::flow::engine::Engine {
                 "Nothing stopped shipping \u{201c}{title}\u{201d} lately"
             ));
         };
+        if problem.on_github {
+            return self.show_warning(format!(
+                "GitHub won't merge it as it stands: settle that there, or untick the merge ({})",
+                problem.why
+            ));
+        }
         if feature.posts_review() {
             return self.show_warning(
                 "On someone else's pull request, nothing goes to an agent: fix it here first"

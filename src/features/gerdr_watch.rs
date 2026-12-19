@@ -450,6 +450,7 @@ impl crate::flow::engine::Engine {
             feature.shipping.problem = Some(feature::ShipProblem {
                 at: now,
                 why: why.clone(),
+                on_github: false,
             });
         }
         self.save_feature(project, slug);

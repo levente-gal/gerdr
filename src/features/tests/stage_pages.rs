@@ -3011,6 +3011,7 @@ fn a_base_merged_here_only_and_a_stopped_ship_say_so_with_their_fixes() {
     f.shipping.problem = Some(ShipProblem {
         at: 1_950,
         why: "Couldn't push main of api: Updates were rejected".into(),
+        on_github: false,
     });
     let (shown, actions) = page(&f, &p);
     let stopped = (shown.sections.iter())
@@ -3030,6 +3031,21 @@ fn a_base_merged_here_only_and_a_stopped_ship_say_so_with_their_fixes() {
         ship_keys(&f, ctx, Some(&p), None)
     );
     assert_eq!(keys_what(&f, ctx, &p, "Ctrl+Enter"), "fix directly");
+    // GitHub refusing a merge: settled there or unticked, no agent's to fix.
+    f.shipping.problem = Some(ShipProblem {
+        at: 1_950,
+        why: "#516 can't merge: it needs an approving review".into(),
+        on_github: true,
+    });
+    let (shown, actions) = page(&f, &p);
+    let said = (shown.sections.iter()).find_map(|s| match s {
+        PageSection::Lines { label, lines } if label == "Shipping stopped" => Some(lines),
+        _ => None,
+    });
+    let said: Vec<&str> = said.expect("a Shipping stopped section").iter().map(|l| l.text.as_str()).collect();
+    assert!(said[1].starts_with("GitHub won't merge it"), "{said:?}");
+    assert!(!(actions.iter()).any(|(_, o)| matches!(o, PanelOutcome::FixShipProblem(_))));
+    assert_eq!(keys_what(&f, ctx, &p, "Ctrl+Shift+Enter"), "");
     drop(state);
     std::fs::remove_dir_all(&root).unwrap();
 }

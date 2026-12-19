@@ -249,10 +249,14 @@ pub struct Shipping {
 
 /// A step of shipping that failed: when, and why in a line, as its toast
 /// said it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ShipProblem {
     pub at: u64,
     pub why: String,
+    /// GitHub won't merge a pull request ticked to merge: settled there, or
+    /// unticked, not by an agent here (ADR 0032).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub on_github: bool,
 }
 
 /// A step that follows shipping, as Ship's "Afterwards" ticks it.

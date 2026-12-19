@@ -1200,6 +1200,10 @@ pub struct Ran {
     /// the next Ship merges them (ADR 0032).
     #[serde(default)]
     pub waiting: Vec<u64>,
+    /// Why it stopped is GitHub's: it won't merge a pull request ticked to
+    /// merge. No agent here fixes that.
+    #[serde(default)]
+    pub on_github: bool,
 }
 
 /// Run `actions` of `feature` that go through origin, at unix seconds
@@ -1241,6 +1245,7 @@ pub fn run_steps(
             (actions.iter()).any(|a| matches!(a, Action::PushPr { repo: to, .. } if to == repo));
         let read = read_merge(&r.worktree, pull, gh);
         if let Err(why) = read.and_then(|v| v.refusal(pull, pushing)) {
+            ran.on_github = true;
             return (ran, Some(why));
         }
     }
@@ -1386,7 +1391,10 @@ pub fn run_steps(
                             .push(done(repo, ShipStep::MergePr, None, Some(pull.url.clone())))
                     }
                     Ok(false) => ran.waiting.push(*number),
-                    Err(why) => return (ran, Some(format!("Couldn't merge #{number}: {why}"))),
+                    Err(why) => {
+                        ran.on_github = true;
+                        return (ran, Some(format!("Couldn't merge #{number}: {why}")));
+                    }
                 }
             }
             Action::Squash { .. } | Action::PushBase { .. } => {}
