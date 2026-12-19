@@ -308,7 +308,7 @@ pub(crate) fn ci_problems(read: &[(PathBuf, Result<RepoCi, String>)]) -> Vec<Str
 }
 
 /// Why `fetch` reads nothing of a repository GitHub doesn't host.
-const NOT_GITHUB: &str = "not a GitHub repository";
+pub(crate) const NOT_GITHUB: &str = "not a GitHub repository";
 
 /// `fetch` each of `roots` off the event loop, side by side, and `send`
 /// what came of each. The client puts what couldn't be read in its
@@ -728,6 +728,7 @@ fn gh_out(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
         let why = err.lines().map(str::trim).find(|l| !l.is_empty());
         return Err(why.map_or_else(|| format!("gh {what} failed"), str::to_owned));
     }
+    crate::github::state::gh_ran(root, args);
     Ok(out.stdout)
 }
 

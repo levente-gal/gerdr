@@ -230,13 +230,8 @@ impl crate::flow::engine::Engine {
             }
         }
         self.probe_feature(project, slug);
-        // A review's pull requests moved or merged: GitHub is read again.
-        if self
-            .feature(project, slug)
-            .is_some_and(|f| f.pull().is_some())
-        {
-            self.refresh_pr_reviews();
-        }
+        // Its pull requests moved or merged: GitHub is read again.
+        self.jobs.github_asked.insert(project.to_owned());
     }
 
     pub(crate) fn cursor_to_current(&mut self, project: &str, slug: &str) {

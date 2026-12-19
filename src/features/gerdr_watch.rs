@@ -115,20 +115,8 @@ impl crate::flow::engine::Engine {
         probed.running = true;
         let now = Instant::now();
         probed.at = Some(now);
-        // Its pull requests, and the CI of bases it pushed lately, once a
-        // while: gh asks GitHub.
-        let secs = feature::now();
-        let has_prs =
-            feature.ships() && (feature.ship_log().iter()).any(|d| d.step == ShipStep::OpenPr);
-        let pushed_base = !ship::base_pushes(&feature, secs).is_empty();
-        let due = (has_prs || pushed_base)
-            && probed
-                .prs_at
-                .is_none_or(|at| now.duration_since(at) >= PRS_EVERY);
-        if due {
-            probed.prs_at = Some(now);
-        }
-        let (read_prs, read_base_ci) = (due && has_prs, due && pushed_base);
+        // Its pull requests and base CI are its project's GitHub state's,
+        // read in GitHub rounds (ADR 0033).
         let fetch = fetches_bases(&feature)
             && probed
                 .fetch_at
@@ -167,8 +155,6 @@ impl crate::flow::engine::Engine {
                         docs: feature::page::read_docs(&data).with_comment_fixes(&data, &feature),
                         models: feature::agents::read_models(&feature),
                         contexts: crate::ai_work::context::read_contexts(&feature, &data),
-                        prs: read_prs.then(|| ship::read_prs(&feature, "gh")),
-                        base_ci: read_base_ci.then(|| ship::read_base_ci(&feature, secs)),
                         bases: match feature.ships() || fetch {
                             true => ship::read_bases(&feature, fetch),
                             false => BTreeMap::new(),
@@ -302,7 +288,11 @@ impl crate::flow::engine::Engine {
         // Written elsewhere, what its code says is for its writer to act on.
         let open = (self.feature(project, slug))
             .is_some_and(|f| f.status == Status::Open && f.writer.is_none());
-        for effect in self.view.features.probed(&key, probe, open, &mut self.jobs) {
+        let effects = self.view.features.probed(&key, probe, open, &mut self.jobs);
+        // Its pull requests and base CI are as its project's GitHub state has
+        // them (ADR 0033).
+        self.view.github_to_probes(project);
+        for effect in effects {
             match effect {
                 ProbeEffect::ClearBaseProblem => {
                     crate::problems::clear_at(BASE_PROBLEM, &format!("{project}/{slug}"));

@@ -184,7 +184,10 @@ impl Worker {
             }
             Work::Status { dirs } => {
                 let asked = dirs.clone();
-                crate::git::read_all(dirs, move |git| tell(RepoEvent::Status { asked, git }));
+                crate::git::read_all(dirs, move |git| {
+                    remotes_moved(&git);
+                    tell(RepoEvent::Status { asked, git })
+                });
             }
             Work::Ci { roots, watched } => {
                 crate::github::ci::read_all(roots, watched, move |read| tell(RepoEvent::Ci(read)));
@@ -218,6 +221,58 @@ pub fn wait(work: Work) -> Option<RepoEvent> {
     worker.run(work);
     let time = std::time::Duration::from_secs(60);
     std::iter::from_fn(|| rx.recv_timeout(time).ok()).find(ends_work)
+}
+
+/// What the remote-tracking refs of each repository stood at when a status
+/// read last looked (`remotes_seen`), by shared git folder.
+static REMOTES_SEEN: Mutex<BTreeMap<PathBuf, u64>> = Mutex::new(BTreeMap::new());
+
+/// A status read found the repositories of `git`: one whose
+/// remote-tracking refs moved since the last look, a push from a terminal or
+/// an agent, gets a GitHub round soon (ADR 0033). The first look only notes
+/// where they stand.
+fn remotes_moved(git: &HashMap<PathBuf, GitStatus>) {
+    let mut repos: Vec<(&PathBuf, &PathBuf)> = (git.values())
+        .filter_map(|s| Some((s.common_dir.as_ref()?, s.root.as_ref()?)))
+        .collect();
+    repos.sort();
+    repos.dedup_by(|a, b| a.0 == b.0);
+    for (common, root) in repos {
+        let now = remotes_seen(common);
+        if lock(&REMOTES_SEEN)
+            .insert(common.clone(), now)
+            .is_some_and(|was| was != now)
+        {
+            crate::github::state::touched(root, true);
+        }
+    }
+}
+
+/// Where the remote-tracking refs of the repository whose shared git folder
+/// is `common` stand, as a number that changes when one moves: its loose
+/// refs under `refs/remotes` with what they hold, and its packed refs and
+/// reftable as their files were last written. Files only: no git runs.
+fn remotes_seen(common: &std::path::Path) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::hash::DefaultHasher::new();
+    for file in ["packed-refs", "reftable/tables.list"] {
+        let meta = std::fs::metadata(common.join(file)).ok();
+        meta.map(|m| (m.len(), m.modified().ok())).hash(&mut hasher);
+    }
+    let (mut dirs, mut refs) = (vec![common.join("refs/remotes")], Vec::new());
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            match entry.file_type() {
+                Ok(kind) if kind.is_dir() => dirs.push(path),
+                Ok(_) => refs.push((std::fs::read(&path).unwrap_or_default(), path)),
+                Err(_) => {}
+            }
+        }
+    }
+    refs.sort();
+    refs.hash(&mut hasher);
+    hasher.finish()
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -482,6 +537,21 @@ mod tests {
         let back: RepoEvent = serde_json::from_str(&text).unwrap();
         assert_eq!(format!("{back:?}"), format!("{event:?}"));
         assert!(ends_work(&back));
+    }
+
+    #[test]
+    fn a_remote_tracking_ref_moving_changes_what_is_seen() {
+        let temp = Temp::new();
+        let common = temp.repo("r", "main").join(".git");
+        let empty = remotes_seen(&common);
+        assert_eq!(remotes_seen(&common), empty);
+        let at = common.join("refs/remotes/origin");
+        std::fs::create_dir_all(&at).unwrap();
+        std::fs::write(at.join("main"), "a\n").unwrap();
+        let one = remotes_seen(&common);
+        assert_ne!(one, empty);
+        std::fs::write(at.join("main"), "b\n").unwrap();
+        assert_ne!(remotes_seen(&common), one);
     }
 
     #[test]

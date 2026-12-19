@@ -111,7 +111,15 @@ impl View {
             return false;
         }
         self.github.insert(project.to_owned(), (version, state));
+        self.github_to_probes(project);
         true
+    }
+
+    /// Project `project`'s features' last probes show their pull requests
+    /// and base CI as its GitHub state has them: the pages read them there.
+    pub(crate) fn github_to_probes(&mut self, project: &str) {
+        let read = self.github.get(project).map(|(_, state)| &state.features);
+        self.features.took_github(project, read);
     }
 
     /// Project `project`'s GitHub state, as last sent; empty before one was.

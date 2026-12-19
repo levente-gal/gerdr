@@ -435,7 +435,7 @@ impl Gerdr {
             | Done::SandboxStopped { .. }
             | Done::SandboxShellThere { .. }
             | Done::Touched { .. }
-            | Done::PrRead { .. }
+            | Done::Github(_)
             | Done::PrMoved { .. }
             | Done::ReviewAdded { .. }
             | Done::PrReview { .. }

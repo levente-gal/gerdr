@@ -347,10 +347,6 @@ impl crate::flow::engine::Engine {
                 self.feature_linked(&project, &slug, &names, result);
                 Ok(project)
             }
-            Done::PrRead { reads } => {
-                self.pr_reviews_read(reads);
-                Ok(String::new())
-            }
             Done::PrMoved {
                 project,
                 slug,
