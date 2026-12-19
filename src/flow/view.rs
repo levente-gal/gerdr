@@ -1,7 +1,7 @@
 //! The flow view (ADR 0016): what a client holds of the flow, and what the
 //! flow daemon's engine keeps current for it.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use super::{Held, Version};
 use crate::features::{Features, Mirror};
@@ -26,6 +26,9 @@ pub struct View {
     /// The version each record in `features` was taken at: only the
     /// view's own `take_*` read or change it.
     pub(crate) versions: Versions,
+    /// Each project's GitHub state as the daemon last sent it, with its
+    /// version (ADR 0033): only `take_github` changes it.
+    pub github: BTreeMap<String, (Version, crate::github::state::GithubState)>,
 }
 
 /// The version of each record a view holds, by project and slug.
@@ -92,6 +95,36 @@ impl View {
             None => all.push(feature),
         }
         true
+    }
+
+    /// Take project `project`'s GitHub state the daemon sent, unless one as
+    /// new is held: whether it was taken.
+    pub(crate) fn take_github(
+        &mut self,
+        project: &str,
+        version: Version,
+        state: crate::github::state::GithubState,
+    ) -> bool {
+        let late = (self.github.get(project))
+            .is_some_and(|(v, _)| v.boot == version.boot && v.n >= version.n);
+        if late {
+            return false;
+        }
+        self.github.insert(project.to_owned(), (version, state));
+        self.github_to_probes(project);
+        true
+    }
+
+    /// Project `project`'s features' last probes show their pull requests
+    /// and base CI as its GitHub state has them: the pages read them there.
+    pub(crate) fn github_to_probes(&mut self, project: &str) {
+        let read = self.github.get(project).map(|(_, state)| &state.features);
+        self.features.took_github(project, read);
+    }
+
+    /// Project `project`'s GitHub state, as last sent; empty before one was.
+    pub fn github(&self, project: &str) -> Option<&crate::github::state::GithubState> {
+        self.github.get(project).map(|(_, state)| state)
     }
 
     /// Feature `slug` of `project` isn't written on this machine any more:

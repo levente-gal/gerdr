@@ -9,8 +9,8 @@ use std::{
 };
 
 use crate::{
-    PendingEnter, PickFor, agents, ai_work, chrome, config, git, github, keys, machines, nav,
-    panes, projects, sys, ui,
+    PendingEnter, PickFor, agents, ai_work, chrome, config, git, keys, machines, nav, panes,
+    projects, sys, ui,
 };
 use crate::{
     chrome::{BarButton, Density, HelpHit, ThemeMode},
@@ -225,20 +225,13 @@ pub struct Overlays {
     pub(crate) ai_stats_behind: Option<ai_work::panel::StatsPanel>,
 }
 
-/// GitHub CI of the repos: what was read, and the read under way.
+/// The CI card's repositories, as last asked about: the CI itself is the
+/// shown project's GitHub state (`View::github`, ADR 0033).
 #[derive(Default)]
 pub struct CiWatch {
-    /// The CI of the shown project's repositories, by root (see
-    /// `ci_watch`).
-    pub repos: HashMap<PathBuf, github::ci::RepoCi>,
-    /// The repositories the last round of reading the CI was asked about.
+    /// The repositories of the workspaces when a GitHub round was last
+    /// asked for (see `ci_roots_changed`).
     pub asked: Vec<PathBuf>,
-    /// Where each row of the CI stood, for telling what finished.
-    pub states: HashMap<(String, github::ci::Subject), github::ci::CiState>,
-    /// A round of reading the CI is still running, and another is wanted
-    /// once it is done.
-    pub pending: bool,
-    pub again: bool,
 }
 
 /// Git status of the repos: what was read, and the read under way.

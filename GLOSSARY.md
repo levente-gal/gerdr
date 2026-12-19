@@ -18,6 +18,15 @@ _Avoid_: extra repository, other repository.
 **Required checks**: the checks of a pull request its repository requires before a merge, or all of its checks when it requires none (`pr::required_ci`). A review is refused, and can't approve, while one failed.
 _Avoid_: CI status (the card's mark counts every check).
 
+**GitHub state**: everything gerdr shows of GitHub for a project: the CI card of each repository, its features' pull requests and base CI, open pull requests, the inbox's issues, and a problem per repository. The flow daemon owns it and sends it whole to every client showing the project (ADR 0033).
+_Avoid_: CI cache, GitHub status.
+
+**GitHub round**: one read of a project's GitHub state by the flow daemon: every 60 s for a shown project, at once after gerdr pushes or writes to GitHub, or when a client asks (ADR 0033).
+_Avoid_: refresh, poll (the round is what a refresh starts).
+
+**Shown project**: a project a client shows now and has said so (`Request::Showing`): the one each window shows, the ones with an open web page. Its GitHub state is read in rounds. Not the projects a client is subscribed to (the web subscribes to every one).
+_Avoid_: watched project (watching is agents', see **Watching**).
+
 **Mark**: a stage marked done, with when and by whom. From Build on it is bound to the code: it holds only while the feature's patch is the one it was given on.
 _Avoid_: tick (a tick is a milestone's or a fix's box in `build.md`), approval (one way a stage is marked).
 

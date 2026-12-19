@@ -18,10 +18,10 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use crate::{config, github::ci, problems};
+use crate::{config, github::ci};
 
-/// Where the problems reading the issues come from, for
-/// `problems::set`: GitHub's issues, the ticket repositories' tickets,
+/// Where the problems reading the issues come from, in a project's GitHub
+/// state (ADR 0033): GitHub's issues, the ticket repositories' tickets,
 /// their boards' order, and Linear's issues.
 pub const GITHUB_PROBLEMS: &str = "inbox:github";
 pub const TICKET_PROBLEMS: &str = "inbox:tickets";
@@ -177,7 +177,7 @@ impl TicketRepo {
 }
 
 /// What a round of reading the issues came to.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct IssuesRead {
     /// Per repository, by `ci::key(host, slug)`: its issues, or why they
     /// couldn't be read.
@@ -230,15 +230,15 @@ impl IssuesState {
 /// with `linear`'s key (none without one). Blocks until every read is
 /// done; they run side by side. A repository whose issues can't be read
 /// (`gh` missing or signed out) gets the error `gh` gave, and Linear's what
-/// it or `curl` said. Each goes to `problems::set` by its source too
-/// (see `GITHUB_PROBLEMS`), a board that couldn't be read as well; a
-/// source read without one lets go of its problems.
-pub fn read_all(
+/// it or `curl` said. The problems come back by source (see
+/// `GITHUB_PROBLEMS`), a board that couldn't be read as well: the flow
+/// daemon puts them in a project's GitHub state (ADR 0033).
+pub fn read_told(
     github: Vec<GhRepo>,
     tickets: Vec<TicketRepo>,
     linear: Option<config::Linear>,
     home: Option<PathBuf>,
-) -> IssuesRead {
+) -> (IssuesRead, Vec<(&'static str, Vec<String>)>) {
     std::thread::scope(|scope| {
         let ready = scope.spawn(|| read_ready(home.as_deref(), linear.as_ref()));
         let due = scope.spawn(|| {
@@ -291,10 +291,6 @@ pub fn read_all(
         };
         // Two ticket repositories of one board say the same.
         board_problems.dedup();
-        problems::set(TICKET_PROBLEMS, ticket_problems);
-        problems::set(BOARD_PROBLEMS, board_problems);
-        problems::set(GITHUB_PROBLEMS, github_problems);
-        problems::set(LINEAR_PROBLEMS, linear_problems);
         let ready = ready
             .join()
             .unwrap_or_else(|_| Some(Err("reading panicked".to_owned())));
@@ -308,14 +304,21 @@ pub fn read_all(
             ));
             None
         });
-        problems::set(TEAM_PROBLEMS, team_problems);
-        IssuesRead {
+        let told = vec![
+            (TICKET_PROBLEMS, ticket_problems),
+            (BOARD_PROBLEMS, board_problems),
+            (GITHUB_PROBLEMS, github_problems),
+            (LINEAR_PROBLEMS, linear_problems),
+            (TEAM_PROBLEMS, team_problems),
+        ];
+        let read = IssuesRead {
             github,
             tickets,
             linear,
             ready,
             due,
-        }
+        };
+        (read, told)
     })
 }
 
@@ -1037,7 +1040,7 @@ mod tests {
 
     #[test]
     fn without_a_key_linear_isnt_read() {
-        let read = read_all(Vec::new(), Vec::new(), None, None);
+        let (read, _) = read_told(Vec::new(), Vec::new(), None, None);
         assert_eq!(read, IssuesRead::default());
         assert_eq!(read.linear, None);
     }

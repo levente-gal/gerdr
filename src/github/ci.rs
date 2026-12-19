@@ -27,11 +27,6 @@ use serde::{Deserialize, Deserializer, de::DeserializeOwned};
 
 use crate::sys::keyring;
 
-/// How often the CI is read while some of it runs, and while all of it is
-/// settled.
-pub const BUSY_INTERVAL: Duration = Duration::from_secs(20);
-pub const IDLE_INTERVAL: Duration = Duration::from_secs(90);
-
 /// The branches a card shows without being asked, besides the default
 /// branch.
 pub const LONG_LIVED: &[&str] = &["main", "master", "dev", "develop"];
@@ -136,8 +131,8 @@ impl RepoCi {
         format!("{}/pulls", self.web_url())
     }
 
-    /// Whether some row is still running: the CI is then read every
-    /// `BUSY_INTERVAL`.
+    /// Whether some row is still running: its project's GitHub round goes
+    /// on with no client showing it (ADR 0033).
     pub fn busy(&self) -> bool {
         self.rows.iter().any(|r| r.state == CiState::Running)
     }
@@ -287,57 +282,8 @@ fn open_pulls(root: &Path, host: &str, slug: &str) -> Result<usize, String> {
     Ok(reply.data.repository.pull_requests.total_count)
 }
 
-/// Where the problems reading the CI come from, for `problems::set`.
-pub const CI_PROBLEMS: &str = "ci:github";
-
-/// What `read` of the CI came to, as problems: a repository GitHub hosts
-/// whose CI couldn't be read, by its folder.
-pub(crate) fn ci_problems(read: &[(PathBuf, Result<RepoCi, String>)]) -> Vec<String> {
-    read.iter()
-        .filter_map(|(root, ci)| match ci {
-            Err(err) if err != NOT_GITHUB => {
-                let name = root.file_name().unwrap_or(root.as_os_str());
-                Some(format!(
-                    "Couldn't read the CI of {}: {err}",
-                    name.to_string_lossy()
-                ))
-            }
-            _ => None,
-        })
-        .collect()
-}
-
 /// Why `fetch` reads nothing of a repository GitHub doesn't host.
-const NOT_GITHUB: &str = "not a GitHub repository";
-
-/// `fetch` each of `roots` off the event loop, side by side, and `send`
-/// what came of each. The client puts what couldn't be read in its
-/// problems (`ci_problems`): the flow daemon reads it (ADR 0026).
-pub fn read_all(
-    roots: Vec<PathBuf>,
-    watched: Watched,
-    send: impl FnOnce(Vec<(PathBuf, Result<RepoCi, String>)>) + Send + 'static,
-) {
-    std::thread::spawn(move || {
-        let watched = &watched;
-        let read = std::thread::scope(|scope| {
-            let reads: Vec<_> = roots
-                .into_iter()
-                .map(|root| {
-                    scope.spawn(move || {
-                        let ci = fetch(&root, watched);
-                        if let Err(err) = &ci {
-                            tracing::debug!("CI of {}: {err}", root.display());
-                        }
-                        (root, ci)
-                    })
-                })
-                .collect();
-            reads.into_iter().map(joined).collect::<Vec<_>>()
-        });
-        send(read)
-    });
-}
+pub(crate) const NOT_GITHUB: &str = "not a GitHub repository";
 
 /// What a thread of a scope came to; its panic goes on.
 fn joined<T>(thread: std::thread::ScopedJoinHandle<'_, T>) -> T {
@@ -728,6 +674,7 @@ fn gh_out(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
         let why = err.lines().map(str::trim).find(|l| !l.is_empty());
         return Err(why.map_or_else(|| format!("gh {what} failed"), str::to_owned));
     }
+    crate::github::state::gh_ran(root, args);
     Ok(out.stdout)
 }
 

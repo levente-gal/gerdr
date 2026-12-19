@@ -1812,8 +1812,13 @@ fn new_offer_value() -> Value {
     json!({ "projects": projects, "error": error })
 }
 
+/// How long a page asking for a project's GitHub state waits for one the
+/// flow daemon read since.
+const GITHUB_WAIT: Duration = Duration::from_secs(15);
+
 /// The open pull requests of each repository of `project` on GitHub, as
-/// the review dialog lists them: the user's own first, then the newest.
+/// the review dialog lists them: the user's own first, then the newest. As
+/// its GitHub state has them, with a round asked for.
 fn pulls(project: &str) -> Reply {
     let Ok(project) = project_of(project) else {
         return Reply::error(404, "gerdr has no such project");
@@ -1822,31 +1827,25 @@ fn pulls(project: &str) -> Reply {
         Ok(root) => root,
         Err(why) => return Reply::json(&json!({ "repos": [], "error": why })),
     };
-    let repos: Vec<Value> = std::thread::scope(|scope| {
-        let reads: Vec<_> = (root.repos.iter())
-            .map(|r| {
-                (
-                    r,
-                    scope.spawn(|| crate::feature::pr::open_pulls(&r.main, None)),
-                )
-            })
-            .collect();
-        (reads.into_iter())
-            .map(|(r, read)| match read.join() {
-                Ok(Ok(pulls)) => {
-                    let pulls: Vec<Value> = (pulls.iter())
-                        .map(|p| {
-                            json!({ "number": p.number, "title": p.title, "head_ref": p.head_ref,
-                                "author": p.author, "draft": p.draft, "mine": p.mine, "failed": p.failed })
-                        })
-                        .collect();
-                    json!({ "repo": r.name, "pulls": pulls })
-                }
-                Ok(Err(why)) => json!({ "repo": r.name, "pulls": [], "error": why }),
-                Err(_) => json!({ "repo": r.name, "pulls": [], "error": "reading it failed" }),
-            })
-            .collect()
-    });
+    let state = match flow_link::github(&project.id, true, GITHUB_WAIT) {
+        Ok(state) => state.unwrap_or_default(),
+        Err(why) => return Reply::json(&json!({ "repos": [], "error": why })),
+    };
+    let repos: Vec<Value> = (root.repos.iter())
+        .map(|r| match state.pulls.get(&r.main) {
+            Some(Ok(pulls)) => {
+                let pulls: Vec<Value> = (pulls.iter())
+                    .map(|p| {
+                        json!({ "number": p.number, "title": p.title, "head_ref": p.head_ref,
+                            "author": p.author, "draft": p.draft, "mine": p.mine, "failed": p.failed })
+                    })
+                    .collect();
+                json!({ "repo": r.name, "pulls": pulls })
+            }
+            Some(Err(why)) => json!({ "repo": r.name, "pulls": [], "error": why }),
+            None => json!({ "repo": r.name, "pulls": [], "error": "Not read from GitHub yet" }),
+        })
+        .collect();
     Reply::json(&json!({ "repos": repos }))
 }
 
@@ -1938,40 +1937,19 @@ fn review(project: &str, args: Value) -> Reply {
 }
 
 /// The open issues assigned to the user that a feature of `project` can
-/// start from, as its inbox reads them: on GitHub in its repositories, its
-/// ticket boards, Linear, and its team's ready ones. Read now: it takes as
-/// long as the trackers do.
+/// start from, as its inbox has them: on GitHub in its repositories, its
+/// ticket boards, Linear, and its team's ready ones. As its GitHub state
+/// has them, with a round asked for.
 fn issues(project: &str) -> Reply {
-    use crate::inbox::issues::{self, GhRepo, IssuesState};
-    let store = projects::Store::load().0;
-    let Some(p) = store.project(project) else {
+    use crate::inbox::issues::{self, IssuesState};
+    if projects::Store::load().0.project(project).is_none() {
         return Reply::error(404, "gerdr has no such project");
-    };
-    let (dirs, ignore, bases) = crate::features::root_search(p);
-    let found = match dirs.first() {
-        None => Err("It has no workspace folder".to_owned()),
-        Some(from) => layout::find_project_root(from, &dirs, &[], &ignore, &bases),
-    };
-    let mut github: Vec<GhRepo> = Vec::new();
-    for repo in found.map(|root| root.repos).unwrap_or_default() {
-        let web = crate::git::web_url(&repo.main);
-        let Some((host, slug)) = web
-            .as_deref()
-            .and_then(crate::github::ci::github_repository)
-        else {
-            continue;
-        };
-        if !github.iter().any(|r| r.host == host && r.slug == slug) {
-            github.push(GhRepo {
-                root: repo.main,
-                host,
-                slug,
-            });
-        }
     }
-    let home = crate::projects::home::of(p).map(|h| crate::projects::home::team_dir(&h));
-    let linear = crate::config::load().linear;
-    let read = issues::read_all(github, p.tickets.clone(), linear, home);
+    let read = match flow_link::github(project, false, GITHUB_WAIT) {
+        Ok(Some(state)) => state.issues,
+        Ok(None) => return Reply::json(&json!({ "error": "The issues aren't read from GitHub yet" })),
+        Err(why) => return Reply::json(&json!({ "error": why })),
+    };
     let errors: Vec<String> = (read.github.iter().map(|(_, r)| r))
         .chain(read.tickets.iter().map(|(_, r)| r))
         .chain(read.linear.iter())

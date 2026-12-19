@@ -815,7 +815,7 @@ pub fn slug_for(all: &[(u64, &str)]) -> String {
 }
 
 /// An open pull request of a repository, as `open_pulls` lists it.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct OpenPull {
     pub number: u64,
     pub title: String,
@@ -990,6 +990,9 @@ fn settle_ci(main: &Path, arg: &str, pulls: &mut [OpenPull]) {
     });
 }
 
+/// Why a repository's open pull requests aren't read (`open_pulls`).
+pub const NOT_ON_GITHUB: &str = "its origin isn't on GitHub";
+
 /// The open pull requests of the repository whose main worktree is `main`,
 /// the user's own first, then the newest; at most 100. Pull request
 /// `wanted` (host, slug, number) of this repository comes last when the
@@ -1000,7 +1003,7 @@ pub fn open_pulls(
 ) -> Result<Vec<OpenPull>, String> {
     let (host, slug) = (crate::git::web_url(main).as_deref())
         .and_then(crate::github::ci::github_repository)
-        .ok_or_else(|| "its origin isn't on GitHub".to_owned())?;
+        .ok_or_else(|| NOT_ON_GITHUB.to_owned())?;
     let arg = repo_arg(&host, &slug);
     let fields = "number,title,headRefName,author,isDraft,url,statusCheckRollup";
     let args = [

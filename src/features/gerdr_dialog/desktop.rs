@@ -395,22 +395,83 @@ impl Gerdr {
         }
     }
 
-    /// List off the thread (checklist D3) the open pull requests of the
-    /// review dialog's repositories not listed yet.
+    /// List the open pull requests of the review dialog's repositories not
+    /// listed yet, from their projects' GitHub state (ADR 0033), which is
+    /// read again now: the lists show as soon as it has them.
     fn find_pulls(&mut self) {
         let Some(dialog) = self.ui.overlays.new_feature.as_mut() else {
             return;
         };
-        let serial = dialog.serial;
-        let wanted = dialog.review.as_ref().and_then(|r| r.wanted.clone());
-        for (repo, main) in dialog.unlisted() {
-            let wanted = wanted.clone();
-            self.feature_work(None, move |_| Done::OpenPulls {
-                serial,
-                result: feature::pr::open_pulls(&main, wanted.as_ref()),
-                repo,
-            });
+        let home = dialog.project.clone();
+        let mut projects: Vec<String> = (dialog.unlisted().into_iter())
+            .map(|((project, _), _)| project.unwrap_or_else(|| home.clone()))
+            .collect();
+        projects.sort();
+        projects.dedup();
+        if let Some(review) = dialog.review.as_mut().filter(|_| !projects.is_empty()) {
+            review.asked_at = crate::sys::clock::now_secs();
         }
+        for project in projects {
+            self.flow_refresh_github(&project, true);
+        }
+        self.dialog_pulls_came();
+    }
+
+    /// A GitHub state came: the review dialog lists the open pull requests
+    /// of each repository it asked about from it, when they changed. Pull
+    /// request `wanted` missing from its repository's list, read since the
+    /// dialog asked, isn't open, or is past the newest 100: the dialog says
+    /// so.
+    pub(crate) fn dialog_pulls_came(&mut self) {
+        let Some(dialog) = self.ui.overlays.new_feature.as_mut() else {
+            return;
+        };
+        let Some(review) = dialog.review.as_ref() else {
+            return;
+        };
+        let asked: Vec<RepoKey> = (review.pulls.iter())
+            .filter(|(_, e)| e.asked)
+            .map(|(key, _)| key.clone())
+            .collect();
+        for key in asked {
+            let project = key.0.as_deref().unwrap_or(&dialog.project);
+            let Some(state) = self.view.github(project) else {
+                continue;
+            };
+            let list = (dialog.repo_found(&key)).and_then(|found| state.pulls.get(&found.main));
+            let Some(list) = list else {
+                continue;
+            };
+            let Some(review) = dialog.review.as_mut() else {
+                return;
+            };
+            let fresh = state.at >= review.asked_at;
+            let missing = (review.wanted.clone()).filter(|w| fresh && wanted_missing(w, list));
+            if let Some((_, slug, number)) = missing {
+                review.note = Some(format!(
+                    "#{number} of {slug} isn't open, or is past the newest 100"
+                ));
+                review.wanted = None;
+            }
+            if review.pulls.get(&key).and_then(|e| e.list.as_ref()) != Some(list) {
+                dialog.pulls_listed(&key, list.clone());
+            }
+        }
+    }
+
+    /// The projects of an open review dialog's linked repositories: their
+    /// GitHub state lists their pull requests, so this desktop shows them
+    /// too (`flow_showing`).
+    pub(crate) fn dialog_projects(&self) -> Vec<String> {
+        let Some(dialog) = &self.ui.overlays.new_feature else {
+            return Vec::new();
+        };
+        let Some(review) = &dialog.review else {
+            return Vec::new();
+        };
+        (review.pulls.keys())
+            .filter_map(|(project, _)| project.clone())
+            .collect()
     }
 
     /// How many repositories the dialog shows at once (laid out: keys and
@@ -639,5 +700,41 @@ impl crate::overlay::Popup for NewFeaturePopup {
 
     fn field_mut<'g>(&self, g: &'g mut Gerdr) -> Option<&'g mut TextField> {
         Some(g.ui.overlays.new_feature.as_mut()?.field_mut())
+    }
+}
+
+/// Whether pull request `wanted` (host, slug, number) is missing from
+/// `list`, an open pull requests' list of its repository: one of the list
+/// is of it. Then it isn't open, or is past the newest 100.
+fn wanted_missing(
+    (host, slug, number): &(String, String, u64),
+    list: &Result<Vec<feature::pr::OpenPull>, String>,
+) -> bool {
+    let listed = list.as_ref().map_or(&[][..], Vec::as_slice);
+    let of = |p: &&feature::pr::OpenPull| {
+        crate::github::ci::pull_request_of(&p.url)
+            .is_some_and(|(h, s, _)| h.eq_ignore_ascii_case(host) && s.eq_ignore_ascii_case(slug))
+    };
+    listed.iter().any(|p| of(&p)) && !listed.iter().any(|p| of(&p) && p.number == *number)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_wanted_pull_request_is_missing_only_from_its_own_repositorys_list() {
+        let pull = |slug: &str, number: u64| feature::pr::OpenPull {
+            number,
+            url: format!("https://github.com/{slug}/pull/{number}"),
+            ..Default::default()
+        };
+        let wanted = ("github.com".to_owned(), "o/r".to_owned(), 7);
+        assert!(wanted_missing(&wanted, &Ok(vec![pull("O/r", 3)])));
+        assert!(!wanted_missing(&wanted, &Ok(vec![pull("o/r", 7)])));
+        // Another repository's list, an empty one or a failed one says nothing.
+        assert!(!wanted_missing(&wanted, &Ok(vec![pull("o/other", 3)])));
+        assert!(!wanted_missing(&wanted, &Ok(Vec::new())));
+        assert!(!wanted_missing(&wanted, &Err("offline".into())));
     }
 }

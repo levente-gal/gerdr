@@ -1173,9 +1173,6 @@ pub enum RepoEvent {
         serial: u64,
         result: Result<(), String>,
     },
-    /// The GitHub CI of the repositories asked about, or why each
-    /// couldn't be read (`Work::Ci`).
-    Ci(crate::github::ci_watch::CiRead),
     /// What git work on worktrees came to.
     Worktree(Box<crate::git::worktrees::Done>),
     /// What runs in each repository now, by shared git folder

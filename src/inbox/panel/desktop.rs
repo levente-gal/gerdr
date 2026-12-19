@@ -9,7 +9,7 @@ use crate::{
     geometry::{Logical, Point},
     inbox::{
         Detail, ItemAction, ItemId, Outcome, PaneText, Panel, Section, Target,
-        issues::{self, GhRepo, IssuesRead, TicketRepo},
+        issues::TicketRepo,
         sources::{self, Sources},
     },
     keys::ModifiersState,
@@ -66,9 +66,6 @@ impl Gerdr {
         self.ui.overlays.scrollback = None;
         self.ui.overlays.inbox.open(focus, item);
         self.inbox_mark_seen();
-        if self.issues_due(ISSUES_OPEN) {
-            self.refresh_issues();
-        }
         self.inbox_follow_selection();
         // It takes the pointer from the client under it.
         self.refresh_pointer_focus();
@@ -177,6 +174,11 @@ impl Gerdr {
             .iter()
             .map(service_item)
             .collect();
+        // shortcut: the CI copied each listing, as `Sources::ci` takes a
+        // `HashMap`; have it take `GithubState::ci`'s `BTreeMap` instead.
+        let ci: std::collections::HashMap<_, _> = (self.ci_repos().into_iter().flatten())
+            .map(|(root, repo)| (root.clone(), repo.clone()))
+            .collect();
         let gates: Vec<_> = self
             .waiting_gates()
             .into_iter()
@@ -198,7 +200,7 @@ impl Gerdr {
             cursor_chats: &self.cursor.chats,
             test_runs: &self.test_runs,
             agent_since: &self.agent_since,
-            ci: &self.ci.repos,
+            ci: &ci,
             issues: &self.inbox.issues,
             tickets: self.ticket_repos(),
             store: self.inbox.file(self.project.as_deref()),
@@ -425,10 +427,7 @@ impl Gerdr {
                 workspace,
             } => self.save_todo(id, text, workspace),
             Outcome::AddTickets(repo) => self.add_tickets(repo),
-            Outcome::Refresh => {
-                self.refresh_issues();
-                self.refresh_ci();
-            }
+            Outcome::Refresh => self.refresh_github(),
             Outcome::Notice(text) => self.show_notice(text),
             Outcome::Restore(id) => {
                 if let Some(project) = self.project.clone() {
@@ -767,70 +766,34 @@ impl Gerdr {
         project.tickets.push(repo);
         self.projects.save();
         self.show_notice(format!("Reading the tickets of {name}"));
-        self.refresh_issues();
+        self.refresh_github();
     }
 
-    /// Read the issues assigned to the user now and then, off the event
-    /// loop (see `issues::read_all`): more often while the panel is open.
-    /// While it is, the selected agent's pane is read every `TICK` too.
-    pub fn watch_issues(&mut self) {
-        let (tx, rx): (_, Channel<IssuesRead>) = channel::channel();
-        let read = self.loop_handle.insert_source(rx, |event, _, state| {
-            if let channel::Event::Msg(read) = event {
-                let issues = &mut state.inbox.issues;
-                issues.last = sources::merge_issues(&issues.last, read);
-                issues.at = Some(Instant::now());
-                issues.pending = false;
-            }
-        });
-        self.inbox_jobs.issues_tx = Some(tx);
+    /// Look at the inbox every `TICK`: the issues are the shown project's
+    /// GitHub state (ADR 0033), read by the daemon.
+    pub fn watch_inbox(&mut self) {
         let timer = self
             .loop_handle
             .insert_source(Timer::immediate(), |_, _, state| {
                 state.inbox_tick();
                 TimeoutAction::ToDuration(TICK)
             });
-        if let Err(err) = read
-            .map_err(|e| e.to_string())
-            .and(timer.map_err(|e| e.to_string()))
-        {
+        if let Err(err) = timer {
             tracing::warn!("inbox: {err}");
         }
     }
 
-    /// What the inbox does every `TICK`: read the issues if they are due,
-    /// the selected agent's pane while the panel is open; forget the panes'
-    /// text once it is closed.
+    /// What the inbox does every `TICK`: read the selected agent's pane
+    /// while the panel is open; forget the panes' text once it is closed.
     fn inbox_tick(&mut self) {
         // The tab strip's count leaves out what the shown project's file
         // hides: have it loaded.
         self.inbox.file_mut(self.project.as_deref());
-        let open = self.ui.overlays.inbox.is_open();
-        if self.issues_due(if open { ISSUES_OPEN } else { ISSUES_CLOSED }) {
-            self.refresh_issues();
-        }
-        if open {
+        if self.ui.overlays.inbox.is_open() {
             self.inbox_follow_selection();
         } else if !self.inbox.pane_text.is_empty() {
             self.inbox.pane_text.clear();
         }
-    }
-
-    /// The repositories whose issues are read: the CI's, each once.
-    fn gh_repos(&self) -> Vec<GhRepo> {
-        let mut roots: Vec<_> = self.ci.repos.iter().collect();
-        roots.sort_by(|a, b| a.0.cmp(b.0));
-        let mut repos: Vec<GhRepo> = Vec::new();
-        for (root, ci) in roots {
-            if !repos.iter().any(|r| r.host == ci.host && r.slug == ci.slug) {
-                repos.push(GhRepo {
-                    root: root.clone(),
-                    host: ci.host.clone(),
-                    slug: ci.slug.clone(),
-                });
-            }
-        }
-        repos
     }
 
     /// The folder of the shown project's team settings (see
@@ -846,67 +809,6 @@ impl Gerdr {
             .as_deref()
             .and_then(|id| self.projects.project(id))
             .map_or(&[], |project| &project.tickets)
-    }
-
-    /// Whether the issues are to be read again: none under way, and none
-    /// read for `every`, or a repository not read yet (the CI found one
-    /// since, a project with other ticket repositories is shown).
-    fn issues_due(&self, every: Duration) -> bool {
-        let issues = &self.inbox.issues;
-        if issues.pending || self.inbox_jobs.issues_tx.is_none() {
-            return false;
-        }
-        let stale = issues.at.is_none_or(|at| at.elapsed() >= every);
-        let unread = self.gh_repos().iter().any(|repo| {
-            let key = crate::github::ci::key(&repo.host, &repo.slug);
-            !issues.last.github.iter().any(|(k, _)| *k == key)
-        });
-        let unread_tickets = self.ticket_repos().iter().any(|repo| {
-            let key = repo.key();
-            !issues.last.tickets.iter().any(|(k, _)| *k == key)
-        });
-        stale || unread || unread_tickets
-    }
-
-    /// Read the issues now, off the event loop, unless a round is under
-    /// way.
-    fn refresh_issues(&mut self) {
-        let Some(tx) = self.inbox_jobs.issues_tx.clone() else {
-            return;
-        };
-        if self.inbox.issues.pending {
-            return;
-        }
-        let repos = self.gh_repos();
-        let tickets = self.ticket_repos().to_vec();
-        let linear = self.inbox.linear.clone();
-        let home = self.project_home();
-        let team = home
-            .as_ref()
-            .is_some_and(|h| h.join(crate::projects::team::FILE).is_file());
-        if repos.is_empty() && tickets.is_empty() && linear.is_none() && !team {
-            self.inbox.issues.last = IssuesRead::default();
-            self.inbox.issues.at = Some(Instant::now());
-            // Nothing to read: nothing failed to be.
-            for source in [
-                issues::GITHUB_PROBLEMS,
-                issues::TICKET_PROBLEMS,
-                issues::BOARD_PROBLEMS,
-                issues::LINEAR_PROBLEMS,
-                issues::TEAM_PROBLEMS,
-            ] {
-                crate::problems::clear(source);
-            }
-            return;
-        }
-        self.inbox.issues.pending = true;
-        let spawned = thread::Builder::new().name("issues".into()).spawn(move || {
-            let _ = tx.send(issues::read_all(repos, tickets, linear, home));
-        });
-        if let Err(err) = spawned {
-            self.inbox.issues.pending = false;
-            tracing::warn!("issues: {err}");
-        }
     }
 
     /// Read the pane of the selected item, if it is a herdr agent's: the

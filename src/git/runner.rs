@@ -1005,6 +1005,12 @@ impl<'a> Op<'a> {
             let out = exec_fed(self.dir, args, reach, input);
             self.log.push(out.ran.clone());
             if out.ran.ok {
+                // What moved on the remote, or here of it, shows in a GitHub
+                // round soon (ADR 0033).
+                let verb = verb(&mut args.iter().copied());
+                if reach == Reach::Network && matches!(verb, Some("push" | "fetch" | "pull")) {
+                    crate::github::state::touched(self.dir, verb == Some("push"));
+                }
                 return Ok(out);
             }
             let locked = out.timed_out.is_none()

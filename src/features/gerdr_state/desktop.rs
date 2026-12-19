@@ -282,21 +282,6 @@ impl Gerdr {
                     dialog.base_branches(&repo, result);
                 }
             }
-            Done::OpenPulls {
-                serial,
-                repo,
-                result,
-            } => {
-                if let Err(why) = &result {
-                    tracing::warn!("listing the pull requests of {}: {why}", repo.1);
-                }
-                // Dropped when the dialog it was for closed, as above.
-                if let Some(dialog) = self.ui.overlays.new_feature.as_mut()
-                    && dialog.serial == serial
-                {
-                    dialog.pulls_listed(&repo, result);
-                }
-            }
             Done::RemoteBase {
                 serial,
                 repo,
@@ -435,7 +420,7 @@ impl Gerdr {
             | Done::SandboxStopped { .. }
             | Done::SandboxShellThere { .. }
             | Done::Touched { .. }
-            | Done::PrRead { .. }
+            | Done::Github(_)
             | Done::PrMoved { .. }
             | Done::ReviewAdded { .. }
             | Done::PrReview { .. }
