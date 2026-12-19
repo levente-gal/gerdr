@@ -18,7 +18,7 @@ use crate::{
     features::stages::agents::{Gate, GateKind},
     git::{GitStatus, InProgress, Worktree},
     github::ci::{self, CiState, Group, RepoCi, Subject},
-    inbox::issues::{Issue, IssueSource, IssuesRead, IssuesState, TicketRepo},
+    inbox::issues::{Issue, IssueSource, IssuesState, TicketRepo},
     inbox::store::InboxFile,
     inbox::{Detail, InboxItem, ItemAction, ItemId, PaneText, Section, Target, Tone},
     panes::herdr::{AgentInfo, AgentStatus},
@@ -985,51 +985,10 @@ pub fn ready_items(src: &Sources, listed: &HashSet<String>) -> Vec<InboxItem> {
         .collect()
 }
 
-/// A round of reading the issues, `read`, taken over `last`: a source
-/// that failed keeps what it last read, if anything.
-pub fn merge_issues(last: &IssuesRead, read: IssuesRead) -> IssuesRead {
-    let github = merge_repos(&last.github, read.github);
-    let tickets = merge_repos(&last.tickets, read.tickets);
-    let kept = |what: &str,
-                read: Option<Result<Vec<Issue>, String>>,
-                last: &Option<Result<Vec<Issue>, String>>| {
-        read.map(|result| {
-            result.or_else(|err| {
-                tracing::debug!("{what}: {err}");
-                let old = last.as_ref().and_then(|r| r.clone().ok());
-                old.ok_or(err)
-            })
-        })
-    };
-    IssuesRead {
-        github,
-        tickets,
-        linear: kept("Linear's issues", read.linear, &last.linear),
-        ready: kept("the team's ready issues", read.ready, &last.ready),
-        due: read.due,
-    }
-}
-
-/// Per repository, what was `read`, over what was `last` read when it
-/// failed.
-type RepoReads = Vec<(String, Result<Vec<Issue>, String>)>;
-
-fn merge_repos(last: &RepoReads, read: RepoReads) -> RepoReads {
-    read.into_iter()
-        .map(|(key, result)| {
-            let result = result.or_else(|err| {
-                tracing::debug!("issues of {key}: {err}");
-                let old = last.iter().find(|(k, _)| *k == key);
-                old.and_then(|(_, r)| r.clone().ok()).ok_or(err)
-            });
-            (key, result)
-        })
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::inbox::issues::IssuesRead;
     use crate::{
         WorkspaceKind,
         agents::cursor::ChatRow,
@@ -1884,34 +1843,6 @@ mod tests {
             panic!("a todo's detail");
         };
         assert_eq!(workspace.as_deref(), Some("b"));
-    }
-
-    #[test]
-    fn a_failed_read_keeps_what_was_read() {
-        let old = vec![issue(IssueSource::GitHub, "github.com/o/r#1")];
-        let last = IssuesRead {
-            github: vec![("github.com/o/r".into(), Ok(old.clone()))],
-            tickets: vec![("github.com/o/t".into(), Ok(old.clone()))],
-            linear: Some(Ok(Vec::new())),
-            ready: Some(Ok(old.clone())),
-            due: None,
-        };
-        let read = IssuesRead {
-            github: vec![
-                ("github.com/o/r".into(), Err("offline".into())),
-                ("github.com/o/new".into(), Err("offline".into())),
-            ],
-            tickets: vec![("github.com/o/t".into(), Err("offline".into()))],
-            linear: Some(Err("offline".into())),
-            ready: Some(Err("offline".into())),
-            due: None,
-        };
-        let merged = merge_issues(&last, read);
-        assert_eq!(merged.ready, Some(Ok(old.clone())));
-        assert_eq!(merged.github[0].1, Ok(old.clone()));
-        assert_eq!(merged.github[1].1, Err("offline".into()));
-        assert_eq!(merged.tickets[0].1, Ok(old));
-        assert_eq!(merged.linear, Some(Ok(Vec::new())));
     }
 
     #[test]

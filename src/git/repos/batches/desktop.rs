@@ -1192,8 +1192,6 @@ impl Gerdr {
         };
         match event {
             RepoEvent::Status { asked, git } => self.git_read(asked, git),
-            // The desktop asks no CI: it is the GitHub state's (ADR 0033).
-            RepoEvent::Ci(_) => {}
             RepoEvent::Worktree(done) => self.worktree_work_done(*done),
             RepoEvent::IdentityGuess { serial, guess } => self.repos.identity_guess(serial, guess),
             RepoEvent::IdentitySaved { serial, result } => self.identity_saved(serial, result),

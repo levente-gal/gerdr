@@ -871,4 +871,33 @@ mod tests {
         assert_eq!(news[0].summary, "CI passed: main");
         assert!(super::news(&of(CiState::Passed), &of(CiState::Passed), &[]).is_empty());
     }
+
+    #[test]
+    fn a_failed_issue_read_keeps_what_was_read() {
+        let last = IssuesRead {
+            github: vec![("github.com/o/r".into(), Ok(Vec::new()))],
+            tickets: vec![("github.com/o/t".into(), Ok(Vec::new()))],
+            linear: Some(Ok(Vec::new())),
+            ready: Some(Ok(Vec::new())),
+            due: None,
+        };
+        let mut read = IssuesRead {
+            github: vec![
+                ("github.com/o/r".into(), Err("offline".into())),
+                ("github.com/o/new".into(), Err("offline".into())),
+            ],
+            tickets: vec![("github.com/o/t".into(), Err("offline".into()))],
+            linear: Some(Err("offline".into())),
+            ready: Some(Err("offline".into())),
+            due: None,
+        };
+        let mut failed = Vec::new();
+        keep_issues(&mut read, &last, &mut failed);
+        assert_eq!(read.github[0].1, Ok(Vec::new()));
+        assert_eq!(read.github[1].1, Err("offline".into()));
+        assert_eq!(read.tickets[0].1, Ok(Vec::new()));
+        assert_eq!(read.linear, Some(Ok(Vec::new())));
+        assert_eq!(read.ready, Some(Ok(Vec::new())));
+        assert_eq!(failed.len(), 5);
+    }
 }

@@ -120,12 +120,6 @@ pub enum Work {
         msg: String,
         common: PathBuf,
     },
-    /// Read the GitHub CI of these repositories (`ci::read_all`), with
-    /// the pull requests watched: told `Ci`.
-    Ci {
-        roots: Vec<PathBuf>,
-        watched: crate::github::ci::Watched,
-    },
     /// Write the identity dialog's name and email.
     SaveIdentity {
         serial: u64,
@@ -188,9 +182,6 @@ impl Worker {
                     remotes_moved(&git);
                     tell(RepoEvent::Status { asked, git })
                 });
-            }
-            Work::Ci { roots, watched } => {
-                crate::github::ci::read_all(roots, watched, move |read| tell(RepoEvent::Ci(read)));
             }
             work => {
                 std::thread::spawn(move || run(work, &tell));
@@ -282,7 +273,7 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 /// Do `work` on this thread.
 fn run(work: Work, tell: &Tell) {
     match work {
-        Work::Status { .. } | Work::Ci { .. } | Work::Batch { .. } | Work::Stop { .. } => {}
+        Work::Status { .. } | Work::Batch { .. } | Work::Stop { .. } => {}
         Work::Fetch { roots } => batches::run_fetch(roots, tell),
         Work::Check {
             id,
@@ -507,36 +498,6 @@ mod tests {
         let text = serde_json::to_string(&event).unwrap();
         let back: RepoEvent = serde_json::from_str(&text).unwrap();
         assert_eq!(format!("{back:?}"), format!("{event:?}"));
-    }
-
-    #[test]
-    fn the_ci_read_goes_over_a_wire() {
-        use crate::github::ci::{CiRow, CiState, Group, RepoCi, Subject};
-        let repo = RepoCi {
-            slug: "o/r".into(),
-            host: "github.com".into(),
-            rows: vec![CiRow {
-                subject: Subject::Pr(3),
-                title: Some("t".into()),
-                head: None,
-                state: CiState::Running,
-                checks: Vec::new(),
-                link: "l".into(),
-                group: Group::Mine,
-                watched: false,
-            }],
-            other_prs: 1,
-            closed: vec![2],
-            error: None,
-        };
-        let event = RepoEvent::Ci(vec![
-            ("/r".into(), Ok(repo)),
-            ("/s".into(), Err("no".into())),
-        ]);
-        let text = serde_json::to_string(&event).unwrap();
-        let back: RepoEvent = serde_json::from_str(&text).unwrap();
-        assert_eq!(format!("{back:?}"), format!("{event:?}"));
-        assert!(ends_work(&back));
     }
 
     #[test]

@@ -17,10 +17,6 @@ use crate::{
     github::ci::{self, CiState, RepoCi, Subject},
 };
 
-/// What a round of reading the CI hands to the event loop: per repository
-/// root, its CI or why it couldn't be read.
-pub type CiRead = Vec<(PathBuf, Result<RepoCi, String>)>;
-
 /// The repository page `url` is of, lowercase: its scheme, host, owner and
 /// name (`https://github.com/cli/cli` of `https://github.com/cli/cli/pull/1`).
 fn repo_home(url: &str) -> Option<String> {

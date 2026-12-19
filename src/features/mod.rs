@@ -696,13 +696,6 @@ pub(crate) enum Done {
         drops: Vec<String>,
         result: Result<Box<crate::features::pr::review::Added>, String>,
     },
-    /// The open pull requests of a repository of the review dialog of
-    /// `serial` were listed, or not.
-    OpenPulls {
-        serial: u64,
-        repo: RepoKey,
-        result: Result<Vec<feature::pr::OpenPull>, String>,
-    },
     /// The checks of feature `slug`'s pull requests were read before
     /// press plan `then` (`Press::CiFirst`): `refusal` when one failed.
     PressChecked {

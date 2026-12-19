@@ -18,10 +18,10 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use crate::{config, github::ci, problems};
+use crate::{config, github::ci};
 
-/// Where the problems reading the issues come from, for
-/// `problems::set`: GitHub's issues, the ticket repositories' tickets,
+/// Where the problems reading the issues come from, in a project's GitHub
+/// state (ADR 0033): GitHub's issues, the ticket repositories' tickets,
 /// their boards' order, and Linear's issues.
 pub const GITHUB_PROBLEMS: &str = "inbox:github";
 pub const TICKET_PROBLEMS: &str = "inbox:tickets";
@@ -230,24 +230,9 @@ impl IssuesState {
 /// with `linear`'s key (none without one). Blocks until every read is
 /// done; they run side by side. A repository whose issues can't be read
 /// (`gh` missing or signed out) gets the error `gh` gave, and Linear's what
-/// it or `curl` said. Each goes to `problems::set` by its source too
-/// (see `GITHUB_PROBLEMS`), a board that couldn't be read as well; a
-/// source read without one lets go of its problems.
-pub fn read_all(
-    github: Vec<GhRepo>,
-    tickets: Vec<TicketRepo>,
-    linear: Option<config::Linear>,
-    home: Option<PathBuf>,
-) -> IssuesRead {
-    let (read, told) = read_told(github, tickets, linear, home);
-    for (source, problems) in told {
-        problems::set(source, problems);
-    }
-    read
-}
-
-/// `read_all`, its problems given back by source rather than set: the
-/// flow daemon puts them in a project's GitHub state (ADR 0033).
+/// it or `curl` said. The problems come back by source (see
+/// `GITHUB_PROBLEMS`), a board that couldn't be read as well: the flow
+/// daemon puts them in a project's GitHub state (ADR 0033).
 pub fn read_told(
     github: Vec<GhRepo>,
     tickets: Vec<TicketRepo>,
@@ -1055,7 +1040,7 @@ mod tests {
 
     #[test]
     fn without_a_key_linear_isnt_read() {
-        let read = read_all(Vec::new(), Vec::new(), None, None);
+        let (read, _) = read_told(Vec::new(), Vec::new(), None, None);
         assert_eq!(read, IssuesRead::default());
         assert_eq!(read.linear, None);
     }
