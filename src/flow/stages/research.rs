@@ -1,4 +1,5 @@
-//! The stage flow of `features::stages::research`: its `Engine` half, the flow daemon's (ADR 0034).
+//! The stage flow of `features::stages::research`: its `Engine` half,
+//! the flow daemon's (ADR 0034).
 
 use crate::features::stages::research::*;
 use crate::features::stages::research_change::ResearchChange;
@@ -32,7 +33,7 @@ impl crate::flow::engine::Engine {
     /// Look at the research of every open feature of `project` at Discover,
     /// written here: start what was newly asked, as room allows, and take
     /// in what was answered or stopped.
-    pub(crate) fn research_tick(&mut self, project: &str, now: Instant) {
+    pub(in crate::flow) fn research_tick(&mut self, project: &str, now: Instant) {
         let Some(all) = self.view.features.all.get(project) else {
             return;
         };
@@ -83,7 +84,7 @@ impl crate::flow::engine::Engine {
 
     /// Research `id` of feature `slug` is answered: close its tab (`pane`,
     /// if still there), log it, and tell Discover's agent.
-    pub(crate) fn research_answered(
+    pub(in crate::flow) fn research_answered(
         &mut self,
         project: &str,
         slug: &str,
@@ -111,7 +112,13 @@ impl crate::flow::engine::Engine {
     }
 
     /// Research `id` of feature `slug` stopped without an answer: `why`.
-    pub(crate) fn research_stopped(&mut self, project: &str, slug: &str, id: u32, why: String) {
+    pub(in crate::flow) fn research_stopped(
+        &mut self,
+        project: &str,
+        slug: &str,
+        id: u32,
+        why: String,
+    ) {
         self.research_changed::<()>(project, slug, ResearchChange::Stopped { id, why });
     }
 
@@ -195,7 +202,12 @@ impl crate::flow::engine::Engine {
 
     /// Run research `id` of feature `slug` again, from its card: a fresh
     /// agent once there is room. Why not, if refused.
-    pub(crate) fn rerun_research(&mut self, project: &str, slug: &str, id: u32) -> Option<String> {
+    pub(in crate::flow) fn rerun_research(
+        &mut self,
+        project: &str,
+        slug: &str,
+        id: u32,
+    ) -> Option<String> {
         let refused: Option<String> =
             self.research_changed(project, slug, ResearchChange::Rerun { id });
         if refused.is_some() {
@@ -211,7 +223,12 @@ impl crate::flow::engine::Engine {
 
     /// Stop the agent of research `id` of feature `slug` by closing its
     /// tab: `research_watch` then takes it as stopped. Why not, if refused.
-    pub(crate) fn stop_research(&mut self, project: &str, slug: &str, id: u32) -> Option<String> {
+    pub(in crate::flow) fn stop_research(
+        &mut self,
+        project: &str,
+        slug: &str,
+        id: u32,
+    ) -> Option<String> {
         let pane = (self.feature(project, slug))
             .and_then(|f| f.research.iter().find(|r| r.id == id && r.running()))
             .and_then(|r| r.pane.clone());

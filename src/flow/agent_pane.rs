@@ -109,7 +109,11 @@ impl Engine {
     /// runs there, a nudge aside (it reaches a fresh agent): a pane back at
     /// its shell's prompt would run the line as a command. There, in the
     /// machine's turn: a failure comes later, as a warning.
-    pub(crate) fn tell_agent_pane(&mut self, pane: &AgentPane, told: &Told) -> Result<(), String> {
+    pub(in crate::flow) fn tell_agent_pane(
+        &mut self,
+        pane: &AgentPane,
+        told: &Told,
+    ) -> Result<(), String> {
         let here = match pane {
             AgentPane::There { .. } => return self.tell_machine_pane(&pane.kept(), told),
             AgentPane::Here(here) => here,

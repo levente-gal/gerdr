@@ -8,6 +8,7 @@ use crate::features::stages::gerdr_sandbox::StopFor;
 
 impl crate::flow::engine::Engine {
     /// Make the sandbox's `change` to feature `slug`, and save it: its answer.
+    // Called from outside flow: machines::remote_sandbox.
     pub(crate) fn change_sandbox(
         &mut self,
         project: &str,

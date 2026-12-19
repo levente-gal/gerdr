@@ -56,7 +56,7 @@ impl crate::flow::engine::Engine {
     /// the thread: of the repositories of `root` and of the linked projects
     /// `links`, titled `title` (empty: after the first pull request), its AI
     /// review started by `reviewer` if picked.
-    pub(crate) fn start_review_of(
+    pub(in crate::flow) fn start_review_of(
         &mut self,
         project: String,
         root: layout::Root,
@@ -108,7 +108,7 @@ impl crate::flow::engine::Engine {
     /// as the review dialog has them: those new are added off the thread,
     /// then those left out go (see `check_remove_repos`), asking first when
     /// that would lose work. A `title` given titles it so.
-    pub(crate) fn change_pulls(
+    pub(in crate::flow) fn change_pulls(
         &mut self,
         project: String,
         slug: String,
@@ -166,7 +166,7 @@ impl crate::flow::engine::Engine {
 
     /// Pull requests were added to review `slug`, or not: kept, its brief
     /// told of them, those of the user's set up; then `drops` go.
-    pub(crate) fn review_added(
+    pub(in crate::flow) fn review_added(
         &mut self,
         project: &str,
         slug: &str,
@@ -229,7 +229,7 @@ impl crate::flow::engine::Engine {
 
     /// The review of pull requests `numbers` (`#12, #14`) was made as
     /// `slug`, or not: keep it, show it and set it up.
-    pub(crate) fn pr_review_made(
+    pub(in crate::flow) fn pr_review_made(
         &mut self,
         project: String,
         slug: String,

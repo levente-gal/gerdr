@@ -9,7 +9,12 @@ use crate::feature::{
 
 impl crate::flow::engine::Engine {
     /// Make Ship's `change` to feature `slug`, and save it: its answer.
-    pub(crate) fn change_ship(&mut self, project: &str, slug: &str, change: ShipChange) -> Value {
+    pub(in crate::flow) fn change_ship(
+        &mut self,
+        project: &str,
+        slug: &str,
+        change: ShipChange,
+    ) -> Value {
         let check = (self
             .view
             .features

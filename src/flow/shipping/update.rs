@@ -11,7 +11,7 @@ use crate::{
 impl crate::flow::engine::Engine {
     /// Take the bases of repositories `repos` into feature `slug`'s branch
     /// off the thread, one after another, once asked.
-    pub(crate) fn update_base(
+    pub(in crate::flow) fn update_base(
         &mut self,
         project: &str,
         slug: &str,
@@ -57,7 +57,7 @@ impl crate::flow::engine::Engine {
     /// Move repository `repo`'s base on to origin's off the thread, only
     /// fast-forward: its squash into the base waits for that. Nothing is
     /// lost, so it doesn't ask.
-    pub(crate) fn pull_base(&mut self, project: &str, slug: &str, repo: &str) {
+    pub(in crate::flow) fn pull_base(&mut self, project: &str, slug: &str, repo: &str) {
         let Some(feature) = self.feature(project, slug) else {
             return;
         };
@@ -88,7 +88,7 @@ impl crate::flow::engine::Engine {
 
     /// Repository `repo`'s base of feature `slug` moved on to origin's, or
     /// didn't: the Ship check reads it again.
-    pub(crate) fn base_pulled(
+    pub(in crate::flow) fn base_pulled(
         &mut self,
         project: &str,
         slug: &str,
@@ -117,7 +117,7 @@ impl crate::flow::engine::Engine {
     /// Feature `slug`'s branch took the bases of its repositories in, or
     /// some didn't: back to Verify with those that did, and why the rest
     /// didn't, in one toast.
-    pub(crate) fn base_updated(
+    pub(in crate::flow) fn base_updated(
         &mut self,
         project: &str,
         slug: &str,

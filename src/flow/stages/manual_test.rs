@@ -1,4 +1,5 @@
-//! The stage flow of `features::stages::manual_test`: its `Engine` half, the flow daemon's (ADR 0034).
+//! The stage flow of `features::stages::manual_test`: its `Engine` half,
+//! the flow daemon's (ADR 0034).
 
 use crate::feature::{
     self, Stage, Status,
@@ -9,7 +10,7 @@ use crate::features::stages::manual_test::*;
 impl crate::flow::engine::Engine {
     /// Mark feature `slug`'s manual test passed, from its page: refused,
     /// and why, while a criterion is left or its code isn't read clean.
-    pub(crate) fn manual_passed(&mut self, project: &str, slug: &str) {
+    pub(in crate::flow) fn manual_passed(&mut self, project: &str, slug: &str) {
         let Some(feature) = self.feature(project, slug) else {
             return self.show_warning("That feature is gone".into());
         };
@@ -67,7 +68,12 @@ impl crate::flow::engine::Engine {
     /// agent: through a fix plan, or with none (`unplanned`), the plan gerdr
     /// writes of them waiting as an agent's would until it is told to make
     /// it (see `findings_go`).
-    pub(crate) fn send_manual_fixes(&mut self, project: &str, slug: &str, unplanned: bool) {
+    pub(in crate::flow) fn send_manual_fixes(
+        &mut self,
+        project: &str,
+        slug: &str,
+        unplanned: bool,
+    ) {
         let Some(feature) = self.feature(project, slug) else {
             return;
         };
@@ -130,7 +136,7 @@ impl crate::flow::engine::Engine {
 
     /// Make `change` to feature `slug`'s manual test and save it: what it
     /// answers.
-    pub(crate) fn change_manual(
+    pub(in crate::flow) fn change_manual(
         &mut self,
         project: &str,
         slug: &str,

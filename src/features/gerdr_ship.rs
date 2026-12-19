@@ -130,7 +130,7 @@ impl crate::flow::engine::Engine {
     /// Review `slug`'s title follows its pull requests while it was the one
     /// they gave it (`auto`, before the change): retitled, a desktop's
     /// workspace follows.
-    pub(crate) fn follow_auto_title(&mut self, project: &str, slug: &str, auto: Option<String>) {
+    fn follow_auto_title(&mut self, project: &str, slug: &str, auto: Option<String>) {
         let Some(f) = self.feature(project, slug) else {
             return;
         };

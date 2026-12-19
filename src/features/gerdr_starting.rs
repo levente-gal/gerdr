@@ -11,14 +11,14 @@ use super::starting::{Act, Claimed, Starting, Step, Then, Work};
 use super::*;
 
 impl crate::flow::engine::Engine {
-    pub(super) fn starting_mut(&mut self, project: &str, slug: &str) -> Option<&mut Starting> {
+    pub(crate) fn starting_mut(&mut self, project: &str, slug: &str) -> Option<&mut Starting> {
         (self.jobs.starting).get_mut(&(project.to_owned(), slug.to_owned()))
     }
 
     /// Begin a start of feature `slug` of `project` named `title`, its first
     /// step `steps`' first: its workspace opens on its Starting page, shown
     /// when `focus`, else behind what shows.
-    pub(crate) fn begin_starting(
+    fn begin_starting(
         &mut self,
         project: &str,
         slug: &str,
@@ -123,7 +123,7 @@ impl crate::flow::engine::Engine {
 
     /// Run `work` making feature `busy.slug`'s worktrees, its Starting page
     /// following it: begun now unless an issue's start began it already.
-    pub(crate) fn start_making(
+    fn start_making(
         &mut self,
         busy: Busy,
         title: &str,
@@ -303,7 +303,7 @@ impl crate::flow::engine::Engine {
     /// A start's worktrees were made, or not: what follows, once they were
     /// and it goes on. On a failure its page says why; stopped, all made
     /// goes and so does the page.
-    pub(crate) fn starting_created(
+    fn starting_created(
         &mut self,
         project: &str,
         slug: &str,
@@ -330,7 +330,7 @@ impl crate::flow::engine::Engine {
     }
 
     /// Run feature `slug`'s start again from its failed step.
-    pub(crate) fn retry_starting(&mut self, project: &str, slug: &str) {
+    fn retry_starting(&mut self, project: &str, slug: &str) {
         let Some(s) = self.starting_mut(project, slug) else {
             return;
         };
@@ -359,7 +359,7 @@ impl crate::flow::engine::Engine {
 
     /// Stop or discard feature `slug`'s start, as asked: what runs ends
     /// first, at the end of its step.
-    pub(crate) fn stop_starting(&mut self, project: &str, slug: &str) {
+    fn stop_starting(&mut self, project: &str, slug: &str) {
         let busy = (self.jobs.running.busy.iter())
             .any(|b| b.project == project && b.slug == slug && b.job == Job::Create);
         let Some(s) = self.starting_mut(project, slug) else {

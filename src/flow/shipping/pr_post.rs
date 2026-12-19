@@ -27,7 +27,7 @@ impl crate::flow::engine::Engine {
     /// Submit review `slug` as `event`, off the thread: its items on lines
     /// GitHub's diff shows, the rest in its text; GitHub refusing the lines,
     /// all in its text.
-    pub(crate) fn submit_review(&mut self, project: &str, slug: &str, event: Event) {
+    pub(in crate::flow) fn submit_review(&mut self, project: &str, slug: &str, event: Event) {
         let Some(f) = self.feature(project, slug).cloned() else {
             return;
         };
@@ -100,7 +100,7 @@ impl crate::flow::engine::Engine {
 
     /// Review `slug` was submitted, or not: mark what went as posted, keep
     /// the review, and let the next one start afresh.
-    pub(crate) fn review_posted(
+    pub(in crate::flow) fn review_posted(
         &mut self,
         project: &str,
         slug: &str,

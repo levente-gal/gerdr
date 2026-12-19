@@ -12,7 +12,7 @@ impl crate::flow::engine::Engine {
     /// Run the failed jobs of `runs` again on GitHub, off the thread: each
     /// what ran them as the toast names it ("#12", "main"), its `--repo`, a
     /// folder of its repository, and its runs' ids.
-    pub(crate) fn rerun_failed_runs(
+    pub(in crate::flow) fn rerun_failed_runs(
         &mut self,
         project: &str,
         slug: &str,
@@ -55,7 +55,7 @@ impl crate::flow::engine::Engine {
 
     /// The failed runs of review `slug` were asked to run again: say so, and
     /// read how its checks stand soon.
-    pub(crate) fn ci_rerun(
+    pub(in crate::flow) fn ci_rerun(
         &mut self,
         project: &str,
         slug: &str,
@@ -84,7 +84,7 @@ impl crate::flow::engine::Engine {
 
 impl crate::flow::engine::Engine {
     /// Ship's or a review's record `change`: its answer, as `T`.
-    pub(crate) fn pr_changed<T: serde::de::DeserializeOwned + Default>(
+    pub(in crate::flow) fn pr_changed<T: serde::de::DeserializeOwned + Default>(
         &mut self,
         project: &str,
         slug: &str,
@@ -97,7 +97,7 @@ impl crate::flow::engine::Engine {
     /// found. What changed is saved and told once; what couldn't be read is
     /// a problem of the project until it can, as it is read again in a
     /// minute anyway.
-    pub(crate) fn pr_reviews_read(
+    pub(in crate::flow) fn pr_reviews_read(
         &mut self,
         project: &str,
         reads: Vec<(String, String, String, Result<pr::Remote, String>)>,
@@ -141,7 +141,7 @@ impl crate::flow::engine::Engine {
     /// Move the worktree of pull request review `slug` to the head and base
     /// GitHub has now, off the thread, unless its checks failed; then it is
     /// reviewed from AI review on.
-    pub(crate) fn update_pr_head(&mut self, project: &str, slug: &str) {
+    pub(in crate::flow) fn update_pr_head(&mut self, project: &str, slug: &str) {
         let Some(f) = self.feature(project, slug) else {
             return self.show_warning("That review is gone".into());
         };
@@ -198,7 +198,7 @@ impl crate::flow::engine::Engine {
 
     /// The worktree of review `slug` moved, or not: keep where it is now and
     /// read its code, which sends it back to AI review.
-    pub(crate) fn pr_head_moved(
+    pub(in crate::flow) fn pr_head_moved(
         &mut self,
         project: &str,
         slug: &str,

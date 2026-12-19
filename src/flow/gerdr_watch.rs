@@ -69,7 +69,7 @@ impl crate::flow::engine::Engine {
     /// The patch watch, run by the daemon each tick: probe the features
     /// a desktop shows (`shown`) every `PANEL_EVERY`, and the watched ones
     /// as often as `watch_every` says, unless probed since or one runs.
-    pub(crate) fn watch_tick(&mut self, shown: &BTreeSet<(String, String)>) {
+    pub(in crate::flow) fn watch_tick(&mut self, shown: &BTreeSet<(String, String)>) {
         let mut due: Vec<_> = (shown.iter())
             .map(|(project, slug)| (project.clone(), slug.clone(), PANEL_EVERY))
             .collect();
@@ -100,6 +100,7 @@ impl crate::flow::engine::Engine {
 impl crate::flow::engine::Engine {
     /// Probe open feature `slug` of `project` off the thread (see
     /// `ship::probe`); one running already goes again once it is back.
+    // Called from outside flow: features::{gerdr_dialog, gerdr_panel, gerdr_ship}, machines::work.
     pub(crate) fn probe_feature(&mut self, project: &str, slug: &str) {
         let Some(feature) = self.feature(project, slug).cloned() else {
             return;
@@ -221,7 +222,7 @@ impl crate::flow::engine::Engine {
 
     /// Mark bound stage `stage` of feature `slug` done once its code is
     /// read off the thread (see `feature_read`).
-    pub(crate) fn read_and_tick(&mut self, project: &str, slug: &str, stage: Stage) {
+    pub(in crate::flow) fn read_and_tick(&mut self, project: &str, slug: &str, stage: Stage) {
         let Some(feature) = self.feature(project, slug).cloned() else {
             return;
         };
@@ -252,7 +253,7 @@ impl crate::flow::engine::Engine {
     /// The code of feature `slug` is `patch`'s now: the marks that no
     /// longer hold go, and the toast says so (`Feature::code_read`). The
     /// fixes Manual test asked for leave them, and Verify runs on them.
-    pub(crate) fn feature_code_is(&mut self, project: &str, slug: &str, patch: &str) {
+    pub(in crate::flow) fn feature_code_is(&mut self, project: &str, slug: &str, patch: &str) {
         // Shipping: its own renames are its to mark (`feature_shipped`),
         // and it reads the code again once through.
         if self.busy_with(project, slug, Job::Ship).is_some() {
@@ -288,7 +289,7 @@ impl crate::flow::engine::Engine {
 impl crate::flow::engine::Engine {
     /// A probe of feature `slug` of `project` is back: its code changed
     /// sends it back, its squash merged makes it done (`Features::probed`).
-    pub(super) fn feature_probed(&mut self, project: &str, slug: &str, mut probe: Probe) {
+    pub(in crate::flow) fn feature_probed(&mut self, project: &str, slug: &str, mut probe: Probe) {
         self.feature_models_are(project, slug, std::mem::take(&mut probe.models));
         let milestones = probe.docs.milestones.get(&Stage::Build);
         if let Some(f) = self.feature_mut(project, slug)
@@ -413,7 +414,7 @@ impl crate::flow::engine::Engine {
     }
 
     /// The bases feature `slug` merged into went to origin, or some didn't.
-    pub(super) fn bases_pushed(
+    pub(in crate::flow) fn bases_pushed(
         &mut self,
         project: &str,
         slug: &str,
@@ -471,7 +472,7 @@ impl crate::flow::engine::Engine {
     /// that code, unless it has changes not committed, or `stage` is no
     /// longer the current one. AI review is marked by gerdr, once no
     /// finding holds up.
-    pub(super) fn feature_read(
+    pub(in crate::flow) fn feature_read(
         &mut self,
         project: &str,
         slug: &str,
@@ -566,7 +567,7 @@ impl crate::flow::engine::Engine {
 
     /// Mark the current stage of feature `slug` done by `by` ("you",
     /// "gerdr"), on the code whose patch-id is `patch`, and say so.
-    pub(crate) fn tick_feature(
+    pub(in crate::flow) fn tick_feature(
         &mut self,
         project: &str,
         slug: &str,

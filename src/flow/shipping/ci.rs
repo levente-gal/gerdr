@@ -33,7 +33,7 @@ impl crate::flow::engine::Engine {
     /// Build agent as a fix round asked by Ship: to plan first when
     /// `planning`, else to fix at once. A shipped feature opens again at
     /// Ship for it.
-    pub(crate) fn fix_ship_ci(&mut self, project: &str, slug: &str, planning: bool) {
+    pub(in crate::flow) fn fix_ship_ci(&mut self, project: &str, slug: &str, planning: bool) {
         let Some(feature) = self.feature(project, slug).cloned() else {
             return;
         };
@@ -75,7 +75,7 @@ impl crate::flow::engine::Engine {
     /// Run the failed GitHub Actions runs of repository `repo` of feature
     /// `slug` again on GitHub: its pull request's, else those of the base
     /// shipping pushed.
-    pub(crate) fn rerun_ship_ci(&mut self, project: &str, slug: &str, repo: &str) {
+    pub(in crate::flow) fn rerun_ship_ci(&mut self, project: &str, slug: &str, repo: &str) {
         let pr = (self.ci_failing(project, slug).into_iter()).find(|f| f.repo == repo);
         let base = (self.feature_github(project, slug)).and_then(|f| f.base_ci.get(repo).cloned());
         let dir = self

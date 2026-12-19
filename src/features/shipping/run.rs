@@ -86,7 +86,10 @@ pub(crate) enum Closes {
 /// first (`retro_due`: its project runs one as it ships). The workspace
 /// stays open: its page closes it. The retro runs in its worktrees and
 /// workspace: removed, it doesn't start; it takes the other tabs' place.
-pub(crate) fn after_ship_closes(plan: &feature::ShipPlan, retro_due: bool) -> (bool, Option<Closes>) {
+pub(crate) fn after_ship_closes(
+    plan: &feature::ShipPlan,
+    retro_due: bool,
+) -> (bool, Option<Closes>) {
     if plan.remove_worktrees {
         (false, Some(Closes::Worktrees))
     } else {

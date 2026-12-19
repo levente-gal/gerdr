@@ -1,4 +1,5 @@
-//! The stage flow of `features::stages::review`: its `Engine` half, the flow daemon's (ADR 0034).
+//! The stage flow of `features::stages::review`: its `Engine` half,
+//! the flow daemon's (ADR 0034).
 
 use crate::features::stages::review::*;
 use crate::{
@@ -30,7 +31,7 @@ impl crate::flow::engine::Engine {
     /// later review, with no finding left to check. The HEADs it read.
     /// A pull request's too: what only its base brought in is never the
     /// author's to review.
-    pub(crate) fn review_may_skip(
+    pub(in crate::flow) fn review_may_skip(
         &self,
         project: &str,
         slug: &str,
@@ -44,7 +45,7 @@ impl crate::flow::engine::Engine {
     /// Say `text`, with a button for what comes next: nothing is left to
     /// decide of feature `slug`'s AI review. Nothing starts by itself; the
     /// fixes are planned first, as on its page.
-    pub(crate) fn offer_fixes(&mut self, project: &str, slug: &str, text: String) {
+    pub(in crate::flow) fn offer_fixes(&mut self, project: &str, slug: &str, text: String) {
         let (project, slug) = (project.to_owned(), slug.to_owned());
         let act = crate::flow::Act::FindingsGo { unplanned: false };
         let button = (
@@ -56,7 +57,7 @@ impl crate::flow::engine::Engine {
 
     /// Keep a copy of feature `slug`'s Code review comments, for its fix
     /// round to give back: where, if it could be made. A failure says so.
-    pub(crate) fn keep_comments(&mut self, project: &str, slug: &str) -> Option<PathBuf> {
+    pub(in crate::flow) fn keep_comments(&mut self, project: &str, slug: &str) -> Option<PathBuf> {
         let data = store::dir(None, project, slug);
         let n = self.feature(project, slug)?.fix_rounds;
         let copy = crate::feature::fix_round::comments_copy(&data, n);
@@ -77,7 +78,7 @@ impl crate::flow::engine::Engine {
     /// Read off the thread what changed in feature `slug` (`title`) since
     /// its last review, the HEADs `reviewed`, then review it or not
     /// (`review_scope`).
-    pub(crate) fn read_review_scope(
+    pub(in crate::flow) fn read_review_scope(
         &mut self,
         project: &str,
         slug: &str,
@@ -102,7 +103,7 @@ impl crate::flow::engine::Engine {
     /// with `undo` on its toast: nothing left, and AI review is done; nothing
     /// left to decide, and the fixes are offered. An offer has its own button,
     /// so only the toast that says `done` can undo.
-    pub(crate) fn after_decision(
+    pub(in crate::flow) fn after_decision(
         &mut self,
         project: &str,
         slug: &str,
@@ -141,7 +142,7 @@ impl crate::flow::engine::Engine {
     /// to Build by its commits. Its run goes from its prompt to work like
     /// any other. It is its open or last fix round's own agent from then
     /// on. Whether it started; if not it said why.
-    pub(crate) fn launch_fresh_build(
+    pub(in crate::flow) fn launch_fresh_build(
         &mut self,
         project: &str,
         slug: &str,
@@ -169,7 +170,7 @@ impl crate::flow::engine::Engine {
     /// author's tests are theirs to review), and AI review passes on that
     /// code with no agent, said in the log and a toast; else, or if it
     /// couldn't be read, its agent starts.
-    pub(crate) fn review_scope(
+    pub(in crate::flow) fn review_scope(
         &mut self,
         project: &str,
         slug: &str,
@@ -232,7 +233,7 @@ impl crate::flow::engine::Engine {
     /// once its agent left the code as Verify passed it (`judge`). Code
     /// other than Verify's goes back through Build and Verify. AI review
     /// is marked done when no finding holds up, else its gate waits.
-    pub(super) fn take_review(
+    pub(in crate::flow) fn take_review(
         &mut self,
         project: &str,
         slug: &str,
@@ -343,7 +344,7 @@ impl crate::flow::engine::Engine {
     /// where. Build stays done: the fixes' commits send the feature back to
     /// it, and gerdr reads the code once the agent rests. `again` is how
     /// the user started it, to start it again from (`fix_input`).
-    pub(crate) fn send_to_build(
+    pub(in crate::flow) fn send_to_build(
         &mut self,
         project: &str,
         slug: &str,
@@ -360,7 +361,7 @@ impl crate::flow::engine::Engine {
     /// round can't start now, as is said. Started by the user (`again`), it
     /// can't either while they are asked which agent takes it: their answer
     /// starts it again (`ask_fix_agent`).
-    pub(crate) fn fix_input(
+    pub(in crate::flow) fn fix_input(
         &mut self,
         project: &str,
         slug: &str,
@@ -410,7 +411,7 @@ impl crate::flow::engine::Engine {
 }
 
 impl crate::flow::engine::Engine {
-    pub(crate) fn findings_go(&mut self, project: &str, slug: &str, unplanned: bool) {
+    pub(in crate::flow) fn findings_go(&mut self, project: &str, slug: &str, unplanned: bool) {
         self.drop_fix_toasts(project, slug);
         let Some(f) = self.feature(project, slug) else {
             return;
@@ -532,7 +533,7 @@ impl crate::flow::engine::Engine {
     /// Make `change` to feature `slug`'s AI review, log and save it: what it
     /// answers (true for a change that answers nothing), null when it can't
     /// be made, and why is said.
-    pub(crate) fn change_review(
+    pub(in crate::flow) fn change_review(
         &mut self,
         project: &str,
         slug: &str,

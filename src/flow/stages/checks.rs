@@ -61,7 +61,7 @@ impl crate::flow::engine::Engine {
 impl crate::flow::engine::Engine {
     /// The venv setting of feature `slug`'s workspace, as its terminals have
     /// it: the one found, with no workspace yet to say otherwise.
-    pub(crate) fn feature_venv(&self, project: &str, slug: &str) -> VenvSetting {
+    pub(in crate::flow) fn feature_venv(&self, project: &str, slug: &str) -> VenvSetting {
         let dir = self.feature(project, slug).map(|f| f.dir.as_path());
         let records = self
             .projects
@@ -218,7 +218,7 @@ impl crate::flow::engine::Engine {
     /// `TAB_PANES` asks for, with a terminal in each of `dirs`, in a grid.
     /// They don't take the screen. The herdr panes in `dirs`' order, up to
     /// the first that couldn't open.
-    pub(crate) fn open_terminal_tabs(
+    pub(in crate::flow) fn open_terminal_tabs(
         &mut self,
         feature: &Feature,
         label: &str,
@@ -254,7 +254,13 @@ impl crate::flow::engine::Engine {
 impl crate::flow::engine::Engine {
     /// The code of run `n` of feature `slug`'s checks was read as `begun`:
     /// they start, in their terminals.
-    pub(crate) fn checks_begun(&mut self, project: &str, slug: &str, n: u32, begun: Begun) {
+    pub(in crate::flow) fn checks_begun(
+        &mut self,
+        project: &str,
+        slug: &str,
+        n: u32,
+        begun: Begun,
+    ) {
         let key = (project.to_owned(), slug.to_owned());
         let scope = self.jobs.build.scopes.remove(&key).unwrap_or_default();
         let feature = self.feature(project, slug).cloned();
@@ -308,7 +314,7 @@ impl crate::flow::engine::Engine {
 
     /// Wait off the thread for the checks of feature `slug`'s run that have
     /// not ended, and end it.
-    pub(crate) fn watch_checks(&mut self, project: &str, slug: &str, busy: Option<Busy>) {
+    fn watch_checks(&mut self, project: &str, slug: &str, busy: Option<Busy>) {
         let Some(feature) = self.feature(project, slug).cloned() else {
             return;
         };
@@ -475,7 +481,7 @@ impl crate::flow::engine::Engine {
     /// The panes of run `n` of feature `slug`'s checks on another machine
     /// opened, or why not: they can be shown, and a gerdr started later waits
     /// for them.
-    pub(crate) fn checks_opened(
+    pub(in crate::flow) fn checks_opened(
         &mut self,
         project: &str,
         slug: &str,
@@ -500,7 +506,7 @@ impl crate::flow::engine::Engine {
 
     /// Check `index` of run `n` of feature `slug` has to wait for its folder,
     /// or started.
-    pub(crate) fn check_turn(
+    pub(in crate::flow) fn check_turn(
         &mut self,
         project: &str,
         slug: &str,
@@ -528,6 +534,7 @@ impl crate::flow::engine::Engine {
 
     /// Wait again for project `project`'s checks under way when the daemon
     /// last stopped, here or on a machine linked: their terminals went on.
+    // Called from outside flow: machines::lease.
     pub(crate) fn adopt_checks_of(&mut self, project: &str) {
         let Some(all) = self.view.features.all.get(project) else {
             return;
@@ -564,7 +571,7 @@ impl crate::flow::engine::Engine {
 
     /// Run again feature `slug`'s check `index`. What the others said stands,
     /// where their code is the same.
-    pub(crate) fn rerun_check(&mut self, project: &str, slug: &str, index: usize) {
+    pub(in crate::flow) fn rerun_check(&mut self, project: &str, slug: &str, index: usize) {
         let row = (self.feature(project, slug))
             .and_then(|f| f.verify.as_ref())
             .and_then(|v| v.checks.get(index))
@@ -576,7 +583,7 @@ impl crate::flow::engine::Engine {
 
     /// Run again the checks of feature `slug` that didn't pass, and those
     /// of a repository that changed since they did.
-    pub(crate) fn rerun_failed_checks(&mut self, project: &str, slug: &str) {
+    pub(in crate::flow) fn rerun_failed_checks(&mut self, project: &str, slug: &str) {
         let keys = (self.feature(project, slug))
             .and_then(|f| f.verify.as_ref())
             .map(verify::VerifyRun::not_passed)
@@ -589,7 +596,7 @@ impl crate::flow::engine::Engine {
 
     /// Stop feature `slug`'s check `index`, or all of them, what they ran
     /// ended as Ctrl+C ends it. They can run again: nothing is lost.
-    pub(crate) fn stop_checks(&mut self, project: &str, slug: &str, index: Option<usize>) {
+    pub(in crate::flow) fn stop_checks(&mut self, project: &str, slug: &str, index: Option<usize>) {
         if !self.halt_checks(project, slug, index) {
             self.show_warning("No check runs now".into());
         }
@@ -597,7 +604,12 @@ impl crate::flow::engine::Engine {
 
     /// `stop_checks` that says nothing: whether a run was under way. Its
     /// checks go when what asked for this no longer wants them.
-    pub(crate) fn halt_checks(&mut self, project: &str, slug: &str, index: Option<usize>) -> bool {
+    pub(in crate::flow) fn halt_checks(
+        &mut self,
+        project: &str,
+        slug: &str,
+        index: Option<usize>,
+    ) -> bool {
         let key = (project.to_owned(), slug.to_owned());
         let Some(stops) = self.jobs.build.stops.get(&key) else {
             return false;
@@ -624,7 +636,7 @@ impl crate::flow::engine::Engine {
 
 impl crate::flow::engine::Engine {
     /// Check `index` of run `n` of feature `slug` ended.
-    pub(crate) fn check_ended(
+    pub(in crate::flow) fn check_ended(
         &mut self,
         project: &str,
         slug: &str,

@@ -87,7 +87,7 @@ impl crate::flow::engine::Engine {
 
     /// Start feature `slug`'s sandbox, off the thread, with the commands its
     /// record says.
-    pub(crate) fn start_sandbox(&mut self, project: &str, slug: &str) {
+    pub(in crate::flow) fn start_sandbox(&mut self, project: &str, slug: &str) {
         // Why not was told the user.
         let _ = self.begin_sandbox(project, slug);
     }
@@ -288,7 +288,7 @@ impl crate::flow::engine::Engine {
     /// `sandbox-run start` or `restart` (`crate::flow::sandbox_ask`): it
     /// starts at once, with the commands picked last, else all of them.
     /// `Err` why not, which the agent prints.
-    pub(crate) fn agent_sandbox(
+    pub(in crate::flow) fn agent_sandbox(
         &mut self,
         project: &str,
         slug: &str,
@@ -396,7 +396,7 @@ impl crate::flow::engine::Engine {
     /// Starting feature `slug`'s sandbox ended: its commands open, or what
     /// went wrong is said and what it had started goes. `opened`: its commands
     /// opened where it runs, all but those named.
-    pub(crate) fn sandbox_started(
+    pub(in crate::flow) fn sandbox_started(
         &mut self,
         project: &str,
         slug: &str,
@@ -559,7 +559,7 @@ impl crate::flow::engine::Engine {
     /// Open a shell inside feature `slug`'s running sandbox, in a tab of its
     /// own in front, in the feature's folder: `RUN_SCRIPT` with nothing to
     /// run. Each opens one more; they close as the sandbox stops.
-    pub(crate) fn open_sandbox_shell(&mut self, project: &str, slug: &str) {
+    pub(in crate::flow) fn open_sandbox_shell(&mut self, project: &str, slug: &str) {
         let Some(feature) = self.feature(project, slug).cloned() else {
             return;
         };
@@ -617,6 +617,7 @@ impl crate::flow::engine::Engine {
 
     /// Stop feature `slug`'s sandbox for `what`, as asked: its terminals close, then
     /// the rest goes off the thread.
+    // Called from outside flow: machines::remote_sandbox.
     pub(crate) fn finish_stop(&mut self, project: &str, slug: &str, what: StopFor) {
         let Some(feature) = self.feature(project, slug) else {
             return;
@@ -677,7 +678,7 @@ impl crate::flow::engine::Engine {
     }
 
     /// Stopping feature `slug`'s sandbox ended.
-    pub(crate) fn sandbox_stopped(
+    pub(in crate::flow) fn sandbox_stopped(
         &mut self,
         project: &str,
         slug: &str,
@@ -713,7 +714,7 @@ impl crate::flow::engine::Engine {
     /// feature's workspace, its card on the page. It is the fix agent picked
     /// on the page, apart from any fix round: Start sandbox is the user's to
     /// press again.
-    pub(crate) fn fix_sandbox(&mut self, project: &str, slug: &str) {
+    pub(in crate::flow) fn fix_sandbox(&mut self, project: &str, slug: &str) {
         let Some(feature) = self.feature(project, slug).cloned() else {
             return;
         };

@@ -12,7 +12,7 @@ use crate::flow::engine::Effect;
 
 impl crate::flow::engine::Engine {
     /// Run `run` for feature `slug`.
-    pub(crate) fn ship_run(&mut self, project: &str, slug: &str, run: ShipRun) {
+    pub(in crate::flow) fn ship_run(&mut self, project: &str, slug: &str, run: ShipRun) {
         match run {
             ShipRun::Ship { asked, message } => self.ship_now(project, slug, asked, message),
             ShipRun::Finish { unshipped } => self.finish_ship(project, slug, unshipped),
@@ -44,6 +44,7 @@ impl crate::flow::engine::Engine {
     }
 
     /// The answer of Ship's record `change`, as `T`.
+    // Called from outside flow: features::gerdr_ship.
     pub(crate) fn shipped_change<T: serde::de::DeserializeOwned + Default>(
         &mut self,
         project: &str,
@@ -117,7 +118,7 @@ impl crate::flow::engine::Engine {
     /// rest failed: they are kept, and once all are open, Ship is done
     /// (on the code whose patch-id is `patch`), unless a squash goes on.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn feature_shipped(
+    pub(in crate::flow) fn feature_shipped(
         &mut self,
         project: &str,
         slug: &str,
@@ -166,7 +167,7 @@ impl crate::flow::engine::Engine {
         self.jobs.github_asked.insert(project.to_owned());
     }
 
-    pub(crate) fn cursor_to_current(&mut self, project: &str, slug: &str) {
+    pub(in crate::flow) fn cursor_to_current(&mut self, project: &str, slug: &str) {
         self.out.push(Effect::CursorToCurrent {
             project: project.to_owned(),
             slug: slug.to_owned(),
@@ -220,7 +221,7 @@ impl crate::flow::engine::Engine {
     /// of it, and it is done once its branches read as merged, which the
     /// next read finds; or it stopped at a repository, those squashed
     /// before kept as done, and `message` kept as the next try's draft.
-    pub(crate) fn feature_squashed(
+    pub(in crate::flow) fn feature_squashed(
         &mut self,
         project: &str,
         slug: &str,
@@ -267,7 +268,7 @@ impl crate::flow::engine::Engine {
     /// stops, its sandbox, checks and agents (here and on other machines).
     /// Then its worktrees go, or its other tabs close, as its ticks say; a
     /// retro due starts first, in its workspace.
-    pub(crate) fn after_ship(&mut self, project: &str, slug: &str) {
+    pub(in crate::flow) fn after_ship(&mut self, project: &str, slug: &str) {
         self.keep_memory(project, slug);
         let Some(feature) = self.feature(project, slug).cloned() else {
             return;
@@ -332,7 +333,7 @@ impl crate::flow::engine::Engine {
 
     /// Feature `slug`'s memory went into the home folder, or couldn't:
     /// said, and logged on the feature.
-    pub(crate) fn memory_kept(
+    pub(in crate::flow) fn memory_kept(
         &mut self,
         project: &str,
         slug: &str,
@@ -388,7 +389,12 @@ impl crate::flow::engine::Engine {
     /// What removing feature `slug`'s worktrees after it shipped would
     /// lose was read: a desktop removes them, closing their workspace
     /// first, or asks, naming what would go. It waits for one.
-    pub(crate) fn shipped_losses(&mut self, project: &str, slug: &str, losses: Vec<String>) {
+    pub(in crate::flow) fn shipped_losses(
+        &mut self,
+        project: &str,
+        slug: &str,
+        losses: Vec<String>,
+    ) {
         self.out.push(Effect::RemoveAfterShip {
             project: project.to_owned(),
             slug: slug.to_owned(),
@@ -400,7 +406,7 @@ impl crate::flow::engine::Engine {
     /// running its flow (`Effect::RemoveAfterShip` with nothing to lose,
     /// `Effect::RemoveFeature`): its panes close and its worktrees go now,
     /// as a desktop would do.
-    pub(crate) fn remove_here(&mut self, project: &str, slug: &str, how: FeatureRemoval) {
+    pub(in crate::flow) fn remove_here(&mut self, project: &str, slug: &str, how: FeatureRemoval) {
         // Its panes close once its worktrees went (`feature_removed`): a
         // removal refused leaves it as it was.
         // shortcut: no tabs kept, so Restore brings back the worktrees but not their tabs; keep them once the daemon reads tab layouts.
@@ -413,7 +419,7 @@ impl crate::flow::engine::Engine {
 
     /// Close the herdr panes `feature`'s workspace still has: none once a
     /// desktop closed it.
-    pub(crate) fn close_panes_of(&mut self, feature: &feature::Feature) {
+    pub(in crate::flow) fn close_panes_of(&mut self, feature: &feature::Feature) {
         if let Ok((session, workspace, _)) = self.panes_of(feature) {
             let at = crate::flow::engine::Place {
                 session: &session,
@@ -529,7 +535,7 @@ impl crate::flow::engine::Engine {
     }
 
     /// Feature `slug`'s worktrees went, or not.
-    pub(crate) fn feature_removed(
+    pub(in crate::flow) fn feature_removed(
         &mut self,
         project: &str,
         slug: &str,

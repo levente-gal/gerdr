@@ -1,4 +1,5 @@
-//! The stage flow of `features::stages::code_review_flow`: its `Engine` half, the flow daemon's (ADR 0034).
+//! The stage flow of `features::stages::code_review_flow`: its `Engine` half,
+//! the flow daemon's (ADR 0034).
 
 use crate::features::stages::code_review::{COMMENTS, NO_OWN_COMMENT, POSTED_LATER, stage_refusal};
 use crate::features::stages::code_review_flow::*;
@@ -13,7 +14,7 @@ impl crate::flow::engine::Engine {
     /// Change feature `slug`'s Code review comments (see `DocCommentChange`):
     /// the daemon is the one that writes them, so a desktop and a browser
     /// see the same. Why not, if not.
-    pub(crate) fn change_code_comments(
+    pub(in crate::flow) fn change_code_comments(
         &mut self,
         project: &str,
         slug: &str,
@@ -44,7 +45,7 @@ impl crate::flow::engine::Engine {
     /// fixes, or, `unplanned`, to make them from a plan gerdr writes of
     /// them. Sent, they are kept for the round and deleted. Why not, if not;
     /// none too when the flow said why itself, or asked which agent first.
-    pub(crate) fn code_review_fixes(
+    pub(in crate::flow) fn code_review_fixes(
         &mut self,
         project: &str,
         slug: &str,

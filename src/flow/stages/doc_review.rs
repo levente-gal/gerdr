@@ -1,4 +1,5 @@
-//! The stage flow of `features::stages::doc_review`: its `Engine` half, the flow daemon's (ADR 0034).
+//! The stage flow of `features::stages::doc_review`: its `Engine` half,
+//! the flow daemon's (ADR 0034).
 
 use crate::features::stages::doc_review::*;
 use crate::{
@@ -10,7 +11,7 @@ impl crate::flow::engine::Engine {
     /// Change the line comments on `file` of feature `slug` (see
     /// `DocCommentChange`): the daemon is the one that writes them, so a
     /// desktop and a browser see the same. Why not, if not.
-    pub(crate) fn change_doc_comments(
+    pub(in crate::flow) fn change_doc_comments(
         &mut self,
         project: &str,
         slug: &str,
@@ -42,7 +43,7 @@ impl crate::flow::engine::Engine {
     /// `stage`'s file of feature `slug` is approved or sent back: the line
     /// comments saved on it go, as a desktop's review deletes them, for a
     /// client that has none.
-    pub(crate) fn drop_doc_comments(&mut self, project: &str, slug: &str, stage: Stage) {
+    pub(in crate::flow) fn drop_doc_comments(&mut self, project: &str, slug: &str, stage: Stage) {
         let path = DocFile::Stage(stage).comments(&store::dir(None, project, slug));
         if let Err(err) = review::save_file(&path, &Review::default()) {
             tracing::warn!("deleting {}: {err}", path.display());
@@ -52,7 +53,7 @@ impl crate::flow::engine::Engine {
 
     /// Keep comments `sent` with feature `slug`'s `stage` draft just sent
     /// back, for its card.
-    pub(crate) fn sent_back_comments(
+    pub(in crate::flow) fn sent_back_comments(
         &mut self,
         project: &str,
         slug: &str,

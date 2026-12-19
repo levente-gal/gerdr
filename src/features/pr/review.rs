@@ -64,7 +64,10 @@ pub struct Pick {
 /// What turning review `f`'s pull requests into `picks` adds, and which
 /// repositories it takes out (by key); or why it can't in one go: a
 /// repository's pull request swapped for another.
-pub(crate) fn pull_changes(f: &Feature, picks: &[Pick]) -> Result<(Vec<Pick>, Vec<String>), String> {
+pub(crate) fn pull_changes(
+    f: &Feature,
+    picks: &[Pick],
+) -> Result<(Vec<Pick>, Vec<String>), String> {
     let key_of = |p: &Pick| feature::repo_key(p.project.as_deref(), &p.repo);
     let has = |key: &str, number: u64| f.pull_of(key).is_some_and(|p| p.number == number);
     let adds: Vec<Pick> = (picks.iter())

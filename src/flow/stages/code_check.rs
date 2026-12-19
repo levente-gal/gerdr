@@ -1,4 +1,5 @@
-//! The stage flow of `features::stages::code_check`: its `Engine` half, the flow daemon's (ADR 0034).
+//! The stage flow of `features::stages::code_check`: its `Engine` half,
+//! the flow daemon's (ADR 0034).
 
 use crate::features::stages::code_check::*;
 use crate::{
@@ -15,7 +16,7 @@ impl crate::flow::engine::Engine {
     /// Read the code of feature `slug` off the thread for run `n` of its
     /// `stage` agent, whose file has `stamp` (see `code_checked`). The
     /// caller began the check (`CodeCheck::begin` or `ask`).
-    pub(crate) fn check_code(
+    pub(in crate::flow) fn check_code(
         &mut self,
         project: &str,
         slug: &str,
@@ -67,7 +68,7 @@ impl crate::flow::engine::Engine {
     /// The code of feature `slug` was read for run `n` of its `stage`
     /// agent, whose file had `stamp`: the file is taken if the agent kept
     /// to its stage's rule, else refused, said once until it changes.
-    pub(crate) fn code_checked(
+    pub(in crate::flow) fn code_checked(
         &mut self,
         project: &str,
         slug: &str,

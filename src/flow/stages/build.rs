@@ -24,7 +24,12 @@ impl crate::flow::engine::Engine {
     /// Why `stage`'s agent of feature `slug` can't be told its prompt now:
     /// `checks_refusal`, except for a fix plan, which reads the code and
     /// changes none (`plan_verify_fixes_early`).
-    pub(crate) fn prompt_refusal(&self, project: &str, slug: &str, stage: Stage) -> Option<String> {
+    pub(in crate::flow) fn prompt_refusal(
+        &self,
+        project: &str,
+        slug: &str,
+        stage: Stage,
+    ) -> Option<String> {
         let plans = stage == Stage::Build
             && (self.feature(project, slug)?.fix_round.as_ref())
                 .is_some_and(|r| r.phase == feature::fix_round::FixPhase::Planning);
@@ -35,7 +40,7 @@ impl crate::flow::engine::Engine {
     /// its marks kept (see `Feature::keep_marks`): the user goes on trying
     /// it, and marking Manual test passed takes it back to Verify (see
     /// `back_to_verify`).
-    pub(crate) fn fixes_landed(&mut self, project: &str, slug: &str, patch: &str) {
+    pub(in crate::flow) fn fixes_landed(&mut self, project: &str, slug: &str, patch: &str) {
         let config = match self.feature(project, slug) {
             Some(feature) => self.projects.workflows(feature, |w| w.verify.clone()),
             None => return,
@@ -60,7 +65,12 @@ impl crate::flow::engine::Engine {
     /// Whether the Build agent of feature `slug` waits for its setup (run
     /// now, or running): then it starts once the setup is done, and the
     /// user is told.
-    pub(crate) fn setup_before_build(&mut self, project: &str, slug: &str, fresh: bool) -> bool {
+    pub(in crate::flow) fn setup_before_build(
+        &mut self,
+        project: &str,
+        slug: &str,
+        fresh: bool,
+    ) -> bool {
         let Some(feature) = self.feature(project, slug) else {
             return false;
         };
@@ -104,7 +114,7 @@ impl crate::flow::engine::Engine {
 
     /// The user asks to set feature `slug` up again: it copies what is
     /// missing and runs the commands. It says so when it can't start.
-    pub(crate) fn set_up_again(&mut self, project: &str, slug: &str) {
+    pub(in crate::flow) fn set_up_again(&mut self, project: &str, slug: &str) {
         if self.checks_under_way(project, slug)
             && let Some(why) = self.checks_refusal(project, slug)
         {
@@ -138,11 +148,18 @@ impl crate::flow::engine::Engine {
 
     /// `start_setup` of its repositories `only` (`Repo::key`), one that
     /// joined later, or all. Whether a setup started.
-    pub fn start_setup_of(&mut self, project: &str, slug: &str, only: Option<Vec<String>>) -> bool {
+    // Called from outside flow: features::{gerdr_dialog, gerdr_starting}.
+    pub(crate) fn start_setup_of(
+        &mut self,
+        project: &str,
+        slug: &str,
+        only: Option<Vec<String>>,
+    ) -> bool {
         self.start_setup_on(project, slug, only, None)
     }
 
     /// `start_setup_of`, on machine `place` (`None`: this one).
+    // Called from outside flow: machines::remote_sandbox.
     pub(crate) fn start_setup_on(
         &mut self,
         project: &str,
@@ -280,7 +297,7 @@ impl crate::flow::engine::Engine {
 impl crate::flow::engine::Engine {
     /// The Build of feature `slug` holds on the code `patch`: marked done
     /// by gerdr, and Verify runs.
-    pub(crate) fn build_done(&mut self, project: &str, slug: &str, patch: &str) {
+    pub(in crate::flow) fn build_done(&mut self, project: &str, slug: &str, patch: &str) {
         let now = feature::now();
         let config = match self.feature(project, slug) {
             Some(feature) => self.projects.workflows(feature, |w| w.verify.clone()),
@@ -324,7 +341,7 @@ impl crate::flow::engine::Engine {
     /// the code since Verify passed: Verify runs on it again, then AI review
     /// and Code review look at what changed, and Manual test comes back with
     /// what was found kept.
-    pub(crate) fn back_to_verify(&mut self, project: &str, slug: &str) {
+    pub(in crate::flow) fn back_to_verify(&mut self, project: &str, slug: &str) {
         let now = feature::now();
         let Some(feature) = self.feature_mut(project, slug) else {
             return;
@@ -353,14 +370,14 @@ impl crate::flow::engine::Engine {
     }
 
     /// Run all of Verify's checks on feature `slug`.
-    pub fn run_verify(&mut self, project: &str, slug: &str) {
+    pub(in crate::flow) fn run_verify(&mut self, project: &str, slug: &str) {
         self.run_checks(project, slug, Scope::All);
     }
 
     /// Run Verify's checks on feature `slug` as its code changed: only where
     /// that can say something new (`Scope::after_changes`). All of them if
     /// none ran yet.
-    pub(crate) fn recheck(&mut self, project: &str, slug: &str) {
+    pub(in crate::flow) fn recheck(&mut self, project: &str, slug: &str) {
         let scope =
             Scope::after_changes(self.feature(project, slug).and_then(|f| f.verify.as_ref()));
         self.run_checks(project, slug, scope);
@@ -372,7 +389,7 @@ impl crate::flow::engine::Engine {
     /// `build_done` starts them for a feature gerdr built; with none set it
     /// passes. One sent back to Build by its code drops them: `build_done`
     /// runs them in time.
-    pub(crate) fn due_checks_read(&mut self, project: &str, slug: &str, changed: bool) {
+    pub(in crate::flow) fn due_checks_read(&mut self, project: &str, slug: &str, changed: bool) {
         let key = (project.to_owned(), slug.to_owned());
         let Some(feature) = self.feature_mut(project, slug) else {
             return;
@@ -421,7 +438,7 @@ impl crate::flow::engine::Engine {
     }
 
     /// Run `scope`'s checks of Verify on feature `slug`, in terminals.
-    pub(crate) fn run_checks(&mut self, project: &str, slug: &str, scope: Scope) {
+    pub(in crate::flow) fn run_checks(&mut self, project: &str, slug: &str, scope: Scope) {
         let Some(feature) = self.feature(project, slug).cloned() else {
             return;
         };
@@ -531,7 +548,7 @@ impl crate::flow::engine::Engine {
 impl crate::flow::engine::Engine {
     /// Start the AI review agent of feature `slug` (`title`), Verify passed,
     /// and say so.
-    pub(crate) fn launch_reviewer(&mut self, project: &str, slug: &str, title: &str) {
+    pub(in crate::flow) fn launch_reviewer(&mut self, project: &str, slug: &str, title: &str) {
         if !self.launch_stage_agent(project, slug, Stage::AiReview, &[]) {
             return;
         }
@@ -548,7 +565,7 @@ impl crate::flow::engine::Engine {
 impl crate::flow::engine::Engine {
     /// The setup of feature `slug` ended: kept, and a Build agent waiting
     /// on it starts.
-    pub(crate) fn setup_done(&mut self, project: &str, slug: &str, report: setup::Report) {
+    pub(in crate::flow) fn setup_done(&mut self, project: &str, slug: &str, report: setup::Report) {
         let key = (project.to_owned(), slug.to_owned());
         self.jobs.build.setting_up.remove(&key);
         let pending = self.jobs.build.pending.remove(&key);
@@ -619,7 +636,12 @@ impl crate::flow::engine::Engine {
     }
 
     /// Let `stage`'s agent of feature `slug` go on after a milestone stop.
-    pub fn continue_stage_agent(&mut self, project: &str, slug: &str, stage: Stage) {
+    pub(in crate::flow) fn continue_stage_agent(
+        &mut self,
+        project: &str,
+        slug: &str,
+        stage: Stage,
+    ) {
         let Some(feature) = self.feature(project, slug) else {
             return;
         };
@@ -654,7 +676,7 @@ impl crate::flow::engine::Engine {
 
     /// `stage`'s agent of feature `slug` goes on from `stop`. `asked`: the user
     /// said so, and hears it did.
-    pub(crate) fn go_on_from(
+    pub(in crate::flow) fn go_on_from(
         &mut self,
         project: &str,
         slug: &str,
@@ -759,7 +781,13 @@ impl crate::flow::engine::Engine {
     /// Run `n` of Verify's checks of feature `slug` came back with
     /// `evidence`: written, then marked done, or the failures sent to the
     /// Build agent.
-    pub(crate) fn verify_done(&mut self, project: &str, slug: &str, n: u32, evidence: Evidence) {
+    pub(in crate::flow) fn verify_done(
+        &mut self,
+        project: &str,
+        slug: &str,
+        n: u32,
+        evidence: Evidence,
+    ) {
         let key = (project.to_owned(), slug.to_owned());
         self.jobs.build.verifying.remove(&key);
         self.jobs.build.stops.remove(&key);
@@ -871,7 +899,7 @@ impl crate::flow::engine::Engine {
     /// later.
     /// A later review with nothing left to check reads what changed first:
     /// only tests, and it passes with no agent (`review_scope`).
-    pub(crate) fn start_reviewer(&mut self, project: &str, slug: &str, title: &str) {
+    pub(in crate::flow) fn start_reviewer(&mut self, project: &str, slug: &str, title: &str) {
         let reviewing = self
             .feature(project, slug)
             .is_some_and(|f| f.status == Status::Open && f.current() == Some(Stage::AiReview));

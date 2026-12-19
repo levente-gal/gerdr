@@ -28,6 +28,7 @@ use crate::{
 impl crate::flow::engine::Engine {
     /// The tab of `stage`'s agent of feature `slug` is gone: its run
     /// forgets it.
+    // Called from outside flow: machines::work.
     pub(crate) fn forget_pane(&mut self, project: &str, slug: &str, stage: Stage) {
         if let Some(f) = self.feature_mut(project, slug)
             && let Some(r) = f.runs.get_mut(&stage)
@@ -45,6 +46,7 @@ impl crate::flow::engine::Engine {
 impl crate::flow::engine::Engine {
     /// Run `stage` of feature `slug` with agent `name` from its next start
     /// on; none: the one it gets anyway.
+    // Called from outside flow: features::gerdr_starting.
     pub(crate) fn pick_stage_agent(
         &mut self,
         project: &str,
@@ -64,7 +66,7 @@ impl crate::flow::engine::Engine {
 
     /// Start `stage`'s `agent` on `value` of `kind` (none: its own default)
     /// from its next start on.
-    pub(crate) fn set_stage_pick(
+    pub(in crate::flow) fn set_stage_pick(
         &mut self,
         project: &str,
         slug: &str,
@@ -85,7 +87,7 @@ impl crate::flow::engine::Engine {
     /// Note in feature `slug`'s history, once, that run `n` of `stage`'s agent
     /// left its tab: where AI work's stats end the run, not when the next
     /// thing happens.
-    pub(crate) fn log_exited(&mut self, project: &str, slug: &str, stage: Stage, n: u32) {
+    fn log_exited(&mut self, project: &str, slug: &str, stage: Stage, n: u32) {
         let line = crate::ai_work::exited_line(stage, n);
         let Some(f) = self.feature_mut(project, slug) else {
             return;
@@ -137,7 +139,7 @@ impl crate::flow::engine::Engine {
 
     /// Whether Build of feature `slug` starts a fresh agent per milestone.
     /// It applies from the next milestone on: an agent at work goes on.
-    pub(crate) fn set_fresh_milestones(&mut self, project: &str, slug: &str, fresh: bool) {
+    pub(in crate::flow) fn set_fresh_milestones(&mut self, project: &str, slug: &str, fresh: bool) {
         let Some(feature) = self.feature_mut(project, slug) else {
             return;
         };
@@ -149,7 +151,7 @@ impl crate::flow::engine::Engine {
 
     /// Whether the fixes of feature `slug` go to a fresh Build agent each
     /// round, or to the one open. It applies from the next fixes sent.
-    pub(crate) fn set_fresh_fixes(&mut self, project: &str, slug: &str, fresh: bool) {
+    pub(in crate::flow) fn set_fresh_fixes(&mut self, project: &str, slug: &str, fresh: bool) {
         let Some(feature) = self.feature_mut(project, slug) else {
             return;
         };
@@ -162,7 +164,10 @@ impl crate::flow::engine::Engine {
     /// The agent Discover of `feature` starts, as its page picked it, with
     /// its picked model: its name and command. Why none, for an agent gerdr
     /// can't hand a prompt as it starts (OpenCode).
-    pub(crate) fn discover_agent(&self, feature: &Feature) -> Result<(String, String), String> {
+    pub(in crate::flow) fn discover_agent(
+        &self,
+        feature: &Feature,
+    ) -> Result<(String, String), String> {
         let stage = Stage::Discover;
         let workflow = self.projects.project(&feature.project).map(|p| &p.workflow);
         match stage_pick(feature, stage, workflow, &self.view.cli_agents) {
@@ -179,7 +184,7 @@ impl crate::flow::engine::Engine {
     }
 
     /// The line that tells `stage`'s agent to do what `prompt` says.
-    pub(crate) fn start_line(
+    pub(in crate::flow) fn start_line(
         &self,
         feature: &Feature,
         project: &str,
@@ -199,7 +204,7 @@ impl crate::flow::engine::Engine {
     /// The agent waiting on `stage` of feature `slug` wrote the stage's file,
     /// told by the user in its tab: its prompt isn't needed, and from here it
     /// is watched like any other.
-    pub(crate) fn held_agent_wrote(&mut self, project: &str, slug: &str, stage: Stage) {
+    fn held_agent_wrote(&mut self, project: &str, slug: &str, stage: Stage) {
         let Some(f) = self.feature_mut(project, slug) else {
             return;
         };
@@ -221,7 +226,7 @@ impl crate::flow::engine::Engine {
     /// gerdr closed tab `pane`, and herdr said so: a run held for its
     /// prompt there forgets it now, not after `STABLE` as when herdr only
     /// stops listing it.
-    pub(crate) fn held_tab_closed(&mut self, pane: &str) {
+    pub(in crate::flow) fn held_tab_closed(&mut self, pane: &str) {
         for (project, slug, stage) in held_in(self.view.features.all.values().flatten(), pane) {
             self.forget_pane(&project, &slug, stage);
         }
@@ -229,7 +234,7 @@ impl crate::flow::engine::Engine {
 
     /// `stage`'s agent left a file that can't be read and won't be told again:
     /// the page shows nothing new, so the user is told what it lacks.
-    pub(crate) fn tell_bad_file(
+    fn tell_bad_file(
         &mut self,
         project: &str,
         slug: &str,
@@ -277,7 +282,7 @@ impl crate::flow::engine::Engine {
 impl crate::flow::engine::Engine {
     /// Each stage of `feature` still to run with skills to name: those
     /// skills and the machine its agent runs on, for `skills::check`.
-    pub(crate) fn skill_asks(&self, feature: &Feature) -> Vec<feature::skills::Ask> {
+    pub(in crate::flow) fn skill_asks(&self, feature: &Feature) -> Vec<feature::skills::Ask> {
         let workflow = self.projects.project(&feature.project).map(|p| &p.workflow);
         let set = self.projects.workflows(feature, |w| w.skills.clone()).home;
         (Stage::ALL.into_iter())
@@ -332,7 +337,7 @@ impl crate::flow::engine::Engine {
     /// `total` milestones ticked, and telling it to go on didn't get it
     /// further: the milestone gate waits, and the user is told. The same stop
     /// again is nothing new.
-    pub(crate) fn milestone_stop(
+    fn milestone_stop(
         &mut self,
         project: &str,
         slug: &str,
@@ -376,7 +381,7 @@ impl crate::flow::engine::Engine {
     /// The Build agent of feature `slug` (run `n`) stopped because the plan
     /// doesn't hold: the gate waits, and the user is told why. The same
     /// reason again is nothing new.
-    pub(crate) fn milestone_blocked(&mut self, project: &str, slug: &str, n: u32, why: String) {
+    fn milestone_blocked(&mut self, project: &str, slug: &str, n: u32, why: String) {
         let at = feature::now();
         let Some(feature) = self.feature_mut(project, slug) else {
             return;
@@ -482,7 +487,7 @@ impl crate::flow::engine::Engine {
     }
 
     /// `stage` of feature `slug` is done with a good file: its gate waits.
-    pub(crate) fn stage_ready(&mut self, project: &str, slug: &str, stage: Stage) {
+    pub(in crate::flow) fn stage_ready(&mut self, project: &str, slug: &str, stage: Stage) {
         let now = feature::now();
         let Some(feature) = self.feature_mut(project, slug) else {
             return;
@@ -552,7 +557,8 @@ impl crate::flow::engine::Engine {
     /// Build isn't approved: with its `build.md` good, its code is read now
     /// as if the agent were done, and gerdr marks it done if it holds (see
     /// `code_checked`); false.
-    pub fn approve_stage(&mut self, project: &str, slug: &str, stage: Stage) -> bool {
+    // Called from outside flow: features::retro.
+    pub(crate) fn approve_stage(&mut self, project: &str, slug: &str, stage: Stage) -> bool {
         if let Some(why) = self.approve_refusal(project, slug, stage) {
             self.show_warning(why);
             return false;
@@ -615,6 +621,7 @@ impl crate::flow::engine::Engine {
     /// then left to the user. The feature keeps it
     /// (`Feature::own_agents`), its log says so and its page shows it. Whether
     /// it started one: not for a feature that isn't written here.
+    // Called from outside flow: features::retro.
     pub(crate) fn start_own_agent(
         &mut self,
         project: &str,
@@ -797,7 +804,7 @@ impl crate::flow::engine::Engine {
     /// prompt, in one line: a terminal agent would send a pasted line break
     /// as Enter. From here on its work is watched. Its tab gone, or its CLI
     /// quit, the run forgets the tab, and Start agent opens one again.
-    pub(crate) fn send_stage_prompt(&mut self, project: &str, slug: &str, stage: Stage) {
+    pub(in crate::flow) fn send_stage_prompt(&mut self, project: &str, slug: &str, stage: Stage) {
         let Some(feature) = self.feature(project, slug).cloned() else {
             return;
         };
@@ -873,7 +880,7 @@ impl crate::flow::engine::Engine {
 
     /// Tell `run`'s agent once that its file isn't there (`absent`) or
     /// lacks `missing`.
-    pub(crate) fn nudge_stage_agent(
+    fn nudge_stage_agent(
         &mut self,
         feature: &Feature,
         stage: Stage,
@@ -937,7 +944,13 @@ impl crate::flow::engine::Engine {
     /// Tell why a press on `stage`'s agent of feature `slug` didn't go, its
     /// page offering `next` now (`next_words`); its tab shown, if that is
     /// what it offers.
-    pub(crate) fn say_next(&mut self, project: &str, slug: &str, stage: Stage, next: Next) {
+    pub(in crate::flow) fn say_next(
+        &mut self,
+        project: &str,
+        slug: &str,
+        stage: Stage,
+        next: Next,
+    ) {
         let run = self.feature(project, slug).and_then(|f| f.runs.get(&stage));
         let pane = run.and_then(|r| r.pane.clone());
         let id = run.and_then(|r| r.machine.clone());
@@ -956,6 +969,7 @@ impl crate::flow::engine::Engine {
 
 impl crate::flow::engine::Engine {
     /// `start_stage_agent`, past asking.
+    // Called from outside flow: features::gerdr_starting.
     pub(crate) fn start_stage_agent_now(
         &mut self,
         project: &str,
@@ -1023,7 +1037,7 @@ impl crate::flow::engine::Engine {
     /// Go back to the chat of `stage`'s last agent of feature `slug`, its
     /// tab closed, in a new tab. The stage stays where it was: a done one
     /// stays done, and an open one waits for the agent to work again.
-    pub(crate) fn resume_stage_agent(&mut self, project: &str, slug: &str, stage: Stage) {
+    pub(in crate::flow) fn resume_stage_agent(&mut self, project: &str, slug: &str, stage: Stage) {
         let Some(feature) = self.feature(project, slug).cloned() else {
             return;
         };
@@ -1112,7 +1126,7 @@ impl crate::flow::engine::Engine {
     /// Whether it started. It starts on its prompt in a tab behind what
     /// shows, clicked or not; with checks running on the code its prompt
     /// waits for the user (see `send_stage_prompt`).
-    pub(crate) fn launch_stage_agent(
+    pub(in crate::flow) fn launch_stage_agent(
         &mut self,
         project: &str,
         slug: &str,
@@ -1396,7 +1410,13 @@ impl crate::flow::engine::Engine {
     /// The comments go to a file next to the prompts, and the pane is told
     /// where in one line: a terminal agent would send a pasted line break
     /// as Enter.
-    pub fn send_back_stage(&mut self, project: &str, slug: &str, stage: Stage, comments: String) {
+    pub(in crate::flow) fn send_back_stage(
+        &mut self,
+        project: &str,
+        slug: &str,
+        stage: Stage,
+        comments: String,
+    ) {
         let Some(feature) = self.feature(project, slug).cloned() else {
             return;
         };
@@ -1476,7 +1496,7 @@ impl crate::flow::engine::Engine {
 impl crate::flow::engine::Engine {
     /// The Build agent of feature `slug` (run `n`) rests with `done` of
     /// `total` milestones ticked: it goes on, with nobody asked.
-    pub(crate) fn milestone_go_on(
+    fn milestone_go_on(
         &mut self,
         project: &str,
         slug: &str,
@@ -1523,7 +1543,7 @@ impl crate::flow::engine::Engine {
 
     /// Look at the watches of `kind` of `project` at `now`, and do what
     /// they call for, in order.
-    pub(crate) fn watching_tick(&mut self, project: &str, kind: Watches, now: Instant) {
+    pub(in crate::flow) fn watching_tick(&mut self, project: &str, kind: Watches, now: Instant) {
         let Some(features) = self.view.features.all.get(project) else {
             return;
         };
@@ -1617,7 +1637,7 @@ impl crate::flow::engine::Engine {
 impl crate::flow::engine::Engine {
     /// The flow's part of the tick at `now`: every watch of `project`, kind by
     /// kind, each kind's calls done before the next is looked at.
-    pub fn flow_tick(&mut self, project: &str, now: Instant) {
+    pub(in crate::flow) fn flow_tick(&mut self, project: &str, now: Instant) {
         self.fix_rounds_tick(project, now);
         self.watching_tick(project, Watches::Conflicts, now);
         self.watching_tick(project, Watches::Own, now);

@@ -10,7 +10,7 @@ use crate::{
 impl crate::flow::engine::Engine {
     /// Bring feature `slug`'s worktrees back off the thread, as they were
     /// when they went.
-    pub(crate) fn restore_worktrees(&mut self, project: &str, slug: &str) {
+    pub(in crate::flow) fn restore_worktrees(&mut self, project: &str, slug: &str) {
         let Some(feature) = self.feature(project, slug).cloned() else {
             return;
         };
@@ -35,7 +35,7 @@ impl crate::flow::engine::Engine {
     /// Restoring feature `slug`'s worktrees came to `result`: back, they are
     /// set up again (what isn't in git is copied, its commands run), and its
     /// workspace opens with the tabs it had.
-    pub(crate) fn worktrees_restored(
+    pub(in crate::flow) fn worktrees_restored(
         &mut self,
         project: &str,
         slug: &str,

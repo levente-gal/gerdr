@@ -1,4 +1,5 @@
-//! The stage flow of `features::stages::code_review`: its `Engine` half, the flow daemon's (ADR 0034).
+//! The stage flow of `features::stages::code_review`: its `Engine` half,
+//! the flow daemon's (ADR 0034).
 
 use crate::feature::{Stage, viewed};
 
@@ -6,7 +7,7 @@ impl crate::flow::engine::Engine {
     /// Tick `files` of feature `slug` viewed in Code review, or untick them
     /// (`one`: toggle the one): how many were left out for changes not
     /// committed; none when refused, and why is said.
-    pub(crate) fn set_viewed(
+    pub(in crate::flow) fn set_viewed(
         &mut self,
         project: &str,
         slug: &str,
@@ -41,7 +42,7 @@ impl crate::flow::engine::Engine {
 
     /// Feature `slug`'s Code review just started a fix round with its
     /// comments: they show as that round's fixes.
-    pub(crate) fn comment_fix_round(&mut self, project: &str, slug: &str) {
+    pub(in crate::flow) fn comment_fix_round(&mut self, project: &str, slug: &str) {
         let Some(f) = self.feature_mut(project, slug) else {
             return;
         };

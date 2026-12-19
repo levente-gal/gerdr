@@ -1,4 +1,5 @@
-//! The stage flow of `features::stages::lock`: its `Engine` half, the flow daemon's (ADR 0034).
+//! The stage flow of `features::stages::lock`: its `Engine` half,
+//! the flow daemon's (ADR 0034).
 
 use crate::features::stages::lock::*;
 use crate::{
@@ -9,7 +10,7 @@ use crate::{
 impl crate::flow::engine::Engine {
     /// Reopen done `stage` of feature `slug`, the next stage's agent
     /// stopped: it starts afresh once it is reached again.
-    pub(crate) fn reopen_stage_now(&mut self, project: &str, slug: &str, stage: Stage) {
+    pub(in crate::flow) fn reopen_stage_now(&mut self, project: &str, slug: &str, stage: Stage) {
         if let Some(why) = self.stage_lock_warning(project, slug, stage) {
             return self.show_warning(why);
         }
@@ -44,7 +45,12 @@ impl crate::flow::engine::Engine {
     /// to the archive folder, first as it can fail; its agent stopped; what
     /// it recorded forgotten; what shows its file gone. The stage before it
     /// can be reopened again.
-    pub(crate) fn start_over_now(&mut self, project: &str, slug: &str, stage: Stage) -> bool {
+    pub(in crate::flow) fn start_over_now(
+        &mut self,
+        project: &str,
+        slug: &str,
+        stage: Stage,
+    ) -> bool {
         // What runs of the stage goes with it, its terminals staying.
         if stage == Stage::Verify {
             self.halt_checks(project, slug, None);

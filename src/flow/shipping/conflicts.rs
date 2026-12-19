@@ -22,7 +22,7 @@ impl crate::flow::engine::Engine {
     /// plans their resolution and changes nothing; else gerdr starts the
     /// merges and an agent resolves them. Resolving as planned takes on the
     /// plan's repositories.
-    pub(crate) fn resolve_conflicts(
+    pub(in crate::flow) fn resolve_conflicts(
         &mut self,
         project: &str,
         slug: &str,
@@ -97,7 +97,7 @@ impl crate::flow::engine::Engine {
     /// The merges for the conflicts of `begun`'s repositories started, or
     /// the plan of them is to be written: one agent takes them on in a tab.
     /// `failed`: why the rest didn't start.
-    pub(crate) fn conflicts_begun(
+    pub(in crate::flow) fn conflicts_begun(
         &mut self,
         project: &str,
         slug: &str,
@@ -246,7 +246,7 @@ impl crate::flow::engine::Engine {
 
     /// Stop the conflicts feature `slug`'s agent takes on, once asked: the
     /// merge is aborted off the thread.
-    pub(crate) fn stop_resolving(&mut self, project: &str, slug: &str) {
+    pub(in crate::flow) fn stop_resolving(&mut self, project: &str, slug: &str) {
         let Some(feature) = self.feature(project, slug).cloned() else {
             return;
         };
@@ -268,7 +268,7 @@ impl crate::flow::engine::Engine {
     /// The merges feature `slug`'s agent resolved were aborted, or weren't;
     /// those `committed` already stay, and the next read takes them back
     /// to Verify.
-    pub(crate) fn resolving_stopped(
+    pub(in crate::flow) fn resolving_stopped(
         &mut self,
         project: &str,
         slug: &str,
@@ -303,7 +303,7 @@ impl crate::flow::engine::Engine {
     /// `patch`'s: once no merge is under way any more, each committed one
     /// takes it back to Verify; an aborted one ends there. Says whether it
     /// took the code on, so the marks needn't go.
-    pub(crate) fn resolution_read(
+    pub(in crate::flow) fn resolution_read(
         &mut self,
         project: &str,
         slug: &str,

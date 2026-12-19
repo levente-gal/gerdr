@@ -7,7 +7,7 @@ use crate::features::*;
 impl crate::flow::engine::Engine {
     /// The plan of repository `repo` of feature `slug`, kept from now on, with
     /// the route it has now if it had no plan yet.
-    pub(crate) fn ship_repo_plan(
+    pub(in crate::flow) fn ship_repo_plan(
         &mut self,
         project: &str,
         slug: &str,
@@ -28,6 +28,8 @@ impl crate::flow::engine::Engine {
     }
 
     /// `job` on feature `slug` of `project` is over.
+    // Called from outside flow: features::{access, gerdr_graph},
+    // machines::{handback, lease, remote_sandbox}.
     pub(crate) fn unbusy(&mut self, project: &str, slug: &str, job: Job) {
         self.jobs.running.unbusy(project, slug, job);
         self.publish();

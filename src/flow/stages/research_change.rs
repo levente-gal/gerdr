@@ -1,4 +1,5 @@
-//! The stage flow of `features::stages::research_change`: its `Engine` half, the flow daemon's (ADR 0034).
+//! The stage flow of `features::stages::research_change`: its `Engine` half,
+//! the flow daemon's (ADR 0034).
 
 use crate::feature::{self, agents::ResearchRun};
 use crate::features::stages::research_change::*;
@@ -7,7 +8,7 @@ use serde_json::{Value, json};
 impl crate::flow::engine::Engine {
     /// Make research's `change` to feature `slug`, and save it if it
     /// changed: its answer.
-    pub(crate) fn change_research(
+    pub(in crate::flow) fn change_research(
         &mut self,
         project: &str,
         slug: &str,

@@ -7,7 +7,7 @@ use crate::feature::{self, Feature, Status, pr};
 
 impl crate::flow::engine::Engine {
     /// Keep review `feature`, just made: whether it was new.
-    pub(crate) fn create_review(&mut self, project: &str, feature: Feature) -> bool {
+    pub(in crate::flow) fn create_review(&mut self, project: &str, feature: Feature) -> bool {
         let slug = feature.slug.clone();
         if self.feature(project, &slug).is_some() {
             tracing::warn!("making review {project}/{slug}: it is there already");
@@ -26,6 +26,7 @@ impl crate::flow::engine::Engine {
 
     /// Make the pull request review's `change` to feature `slug`, and save
     /// it if it changed: its answer.
+    // Called from outside flow: features::gerdr_ship.
     pub(crate) fn change_pr(&mut self, project: &str, slug: &str, change: PrChange) -> Value {
         let Some(f) = self.feature_mut(project, slug) else {
             return Value::Null;

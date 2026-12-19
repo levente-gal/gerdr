@@ -213,7 +213,11 @@ pub(crate) fn write_evidence(feature: &Feature, data: &Path, mut evidence: Evide
 
 /// Whether Verify's checks can run on `feature` now (`running`: they run
 /// already, `checks`: how many are set); else why not.
-pub(crate) fn verify_refusal(feature: &Feature, running: bool, checks: usize) -> Result<(), String> {
+pub(crate) fn verify_refusal(
+    feature: &Feature,
+    running: bool,
+    checks: usize,
+) -> Result<(), String> {
     let title = &feature.title;
     if feature.status != Status::Open {
         return Err(format!("\u{201c}{title}\u{201d} isn't open"));
@@ -253,7 +257,12 @@ pub(crate) enum DueChecks {
 
 /// What `feature` does with its due checks (`checks` set, `running`
 /// now); `fixing`: an agent fixes it.
-pub(crate) fn due_checks(feature: &Feature, fixing: bool, running: bool, checks: usize) -> DueChecks {
+pub(crate) fn due_checks(
+    feature: &Feature,
+    fixing: bool,
+    running: bool,
+    checks: usize,
+) -> DueChecks {
     if feature.fix_round.is_some() || fixing {
         DueChecks::Wait
     } else if feature.writer.is_some() {

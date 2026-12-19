@@ -75,7 +75,7 @@ pub enum Engine {
 
 impl Engine {
     /// The program that runs it.
-    pub fn program(self) -> &'static str {
+    pub(crate) fn program(self) -> &'static str {
         match self {
             Self::Docker => "docker",
             Self::Podman | Self::PodmanCompose => "podman",
@@ -83,14 +83,14 @@ impl Engine {
     }
 
     /// Its name for the user.
-    pub fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Docker => "Docker",
             Self::Podman | Self::PodmanCompose => "Podman",
         }
     }
 
-    pub fn is_docker(&self) -> bool {
+    pub(crate) fn is_docker(&self) -> bool {
         *self == Self::Docker
     }
 }

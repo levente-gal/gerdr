@@ -1,4 +1,5 @@
-//! The stage flow of `features::stages::plan_review`: its `Engine` half, the flow daemon's (ADR 0034).
+//! The stage flow of `features::stages::plan_review`: its `Engine` half,
+//! the flow daemon's (ADR 0034).
 
 use crate::features::stages::plan_review::*;
 use crate::{
@@ -17,7 +18,7 @@ use crate::{
 
 impl crate::flow::engine::Engine {
     /// The code a plan review started from was read.
-    pub(crate) fn plan_review_baseline(
+    pub(in crate::flow) fn plan_review_baseline(
         &mut self,
         project: &str,
         slug: &str,
@@ -83,7 +84,7 @@ impl crate::flow::engine::Engine {
 
 impl crate::flow::engine::Engine {
     /// Close the reviewer parked while the final plan was written.
-    pub(crate) fn close_parked_reviewer(&mut self, project: &str, slug: &str) {
+    pub(in crate::flow) fn close_parked_reviewer(&mut self, project: &str, slug: &str) {
         let parked = self
             .feature(project, slug)
             .and_then(|f| f.plan_review.as_ref()?.reviewer.as_ref()?.pane.clone());
@@ -97,7 +98,7 @@ impl crate::flow::engine::Engine {
     /// A plan review's agent is starting: remember what the code is now, so
     /// that what it changes shows. Its prompt isn't sent yet, so nothing it
     /// does can be taken for the code it started from.
-    pub(crate) fn plan_review_starts(&mut self, project: &str, slug: &str) {
+    pub(in crate::flow) fn plan_review_starts(&mut self, project: &str, slug: &str) {
         let Some(feature) = self.feature_mut(project, slug) else {
             return;
         };
@@ -119,7 +120,7 @@ impl crate::flow::engine::Engine {
     /// Take what run `n` of feature `slug`'s Plan review left, its file at
     /// `stamp`, once its agent left the code as it was (`judge`): its
     /// suggestions are read in, or its final plan goes up for review.
-    pub(super) fn take_plan_review(
+    pub(in crate::flow) fn take_plan_review(
         &mut self,
         project: &str,
         slug: &str,
@@ -208,7 +209,7 @@ impl crate::flow::engine::Engine {
 
     /// Send the notes on the suggestions to the reviewer's chat, or to a
     /// fresh reviewer once its tab is gone.
-    pub(crate) fn ask_reviewer(&mut self, project: &str, slug: &str) {
+    pub(in crate::flow) fn ask_reviewer(&mut self, project: &str, slug: &str) {
         let Some(feature) = self.feature(project, slug).cloned() else {
             return;
         };
@@ -275,7 +276,7 @@ impl crate::flow::engine::Engine {
     /// The suggestions are decided: a fresh agent writes the final plan, or,
     /// with nothing accepted, the plan stands as it is. The reviewer's run
     /// is kept, for going back.
-    pub(crate) fn write_final_plan(&mut self, project: &str, slug: &str) {
+    pub(in crate::flow) fn write_final_plan(&mut self, project: &str, slug: &str) {
         self.drop_fix_toasts(project, slug);
         let Some(feature) = self.feature(project, slug) else {
             return;
@@ -319,7 +320,7 @@ impl crate::flow::engine::Engine {
 
     /// Skip Plan review: what the agents wrote goes, so that Build can't
     /// take a final plan nobody approved.
-    pub(crate) fn skip_plan_review_now(&mut self, project: &str, slug: &str) {
+    pub(in crate::flow) fn skip_plan_review_now(&mut self, project: &str, slug: &str) {
         let dir = store::dir(None, project, slug);
         if let Err(why) = artifacts::archive_final_plan(&dir) {
             tracing::warn!("archiving {project}/{slug}'s final plan: {why}");
@@ -341,7 +342,7 @@ impl crate::flow::engine::Engine {
 
     /// Back to the decisions: the final plan moved to the archive, its agent
     /// closed, the reviewer's run back in place.
-    pub(crate) fn change_decisions_now(&mut self, project: &str, slug: &str) {
+    pub(in crate::flow) fn change_decisions_now(&mut self, project: &str, slug: &str) {
         let writing = (self.feature(project, slug))
             .is_some_and(|f| f.plan_review.as_ref().is_some_and(|r| r.writing));
         if !writing {
@@ -382,7 +383,7 @@ impl crate::flow::engine::Engine {
     /// it answers (true for a change that answers nothing), null when it
     /// can't be made, as when they can't be changed now (`decidable`), and
     /// why is said.
-    pub(crate) fn change_plan_review(
+    pub(in crate::flow) fn change_plan_review(
         &mut self,
         project: &str,
         slug: &str,

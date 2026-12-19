@@ -1,4 +1,5 @@
-//! The stage flow of `features::stages::tell`: its `Engine` half, the flow daemon's (ADR 0034).
+//! The stage flow of `features::stages::tell`: its `Engine` half,
+//! the flow daemon's (ADR 0034).
 
 use crate::features::stages::tell::*;
 use crate::{
@@ -10,6 +11,7 @@ use crate::{
 
 impl crate::flow::engine::Engine {
     /// `told` didn't reach the agent `via`: `why` (see `Live::told_failed`).
+    // Called from outside flow: machines::work.
     pub(crate) fn told_failed(&self, told: &Told, via: Via, why: &str) {
         self.ai_work.told_failed(told, via, why);
     }
@@ -18,7 +20,7 @@ impl crate::flow::engine::Engine {
     /// It goes as it does today: a nudge straight to where the agent is; a
     /// prompt to its tab while it waits for one; anything else only once
     /// the prompt was sent.
-    pub(crate) fn tell_stage_agent(
+    pub(in crate::flow) fn tell_stage_agent(
         &mut self,
         project: &str,
         slug: &str,
@@ -35,7 +37,7 @@ impl crate::flow::engine::Engine {
     /// Send `line` to the Build agent of `feature`, for `kind`, if it is
     /// there. New fixes don't go to one that isn't the agent picked for
     /// them now: a fresh one of the pick starts instead.
-    pub(crate) fn tell_build_agent(
+    pub(in crate::flow) fn tell_build_agent(
         &mut self,
         feature: &Feature,
         kind: SendKind,

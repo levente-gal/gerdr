@@ -1,11 +1,18 @@
-//! The stage flow of `features::stages::shot_viewer`: its `Engine` half, the flow daemon's (ADR 0034).
+//! The stage flow of `features::stages::shot_viewer`: its `Engine` half,
+//! the flow daemon's (ADR 0034).
 
 use crate::features::stages::shot_viewer::*;
 
 impl crate::flow::engine::Engine {
     /// Delete screenshot `name` of criterion `id` of feature `slug`: off its
     /// failure, then its file. Whether it was on it; why not is said.
-    pub(crate) fn delete_shot(&mut self, project: &str, slug: &str, id: &str, name: &str) -> bool {
+    pub(in crate::flow) fn delete_shot(
+        &mut self,
+        project: &str,
+        slug: &str,
+        id: &str,
+        name: &str,
+    ) -> bool {
         let dropped = (self.feature_mut(project, slug))
             .is_some_and(|f| crate::feature::manual::drop_shot(&mut f.manual, id, name));
         if !dropped {

@@ -14,7 +14,7 @@ use std::time::Instant;
 impl crate::flow::engine::Engine {
     /// Feature `slug` of `project` was saved: what changed since the save
     /// before goes to its AI work. One made since gerdr started is all new.
-    pub(crate) fn ai_work_saved(&mut self, project: &str, slug: &str) {
+    pub(in crate::flow) fn ai_work_saved(&mut self, project: &str, slug: &str) {
         if !self.ai_work.is_on() {
             return;
         }
@@ -33,7 +33,7 @@ impl crate::flow::engine::Engine {
     /// Feature `slug` of `project` is closed for good, its worktrees gone:
     /// its record and its chats are kept as they are now. Nothing of its
     /// AI work goes with it.
-    pub(crate) fn ai_work_close(&self, project: &str, slug: &str) {
+    pub(in crate::flow) fn ai_work_close(&self, project: &str, slug: &str) {
         let Some(feature) = self.feature(project, slug).filter(|_| self.ai_work.is_on()) else {
             return;
         };
@@ -162,6 +162,8 @@ impl crate::flow::engine::Engine {
 
     /// Run `work` off the thread, its result sent back as a `Done`; `busy`
     /// shows in the tasks panel meanwhile.
+    // Called from outside flow: features::{gerdr_dialog, gerdr_graph, gerdr_panel,
+    // gerdr_ship, gerdr_starting}, machines::{handback, remote_sandbox}.
     pub(crate) fn feature_work(
         &mut self,
         busy: Option<Busy>,
@@ -189,7 +191,7 @@ impl crate::flow::engine::Engine {
     /// What the flow daemon does with a thread's result: the flow's own
     /// work (code checks, probes, code graphs, waits) is taken, and the
     /// project it was for answered; another's comes back.
-    pub(crate) fn daemon_done(&mut self, done: Done) -> Result<String, Box<Done>> {
+    pub(in crate::flow) fn daemon_done(&mut self, done: Done) -> Result<String, Box<Done>> {
         match done {
             Done::Checked {
                 project,

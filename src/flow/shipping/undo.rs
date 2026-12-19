@@ -10,7 +10,13 @@ use crate::{
 impl crate::flow::engine::Engine {
     /// Undo `step` of repository `repo` of feature `slug` off the thread,
     /// once asked.
-    pub(crate) fn undo_ship(&mut self, project: &str, slug: &str, repo: &str, step: ShipStep) {
+    pub(in crate::flow) fn undo_ship(
+        &mut self,
+        project: &str,
+        slug: &str,
+        repo: &str,
+        step: ShipStep,
+    ) {
         let Some(feature) = self.feature(project, slug).cloned() else {
             return;
         };
@@ -39,7 +45,7 @@ impl crate::flow::engine::Engine {
 
     /// What undoing feature `slug`'s steps came to: those undone count as
     /// never run, so its page offers them again.
-    pub(crate) fn ship_undone(
+    pub(in crate::flow) fn ship_undone(
         &mut self,
         project: &str,
         slug: &str,

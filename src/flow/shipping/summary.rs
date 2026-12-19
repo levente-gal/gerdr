@@ -19,7 +19,7 @@ impl crate::flow::engine::Engine {
     /// Ask an agent to write feature `slug`'s summary, in a tab of its
     /// workspace behind what shows. `asked`: the user pressed for it, so
     /// what stops it says so.
-    pub(crate) fn write_ship_summary(&mut self, project: &str, slug: &str, asked: bool) {
+    pub(in crate::flow) fn write_ship_summary(&mut self, project: &str, slug: &str, asked: bool) {
         let Some(feature) = self.feature(project, slug).cloned() else {
             return;
         };

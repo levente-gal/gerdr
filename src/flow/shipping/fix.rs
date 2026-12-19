@@ -9,7 +9,7 @@ impl crate::flow::engine::Engine {
     /// Have an agent fix why shipping feature `slug` stopped: plan first
     /// when `planning`, else fix at once. A hook's refusal goes to the Build
     /// agent; the rest to an agent of the feature's own.
-    pub(crate) fn fix_ship_problem(&mut self, project: &str, slug: &str, planning: bool) {
+    pub(in crate::flow) fn fix_ship_problem(&mut self, project: &str, slug: &str, planning: bool) {
         let Some(feature) = self.feature(project, slug).cloned() else {
             return;
         };

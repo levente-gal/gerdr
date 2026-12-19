@@ -40,7 +40,7 @@ impl crate::flow::engine::Engine {
 
     /// Feature `slug`'s Build agent was told something new by its fix
     /// round, or the round is over: its watch starts again.
-    pub(crate) fn forget_fix_watch(&mut self, project: &str, slug: &str) {
+    pub(in crate::flow) fn forget_fix_watch(&mut self, project: &str, slug: &str) {
         let key = build_key(project, slug);
         if (self.watching.watch(&key)).is_some_and(|w| w.agent.work() != Work::Stage) {
             self.watching.start_over(&key);
@@ -49,7 +49,7 @@ impl crate::flow::engine::Engine {
 
     /// Whether feature `slug`'s Build agent makes a round's fixes and its
     /// code wasn't read since it rested: Verify's checks wait for it.
-    pub(crate) fn fixing(&self, project: &str, slug: &str) -> bool {
+    pub(in crate::flow) fn fixing(&self, project: &str, slug: &str) -> bool {
         (self.watching.watch(&build_key(project, slug)))
             .is_some_and(|w| w.agent.work() == Work::Fixes && !w.probed)
     }
@@ -78,7 +78,12 @@ impl crate::flow::engine::Engine {
 
     /// Say what the open round of feature `slug` was asked to fix, as the
     /// stage asking says it now (see `fix_round::Trail::asked`).
-    pub(crate) fn fix_round_asked(&mut self, project: &str, slug: &str, asked: Vec<Asked>) {
+    pub(in crate::flow) fn fix_round_asked(
+        &mut self,
+        project: &str,
+        slug: &str,
+        asked: Vec<Asked>,
+    ) {
         let Some(round) = (self.feature_mut(project, slug)).and_then(|f| f.fix_round.as_mut())
         else {
             return;
@@ -88,7 +93,12 @@ impl crate::flow::engine::Engine {
 
     /// Say what the open round of feature `slug` gives back if it is
     /// dropped: what its starter took, known once that took it.
-    pub(crate) fn fix_round_gives_back(&mut self, project: &str, slug: &str, back: GiveBack) {
+    pub(in crate::flow) fn fix_round_gives_back(
+        &mut self,
+        project: &str,
+        slug: &str,
+        back: GiveBack,
+    ) {
         let Some(round) = self
             .feature_mut(project, slug)
             .and_then(|f| f.fix_round.as_mut())
@@ -208,7 +218,7 @@ impl crate::flow::engine::Engine {
 
 impl crate::flow::engine::Engine {
     /// Why feature's fix work can't go to its Build agent now. None: it can.
-    pub(crate) fn fix_round_refusal(&self, feature: &Feature) -> Option<String> {
+    pub(in crate::flow) fn fix_round_refusal(&self, feature: &Feature) -> Option<String> {
         let title = &feature.title;
         // Someone else's pull request is fixed on GitHub unless asked here.
         if let Some(pull) = feature.pulls().iter().find(|p| !p.works_here()) {
@@ -301,7 +311,7 @@ impl crate::flow::engine::Engine {
     /// Start a fix round on feature `slug` that asks for no plan: gerdr wrote
     /// `plan`, and it waits as an agent's would until `make_unplanned_fixes`.
     /// Nothing is told to the agent yet. A failure says so.
-    pub(crate) fn start_unplanned_fix_round(
+    pub(in crate::flow) fn start_unplanned_fix_round(
         &mut self,
         project: &str,
         slug: &str,
@@ -424,7 +434,7 @@ impl crate::flow::engine::Engine {
     }
 
     /// End the round of feature `slug`, giving back what it took if `back`.
-    pub(crate) fn end_fix_round(&mut self, project: &str, slug: &str, back: bool) {
+    pub(in crate::flow) fn end_fix_round(&mut self, project: &str, slug: &str, back: bool) {
         // The criteria its agent says its fixes changed: Manual test tries
         // them again.
         let changed = match back {
@@ -488,7 +498,7 @@ impl crate::flow::engine::Engine {
     }
 
     /// Drop the open round of feature `slug`, as the user asked.
-    pub(crate) fn drop_fix_plan(&mut self, project: &str, slug: &str) {
+    pub(in crate::flow) fn drop_fix_plan(&mut self, project: &str, slug: &str) {
         let Some(feature) = self.feature(project, slug) else {
             return;
         };
@@ -599,7 +609,7 @@ impl crate::flow::engine::Engine {
     /// (`fixes`): it goes on until every one is ticked in the build log,
     /// whatever it stops for on the way, and the round ends then. One that
     /// won't is the user's to settle.
-    pub(crate) fn fixes_seen(&mut self, project: &str, slug: &str, fixes: FixesSeen) {
+    pub(in crate::flow) fn fixes_seen(&mut self, project: &str, slug: &str, fixes: FixesSeen) {
         let Some(feature) = self.feature(project, slug).cloned() else {
             return;
         };
@@ -744,7 +754,7 @@ impl crate::flow::engine::Engine {
     /// fresh one (`fresh`, or that one can't be told): what it is to make
     /// is the group's fixes not ticked yet. Whether it went; if not it said
     /// why and changed nothing.
-    pub(crate) fn send_group(&mut self, feature: &Feature, g: usize, fresh: bool) -> bool {
+    fn send_group(&mut self, feature: &Feature, g: usize, fresh: bool) -> bool {
         let (project, slug) = (feature.project.as_str(), feature.slug.as_str());
         let title = &feature.title;
         let Some(round) = feature.fix_round.as_ref() else {
@@ -835,7 +845,7 @@ impl crate::flow::engine::Engine {
 impl crate::flow::engine::Engine {
     /// Tell the round's own Build agent of feature `slug` to write its plan,
     /// or start a fresh one on it: a new round always does.
-    pub(crate) fn ask_fix_plan(&mut self, project: &str, slug: &str) {
+    pub(in crate::flow) fn ask_fix_plan(&mut self, project: &str, slug: &str) {
         let Some(feature) = self.feature(project, slug).cloned() else {
             return;
         };
@@ -910,7 +920,12 @@ impl crate::flow::engine::Engine {
     }
 
     /// Send the plan of feature `slug` back with the user's `comments`.
-    pub(crate) fn fix_plan_send_back(&mut self, project: &str, slug: &str, comments: String) {
+    pub(in crate::flow) fn fix_plan_send_back(
+        &mut self,
+        project: &str,
+        slug: &str,
+        comments: String,
+    ) {
         let Some(feature) = self.feature(project, slug).cloned() else {
             return;
         };
@@ -999,7 +1014,7 @@ impl crate::flow::engine::Engine {
     /// fixes of its plan: the log says `why` and which of them got them.
     /// `fresh`: a fresh one, as the user picked (`ask_fixes_agent`).
     /// Whether it went; if not it said why and changed nothing.
-    pub(crate) fn send_fixes(&mut self, project: &str, slug: &str, why: &str, fresh: bool) -> bool {
+    fn send_fixes(&mut self, project: &str, slug: &str, why: &str, fresh: bool) -> bool {
         let Some(feature) = self.feature(project, slug).cloned() else {
             return false;
         };
@@ -1138,7 +1153,7 @@ impl crate::flow::engine::Engine {
 
     /// Start a fix round on feature `slug`, of `what` in the file `input`;
     /// its refusal was looked at (`fix_round_refusal`). A failure says so.
-    pub(crate) fn start_fix_round(
+    pub(in crate::flow) fn start_fix_round(
         &mut self,
         project: &str,
         slug: &str,
@@ -1163,7 +1178,7 @@ impl crate::flow::engine::Engine {
     /// fresh Build agent (`Some(true)`), as set (`Some(false)`), or as set
     /// once the user is asked when the agent's context is full (`None`,
     /// `ask_fixes_agent`). Whether they went; asking, they didn't yet.
-    pub(crate) fn fixes_go(
+    pub(in crate::flow) fn fixes_go(
         &mut self,
         project: &str,
         slug: &str,
@@ -1268,7 +1283,7 @@ impl crate::flow::engine::Engine {
     /// Send the plan of feature `slug`'s round back for the Verify failures
     /// that came after it was asked for, once the agent rests with it: they
     /// go in the round's input too. Whether it did.
-    pub(crate) fn send_late_verify_failures(&mut self, project: &str, slug: &str) -> bool {
+    pub(in crate::flow) fn send_late_verify_failures(&mut self, project: &str, slug: &str) -> bool {
         let Some(feature) = self.feature(project, slug).cloned() else {
             return false;
         };
@@ -1299,7 +1314,7 @@ impl crate::flow::engine::Engine {
     }
 
     /// Read the plan at `path`, new with stamp `at`: up for review if good.
-    pub(crate) fn fix_plan_read(
+    fn fix_plan_read(
         &mut self,
         feature: &Feature,
         path: &Path,
@@ -1362,13 +1377,13 @@ impl crate::flow::engine::Engine {
     /// The user approved the plan of feature `slug`, or asks for the fixes
     /// of its last round again: the round's own agent makes them, or a fresh
     /// one. Whether it went; a refusal says why and changes nothing.
-    pub(crate) fn make_fixes(&mut self, project: &str, slug: &str) -> bool {
+    pub(in crate::flow) fn make_fixes(&mut self, project: &str, slug: &str) -> bool {
         self.fixes_go(project, slug, Go::Approved, None)
     }
 
     /// The same for a round with no plan to approve, the one gerdr wrote
     /// waiting (`start_unplanned_fix_round`).
-    pub(crate) fn make_unplanned_fixes(&mut self, project: &str, slug: &str) -> bool {
+    pub(in crate::flow) fn make_unplanned_fixes(&mut self, project: &str, slug: &str) -> bool {
         // Its round just started, and asked then (`ask_fix_agent`).
         self.fixes_go(project, slug, Go::Unplanned, Some(false))
     }
@@ -1377,7 +1392,12 @@ impl crate::flow::engine::Engine {
     /// Continue: what the agent wrote in as milestones goes as that round,
     /// its ticks as they are. `asked`: the user said so, and is asked if its
     /// context is full; else it goes as set.
-    pub(crate) fn continue_fixes(&mut self, project: &str, slug: &str, asked: bool) -> bool {
+    pub(in crate::flow) fn continue_fixes(
+        &mut self,
+        project: &str,
+        slug: &str,
+        asked: bool,
+    ) -> bool {
         let fresh = (!asked).then_some(false);
         self.fixes_go(project, slug, Go::Continue, fresh)
     }
@@ -1465,7 +1485,7 @@ impl crate::flow::engine::Engine {
     /// Before the round the user started (`again`) goes to an agent: when
     /// the open Build agent's context says the other pick may be better
     /// (`fix_round::agent_hint`), ask which one takes it. Whether it asked.
-    pub(crate) fn ask_fix_agent(&mut self, feature: &Feature, again: FixStart) -> bool {
+    pub(in crate::flow) fn ask_fix_agent(&mut self, feature: &Feature, again: FixStart) -> bool {
         let key = (feature.project.clone(), feature.slug.clone());
         if self.jobs.build.fix_agent_picked.remove(&key) {
             return false;
@@ -1523,7 +1543,7 @@ impl crate::flow::engine::Engine {
 impl crate::flow::engine::Engine {
     /// Look at the open fix rounds of `project` at `now`: those of features
     /// closed, or left before their fixes, end; the rest are watched.
-    pub(crate) fn fix_rounds_tick(&mut self, project: &str, now: Instant) {
+    pub(in crate::flow) fn fix_rounds_tick(&mut self, project: &str, now: Instant) {
         let Some(all) = self.view.features.all.get(project) else {
             return;
         };
@@ -1557,7 +1577,13 @@ impl crate::flow::engine::Engine {
 
     /// What the agent told to compact before feature `slug`'s round came to
     /// (`next`); `to_fix`: it makes the fixes next, with no plan.
-    pub(crate) fn compact_seen(&mut self, project: &str, slug: &str, next: Compact, to_fix: bool) {
+    pub(in crate::flow) fn compact_seen(
+        &mut self,
+        project: &str,
+        slug: &str,
+        next: Compact,
+        to_fix: bool,
+    ) {
         match next {
             Compact::Wait | Compact::Worked => {}
             Compact::Go if !to_fix => self.ask_fix_plan(project, slug),
@@ -1572,7 +1598,7 @@ impl crate::flow::engine::Engine {
 
     /// What the agent writing feature `slug`'s fix plan came to (`next`),
     /// the plan written at `at`, refused when it was at `refused`.
-    pub(crate) fn fix_plan_seen(
+    pub(in crate::flow) fn fix_plan_seen(
         &mut self,
         project: &str,
         slug: &str,
@@ -1624,7 +1650,13 @@ impl crate::flow::engine::Engine {
     /// Feature `slug`'s round was looked at, its Build run's tab there when
     /// it was (`live`): gone for good, the run forgets it, so Build's card and
     /// its buttons see it gone too: the stage watch leaves it to the round.
-    pub(crate) fn fix_agent_gone(&mut self, project: &str, slug: &str, live: bool, now: Instant) {
+    pub(in crate::flow) fn fix_agent_gone(
+        &mut self,
+        project: &str,
+        slug: &str,
+        live: bool,
+        now: Instant,
+    ) {
         let gone = (self.watching.watch(&build_key(project, slug)))
             .is_some_and(|w| w.agent.work() != Work::Stage && w.agent.gone(now));
         if gone && live {
@@ -1633,17 +1665,17 @@ impl crate::flow::engine::Engine {
     }
 
     /// Plan fixes for feature `slug`'s failed Verify run.
-    pub(crate) fn plan_verify_fixes(&mut self, project: &str, slug: &str) {
+    pub(in crate::flow) fn plan_verify_fixes(&mut self, project: &str, slug: &str) {
         self.verify_fixes_go(project, slug, false);
     }
 
     /// Make the fixes of feature `slug`'s failed Verify run with no plan:
     /// nothing in them is the user's, so gerdr writes it.
-    pub(crate) fn make_verify_fixes(&mut self, project: &str, slug: &str) {
+    pub(in crate::flow) fn make_verify_fixes(&mut self, project: &str, slug: &str) {
         self.verify_fixes_go(project, slug, true);
     }
 
-    pub(crate) fn verify_fixes_go(&mut self, project: &str, slug: &str, unplanned: bool) {
+    pub(in crate::flow) fn verify_fixes_go(&mut self, project: &str, slug: &str, unplanned: bool) {
         let Some(feature) = self.feature(project, slug) else {
             return;
         };
@@ -1663,7 +1695,7 @@ impl crate::flow::engine::Engine {
     /// user can approve it (`late_verify_failures`). The fixes themselves wait
     /// for the checks to end. Nothing starts where a round couldn't, quietly:
     /// the user wasn't asking.
-    pub(crate) fn plan_verify_fixes_early(&mut self, project: &str, slug: &str) {
+    pub(in crate::flow) fn plan_verify_fixes_early(&mut self, project: &str, slug: &str) {
         let Some(feature) = self.feature(project, slug) else {
             return;
         };

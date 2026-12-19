@@ -1307,7 +1307,7 @@ impl crate::flow::engine::Engine {
     }
 
     /// The script taking what `feature` left off machine `id`.
-    pub(crate) fn forget_script(&self, id: &str, feature: &Feature) -> Option<String> {
+    fn forget_script(&self, id: &str, feature: &Feature) -> Option<String> {
         self.machines.forget_script(&self.projects, id, feature)
     }
 
@@ -1602,7 +1602,7 @@ impl crate::flow::engine::Engine {
 
     /// What came of starting a run's agent on machine `id`. One no longer the
     /// stage's, started meanwhile, has no place to be: its pane goes.
-    pub(crate) fn machine_started(
+    fn machine_started(
         &mut self,
         id: &str,
         (project, slug, stage): (&str, &str, Stage),
