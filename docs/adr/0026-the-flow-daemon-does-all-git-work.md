@@ -20,7 +20,7 @@ The flow daemon does all git work for every client, desktop and web.
 - Each client keeps its own panel state: tree cursor, checked files, the commit message being typed, the open detail tab or sheet. The `Panel` model stays the client's.
 - A client with no daemon gets no git: the desktop raises "Flow not running" with Restart (not while one is starting). A link lost mid-work fails what it was doing ("the flow daemon stopped") and frees the reads waiting on it. There is no direct-git fallback.
 - Diff edits (`diff_edit.rs`) are file writes, not git, and stay the desktop's.
-- The CI/PR card is read with `gh` in the daemon too (`Work::Ci`, told `RepoEvent::Ci`). The desktop still says when: its timer, every 20 s while something runs, else every 90 s, and when its repositories change. It keeps what was read, tells what finished and puts the failed reads in its own problems.
+- (Superseded by ADR 0033: the daemon also says when, and keeps what was read.) The CI/PR card is read with `gh` in the daemon too (`Work::Ci`, told `RepoEvent::Ci`). The desktop still says when: its timer, every 20 s while something runs, else every 90 s, and when its repositories change. It keeps what was read, tells what finished and puts the failed reads in its own problems.
 - The review comments of the repositories panel (`reviews/<project>.json`) and of worktrees' diffs (`reviews/worktrees.json`) are kept by the daemon: a client reads and keeps them with `Request::Review` (`review::Ask`), answered with the review. A review that couldn't be read isn't saved over: before the next save it is read again and the comments written since are added. The comments of a feature's own reviews were already the flow's.
 
 ## Why

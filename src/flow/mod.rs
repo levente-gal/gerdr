@@ -44,7 +44,7 @@ use engine::{Alone, Audience};
 
 /// What a desktop and the daemon must both speak; a daemon of another is
 /// told to quit.
-pub const PROTOCOL: u32 = 23;
+pub const PROTOCOL: u32 = 24;
 
 /// The command line option that runs the daemon.
 pub const COMMAND: &str = "--flow";
@@ -86,6 +86,18 @@ pub enum Request {
     /// This connection hears the changes of `projects` from now on.
     Subscribe {
         projects: Vec<String>,
+    },
+    /// This connection shows `projects` now, in place of what it said
+    /// before (its shown projects): their GitHub state is read every
+    /// `github::state::EVERY` (ADR 0033), and sent to it at once. Not
+    /// answered.
+    Showing {
+        projects: Vec<String>,
+    },
+    /// Read project `project`'s GitHub state now (a GitHub round): what
+    /// comes of it goes to every client showing it. Not answered.
+    RefreshGithub {
+        project: String,
     },
     /// Have the flow do `act` to feature `slug` of `project`.
     Command {
@@ -777,6 +789,14 @@ pub enum Reply {
         project: String,
         slug: String,
         probe: Box<crate::feature::ship::Probe>,
+    },
+    /// Project `project`'s GitHub state, whole (ADR 0033): sent to every
+    /// client showing it when a round changed it, and to a client as it
+    /// starts watching it.
+    Github {
+        project: String,
+        version: Version,
+        state: Box<crate::github::state::GithubState>,
     },
 }
 
@@ -2649,6 +2669,8 @@ fn connection(id: u64, stream: Stream, state: &Mutex<Daemon>, path: &Path) {
                         }
                         continue;
                     }
+                    // Wave 1 (daemon): GitHub rounds.
+                    Request::Showing { .. } | Request::RefreshGithub { .. } => continue,
                     Request::Quit
                     | Request::Git { .. }
                     | Request::DiffOf { .. }

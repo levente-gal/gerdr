@@ -177,7 +177,7 @@ impl TicketRepo {
 }
 
 /// What a round of reading the issues came to.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct IssuesRead {
     /// Per repository, by `ci::key(host, slug)`: its issues, or why they
     /// couldn't be read.
