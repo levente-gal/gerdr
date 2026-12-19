@@ -197,6 +197,12 @@ pub enum Push {
     },
     /// Project `.0`'s file was saved or removed, by any client.
     Project(String),
+    /// Project `project`'s GitHub state, whole (ADR 0033).
+    Github {
+        project: String,
+        version: super::Version,
+        state: Box<crate::github::state::GithubState>,
+    },
     /// The daemon went away from subscription `.0`.
     Lost(u64),
 }
@@ -278,6 +284,10 @@ pub struct Client {
     starting: bool,
     /// While it isn't running, it is looked for (`flow_rejoin`).
     rejoining: bool,
+    /// The projects this desktop shows (`flow_showing`), and whether the
+    /// subscription was told them.
+    showing: Vec<String>,
+    showing_told: bool,
 }
 
 impl Client {
@@ -547,6 +557,20 @@ fn subscribe(
                         }
                         Ok(Reply::Project { project }) => {
                             if tx.send(Push::Project(project)).is_err() {
+                                return;
+                            }
+                        }
+                        Ok(Reply::Github {
+                            project,
+                            version,
+                            state,
+                        }) => {
+                            let github = Push::Github {
+                                project,
+                                version,
+                                state,
+                            };
+                            if tx.send(github).is_err() {
                                 return;
                             }
                         }

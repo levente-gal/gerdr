@@ -1186,14 +1186,14 @@ impl Gerdr {
     fn repos_event(&mut self, event: RepoEvent) {
         if matches!(event, RepoEvent::Lost) {
             self.git.pending = false;
-            self.ci.pending = false;
         }
         let Some(event) = host::event(self, event) else {
             return;
         };
         match event {
             RepoEvent::Status { asked, git } => self.git_read(asked, git),
-            RepoEvent::Ci(read) => self.ci_done(read),
+            // The desktop asks no CI: it is the GitHub state's (ADR 0033).
+            RepoEvent::Ci(_) => {}
             RepoEvent::Worktree(done) => self.worktree_work_done(*done),
             RepoEvent::IdentityGuess { serial, guess } => self.repos.identity_guess(serial, guess),
             RepoEvent::IdentitySaved { serial, result } => self.identity_saved(serial, result),
