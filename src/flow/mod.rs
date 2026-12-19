@@ -18,6 +18,7 @@ pub(crate) mod agent_pane;
 pub mod button;
 pub mod client;
 pub mod engine;
+pub(crate) mod github;
 mod lines;
 mod live;
 pub(crate) mod outcome;
@@ -515,7 +516,8 @@ pub enum Act {
     },
     /// Move the review's worktrees to the heads GitHub has now.
     UpdatePrHead,
-    /// Read the pull requests under review now. Sent with no slug.
+    /// Read the pull requests under review now: a GitHub round of the
+    /// project. Sent with no slug.
     ReadPrReviews,
     /// Review pull requests `picks` as one new feature, of the repositories
     /// of `root` and linked projects `links`, titled `title` (empty: after
@@ -605,8 +607,9 @@ pub enum Act {
     Review {
         change: crate::features::stages::review::ReviewChange,
     },
-    /// Read the feature's code and files again (`probe_feature`); `prs`
-    /// and `fetch` ask GitHub and origin now, not when next due.
+    /// Read the feature's code and files again (`probe_feature`); `fetch`
+    /// asks origin now, not when next due, and `prs` has a GitHub round of
+    /// its project read its pull requests (ADR 0033).
     Probe {
         prs: bool,
         fetch: bool,
@@ -867,6 +870,9 @@ struct Subscriber {
     projects: BTreeSet<String>,
     /// What it last told of the panes of the project it shows.
     facts: Option<engine::PaneFacts>,
+    /// The projects it shows (`Request::Showing`): their GitHub state is
+    /// read and sent to it (ADR 0033).
+    shown: BTreeSet<String>,
     /// It was sent `State::mirror` as it is now.
     mirrored: bool,
     /// A web client is never asked to do what the flow says (`Said`), only
@@ -1202,6 +1208,7 @@ impl State {
                     out,
                     projects,
                     facts: None,
+                    shown: BTreeSet::new(),
                     mirrored: false,
                     kind: ClientKind::Desktop,
                 });
@@ -1288,6 +1295,7 @@ fn serve(path: &Path) -> std::io::Result<()> {
         idle_since: None,
         lines: None,
         live: Default::default(),
+        rounds: Default::default(),
     }));
     let typed = state.clone();
     let lines = lines::start(move |went| {
@@ -1357,6 +1365,8 @@ pub(crate) struct Daemon {
     /// What its chat holds for a web client while no desktop runs a
     /// project: the agents' asks, side questions, replies held.
     live: live::Live,
+    /// When each project's GitHub state is read (ADR 0033).
+    rounds: github::Rounds,
 }
 
 /// How long the daemon runs with nothing to do before it ends.
@@ -1486,7 +1496,6 @@ impl Daemon {
         // What runs on other machines comes back, and starts not answered end.
         self.engine.machine_pulls_tick();
         self.engine.starts_overdue_tick();
-        self.engine.pr_watch_tick();
         self.said_anywhere();
         let projects: Vec<String> = self.state.held.keys().cloned().collect();
         // One clock for every watch of the tick.
@@ -1523,6 +1532,7 @@ impl Daemon {
         }
         self.live_tick();
         self.runs_tick();
+        self.github_tick();
         self.said_anywhere();
         self.mirror();
         self.end_if_idle();
@@ -2387,6 +2397,10 @@ fn jobs_done(
         let Event::Msg(done) = event else { return };
         let Ok(mut daemon) = taken.lock() else { return };
         daemon.sync();
+        let done = match done {
+            crate::features::Done::Github(round) => return daemon.github_done(*round),
+            done => done,
+        };
         let probed = match &done {
             crate::features::Done::Probed { project, slug, .. } => {
                 Some((project.clone(), slug.clone()))
@@ -2669,8 +2683,14 @@ fn connection(id: u64, stream: Stream, state: &Mutex<Daemon>, path: &Path) {
                         }
                         continue;
                     }
-                    // Wave 1 (daemon): GitHub rounds.
-                    Request::Showing { .. } | Request::RefreshGithub { .. } => continue,
+                    Request::Showing { projects } => {
+                        daemon.showing(id, projects);
+                        continue;
+                    }
+                    Request::RefreshGithub { project } => {
+                        daemon.rounds.ask(&project, false, Instant::now());
+                        continue;
+                    }
                     Request::Quit
                     | Request::Git { .. }
                     | Request::DiffOf { .. }
@@ -2765,6 +2785,7 @@ impl Daemon {
             idle_since: None,
             lines: None,
             live: Default::default(),
+            rounds: Default::default(),
         };
         let (here, there) = Stream::pair().unwrap();
         daemon.state.subscribe(1, &here, Vec::new());
@@ -2928,6 +2949,7 @@ mod tests {
             idle_since: None,
             lines: None,
             live: Default::default(),
+            rounds: Default::default(),
         };
         let (a, a_read) = Stream::pair().unwrap();
         daemon.state.subscribe(1, &a, vec!["p".into()]);
@@ -2982,6 +3004,7 @@ mod tests {
             idle_since: None,
             lines: None,
             live: Default::default(),
+            rounds: Default::default(),
         };
         let Reply::Accepted { .. } = daemon.state.put(feature("p", "a"), None) else {
             panic!("new feature refused");
@@ -3033,6 +3056,7 @@ mod tests {
             idle_since: None,
             lines: None,
             live: Default::default(),
+            rounds: Default::default(),
         };
         let mut f = feature("p", "a");
         f.fresh_fixes = false;
@@ -3310,6 +3334,7 @@ mod tests {
             idle_since: None,
             lines: None,
             live: Default::default(),
+            rounds: Default::default(),
         };
         // Asked first: moved out of the project file.
         let Reply::Settings {
@@ -3362,6 +3387,7 @@ mod tests {
             idle_since: None,
             lines: None,
             live: Default::default(),
+            rounds: Default::default(),
         };
         let mut project = crate::projects::Project::new("p".into(), "p".into());
         project.after_stop = "make down".into();
@@ -3440,6 +3466,7 @@ mod tests {
             idle_since: None,
             lines: None,
             live: Default::default(),
+            rounds: Default::default(),
         };
         let project = crate::projects::Project::new("p".into(), "p".into());
         daemon.engine.projects.projects.push(project.clone());
@@ -3478,6 +3505,7 @@ mod tests {
             idle_since: None,
             lines: None,
             live: Default::default(),
+            rounds: Default::default(),
         };
         let mut project = crate::projects::Project::new("p".into(), "P".into());
         project
@@ -3533,6 +3561,7 @@ mod tests {
             idle_since: None,
             lines: None,
             live: Default::default(),
+            rounds: Default::default(),
         };
         let Reply::Accepted { version } = daemon.state.put(feature("p", "a"), None) else {
             panic!("new feature refused");
@@ -3565,6 +3594,7 @@ mod tests {
             idle_since: None,
             lines: None,
             live: Default::default(),
+            rounds: Default::default(),
         };
         let retro = Feature {
             retro_into: Some("b".into()),
@@ -3662,6 +3692,7 @@ mod tests {
             idle_since: None,
             lines: None,
             live: Default::default(),
+            rounds: Default::default(),
         };
         let jobs =
             crate::machines::work::fake::machine(&mut daemon.engine.machines, "m", "box", &[]);
@@ -3694,6 +3725,7 @@ mod tests {
             idle_since: None,
             lines: None,
             live: Default::default(),
+            rounds: Default::default(),
         };
         daemon
             .engine
@@ -3772,6 +3804,7 @@ mod tests {
             idle_since: None,
             lines: None,
             live: Default::default(),
+            rounds: Default::default(),
         };
         daemon
             .engine
@@ -3899,6 +3932,7 @@ mod tests {
             idle_since: None,
             lines: None,
             live: Default::default(),
+            rounds: Default::default(),
         };
         daemon
             .engine
@@ -3974,6 +4008,7 @@ mod tests {
             idle_since: None,
             lines: None,
             live: Default::default(),
+            rounds: Default::default(),
         };
         let (web, web_read) = Stream::pair().unwrap();
         daemon.state.subscribe(1, &web, vec!["p".into()]);
@@ -4086,6 +4121,7 @@ mod tests {
             idle_since: None,
             lines: None,
             live: Default::default(),
+            rounds: Default::default(),
         };
         daemon
             .engine
@@ -4139,6 +4175,7 @@ mod tests {
             idle_since: None,
             lines: None,
             live: Default::default(),
+            rounds: Default::default(),
         };
         let all = &mut daemon.engine.view.features.all;
         all.insert(
@@ -4210,6 +4247,7 @@ mod tests {
             idle_since: None,
             lines: None,
             live: Default::default(),
+            rounds: Default::default(),
         };
         daemon
             .engine

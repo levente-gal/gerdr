@@ -236,7 +236,7 @@ fn a_finished_features_probe_is_for_its_tab_and_what_it_ships_more() {
 }
 
 #[test]
-fn a_probe_from_the_daemon_crosses_the_wire_and_keeps_what_it_did_not_read() {
+fn a_probe_from_the_daemon_crosses_the_wire_and_shows_the_github_state() {
     let mut features = Features::default();
     let read = Probe {
         prs: Some(BTreeMap::new()),
@@ -251,8 +251,18 @@ fn a_probe_from_the_daemon_crosses_the_wire_and_keeps_what_it_did_not_read() {
         features.probes[&key()].last.as_ref().unwrap().prs,
         Some(BTreeMap::new())
     );
-    // Asked now: the next probe reads them again.
-    features.probes.get_mut(&key()).unwrap().prs_at = Some(std::time::Instant::now());
-    features.due_now(&key(), true, false);
-    assert!(features.probes[&key()].prs_at.is_none());
+    // The project's GitHub state has them now (ADR 0033).
+    let (project, slug) = key();
+    let read = crate::github::state::FeatureGithub {
+        prs: BTreeMap::from([("api".to_owned(), Err("gone".to_owned()))]),
+        ..Default::default()
+    };
+    let state = BTreeMap::from([(slug, read.clone())]);
+    features.took_github(&project, Some(&state));
+    assert_eq!(
+        features.probes[&key()].last.as_ref().unwrap().prs,
+        Some(read.prs)
+    );
+    features.took_github(&project, None);
+    assert_eq!(features.probes[&key()].last.as_ref().unwrap().prs, None);
 }

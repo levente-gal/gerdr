@@ -437,6 +437,16 @@ impl Gerdr {
                     message,
                 } => self.keep_squash_draft(&project, &slug, "", message),
                 super::super::engine::Effect::RefreshGit => self.refresh_git(),
+                super::super::engine::Effect::CiDone {
+                    summary,
+                    body,
+                    link,
+                } => {
+                    let key = crate::agents::AgentKey::Ci(link).to_string();
+                    if let Some(notifier) = self.notices.notifier.as_mut() {
+                        notifier.send(&key, &summary, &body);
+                    }
+                }
                 super::super::engine::Effect::SelectRepo { project, slug, key } => {
                     let features = &self.view.features;
                     (self.ui.overlays.feature_tab).select_repo(features, &project, &slug, &key);

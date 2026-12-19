@@ -248,6 +248,13 @@ pub enum Effect {
     },
     /// Ship's git work ended: the repositories' marks are read again.
     RefreshGit,
+    /// CI that ran finished, as a GitHub round found (ADR 0033): every
+    /// desktop says so in a notification titled `summary`, opening `link`.
+    CiDone {
+        summary: String,
+        body: String,
+        link: String,
+    },
     /// The feature tab of feature `slug` picks repository `key`.
     SelectRepo {
         project: String,
@@ -411,6 +418,7 @@ impl Effect {
             | Self::StartingRenamed { .. }
             | Self::StartingMade { .. }
             | Self::RefreshGit
+            | Self::CiDone { .. }
             | Self::ReviewRetitled { .. }
             | Self::Doc { done: false, .. }
             | Self::CodeComments { .. } => Audience::EveryDesktop,
@@ -508,6 +516,7 @@ impl Effect {
             | Self::RemoveFeature { .. }
             | Self::SquashDraft { .. }
             | Self::RefreshGit
+            | Self::CiDone { .. }
             | Self::SelectRepo { .. }
             | Self::OpenReview { .. }
             | Self::DropRepos { .. }
@@ -1342,7 +1351,9 @@ impl Engine {
                 picks,
                 title,
             } => self.change_pulls(p.to_owned(), s.to_owned(), *root, links, picks, title),
-            Act::ReadPrReviews => self.refresh_pr_reviews(),
+            Act::ReadPrReviews => {
+                self.jobs.github_asked.insert(p.to_owned());
+            }
             Act::SandboxRun {
                 run,
                 by_agent: true,
@@ -1394,7 +1405,13 @@ impl Engine {
             }
             Act::RetroFiled { filing, filed } => self.retro_filed(p, s, filing, filed),
             Act::Probe { prs, fetch } => {
-                (self.view.features).due_now(&(p.to_owned(), s.to_owned()), prs, fetch);
+                if fetch {
+                    (self.view.features).fetch_now(&(p.to_owned(), s.to_owned()));
+                }
+                // Its pull requests are its project's GitHub state's (ADR 0033).
+                if prs {
+                    self.jobs.github_asked.insert(p.to_owned());
+                }
                 self.probe_feature(p, s);
             }
         }
@@ -2920,6 +2937,16 @@ mod tests {
                 None,
             ),
             (Effect::RefreshGit, "every", "", None),
+            (
+                Effect::CiDone {
+                    summary: "CI passed: main".into(),
+                    body: "o/r".into(),
+                    link: "l".into(),
+                },
+                "every",
+                "",
+                None,
+            ),
             (
                 Effect::SelectRepo {
                     project: p(),

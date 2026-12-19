@@ -347,7 +347,7 @@ impl crate::flow::engine::Engine {
             tracing::warn!("keeping {}: {err}", body.display());
         }
         self.probe_feature(project, slug);
-        self.refresh_pr_reviews();
+        self.jobs.github_asked.insert(project.to_owned());
     }
 
     /// One pull request's review went (`done`): mark what went as posted and

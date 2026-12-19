@@ -140,15 +140,26 @@ impl Features {
         probed.last = Some(probe);
     }
 
-    /// The next probe of `key` asks GitHub for its pull requests (`prs`)
-    /// and fetches its bases (`fetch`) now, not when next due.
-    pub(crate) fn due_now(&mut self, key: &(String, String), prs: bool, fetch: bool) {
-        let probed = self.probes.entry(key.clone()).or_default();
-        if prs {
-            probed.prs_at = None;
-        }
-        if fetch {
-            probed.fetch_at = None;
+    /// The next probe of `key` fetches its bases now, not when next due.
+    pub(crate) fn fetch_now(&mut self, key: &(String, String)) {
+        self.probes.entry(key.clone()).or_default().fetch_at = None;
+    }
+
+    /// Project `project`'s GitHub state came, its features' part `read`
+    /// (ADR 0033): their last probes show their pull requests and base CI
+    /// as it has them, for what reads them there.
+    pub(crate) fn took_github(
+        &mut self,
+        project: &str,
+        read: Option<&BTreeMap<String, crate::github::state::FeatureGithub>>,
+    ) {
+        for ((p, slug), probed) in &mut self.probes {
+            let Some(last) = probed.last.as_mut().filter(|_| p == project) else {
+                continue;
+            };
+            let of = read.and_then(|read| read.get(slug));
+            last.prs = of.map(|f| f.prs.clone());
+            last.base_ci = of.map(|f| f.base_ci.clone());
         }
     }
 

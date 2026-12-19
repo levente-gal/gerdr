@@ -239,6 +239,21 @@ pub fn read_all(
     linear: Option<config::Linear>,
     home: Option<PathBuf>,
 ) -> IssuesRead {
+    let (read, told) = read_told(github, tickets, linear, home);
+    for (source, problems) in told {
+        problems::set(source, problems);
+    }
+    read
+}
+
+/// `read_all`, its problems given back by source rather than set: the
+/// flow daemon puts them in a project's GitHub state (ADR 0033).
+pub fn read_told(
+    github: Vec<GhRepo>,
+    tickets: Vec<TicketRepo>,
+    linear: Option<config::Linear>,
+    home: Option<PathBuf>,
+) -> (IssuesRead, Vec<(&'static str, Vec<String>)>) {
     std::thread::scope(|scope| {
         let ready = scope.spawn(|| read_ready(home.as_deref(), linear.as_ref()));
         let due = scope.spawn(|| {
@@ -291,10 +306,6 @@ pub fn read_all(
         };
         // Two ticket repositories of one board say the same.
         board_problems.dedup();
-        problems::set(TICKET_PROBLEMS, ticket_problems);
-        problems::set(BOARD_PROBLEMS, board_problems);
-        problems::set(GITHUB_PROBLEMS, github_problems);
-        problems::set(LINEAR_PROBLEMS, linear_problems);
         let ready = ready
             .join()
             .unwrap_or_else(|_| Some(Err("reading panicked".to_owned())));
@@ -308,14 +319,21 @@ pub fn read_all(
             ));
             None
         });
-        problems::set(TEAM_PROBLEMS, team_problems);
-        IssuesRead {
+        let told = vec![
+            (TICKET_PROBLEMS, ticket_problems),
+            (BOARD_PROBLEMS, board_problems),
+            (GITHUB_PROBLEMS, github_problems),
+            (LINEAR_PROBLEMS, linear_problems),
+            (TEAM_PROBLEMS, team_problems),
+        ];
+        let read = IssuesRead {
             github,
             tickets,
             linear,
             ready,
             due,
-        }
+        };
+        (read, told)
     })
 }
 

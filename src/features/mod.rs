@@ -398,8 +398,9 @@ pub struct FeatureJobs {
     pub(crate) start_files: Option<start_files::StartFiles>,
     /// The starts as their files have them.
     pub(crate) starts_kept: BTreeMap<(String, String), starting::Starting>,
-    /// When the pull requests under review were last read (`pr_watch_tick`).
-    pub(crate) prs_read_at: Option<Instant>,
+    /// The projects whose GitHub state the flow wants read now: the
+    /// daemon starts a GitHub round of each (ADR 0033).
+    pub(crate) github_asked: BTreeSet<String>,
 }
 
 /// What the daemon's flow has under way, for the desktops to show
@@ -555,18 +556,12 @@ pub(crate) struct Probed {
     again: bool,
     /// The reading error last logged: a new one only goes to the log.
     logged: Option<String>,
-    /// When its pull requests were last asked of GitHub (`ship::read_prs`).
-    prs_at: Option<Instant>,
     /// When its bases were last fetched from origin (`ship::read_bases`).
     fetch_at: Option<Instant>,
 }
 
 /// How often a feature's bases are fetched from origin while its page shows.
 const FETCH_EVERY: Duration = Duration::from_secs(300);
-
-/// How often a feature's pull requests are asked of GitHub while its page
-/// shows.
-const PRS_EVERY: Duration = Duration::from_secs(60);
 
 /// What the Ship sheet asked to do.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -661,10 +656,8 @@ pub(crate) enum Done {
         slug: String,
         all: bool,
     },
-    /// How the pull requests under review stand on GitHub (see `pr_watch`).
-    PrRead {
-        reads: Vec<(String, String, String, Result<feature::pr::Remote, String>)>,
-    },
+    /// A GitHub round of a project read what it reads (ADR 0033).
+    Github(Box<crate::flow::github::Round>),
     /// A pull request's review was submitted to GitHub, or not.
     ReviewPosted {
         project: String,

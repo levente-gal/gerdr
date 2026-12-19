@@ -1,6 +1,6 @@
-//! Watching the pull requests under review (see `feature::pr`): every
-//! `INTERVAL`, off the event loop, gh says how each open review's pull
-//! request stands on GitHub, for every project. What changed is kept in
+//! Watching the pull requests under review (see `feature::pr`): each
+//! GitHub round of a project (ADR 0033, `flow::github`) has gh say how each
+//! of its open reviews' pull requests stands. What changed is kept in
 //! its record (`PullRef::remote`) and told once: new commits or another
 //! base raise the `NewHead` gate, and the review moves to them only when
 //! the user says so (`update_pr_head`); a merged or closed one raises
@@ -10,37 +10,43 @@
 //! the card and Ship's page show how they stand (`pr::required_ci` gates
 //! starting, reopening, updating and approving it).
 
-use std::{path::PathBuf, time::Duration};
-
 use crate::{
     feature::{self, Status, layout, pr},
     features::{Busy, Done, Job, pr::change::PrChange},
     ui::toast::Level,
 };
 
-/// How often the pull requests under review are read; while checks of one
-/// run, `BUSY`.
-const INTERVAL: Duration = Duration::from_secs(60);
-const BUSY: Duration = Duration::from_secs(20);
-
 /// Where a pull request watch can't read GitHub goes (see `problems`).
 pub const PROBLEMS: &str = "pull requests";
 
-/// A review whose pull request is to be read: its project and slug, a
-/// folder of its repository to run gh in, and the pull request.
-type Asked = (String, String, PathBuf, pr::PullRef);
+/// A review whose pull request is to be read: its slug, a folder of its
+/// repository to run gh in, and the pull request.
+pub(crate) type Asked = (String, std::path::PathBuf, pr::PullRef);
 
 impl crate::features::Features {
-    /// How long until the pull requests under review are read again: soon
-    /// while one's checks run.
-    pub(crate) fn pr_interval(&self) -> Duration {
-        let waits = (self.all.values().flatten()).any(|f| {
+    /// The open reviews of project `project` written here whose pull
+    /// requests a GitHub round reads.
+    pub(crate) fn reviews_asked(&self, project: &str) -> Vec<Asked> {
+        (self.all.get(project).into_iter().flatten())
+            .filter(|f| f.status == Status::Open && f.writer.is_none())
+            .flat_map(|f| {
+                f.pulls().iter().filter_map(move |pull| {
+                    let repo = f.repo(&pull.repo).or(f.repos.first())?;
+                    Some((f.slug.clone(), repo.main.clone(), pull.clone()))
+                })
+            })
+            .collect()
+    }
+
+    /// Whether the checks of an open review of project `project` run: its
+    /// GitHub state is read while no client shows it.
+    pub(crate) fn reviews_running(&self, project: &str) -> bool {
+        (self.all.get(project).into_iter().flatten()).any(|f| {
             f.status == Status::Open
                 && (f.pulls().iter())
                     .filter_map(pr::PullRef::ci)
                     .any(|ci| ci.verdict() == pr::Verdict::Running)
-        });
-        if waits { BUSY } else { INTERVAL }
+        })
     }
 }
 
@@ -112,11 +118,8 @@ impl crate::flow::engine::Engine {
             self.show_success(format!(
                 "{number}: {ran} failed {runs} going again on GitHub"
             ));
-            self.refresh_pr_reviews();
-            // A shipped feature's pull requests: read again at once too.
-            let key = (project.to_owned(), slug.to_owned());
-            self.view.features.due_now(&key, true, false);
-            self.probe_feature(project, slug);
+            // Its pull requests and checks: read again at once.
+            self.jobs.github_asked.insert(project.to_owned());
         }
     }
 }
@@ -191,16 +194,6 @@ impl crate::flow::view::View {
 }
 
 impl crate::flow::engine::Engine {
-    /// Read the pull requests under review once `pr_interval` went by since
-    /// the last read, as the daemon ticks.
-    pub(crate) fn pr_watch_tick(&mut self) {
-        let due = (self.jobs.prs_read_at)
-            .is_none_or(|at| at.elapsed() >= self.view.features.pr_interval());
-        if due {
-            self.refresh_pr_reviews();
-        }
-    }
-
     /// Ship's or a review's record `change`: its answer, as `T`.
     pub(crate) fn pr_changed<T: serde::de::DeserializeOwned + Default>(
         &mut self,
@@ -209,45 +202,6 @@ impl crate::flow::engine::Engine {
         change: PrChange,
     ) -> T {
         serde_json::from_value(self.change_pr(project, slug, change)).unwrap_or_default()
-    }
-
-    /// Read how the pull request of each open review written here stands on
-    /// GitHub, off the thread, all side by side.
-    pub fn refresh_pr_reviews(&mut self) {
-        let asked: Vec<Asked> = (self.view.features.all.iter())
-            .flat_map(|(project, all)| all.iter().map(move |f| (project, f)))
-            .filter(|(_, f)| f.status == Status::Open && f.writer.is_none())
-            .flat_map(|(project, f)| {
-                f.pulls().iter().filter_map(move |pull| {
-                    let repo = f.repo(&pull.repo).or(f.repos.first())?;
-                    Some((
-                        project.clone(),
-                        f.slug.clone(),
-                        repo.main.clone(),
-                        pull.clone(),
-                    ))
-                })
-            })
-            .collect();
-        self.jobs.prs_read_at = Some(std::time::Instant::now());
-        if asked.is_empty() {
-            return;
-        }
-        self.feature_work(None, move |_| {
-            let now = feature::now();
-            let reads = std::thread::scope(|scope| {
-                let reads: Vec<_> = (asked.iter())
-                    .map(|(project, slug, dir, pull)| {
-                        scope.spawn(move || {
-                            let read = pr::read_remote(dir, pull, now);
-                            (project.clone(), slug.clone(), pull.repo.clone(), read)
-                        })
-                    })
-                    .collect();
-                (reads.into_iter()).filter_map(|r| r.join().ok()).collect()
-            });
-            Done::PrRead { reads }
-        });
     }
 
     /// Keep what reading the pull requests under review found. What changed
@@ -283,6 +237,8 @@ impl crate::flow::engine::Engine {
             };
             self.toast_with(text, Level::Warning, Some(button));
         }
+        // shortcut: one problem for every project's reviews, so a round of
+        // one project clears another's; give it a source per project if that bites.
         self.view.features.problems.remove(PROBLEMS);
         if let Some(why) = failed.first() {
             let text = format!("Couldn't read the pull requests under review: {why}");

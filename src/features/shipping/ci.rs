@@ -93,15 +93,24 @@ pub(crate) fn fixes_plan(title: &str, failing: &[Failing]) -> String {
 }
 
 impl crate::flow::engine::Engine {
-    /// The pull requests of feature `slug` failing checks, as its probe last
-    /// read them.
+    /// The pull requests of feature `slug` failing checks, as its project's
+    /// GitHub state has them.
     fn ci_failing(&self, project: &str, slug: &str) -> Vec<Failing> {
         let Some(feature) = self.feature(project, slug) else {
             return Vec::new();
         };
-        (self.view.features.last_probe(project, slug))
-            .and_then(|p| p.prs.as_ref())
-            .map_or_else(Vec::new, |prs| failing(feature, prs))
+        self.feature_github(project, slug)
+            .map_or_else(Vec::new, |read| failing(feature, &read.prs))
+    }
+
+    /// Feature `slug`'s pull requests and base CI, as its project's GitHub
+    /// state has them (ADR 0033).
+    fn feature_github(
+        &self,
+        project: &str,
+        slug: &str,
+    ) -> Option<&crate::github::state::FeatureGithub> {
+        self.view.github(project)?.features.get(slug)
     }
 
     /// Send the checks failing on feature `slug`'s pull requests to its
@@ -152,8 +161,7 @@ impl crate::flow::engine::Engine {
     /// shipping pushed.
     pub(crate) fn rerun_ship_ci(&mut self, project: &str, slug: &str, repo: &str) {
         let pr = (self.ci_failing(project, slug).into_iter()).find(|f| f.repo == repo);
-        let base = (self.view.features.last_probe(project, slug))
-            .and_then(|p| p.base_ci.as_ref()?.get(repo).cloned());
+        let base = (self.feature_github(project, slug)).and_then(|f| f.base_ci.get(repo).cloned());
         let dir = self
             .feature(project, slug)
             .and_then(|f| Some(f.repo(repo)?.main.clone()));
