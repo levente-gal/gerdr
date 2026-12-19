@@ -518,6 +518,21 @@ fn its_own_repositories_ship_as_a_features_do() {
         page_enter(&f, Stage::Ship, shipped),
         Some(PanelOutcome::SubmitReview(Event::Comment))
     );
+    // Its check not back yet: what is left is unknown, so Ship stays the
+    // way on, not Finish.
+    let checking = RowCtx {
+        ship_checking: true,
+        comments: 0,
+        ..shipped
+    };
+    assert_eq!(
+        page_enter(&f, Stage::Ship, checking),
+        Some(PanelOutcome::Ship)
+    );
+    let mut held = page_actions(&f, Stage::Ship, checking);
+    with_pull_actions(&mut held, &f, Stage::Ship, checking);
+    assert!(held.iter().any(|(_, o)| *o == PanelOutcome::Ship));
+    assert!(!held.iter().any(|(_, o)| *o == PanelOutcome::FinishReview));
     // Its buttons: shipping, its summary written and edited, the review's
     // text apart.
     let mut actions = page_actions(&f, Stage::Ship, own);

@@ -709,9 +709,10 @@ fn to_post(feature: &Feature, ctx: RowCtx) -> usize {
 
 /// Whether a pull request's review has steps ticked on Ship left to run:
 /// its fixes to push, its pull requests to merge, its own repositories to
-/// ship; or would but for what stops them (ADR 0032).
+/// ship; or would but for what stops them, or may: its check isn't back
+/// (ADR 0032).
 fn ship_left(ctx: RowCtx) -> bool {
-    ctx.ship_left > 0 || ctx.ship_blocked
+    ctx.ship_left > 0 || ctx.ship_blocked || ctx.ship_checking
 }
 
 /// What Enter does on Ship's page of `feature`, a pull request's review:

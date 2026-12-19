@@ -169,6 +169,8 @@ pub struct RowCtx {
     pub ship_nothing: bool,
     /// On Ship's page, as last read, how many steps are left to run.
     pub ship_left: usize,
+    /// At Ship, its check isn't back yet: what is left to run is unknown.
+    pub ship_checking: bool,
     /// Ship's check is read: its repositories' cards show, with the
     /// buttons that go on them.
     pub ship_read: bool,
