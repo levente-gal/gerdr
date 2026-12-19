@@ -616,7 +616,7 @@ impl crate::flow::engine::Engine {
 impl crate::flow::engine::Engine {
     /// The Build of feature `slug` holds on the code `patch`: marked done
     /// by gerdr, and Verify runs.
-    pub(super) fn build_done(&mut self, project: &str, slug: &str, patch: &str) {
+    pub(crate) fn build_done(&mut self, project: &str, slug: &str, patch: &str) {
         let now = feature::now();
         let config = match self.feature(project, slug) {
             Some(feature) => self.projects.workflows(feature, |w| w.verify.clone()),

@@ -27,6 +27,7 @@ mod live;
 pub(crate) mod outcome;
 pub mod sandbox_ask;
 pub mod spaces;
+mod stages;
 pub mod view;
 pub(crate) mod watching;
 

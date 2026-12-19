@@ -469,7 +469,7 @@ impl crate::flow::engine::Engine {
     /// once its agent left the code as Verify passed it (`judge`). Code
     /// other than Verify's goes back through Build and Verify. AI review
     /// is marked done when no finding holds up, else its gate waits.
-    pub(super) fn take_review(
+    pub(crate) fn take_review(
         &mut self,
         project: &str,
         slug: &str,
