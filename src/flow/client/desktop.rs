@@ -5,6 +5,10 @@ use crate::Gerdr;
 use crate::flow::outcome::{self, Outcome};
 use calloop::timer::{TimeoutAction, Timer};
 
+/// The problems' source for what reading the shown project's GitHub state
+/// failed at, in the daemon's words (ADR 0033).
+const GITHUB_PROBLEMS: &str = "github:state";
+
 impl Gerdr {
     /// Connect to the flow daemon, starting it when none runs. Failing, the
     /// user is told, with a way to try again.
@@ -67,8 +71,89 @@ impl Gerdr {
             return tracing::warn!("flow: {err}");
         }
         match subscribe(projects, round, tx) {
-            Ok(write) => self.flow.sub = Some(write),
+            Ok(write) => {
+                self.flow.sub = Some(write);
+                self.flow.showing_told = false;
+                self.flow_showing();
+            }
             Err(err) => tracing::warn!("flow: hearing changes: {err}"),
+        }
+    }
+
+    /// Tell the daemon the projects this desktop shows (`Request::Showing`)
+    /// when they changed since it was last told: their GitHub state comes
+    /// (ADR 0033). The shown project, and the linked projects of an open
+    /// review dialog, which lists their pull requests. Run once all an
+    /// event did is done.
+    pub(crate) fn flow_showing(&mut self) {
+        let mut projects: Vec<String> = self.project.iter().cloned().collect();
+        projects.extend(self.dialog_projects());
+        projects.sort();
+        projects.dedup();
+        if self.flow.showing != projects {
+            self.flow.showing = projects.clone();
+            self.flow.showing_told = false;
+            self.github_shown();
+        }
+        if !self.flow.showing_told {
+            self.flow.showing_told = self.flow_tell(&Request::Showing { projects });
+        }
+    }
+
+    /// Have the daemon read project `project`'s GitHub state now (a GitHub
+    /// round): what it reads comes as any change of it does.
+    pub(crate) fn flow_refresh_github(&mut self, project: &str) {
+        self.flow_tell(&Request::RefreshGithub {
+            project: project.to_owned(),
+        });
+    }
+
+    /// Project `project`'s GitHub state came: what shows it takes it.
+    fn github_came(
+        &mut self,
+        project: String,
+        version: super::super::Version,
+        state: crate::github::state::GithubState,
+    ) {
+        if !self.view.take_github(&project, version, state) {
+            return;
+        }
+        if self.project.as_deref() == Some(project.as_str()) {
+            self.ci_came();
+            self.github_shown();
+        }
+        self.dialog_pulls_came();
+    }
+
+    /// Show what the shown project's GitHub state holds outside the view:
+    /// the inbox's issues (`Inbox::issues`), and why reading it failed, in
+    /// the problems. Nothing while none came.
+    fn github_shown(&mut self) {
+        let state = (self.project.as_deref()).and_then(|p| self.view.github(p));
+        self.inbox.issues.last = state.map(|s| s.issues.clone()).unwrap_or_default();
+        let problems = state.map(|s| s.problems.values().cloned().collect());
+        crate::problems::set(GITHUB_PROBLEMS, problems.unwrap_or_default());
+    }
+
+    /// Write `request` on the subscription, which isn't answered: whether
+    /// it went. One that doesn't is lost, and said so in the log.
+    fn flow_tell(&mut self, request: &Request) -> bool {
+        let Some(sub) = &mut self.flow.sub else {
+            return false;
+        };
+        match serde_json::to_string(request) {
+            Ok(line) => {
+                if let Err(err) = writeln!(sub, "{line}") {
+                    tracing::warn!("flow: telling the daemon: {err}");
+                    self.flow.sub = None;
+                    return false;
+                }
+                true
+            }
+            Err(err) => {
+                tracing::warn!("flow: {err}");
+                false
+            }
         }
     }
 
@@ -123,6 +208,11 @@ impl Gerdr {
                 self.project_settings_came(&project, *settings);
             }
             Push::SettingsUnread { project, why } => settings_unread(&project, &why),
+            Push::Github {
+                project,
+                version,
+                state,
+            } => self.github_came(project, version, *state),
         }
     }
 
@@ -283,20 +373,11 @@ impl Gerdr {
     /// Tell the daemon what this desktop knows of the panes of the project
     /// it shows: it runs that project's flow with them.
     pub(crate) fn flow_facts(&mut self) {
-        let facts = Box::new(self.pane_facts());
-        let Some(sub) = &mut self.flow.sub else {
+        if self.flow.sub.is_none() {
             return;
-        };
-        match serde_json::to_string(&Request::Facts { facts }) {
-            Ok(line) => {
-                if let Err(err) = writeln!(sub, "{line}") {
-                    // Not told again each tick: it is lost, and said so.
-                    tracing::warn!("flow: telling the panes: {err}");
-                    self.flow.sub = None;
-                }
-            }
-            Err(err) => tracing::warn!("flow: {err}"),
         }
+        let facts = Box::new(self.pane_facts());
+        self.flow_tell(&Request::Facts { facts });
     }
 
     /// This desktop's display, as the panes the flow makes take it.

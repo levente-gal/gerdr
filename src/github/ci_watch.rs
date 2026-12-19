@@ -1,6 +1,6 @@
-//! The CI of the shown project's repositories, in gerdr: read now and
-//! then (see `ci`), shown as a card under each workspace of a repository,
-//! notified of when a row finishes. Its pages open in tabs of the
+//! The CI of the shown project's repositories, in gerdr: read by the flow
+//! daemon in GitHub rounds (ADR 0033), shown as a card under each workspace
+//! of a repository. Its pages open in tabs of the
 //! workspace whose card was clicked (see `Gerdr::open_page`). A pull
 //! request is watched from the tab strip's button while the focused pane
 //! shows it.
@@ -10,11 +10,7 @@ mod desktop;
 #[cfg(feature = "desktop")]
 pub(crate) use desktop::showing;
 
-use std::{
-    collections::{HashMap, HashSet},
-    path::{Path, PathBuf},
-    time::Duration,
-};
+use std::path::{Path, PathBuf};
 
 use crate::{
     git,

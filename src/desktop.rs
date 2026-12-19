@@ -7152,6 +7152,7 @@ pub(crate) fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
         state.engine_said();
         state.flow_put_settings();
         state.flow_saves_down();
+        state.flow_showing();
         state.note_visit();
         let _ = state.display_handle.flush_clients();
     })?;
@@ -7457,13 +7458,7 @@ fn new_gerdr(
             ..Default::default()
         },
         key_repeat: None,
-        ci: state::CiWatch {
-            repos: HashMap::new(),
-            asked: Vec::new(),
-            states: HashMap::new(),
-            pending: false,
-            again: false,
-        },
+        ci: state::CiWatch::default(),
         git: state::GitWatch {
             status: HashMap::new(),
             pending: false,
@@ -7770,8 +7765,7 @@ fn start(
     state.watch_web_control();
     state.notices.idle = sys::host_idle::HostIdle::new(state.backend.window());
     state.watch_web_pages();
-    state.watch_ci();
-    state.watch_issues();
+    state.watch_inbox();
     if state.settings.notify {
         state.connect_notifier();
     }

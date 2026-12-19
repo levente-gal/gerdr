@@ -4,64 +4,40 @@ use super::*;
 use crate::Workspace;
 use crate::{
     Gerdr, Tab,
-    agents::AgentKey,
     chrome::{CiChip, CiView},
 };
-use calloop::timer::{TimeoutAction, Timer};
 
 impl Gerdr {
-    /// Read the CI of the shown project's repositories now and then, in
-    /// the flow daemon (ADR 0026): every `ci::BUSY_INTERVAL` while some of
-    /// it runs, else every `ci::IDLE_INTERVAL`.
-    pub fn watch_ci(&mut self) {
-        let timer = self
-            .loop_handle
-            .insert_source(Timer::immediate(), move |_, _, state| {
-                state.refresh_ci();
-                TimeoutAction::ToDuration(state.ci.interval())
-            });
-        if let Err(err) = timer {
-            tracing::warn!("ci: {err}");
+    /// Have the daemon read the shown project's GitHub state now (a GitHub
+    /// round, ADR 0033): the CI card shows what it reads once it comes.
+    pub fn refresh_github(&mut self) {
+        if let Some(project) = self.project.clone() {
+            self.flow_refresh_github(&project);
         }
     }
 
-    /// Read the CI now, in the flow daemon; once the round under way is
-    /// done, if there is one.
-    pub fn refresh_ci(&mut self) {
-        let roots = self.git.roots(&self.workspaces);
-        if !self.ci.start(roots.clone()) {
-            return;
-        }
-        let watched = self.projects.ci_watched.clone();
-        if !self.git_work(crate::git::work::Work::Ci { roots, watched }) {
-            self.ci.pending = false;
-        }
-    }
-
-    /// A round of the CI was read (`Work::Ci`); another, if one was
-    /// wanted meanwhile.
-    pub(crate) fn ci_done(&mut self, read: CiRead) {
-        self.ci.pending = false;
-        crate::problems::set(ci::CI_PROBLEMS, ci::ci_problems(&read));
-        self.ci_read(read);
-        if std::mem::take(&mut self.ci.again) {
-            self.refresh_ci();
-        }
-    }
-
-    /// The Git status was read again: a repository the CI wasn't read for
-    /// (a workspace opened, another project shown) is read now.
+    /// The Git status was read again: a repository the CI wasn't asked
+    /// about (a workspace opened, another project shown) is read now.
     pub fn ci_roots_changed(&mut self) {
-        if self.git.roots(&self.workspaces) != self.ci.asked {
-            self.refresh_ci();
+        let roots = self.git.roots(&self.workspaces);
+        if roots != self.ci.asked {
+            self.ci.asked = roots;
+            self.refresh_github();
         }
     }
 
-    /// Take a round's CI in (see `CiWatch::take`). Watched pull requests
-    /// found closed are watched no more. Rows that finished are notified
-    /// of.
-    fn ci_read(&mut self, read: CiRead) {
-        let (closed, news) = self.ci.take(read);
+    /// The shown project's GitHub state came: watched pull requests found
+    /// closed are watched no more.
+    pub(crate) fn ci_came(&mut self) {
+        let Some(state) = self.project.as_deref().and_then(|p| self.view.github(p)) else {
+            return;
+        };
+        let closed: Vec<(String, u64)> = (state.ci.values())
+            .flat_map(|repo| {
+                let key = ci::key(&repo.host, &repo.slug);
+                repo.closed.iter().map(move |n| (key.clone(), *n))
+            })
+            .collect();
         let mut unwatched = false;
         for (key, n) in closed {
             unwatched |= self.unwatch_pr(&key, n);
@@ -69,25 +45,18 @@ impl Gerdr {
         if unwatched {
             self.projects.save();
         }
-        for news in news {
-            let key = AgentKey::Ci(news.link.clone()).to_string();
-            if let Some(notifier) = self.notices.notifier.as_mut() {
-                notifier.send(&key, &news.summary, &news.body);
-            }
-            let note = crate::phone::web_push::Note {
-                title: news.summary,
-                body: news.body,
-                tag: key,
-                url: news.link,
-            };
-            self.push_phone(note, false);
-        }
+    }
+
+    /// The CI of the shown project's repositories, by root, as last sent
+    /// (`GithubState::ci`).
+    pub(crate) fn ci_repos(&self) -> Option<&std::collections::BTreeMap<PathBuf, RepoCi>> {
+        Some(&self.view.github(self.project.as_deref()?)?.ci)
     }
 
     /// The CI of the repository workspace `ws` is in, as last read.
     fn ci_of(&self, ws: &Workspace) -> Option<(&Path, &RepoCi)> {
         let root = self.git.status.get(&ws.dir)?.root.as_deref()?;
-        Some((root, self.ci.repos.get(root)?))
+        Some((root, self.ci_repos()?.get(root)?))
     }
 
     /// The CI card of workspace `ws`, if its repository has CI to show.
@@ -140,7 +109,7 @@ impl Gerdr {
             .app_command
             .as_deref()?;
         let (host, slug, n) = ci::pull_request_of(url)?;
-        let repo = self.ci.repos.values().find(|repo| {
+        let repo = self.ci_repos()?.values().find(|repo| {
             repo.host.eq_ignore_ascii_case(&host) && repo.slug.eq_ignore_ascii_case(&slug)
         })?;
         let own = repo
@@ -168,17 +137,17 @@ impl Gerdr {
             self.projects.ci_watched.entry(key).or_default().insert(n);
             self.projects.save();
             self.show_notice(format!("Watching the CI of #{n}"));
-            self.refresh_ci();
+            self.refresh_github();
         }
     }
 
     /// Stop watching pull request `n` of repository `key`; its chip goes
-    /// right away.
+    /// with the GitHub round this asks for.
     pub fn unwatch(&mut self, key: &str, n: u64) {
         if self.unwatch_pr(key, n) {
             self.projects.save();
         }
-        self.ci.drop_watched(key, n);
+        self.refresh_github();
     }
 
     /// Forget pull request `n` of repository `key` as watched, saying
@@ -304,91 +273,6 @@ impl Gerdr {
     }
 }
 
-impl crate::state::CiWatch {
-    /// How long until the CI is read again.
-    fn interval(&self) -> Duration {
-        if self.repos.values().any(RepoCi::busy) {
-            ci::BUSY_INTERVAL
-        } else {
-            ci::IDLE_INTERVAL
-        }
-    }
-
-    /// A round of reading the CI of `roots` is wanted: whether to read
-    /// it now; not while one is under way (then another is wanted once it
-    /// is done), nor when there is nothing to read.
-    fn start(&mut self, roots: Vec<PathBuf>) -> bool {
-        if self.pending {
-            self.again = true;
-            return false;
-        }
-        self.asked = roots;
-        if self.asked.is_empty() {
-            self.repos.clear();
-            // Nothing to read: nothing failed to be.
-            crate::problems::clear(ci::CI_PROBLEMS);
-            return false;
-        }
-        self.pending = true;
-        true
-    }
-
-    /// Take a round's CI in. A repository that couldn't be read keeps what
-    /// was last read of it, with why (see `ci::unread`), unless it isn't
-    /// asked about any more. Gives the watched pull requests found closed,
-    /// by their repository's key, and the rows that finished.
-    fn take(&mut self, read: CiRead) -> (Vec<(String, u64)>, Vec<ci::CiNews>) {
-        let asked: HashSet<&PathBuf> = self.asked.iter().collect();
-        let mut ci: HashMap<PathBuf, RepoCi> = HashMap::new();
-        for (root, result) in read {
-            if !asked.contains(&root) {
-                continue;
-            }
-            match result {
-                Ok(repo) => {
-                    ci.insert(root, repo);
-                }
-                Err(err) => {
-                    tracing::debug!("ci of {}: {err}", root.display());
-                    if let Some(repo) = ci::unread(&root, self.repos.remove(&root), err) {
-                        ci.insert(root, repo);
-                    }
-                }
-            }
-        }
-        let closed = (ci.values())
-            .flat_map(|repo| {
-                let key = ci::key(&repo.host, &repo.slug);
-                repo.closed.iter().map(move |n| (key.clone(), *n))
-            })
-            .collect();
-        let repos: Vec<&RepoCi> = ci.values().collect();
-        let news = ci::ci_news(&self.states, &repos);
-        self.states = repos
-            .iter()
-            .flat_map(|repo| {
-                let key = ci::key(&repo.host, &repo.slug);
-                repo.rows
-                    .iter()
-                    .map(move |row| ((key.clone(), row.subject.clone()), row.state))
-            })
-            .collect();
-        self.repos = ci;
-        (closed, news)
-    }
-
-    /// Pull request `n` of repository `key` is watched no more: its chip
-    /// goes right away.
-    fn drop_watched(&mut self, key: &str, n: u64) {
-        for repo in self.repos.values_mut() {
-            if ci::key(&repo.host, &repo.slug) == key {
-                repo.rows
-                    .retain(|row| !(row.watched && row.subject == Subject::Pr(n)));
-            }
-        }
-    }
-}
-
 impl crate::state::GitWatch {
     /// The repositories `workspaces` are in, by root.
     fn roots(&self, workspaces: &[Workspace]) -> Vec<PathBuf> {
@@ -441,104 +325,7 @@ pub(crate) fn showing(ws: &Workspace, wanted: impl Fn(&str) -> bool) -> Option<(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        WorkspaceKind,
-        git::GitStatus,
-        github::ci::{CiRow, Group},
-        state::{CiWatch, GitWatch},
-    };
-
-    fn repo(slug: &str, rows: Vec<CiRow>, closed: Vec<u64>) -> RepoCi {
-        RepoCi {
-            slug: slug.into(),
-            host: "github.com".into(),
-            rows,
-            other_prs: 0,
-            closed,
-            error: None,
-        }
-    }
-
-    fn row(subject: Subject, state: CiState, watched: bool) -> CiRow {
-        CiRow {
-            subject,
-            title: None,
-            head: None,
-            state,
-            checks: Vec::new(),
-            link: String::new(),
-            group: Group::Branch,
-            watched,
-        }
-    }
-
-    #[test]
-    fn a_round_starts_only_when_none_is_under_way_and_there_is_something_to_read() {
-        let mut ci = CiWatch::default();
-        assert!(ci.start(vec!["/a".into()]));
-        assert!(ci.pending && !ci.again);
-        assert_eq!(ci.asked, [PathBuf::from("/a")]);
-        // Under way: another is wanted once it is done.
-        assert!(!ci.start(vec!["/b".into()]));
-        assert!(ci.again);
-        assert_eq!(ci.asked, [PathBuf::from("/a")]);
-        // Nothing to read: what was read goes.
-        ci.pending = false;
-        ci.repos
-            .insert("/a".into(), repo("o/a", Vec::new(), Vec::new()));
-        assert!(!ci.start(Vec::new()));
-        assert!(ci.repos.is_empty() && !ci.pending);
-    }
-
-    #[test]
-    fn a_round_keeps_what_was_asked_and_says_what_closed_and_finished() {
-        let mut ci = CiWatch {
-            asked: vec!["/a".into(), "/b".into()],
-            ..CiWatch::default()
-        };
-        let running = row(Subject::Branch("main".into()), CiState::Running, false);
-        ci.repos
-            .insert("/b".into(), repo("o/b", Vec::new(), Vec::new()));
-        let read = vec![
-            ("/a".into(), Ok(repo("o/a", vec![running], vec![7]))),
-            ("/b".into(), Err("offline".into())),
-            ("/c".into(), Ok(repo("o/c", Vec::new(), Vec::new()))),
-        ];
-        let (closed, news) = ci.take(read);
-        assert_eq!(closed, [("github.com/o/a".to_owned(), 7)]);
-        assert!(news.is_empty());
-        assert_eq!(ci.repos.len(), 2);
-        // Not read, it keeps what it had, with why.
-        assert_eq!(ci.repos[Path::new("/b")].error.as_deref(), Some("offline"));
-        assert_eq!(ci.interval(), ci::BUSY_INTERVAL);
-        let key = ("github.com/o/a".to_owned(), Subject::Branch("main".into()));
-        assert_eq!(ci.states.get(&key), Some(&CiState::Running));
-
-        let passed = row(Subject::Branch("main".into()), CiState::Passed, false);
-        let read = vec![("/a".into(), Ok(repo("o/a", vec![passed], Vec::new())))];
-        let (closed, news) = ci.take(read);
-        assert!(closed.is_empty());
-        assert_eq!(news.len(), 1);
-        assert_eq!(ci.interval(), ci::IDLE_INTERVAL);
-    }
-
-    #[test]
-    fn a_pull_request_unwatched_loses_its_chip_only_in_its_repository() {
-        let mut ci = CiWatch::default();
-        let rows = || {
-            vec![
-                row(Subject::Pr(3), CiState::Passed, true),
-                row(Subject::Pr(4), CiState::Passed, true),
-            ]
-        };
-        ci.repos
-            .insert("/a".into(), repo("o/a", rows(), Vec::new()));
-        ci.repos
-            .insert("/b".into(), repo("o/b", rows(), Vec::new()));
-        ci.drop_watched("github.com/o/a", 3);
-        assert_eq!(ci.repos[Path::new("/a")].rows.len(), 1);
-        assert_eq!(ci.repos[Path::new("/b")].rows.len(), 2);
-    }
+    use crate::{WorkspaceKind, git::GitStatus, state::GitWatch};
 
     #[test]
     fn the_roots_are_the_workspaces_repositories_once_each() {

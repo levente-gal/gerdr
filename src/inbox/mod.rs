@@ -54,7 +54,7 @@ use crate::{
     chrome::{self, InboxCompose, InboxDetailView, InboxHit, InboxLine, InboxRow, InboxView},
     config,
     github::ci::CiState,
-    inbox::issues::{IssueSource, IssuesRead, IssuesState, TicketRepo},
+    inbox::issues::{IssueSource, IssuesState, TicketRepo},
     inbox::store::{InboxFile, TodoId, Triage},
     keys::ModifiersState,
     panes::herdr::AgentStatus,
@@ -1225,7 +1225,8 @@ pub struct Inbox {
     /// Linear's key and teams, from the config file and the environment;
     /// `None`: Linear isn't read.
     pub linear: Option<config::Linear>,
-    /// The issues assigned to the user, as last read.
+    /// The issues assigned to the user, as the shown project's GitHub state
+    /// last sent them (ADR 0033).
     pub issues: IssuesState,
     /// The shown project's inbox file, by project id, as loaded.
     pub store: Option<(String, InboxFile)>,
@@ -1236,9 +1237,6 @@ pub struct Inbox {
 /// What reads for the inbox off the event loop.
 #[derive(Default)]
 pub struct InboxJobs {
-    /// Hands a round of reading the issues to the event loop (see
-    /// `Gerdr::watch_issues`).
-    issues_tx: Option<channel::Sender<IssuesRead>>,
     /// The panes whose text is being read.
     pending: HashSet<String>,
     /// Hands a pane's text (pane id, its text or why not) to the event loop
