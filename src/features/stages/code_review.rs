@@ -3375,4 +3375,3 @@ mod posts_tests {
         );
     }
 }
-

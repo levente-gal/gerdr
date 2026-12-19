@@ -119,7 +119,7 @@ impl crate::flow::engine::Engine {
     /// Take what run `n` of feature `slug`'s Plan review left, its file at
     /// `stamp`, once its agent left the code as it was (`judge`): its
     /// suggestions are read in, or its final plan goes up for review.
-    pub(crate) fn take_plan_review(
+    pub(super) fn take_plan_review(
         &mut self,
         project: &str,
         slug: &str,

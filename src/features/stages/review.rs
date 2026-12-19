@@ -31,10 +31,7 @@ use crate::{
     },
     features::{
         plural,
-        stages::{
-            code_check::Refusal,
-            code_review::COMMENTS,
-        },
+        stages::{code_check::Refusal, code_review::COMMENTS},
     },
     git::repos::review,
     ui::toast::Level,

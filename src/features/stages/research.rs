@@ -8,13 +8,8 @@
 
 use std::time::Duration;
 
-
 use crate::{
-    feature::{
-        Feature,
-        agents::ResearchRun,
-        artifacts::Ask,
-    },
+    feature::{Feature, agents::ResearchRun, artifacts::Ask},
     panes::herdr::AgentStatus,
 };
 
@@ -90,7 +85,6 @@ pub(crate) fn unanswered(feature: &Feature) -> Option<String> {
         false => format!("Research R{} waits to start: wait for it", run.id),
     })
 }
-
 
 #[cfg(test)]
 mod tests {

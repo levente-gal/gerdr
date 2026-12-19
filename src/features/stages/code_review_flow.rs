@@ -11,9 +11,7 @@ use std::{
 
 use serde_json::{Value, json};
 
-use super::code_review::{
-    FEATURE_CLOSED, FeatureOf, approve_refusal, next_step,
-};
+use super::code_review::{FEATURE_CLOSED, FeatureOf, approve_refusal, next_step};
 use super::doc_review::{DocCommentChange, changed_comments};
 use crate::{
     feature::{Feature, Stage, Status, viewed},

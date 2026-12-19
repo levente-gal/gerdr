@@ -4,6 +4,7 @@ mod code_check;
 mod code_review;
 mod code_review_flow;
 mod doc_review;
+mod fix;
 mod lock;
 mod manual_test;
 mod plan_review;

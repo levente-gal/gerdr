@@ -2,7 +2,6 @@
 //! (`flow::Act::Research`): the desktop opens and watches the research
 //! agents' tabs and says what came of them; the daemon keeps it.
 
-
 use crate::feature::artifacts::Ask;
 
 /// One change research makes to a feature's record.
@@ -24,4 +23,3 @@ pub enum ResearchChange {
     /// Run research `id` again: answers why not, if not.
     Rerun { id: u32 },
 }
-
