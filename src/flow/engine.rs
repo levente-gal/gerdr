@@ -249,11 +249,13 @@ pub enum Effect {
     /// Ship's git work ended: the repositories' marks are read again.
     RefreshGit,
     /// CI that ran finished, as a GitHub round found (ADR 0033): every
-    /// desktop says so in a notification titled `summary`, opening `link`.
+    /// desktop says so in a notification titled `summary`, opening `link`;
+    /// the one told to `push` sends the phones a note too.
     CiDone {
         summary: String,
         body: String,
         link: String,
+        push: bool,
     },
     /// The feature tab of feature `slug` picks repository `key`.
     SelectRepo {
@@ -2942,6 +2944,7 @@ mod tests {
                     summary: "CI passed: main".into(),
                     body: "o/r".into(),
                     link: "l".into(),
+                    push: false,
                 },
                 "every",
                 "",

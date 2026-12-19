@@ -149,18 +149,20 @@ impl Gerdr {
             return;
         };
         filing.went(&went);
-        match &origin {
+        let project = match &origin {
             Origin::Retro { project, slug, .. } => {
                 let act = crate::flow::Act::RetroFiled {
                     filing: filing.clone(),
                     filed: went.filed.clone(),
                 };
                 self.flow_do(project, slug, act);
+                Some(project.clone())
             }
             Origin::Run { kind, id } => {
-                if let Some(mut run) = project_run::load(*id) {
+                let mut run = project_run::load(*id);
+                if let Some(run) = run.as_mut() {
                     run.keep_filing(&filing);
-                    if let Err(why) = project_run::save(&run) {
+                    if let Err(why) = project_run::save(run) {
                         self.show_error(why);
                     }
                 }
@@ -168,7 +170,13 @@ impl Gerdr {
                 if filing.umbrella.is_some() && *kind == project_run::RunKind::Architecture {
                     self.inbox.issues.last.due = None;
                 }
+                run.map(|run| run.project)
             }
+        };
+        // The issues were filed from this process, whose `gh` writes the
+        // daemon doesn't see: the inbox reads them in the next round.
+        if let Some(project) = project {
+            self.flow_refresh_github(&project, false);
         }
         match filing.said(&origin, went.failed.as_deref()) {
             Ok(text) => {

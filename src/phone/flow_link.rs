@@ -151,30 +151,34 @@ pub(super) fn showing(mut projects: Vec<String>) {
     tell(&mut shown.sub, &Request::Showing { projects });
 }
 
-/// Ask the daemon for a GitHub round of project `project` now: what it
-/// reads comes on the subscription, if it changed.
-pub(crate) fn refresh_github(project: &str) {
+/// Ask the daemon for a GitHub round of project `project` now, with
+/// `pulls` its open pull requests too: what it reads comes on the
+/// subscription.
+pub(crate) fn refresh_github(project: &str, pulls: bool) {
     if let Err(why) = keep() {
         return tracing::warn!("web: asking for {project}'s GitHub state: {why}");
     }
     let project = project.to_owned();
     let mut shown = SHOWN.lock().unwrap_or_else(PoisonError::into_inner);
-    tell(&mut shown.sub, &Request::RefreshGithub { project });
+    tell(&mut shown.sub, &Request::RefreshGithub { project, pulls });
 }
 
-/// Project `project`'s GitHub state, after asking for a round: as held, or
-/// the first the daemon sends, waited for up to `wait`.
+/// Project `project`'s GitHub state, after asking for a round (with
+/// `pulls`, its open pull requests too): the first read since, waited for
+/// up to `wait`, else as held.
 pub(crate) fn github(
     project: &str,
+    pulls: bool,
     wait: Duration,
 ) -> Result<Option<crate::github::state::GithubState>, String> {
-    refresh_github(project);
+    let asked = crate::sys::clock::now_secs();
+    refresh_github(project, pulls);
     let until = Instant::now() + wait;
     loop {
         let seen = CHANGES.now();
         let held = with_view(|view| view.github(project).cloned())?;
         let left = until.saturating_duration_since(Instant::now());
-        if held.is_some() || left.is_zero() {
+        if held.as_ref().is_some_and(|s| s.at >= asked) || left.is_zero() {
             return Ok(held);
         }
         CHANGES.wait_past(seen, left);
@@ -750,7 +754,8 @@ mod tests {
             projects: vec!["p".into()]
         }));
         assert!(forwarded(&Request::RefreshGithub {
-            project: "p".into()
+            project: "p".into(),
+            pulls: true,
         }));
         let never = [
             Request::Quit,
@@ -849,12 +854,13 @@ mod tests {
             &mut to,
             &Request::RefreshGithub {
                 project: "p".into(),
+                pulls: false,
             },
         );
         drop(to);
         let mut line = String::new();
         std::io::BufReader::new(b).read_line(&mut line).unwrap();
         let told: Request = serde_json::from_str(&line).unwrap();
-        assert!(matches!(told, Request::RefreshGithub { project } if project == "p"));
+        assert!(matches!(told, Request::RefreshGithub { project, .. } if project == "p"));
     }
 }

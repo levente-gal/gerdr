@@ -12,7 +12,7 @@ impl Gerdr {
     /// round, ADR 0033): the CI card shows what it reads once it comes.
     pub fn refresh_github(&mut self) {
         if let Some(project) = self.project.clone() {
-            self.flow_refresh_github(&project);
+            self.flow_refresh_github(&project, false);
         }
     }
 

@@ -11,7 +11,7 @@ The desktop and the web each read the CI card with `gh` on their own timers (`Ci
 The flow daemon owns one **GitHub state** per project (`github::state::GithubState`). It holds everything gerdr shows of GitHub for the project:
 - the CI card of each repository,
 - each feature's pull requests and the CI of the bases it pushed,
-- the open pull requests of each repository,
+- the open pull requests of each repository, read only while a review dialog or the web New tab asks for them (in the last 5 minutes), as listing them with their checks is costly; otherwise the state keeps the last read,
 - the inbox's issues,
 - a problem per repository.
 
@@ -26,8 +26,8 @@ Clients never call `gh` to read it.
   - when a client asks (`Request::RefreshGithub`: the inbox's Refresh, Check again, the review dialog, a page's pull requests).
   
   A push brings one more round 10 s later, because GitHub lists the runs a push starts a few seconds late. One round runs per project at a time, with at most one queued.
-- The whole state goes to every client showing the project (`Reply::Github`) when a round changed it. A client gets it at once when it starts showing a project, and a round runs if the state is older than 60 s. Clients take it with `View::take_github`. Nothing is kept on disk.
-- The daemon tells "CI finished" once, for heads gerdr pushed and for pull requests it tracks: a toast on every desktop, and one phone push.
+- The whole state goes to every client showing the project (`Reply::Github`) when a round changed it, or a client asked for the round. A client gets it at once when it starts showing a project, and a round runs if the state is older than 60 s. Clients take it with `View::take_github`. Nothing is kept on disk.
+- The daemon tells "CI finished" once, for heads gerdr pushed and for pull requests it tracks: a toast on every desktop, and one phone push: sent by one desktop, which holds it while the user is at it, or by the daemon when no desktop is connected.
 - A failed read keeps what was read before and sets the repository's problem, the same words in every client. When GitHub refuses for its rate limit, the project's rounds pause until it resets, and the state says until when.
 - Actions that need what GitHub has right now (a review's required checks on a press, Ship's steps) still call `gh` themselves. What they read goes into the state too.
 

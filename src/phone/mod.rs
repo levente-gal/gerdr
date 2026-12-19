@@ -1812,8 +1812,8 @@ fn new_offer_value() -> Value {
     json!({ "projects": projects, "error": error })
 }
 
-/// How long a page asking for a project's GitHub state waits for the
-/// first the flow daemon sends.
+/// How long a page asking for a project's GitHub state waits for one the
+/// flow daemon read since.
 const GITHUB_WAIT: Duration = Duration::from_secs(15);
 
 /// The open pull requests of each repository of `project` on GitHub, as
@@ -1827,7 +1827,7 @@ fn pulls(project: &str) -> Reply {
         Ok(root) => root,
         Err(why) => return Reply::json(&json!({ "repos": [], "error": why })),
     };
-    let state = match flow_link::github(&project.id, GITHUB_WAIT) {
+    let state = match flow_link::github(&project.id, true, GITHUB_WAIT) {
         Ok(state) => state.unwrap_or_default(),
         Err(why) => return Reply::json(&json!({ "repos": [], "error": why })),
     };
@@ -1945,7 +1945,7 @@ fn issues(project: &str) -> Reply {
     if projects::Store::load().0.project(project).is_none() {
         return Reply::error(404, "gerdr has no such project");
     }
-    let read = match flow_link::github(project, GITHUB_WAIT) {
+    let read = match flow_link::github(project, false, GITHUB_WAIT) {
         Ok(Some(state)) => state.issues,
         Ok(None) => return Reply::json(&json!({ "error": "The issues aren't read from GitHub yet" })),
         Err(why) => return Reply::json(&json!({ "error": why })),

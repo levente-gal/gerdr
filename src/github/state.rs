@@ -33,6 +33,9 @@ pub const AFTER_PUSH: Duration = Duration::from_secs(10);
 /// A project no client shows is polled while its CI runs, at most this
 /// long with nothing changing.
 pub const PENDING_FOR: Duration = Duration::from_secs(2 * 60 * 60);
+/// A round reads the open pull requests only this long after a client
+/// asked for them (a review dialog, the web's New tab): a costly read.
+pub const PULLS_FOR: Duration = Duration::from_secs(5 * 60);
 
 /// What gerdr shows of GitHub for a project, as its last round read it.
 /// What a read that failed was about keeps what was read before.
@@ -45,6 +48,8 @@ pub struct GithubState {
     pub features: BTreeMap<String, FeatureGithub>,
     /// The open pull requests of each of its repositories, by main
     /// worktree (`feature::pr::open_pulls`), or why they couldn't be read.
+    /// Read only while a client asks for them (`PULLS_FOR`); kept as last
+    /// read otherwise.
     pub pulls: BTreeMap<PathBuf, Result<Vec<OpenPull>, String>>,
     /// The inbox's issues: GitHub's, the tickets, Linear's, the team's.
     pub issues: IssuesRead,
@@ -149,9 +154,10 @@ fn writes(args: &[&str]) -> bool {
             match method {
                 Some(method) => !method.eq_ignore_ascii_case("GET"),
                 // GraphQL is POSTed: only a mutation writes.
-                None if rest.first() == Some(&"graphql") => {
-                    rest.iter().any(|a| a.contains("mutation"))
-                }
+                None if rest.first() == Some(&"graphql") => (rest.iter()).any(|a| {
+                    (a.strip_prefix("query="))
+                        .is_some_and(|q| q.trim_start().starts_with("mutation"))
+                }),
                 // A field given, gh POSTs.
                 None => (rest.iter())
                     .any(|a| matches!(*a, "-f" | "-F" | "--field" | "--raw-field" | "--input")),
@@ -231,6 +237,17 @@ mod tests {
         assert!(writes(&["api", "repos/o/r/issues", "-f", "title=t"]));
         assert!(writes(&["api", "graphql", "-f", "query=mutation{x}"]));
         assert!(!writes(&["api", "graphql", "-f", "query=query{x}"]));
+        // A name with "mutation" in it is no mutation.
+        let read = r#"query=query{repository(owner:"acme",name:"mutation-tests"){id}}"#;
+        assert!(!writes(&[
+            "api",
+            "graphql",
+            "-f",
+            read,
+            "-f",
+            "name=mutation"
+        ]));
+        assert!(writes(&["api", "graphql", "-f", "query= mutation{x}"]));
         assert!(!writes(&["api", "-X", "GET", "x", "-f", "a=b"]));
         assert!(!writes(&["api", "rate_limit"]));
         assert!(!writes(&["pr", "view", "1", "--json", "state"]));

@@ -95,10 +95,14 @@ pub enum Request {
     Showing {
         projects: Vec<String>,
     },
-    /// Read project `project`'s GitHub state now (a GitHub round): what
-    /// comes of it goes to every client showing it. Not answered.
+    /// Read project `project`'s GitHub state now (a GitHub round), with
+    /// `pulls` its open pull requests too (read only while a client asks,
+    /// `github::state::PULLS_FOR`): what comes of it goes to every client
+    /// showing it, even unchanged. Not answered.
     RefreshGithub {
         project: String,
+        #[serde(default)]
+        pulls: bool,
     },
     /// Have the flow do `act` to feature `slug` of `project`.
     Command {
@@ -2687,8 +2691,8 @@ fn connection(id: u64, stream: Stream, state: &Mutex<Daemon>, path: &Path) {
                         daemon.showing(id, projects);
                         continue;
                     }
-                    Request::RefreshGithub { project } => {
-                        daemon.rounds.ask(&project, false, Instant::now());
+                    Request::RefreshGithub { project, pulls } => {
+                        daemon.rounds.client_asked(&project, pulls, Instant::now());
                         continue;
                     }
                     Request::Quit

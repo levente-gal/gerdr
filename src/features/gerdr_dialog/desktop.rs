@@ -408,16 +408,20 @@ impl Gerdr {
             .collect();
         projects.sort();
         projects.dedup();
+        if let Some(review) = dialog.review.as_mut().filter(|_| !projects.is_empty()) {
+            review.asked_at = crate::sys::clock::now_secs();
+        }
         for project in projects {
-            self.flow_refresh_github(&project);
+            self.flow_refresh_github(&project, true);
         }
         self.dialog_pulls_came();
     }
 
     /// A GitHub state came: the review dialog lists the open pull requests
     /// of each repository it asked about from it, when they changed. Pull
-    /// request `wanted` missing from its repository's list isn't open, or is
-    /// past the newest 100: the dialog says so.
+    /// request `wanted` missing from its repository's list, read since the
+    /// dialog asked, isn't open, or is past the newest 100: the dialog says
+    /// so.
     pub(crate) fn dialog_pulls_came(&mut self) {
         let Some(dialog) = self.ui.overlays.new_feature.as_mut() else {
             return;
@@ -431,25 +435,27 @@ impl Gerdr {
             .collect();
         for key in asked {
             let project = key.0.as_deref().unwrap_or(&dialog.project);
-            let list = (dialog.repo_found(&key))
-                .and_then(|found| self.view.github(project)?.pulls.get(&found.main));
+            let Some(state) = self.view.github(project) else {
+                continue;
+            };
+            let list = (dialog.repo_found(&key)).and_then(|found| state.pulls.get(&found.main));
             let Some(list) = list else {
                 continue;
             };
             let Some(review) = dialog.review.as_mut() else {
                 return;
             };
-            if review.pulls.get(&key).and_then(|e| e.list.as_ref()) == Some(list) {
-                continue;
-            }
-            let missing = (review.wanted.clone()).filter(|w| wanted_missing(w, list));
+            let fresh = state.at >= review.asked_at;
+            let missing = (review.wanted.clone()).filter(|w| fresh && wanted_missing(w, list));
             if let Some((_, slug, number)) = missing {
                 review.note = Some(format!(
                     "#{number} of {slug} isn't open, or is past the newest 100"
                 ));
                 review.wanted = None;
             }
-            dialog.pulls_listed(&key, list.clone());
+            if review.pulls.get(&key).and_then(|e| e.list.as_ref()) != Some(list) {
+                dialog.pulls_listed(&key, list.clone());
+            }
         }
     }
 

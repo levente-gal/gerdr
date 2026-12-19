@@ -12,7 +12,9 @@ use crate::{
     feature::{self, Feature, ShipStep, ship},
     github::{
         ci::{self, RepoCi},
-        state::{self, AFTER_PUSH, EVERY, FeatureGithub, GATHER, GithubState, PENDING_FOR},
+        state::{
+            self, AFTER_PUSH, EVERY, FeatureGithub, GATHER, GithubState, PENDING_FOR, PULLS_FOR,
+        },
     },
     inbox::issues::{self, GhRepo, IssuesRead},
 };
@@ -46,6 +48,14 @@ struct Polled {
     asked: BTreeSet<PathBuf>,
     /// The shared git folders of the repositories its last round read.
     commons: BTreeSet<PathBuf>,
+    /// When a client last asked for its open pull requests: rounds read
+    /// them `PULLS_FOR` past it.
+    pulls_asked: Option<Instant>,
+    /// A client asked for a round: the next to start sends its state even
+    /// unchanged, for the client waits for one read since it asked.
+    answer: bool,
+    /// The round running answers a client (`answer`).
+    answering: bool,
 }
 
 impl Rounds {
@@ -59,6 +69,31 @@ impl Rounds {
             p.after_push = Some(now + AFTER_PUSH);
         }
         p.stirred = Some(now);
+    }
+
+    /// A client asked for a round of project `project` (`ask`), and with
+    /// `pulls` for its open pull requests: its state goes to the clients
+    /// once read, changed or not.
+    pub(crate) fn client_asked(&mut self, project: &str, pulls: bool, now: Instant) {
+        self.ask(project, false, now);
+        let p = self.projects.entry(project.to_owned()).or_default();
+        p.answer = true;
+        if pulls {
+            p.pulls_asked = Some(now);
+        }
+    }
+
+    /// Whether a round of project `project` starting `now` reads its open
+    /// pull requests: a client asked for them within `PULLS_FOR`.
+    pub(crate) fn wants_pulls(&self, project: &str, now: Instant) -> bool {
+        (self.projects.get(project).and_then(|p| p.pulls_asked))
+            .is_some_and(|at| now.duration_since(at) < PULLS_FOR)
+    }
+
+    /// Whether project `project`'s round running answers a client: its
+    /// state goes out even unchanged.
+    pub(crate) fn answers(&self, project: &str) -> bool {
+        self.projects.get(project).is_some_and(|p| p.answering)
     }
 
     /// The projects whose round starts now, marked running: those asked
@@ -98,6 +133,9 @@ impl Rounds {
                 true => p.queued = true,
                 false => {
                     p.running = true;
+                    // What was asked before it starts, it reads.
+                    p.next = None;
+                    p.answering = std::mem::take(&mut p.answer);
                     start.push(project.clone());
                 }
             }
@@ -153,6 +191,12 @@ impl Rounds {
     }
 }
 
+/// Whether folder `dir` is in one of `dirs`; an empty one (a workspace with
+/// no folder) holds none.
+fn over<'a>(dirs: impl IntoIterator<Item = &'a Path>, dir: &Path) -> bool {
+    (dirs.into_iter()).any(|d| !d.as_os_str().is_empty() && dir.starts_with(d))
+}
+
 /// What a round of a project reads, taken under the daemon's lock.
 pub(crate) struct Ask {
     pub project: String,
@@ -167,6 +211,9 @@ pub(crate) struct Ask {
     /// Its reviews' pull requests (`Features::reviews_asked`).
     pub reviews: Vec<crate::features::pr::watch::Asked>,
     pub linear: Option<crate::config::Linear>,
+    /// Its repositories' open pull requests are read (`Rounds::wants_pulls`);
+    /// else they stay as last read.
+    pub pulls: bool,
     /// Its state as last read: what fails to read now keeps it.
     pub old: GithubState,
 }
@@ -200,15 +247,42 @@ fn opened_pr(f: &Feature) -> bool {
 /// host and `owner/repo` if GitHub hosts it.
 type Found = (PathBuf, PathBuf, Option<(String, String)>);
 
-/// The repository folder `dir` is in, if it is in one.
+/// The repository folder `dir` is in, if it is in one. Why it isn't is
+/// logged, as a warning once per change unless it isn't a repository.
 fn repository(dir: &Path) -> Option<Found> {
+    static FAILED: std::sync::Mutex<BTreeMap<PathBuf, String>> =
+        std::sync::Mutex::new(BTreeMap::new());
     let args = [
         "rev-parse",
         "--path-format=absolute",
         "--show-toplevel",
         "--git-common-dir",
     ];
-    let out = crate::git::runner::read(dir, &args)?;
+    let read = crate::git::runner::run(dir, &args, crate::git::runner::Reach::Read);
+    let mut failed = FAILED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let out = match read {
+        Ok(out) => {
+            failed.remove(dir);
+            out
+        }
+        Err(err) if err.why.contains("not a git repository") => {
+            tracing::debug!("github: {} isn't in a repository", dir.display());
+            return None;
+        }
+        Err(err) => {
+            if failed.insert(dir.to_owned(), err.why.clone()).as_ref() != Some(&err.why) {
+                tracing::warn!(
+                    "github: reading the repository of {}: {}",
+                    dir.display(),
+                    err.why
+                );
+            }
+            return None;
+        }
+    };
+    drop(failed);
     let mut lines = out.lines();
     let root = PathBuf::from(lines.next()?);
     let common = PathBuf::from(lines.next()?);
@@ -221,6 +295,23 @@ fn repository(dir: &Path) -> Option<Found> {
 /// What a thread of a scope came to; its panic goes on.
 fn joined<T>(thread: std::thread::ScopedJoinHandle<'_, T>) -> T {
     (thread.join()).unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+}
+
+/// `read(ask)`; if it panics, a round that changes nothing: `ask`'s old
+/// state kept, so the project's rounds go on.
+fn read_or_keep(ask: Ask, read: impl FnOnce(Ask) -> Round) -> Round {
+    let (project, old) = (ask.project.clone(), ask.old.clone());
+    let read = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| read(ask)));
+    read.unwrap_or_else(|_| {
+        tracing::warn!("github: {project}'s round panicked, its state stays as it was");
+        Round {
+            project,
+            state: old,
+            reviews: Vec::new(),
+            commons: BTreeSet::new(),
+            news: Vec::new(),
+        }
+    })
 }
 
 /// Read what `ask` asks, blocking: every `gh` call side by side, each
@@ -254,6 +345,7 @@ pub(crate) fn read(ask: Ask) -> Round {
         })
         .collect();
     let mains: Vec<PathBuf> = (ask.record.as_ref())
+        .filter(|_| ask.pulls)
         .and_then(|p| crate::features::project_root(p).ok())
         .map(|root| root.repos.into_iter().map(|r| r.main).collect())
         .unwrap_or_default();
@@ -281,11 +373,10 @@ pub(crate) fn read(ask: Ask) -> Round {
                 let key = (crate::git::web_url(main).as_deref())
                     .and_then(ci::github_repository)
                     .map(|(host, slug)| ci::key(&host, &slug));
-                (
-                    main,
-                    key,
-                    scope.spawn(move || feature::pr::open_pulls(main, None)),
-                )
+                // One not on GitHub isn't asked.
+                let read = (key.is_some())
+                    .then(|| scope.spawn(move || feature::pr::open_pulls(main, None)));
+                (main, key, read)
             })
             .collect();
         let prs: Vec<_> = (ask.features.iter())
@@ -319,7 +410,7 @@ pub(crate) fn read(ask: Ask) -> Round {
                 .map(|(key, roots, t)| (key, roots, joined(t)))
                 .collect::<Vec<_>>(),
             (pulls.into_iter())
-                .map(|(main, key, t)| (main, key, joined(t)))
+                .map(|(main, key, t)| (main, key, t.map(joined)))
                 .collect::<Vec<_>>(),
             prs.into_iter().map(joined).collect::<Vec<_>>(),
             reviews.into_iter().map(joined).collect::<Vec<_>>(),
@@ -329,6 +420,10 @@ pub(crate) fn read(ask: Ask) -> Round {
     let old = &ask.old;
     let mut new = GithubState {
         at: now,
+        pulls: match ask.pulls {
+            true => BTreeMap::new(),
+            false => old.pulls.clone(),
+        },
         ..Default::default()
     };
     // What failed, for GitHub's rate limit.
@@ -352,6 +447,11 @@ pub(crate) fn read(ask: Ask) -> Round {
         }
     }
     for (main, key, read) in pulls {
+        let (Some(key), Some(read)) = (key, read) else {
+            new.pulls
+                .insert(main.clone(), Err(feature::pr::NOT_ON_GITHUB.to_owned()));
+            continue;
+        };
         let read = match read {
             Ok(pulls) => Ok(pulls),
             Err(why) => {
@@ -360,7 +460,6 @@ pub(crate) fn read(ask: Ask) -> Round {
                     .file_name()
                     .unwrap_or(main.as_os_str())
                     .to_string_lossy();
-                let key = key.unwrap_or_else(|| main.display().to_string());
                 let text = format!("Couldn't read the pull requests of {name}: {why}");
                 new.problems.entry(key).or_insert(text);
                 match old.pulls.get(main) {
@@ -409,7 +508,10 @@ pub(crate) fn read(ask: Ask) -> Round {
         let dir = found
             .first()
             .map_or(Path::new("/"), |(root, ..)| root.as_path());
-        let reply = ci::gh_text(dir, &["api", "rate_limit"]).unwrap_or_default();
+        let reply = ci::gh_text(dir, &["api", "rate_limit"]).unwrap_or_else(|why| {
+            tracing::warn!("github: reading the rate limit: {why}");
+            String::new()
+        });
         let until = state::back_at(&reply, now);
         tracing::warn!("github: the rate limit ran out, reading again at {until}");
         new.paused_until = Some(until);
@@ -427,8 +529,9 @@ pub(crate) fn read(ask: Ask) -> Round {
     }
 }
 
-/// A source of `read` that failed keeps what `old` read of it; why it
-/// failed goes to `failed`.
+/// A source of `read` that failed keeps what `old` read of it; why a GitHub
+/// one failed goes to `failed`, for GitHub's rate limit (not Linear's or
+/// the team's).
 fn keep_issues(read: &mut IssuesRead, old: &IssuesRead, failed: &mut Vec<String>) {
     type Issues = Result<Vec<issues::Issue>, String>;
     let keep =
@@ -447,11 +550,10 @@ fn keep_issues(read: &mut IssuesRead, old: &IssuesRead, failed: &mut Vec<String>
         (&mut read.linear, &old.linear),
         (&mut read.ready, &old.ready),
     ] {
-        if let Some(Err(why)) = now {
-            failed.push(why.clone());
-            if let Some(Ok(kept)) = was {
-                *now = Some(Ok(kept.clone()));
-            }
+        if let Some(Err(_)) = now
+            && let Some(Ok(kept)) = was
+        {
+            *now = Some(Ok(kept.clone()));
         }
     }
 }
@@ -587,16 +689,16 @@ impl super::Daemon {
     fn holding(&self, dir: &Path) -> Vec<String> {
         let common = crate::git::runner::common_dir(dir);
         let view = &self.engine.view;
-        let over = |project: &str| {
+        let over_project = |project: &str| {
             let spaces = view.mirror.workspaces.get(project).into_iter().flatten();
             let repos =
                 (view.features.all.get(project).into_iter().flatten()).flat_map(|f| f.repos.iter());
-            (spaces.map(|s| s.dir.as_path()))
-                .chain(repos.flat_map(|r| [r.main.as_path(), r.worktree.as_path()]))
-                .any(|d| dir.starts_with(d))
+            let dirs = (spaces.map(|s| s.dir.as_path()))
+                .chain(repos.flat_map(|r| [r.main.as_path(), r.worktree.as_path()]));
+            over(dirs, dir)
         };
         (self.state.held.keys())
-            .filter(|p| self.rounds.holds(p, &common) || over(p))
+            .filter(|p| self.rounds.holds(p, &common) || over_project(p))
             .cloned()
             .collect()
     }
@@ -605,6 +707,7 @@ impl super::Daemon {
     fn dirs_of(&self, project: &str) -> BTreeSet<PathBuf> {
         let spaces = self.engine.view.mirror.workspaces.get(project);
         (spaces.into_iter().flatten())
+            .filter(|s| !s.dir.as_os_str().is_empty())
             .map(|s| s.dir.clone())
             .collect()
     }
@@ -625,6 +728,7 @@ impl super::Daemon {
                 .collect(),
             reviews: view.features.reviews_asked(&project),
             linear: view.linear.clone(),
+            pulls: self.rounds.wants_pulls(&project, Instant::now()),
             old: view.github(&project).cloned().unwrap_or_default(),
             project: project.clone(),
         };
@@ -633,7 +737,8 @@ impl super::Daemon {
                 .name("github round".into())
                 .spawn(move || {
                     // The daemon ends only with its loop.
-                    let _ = tx.send(crate::features::Done::Github(Box::new(read(ask))));
+                    let round = read_or_keep(ask, read);
+                    let _ = tx.send(crate::features::Done::Github(Box::new(round)));
                 })
         });
         if let Some(Err(err)) = &spawned {
@@ -646,7 +751,8 @@ impl super::Daemon {
     }
 
     /// Project `round.project`'s round is back: its state is kept, and sent
-    /// to every client showing the project if it changed (not only `at`);
+    /// to every client showing the project if it changed (not only `at`)
+    /// or a client asked for it (`Rounds::answers`);
     /// its reviews' pull requests are taken in (`pr_reviews_read`), and the
     /// CI that finished told once.
     pub(super) fn github_done(&mut self, round: Round) {
@@ -668,7 +774,7 @@ impl super::Daemon {
             }
             None => true,
         };
-        if changed {
+        if changed || self.rounds.answers(&project) {
             let version = self.rounds.version(self.state.boot);
             let reply = || super::Reply::Github {
                 project: project.clone(),
@@ -684,9 +790,7 @@ impl super::Daemon {
         }
         self.rounds
             .ended(&project, Instant::now(), changed, commons);
-        if !reviews.is_empty() {
-            self.engine.pr_reviews_read(reviews);
-        }
+        self.engine.pr_reviews_read(&project, reviews);
         for news in news {
             self.ci_done(news);
         }
@@ -695,28 +799,39 @@ impl super::Daemon {
     }
 
     /// CI that ran finished: every desktop says so in a notification, and
-    /// the phones get one push.
+    /// the phones get one push: from one desktop, which holds it while the
+    /// user is there (`push_phone`), else from the daemon.
     fn ci_done(&mut self, news: ci::CiNews) {
         let ci::CiNews {
             summary,
             body,
             link,
         } = news;
-        let note = crate::phone::web_push::Note {
-            title: summary.clone(),
-            body: body.clone(),
-            tag: crate::agents::AgentKey::Ci(link.clone()).to_string(),
-            url: link.clone(),
-        };
-        (self.pusher)
-            .get_or_insert_with(crate::phone::web_push::Pusher::start)
-            .send(note);
-        let effect = super::engine::Effect::CiDone {
-            summary,
-            body,
-            link,
-        };
-        self.state.say_all(effect);
+        let pusher = self.state.any_desktop();
+        if pusher.is_none() {
+            let note = crate::phone::web_push::Note {
+                title: summary.clone(),
+                body: body.clone(),
+                tag: crate::agents::AgentKey::Ci(link.clone()).to_string(),
+                url: link.clone(),
+            };
+            (self.pusher)
+                .get_or_insert_with(crate::phone::web_push::Pusher::start)
+                .send(note);
+        }
+        let desktops: Vec<u64> = (self.state.subscribers.iter())
+            .filter(|s| s.kind == super::ClientKind::Desktop)
+            .map(|s| s.id)
+            .collect();
+        for id in desktops {
+            let effect = super::engine::Effect::CiDone {
+                summary: summary.clone(),
+                body: body.clone(),
+                link: link.clone(),
+                push: Some(id) == pusher,
+            };
+            self.state.say(id, effect);
+        }
     }
 }
 
@@ -842,6 +957,65 @@ mod tests {
     }
 
     #[test]
+    fn a_round_started_reads_what_was_asked_before_it() {
+        let (mut rounds, t) = (Rounds::default(), Instant::now());
+        let p = shown(&["p"]);
+        // Asked just before a shown project's first round: that one does.
+        rounds.client_asked("p", false, t);
+        assert_eq!(rounds.due(t, &p, |_| false, |_| false), ["p"]);
+        assert!(rounds.answers("p"));
+        rounds.ended("p", t + GATHER / 2, false, BTreeSet::new());
+        assert!(rounds.due(t + GATHER, &p, |_| false, |_| false).is_empty());
+        // A round not asked by a client sends its state only if changed.
+        let later = t + GATHER + EVERY;
+        assert_eq!(rounds.due(later, &p, |_| false, |_| false), ["p"]);
+        assert!(!rounds.answers("p"));
+    }
+
+    #[test]
+    fn open_pull_requests_are_read_only_while_asked_for() {
+        let (mut rounds, t) = (Rounds::default(), Instant::now());
+        assert!(!rounds.wants_pulls("p", t));
+        rounds.client_asked("p", false, t);
+        assert!(!rounds.wants_pulls("p", t));
+        rounds.client_asked("p", true, t);
+        assert!(rounds.wants_pulls("p", t + PULLS_FOR / 2));
+        assert!(!rounds.wants_pulls("p", t + PULLS_FOR));
+        assert!(!rounds.wants_pulls("q", t));
+    }
+
+    #[test]
+    fn a_round_that_panics_keeps_the_state() {
+        let old = GithubState {
+            at: 7,
+            problems: [("k".into(), "why".into())].into(),
+            ..Default::default()
+        };
+        let ask = Ask {
+            project: "p".into(),
+            dirs: Vec::new(),
+            record: None,
+            features: Vec::new(),
+            reviews: Vec::new(),
+            linear: None,
+            pulls: false,
+            old: old.clone(),
+        };
+        let round = read_or_keep(ask, |_| panic!("a read went wrong"));
+        assert_eq!(round.project, "p");
+        assert_eq!(round.state, old);
+        assert!(round.news.is_empty() && round.reviews.is_empty());
+    }
+
+    #[test]
+    fn a_workspace_with_no_folder_holds_nothing() {
+        let dirs = [Path::new(""), Path::new("/a")];
+        assert!(over(dirs, Path::new("/a/b")));
+        assert!(!over(dirs, Path::new("/c")));
+        assert!(!over([Path::new("")], Path::new("/c")));
+    }
+
+    #[test]
     fn ci_that_finished_is_news_once() {
         use crate::github::ci::{CiRow, CiState, Group, Subject};
         let repo = |state| RepoCi {
@@ -898,6 +1072,7 @@ mod tests {
         assert_eq!(read.tickets[0].1, Ok(Vec::new()));
         assert_eq!(read.linear, Some(Ok(Vec::new())));
         assert_eq!(read.ready, Some(Ok(Vec::new())));
-        assert_eq!(failed.len(), 5);
+        // Linear's and the team's aren't GitHub's.
+        assert_eq!(failed.len(), 3);
     }
 }

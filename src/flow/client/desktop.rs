@@ -101,10 +101,12 @@ impl Gerdr {
     }
 
     /// Have the daemon read project `project`'s GitHub state now (a GitHub
-    /// round): what it reads comes as any change of it does.
-    pub(crate) fn flow_refresh_github(&mut self, project: &str) {
+    /// round), with `pulls` its open pull requests too: what it reads comes
+    /// even unchanged.
+    pub(crate) fn flow_refresh_github(&mut self, project: &str, pulls: bool) {
         self.flow_tell(&Request::RefreshGithub {
             project: project.to_owned(),
+            pulls,
         });
     }
 
@@ -522,10 +524,20 @@ impl Gerdr {
                     summary,
                     body,
                     link,
+                    push,
                 } => {
-                    let key = crate::agents::AgentKey::Ci(link).to_string();
+                    let key = crate::agents::AgentKey::Ci(link.clone()).to_string();
                     if let Some(notifier) = self.notices.notifier.as_mut() {
                         notifier.send(&key, &summary, &body);
+                    }
+                    if push {
+                        let note = crate::phone::web_push::Note {
+                            title: summary,
+                            body,
+                            tag: key,
+                            url: link,
+                        };
+                        self.push_phone(note, false);
                     }
                 }
                 super::super::engine::Effect::SelectRepo { project, slug, key } => {

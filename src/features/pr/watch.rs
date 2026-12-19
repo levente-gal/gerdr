@@ -204,11 +204,13 @@ impl crate::flow::engine::Engine {
         serde_json::from_value(self.change_pr(project, slug, change)).unwrap_or_default()
     }
 
-    /// Keep what reading the pull requests under review found. What changed
-    /// is saved and told once; what couldn't be read is a problem until it
-    /// can, as it is read again in a minute anyway.
+    /// Keep what reading project `project`'s pull requests under review
+    /// found. What changed is saved and told once; what couldn't be read is
+    /// a problem of the project until it can, as it is read again in a
+    /// minute anyway.
     pub(crate) fn pr_reviews_read(
         &mut self,
+        project: &str,
         reads: Vec<(String, String, String, Result<pr::Remote, String>)>,
     ) {
         let mut failed = Vec::new();
@@ -237,12 +239,13 @@ impl crate::flow::engine::Engine {
             };
             self.toast_with(text, Level::Warning, Some(button));
         }
-        // shortcut: one problem for every project's reviews, so a round of
-        // one project clears another's; give it a source per project if that bites.
-        self.view.features.problems.remove(PROBLEMS);
+        let name = (self.projects.project(project)).map_or(project, |p| p.name.as_str());
+        let of = format!("Couldn't read the pull requests under review in {name}: ");
+        if let Some(texts) = self.view.features.problems.get_mut(PROBLEMS) {
+            texts.retain(|text| !text.starts_with(&of));
+        }
         if let Some(why) = failed.first() {
-            let text = format!("Couldn't read the pull requests under review: {why}");
-            self.problem(PROBLEMS, text);
+            self.problem(PROBLEMS, format!("{of}{why}"));
         }
     }
 

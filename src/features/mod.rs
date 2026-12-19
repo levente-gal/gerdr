@@ -1234,6 +1234,9 @@ pub struct Reviewing {
     /// The pull request it was opened for (host, slug, number): picked once
     /// its repository's list is in.
     wanted: Option<(String, String, u64)>,
+    /// When its lists were last asked for, in Unix seconds: `wanted` is
+    /// missing only from a list read since.
+    asked_at: u64,
     /// What picking did besides, said where the root is: the same branch
     /// picked in other repositories.
     note: Option<String>,
