@@ -25,6 +25,7 @@ pub(crate) mod github;
 mod lines;
 mod live;
 pub(crate) mod outcome;
+mod pr;
 pub mod sandbox_ask;
 mod shipping;
 pub mod spaces;
