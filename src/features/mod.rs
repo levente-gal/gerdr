@@ -114,7 +114,7 @@ mod removal_model;
 pub(crate) mod retro;
 mod review_page;
 pub(crate) mod rows;
-mod ship_model;
+pub(crate) mod ship_model;
 pub(crate) mod ship_page;
 pub(crate) mod start_files;
 pub(crate) mod starting;
@@ -124,7 +124,7 @@ mod tab_steps;
 #[cfg(test)]
 #[cfg(feature = "desktop")]
 pub(crate) mod tests;
-mod texts;
+pub(crate) mod texts;
 
 pub(crate) use self::{
     cards::*,

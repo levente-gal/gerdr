@@ -26,6 +26,7 @@ mod lines;
 mod live;
 pub(crate) mod outcome;
 pub mod sandbox_ask;
+mod shipping;
 pub mod spaces;
 mod stages;
 pub mod view;

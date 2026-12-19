@@ -406,7 +406,7 @@ pub(super) fn pr_wait(feature: &Feature, probe: Option<&Probe>) -> Option<String
 }
 
 /// What Ship's mark and the history say of a feature finished unshipped.
-pub(super) const FINISHED_UNSHIPPED: &str = "Finished without shipping";
+pub(crate) const FINISHED_UNSHIPPED: &str = "Finished without shipping";
 
 /// What the Ship check says with no step ticked.
 pub(super) const NOTHING_TICKED: &str = "No step ticked: Finish ends it without shipping";

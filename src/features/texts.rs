@@ -207,7 +207,7 @@ pub(super) fn linked_text(
 /// Whether `feature`'s code is still the code whose patch-id is `patch`,
 /// the one its Ship check was on, with nothing uncommitted; else why not.
 /// Runs git: off the UI thread.
-pub(super) fn still_checked(feature: &Feature, patch: Option<&str>) -> Result<(), String> {
+pub(crate) fn still_checked(feature: &Feature, patch: Option<&str>) -> Result<(), String> {
     let reading = patch::read(feature)?;
     if !reading.dirty.is_empty() {
         return Err(format!(

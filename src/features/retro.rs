@@ -628,7 +628,7 @@ mod watch_tests {
 impl crate::flow::view::View {
     /// Whether shipped feature `slug`'s retro starts as it ships: its
     /// project asks for that (`Retro::Auto`) and it did ship.
-    pub(super) fn retro_due(
+    pub(crate) fn retro_due(
         &self,
         projects: &crate::projects::Store,
         project: &str,
