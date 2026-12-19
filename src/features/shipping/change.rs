@@ -280,7 +280,11 @@ impl crate::flow::engine::Engine {
                 if f.shipping.problem.as_ref().map(|p| &p.why) == why.as_ref() {
                     return Value::Null;
                 }
-                f.shipping.problem = why.map(|why| feature::ShipProblem { at: now, why });
+                f.shipping.problem = why.map(|why| feature::ShipProblem {
+                    at: now,
+                    why,
+                    on_github: false,
+                });
                 json!(true)
             }
             ShipChange::Posted {

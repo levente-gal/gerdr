@@ -1420,6 +1420,9 @@ fn ship_head(
     if let Some(problem) = &feature.shipping.problem {
         let when = crate::sys::clock::ago(now, problem.at);
         let whose = match crate::features::shipping::fix::by_hook(&problem.why) {
+            _ if problem.on_github => {
+                "GitHub won't merge it as it stands: settle that there, or untick the merge, then press Ship again"
+            }
             true => {
                 "A hook refused the code: the Build agent fixes it, then Verify and the reviews run again"
             }

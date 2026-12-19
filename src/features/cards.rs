@@ -1789,8 +1789,9 @@ pub(super) fn ship_base_actions(
     let mut out = base_ci_actions(probe);
     // Shipping stopped: an agent fixes why, planned first by default. Not
     // while a round is open or a squash goes, which Ship waits for anyway.
-    if feature.shipping.problem.is_some() && feature.fix_round.is_none() && !feature.squash_going()
-    {
+    // GitHub refusing a merge is no agent's to fix (ADR 0032).
+    let fixable = (feature.shipping.problem.as_ref()).is_some_and(|p| !p.on_github);
+    if fixable && feature.fix_round.is_none() && !feature.squash_going() {
         let button = |label: &str, style| PageButton {
             label: label.to_owned(),
             style,

@@ -125,6 +125,7 @@ impl Feature {
                 "#{number} waits for its checks: Ship merges it once they pass"
             ));
         }
+        let on_github = ran.on_github;
         for done in ran.done {
             self.ship_ran(done);
         }
@@ -152,6 +153,7 @@ impl Feature {
             self.shipping.problem = Some(feature::ShipProblem {
                 at: now,
                 why: why.clone(),
+                on_github,
             });
             return Shipped::Failed { why };
         }
@@ -256,6 +258,7 @@ impl Feature {
         self.shipping.problem = Some(feature::ShipProblem {
             at: now,
             why: format!("Couldn't squash into the base of {key}: {why}"),
+            on_github: false,
         });
         SquashEnd {
             hooked,
