@@ -15,3 +15,4 @@ mod shot_viewer;
 mod tell;
 mod build;
 mod checks;
+mod agents;
