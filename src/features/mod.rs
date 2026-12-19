@@ -113,7 +113,7 @@ pub(crate) mod project_run;
 mod removal_model;
 pub(crate) mod retro;
 mod review_page;
-mod rows;
+pub(crate) mod rows;
 mod ship_model;
 pub(crate) mod ship_page;
 pub(crate) mod start_files;
