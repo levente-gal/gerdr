@@ -241,15 +241,16 @@ fn remotes_moved(git: &HashMap<PathBuf, GitStatus>) {
 
 /// Where the remote-tracking refs of the repository whose shared git folder
 /// is `common` stand, as a number that changes when one moves: its loose
-/// refs under `refs/remotes` with what they hold, and its packed refs and
-/// reftable as their files were last written. Files only: no git runs.
+/// refs under `refs/remotes` with what they hold, and its packed refs as
+/// their file was last written. Files only: no git runs.
+// shortcut: reftable repos aren't seen moving remote refs (its tables.list
+// changes on every local commit too); read refs/remotes through git there
+// if one is used.
 fn remotes_seen(common: &std::path::Path) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::hash::DefaultHasher::new();
-    for file in ["packed-refs", "reftable/tables.list"] {
-        let meta = std::fs::metadata(common.join(file)).ok();
-        meta.map(|m| (m.len(), m.modified().ok())).hash(&mut hasher);
-    }
+    let meta = std::fs::metadata(common.join("packed-refs")).ok();
+    meta.map(|m| (m.len(), m.modified().ok())).hash(&mut hasher);
     let (mut dirs, mut refs) = (vec![common.join("refs/remotes")], Vec::new());
     while let Some(dir) = dirs.pop() {
         for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
