@@ -104,6 +104,7 @@ impl crate::flow::view::View {
             all_skipped,
             ship_nothing: ship_planned(feature, last).is_some_and(|planned| planned.nothing),
             ship_left: ship_planned(feature, last).map_or(0, |planned| planned.steps()),
+            ship_checking: last.is_none_or(|p| p.ship.is_none()),
             ship_read: last
                 .and_then(|p| p.ship.as_ref())
                 .is_some_and(|c| !c.unread),
