@@ -92,14 +92,14 @@ mod gerdr_filing;
 mod gerdr_panel;
 mod gerdr_ship;
 mod gerdr_starting;
-mod gerdr_state;
+pub(crate) mod gerdr_state;
 pub(crate) mod gerdr_tab;
 mod gerdr_watch;
 mod keys;
 mod link_model;
 mod outcome_facts;
 pub(crate) mod own_checks;
-mod page_actions;
+pub(crate) mod page_actions;
 pub(crate) mod page_state;
 mod page_view;
 mod panel;
@@ -108,17 +108,17 @@ pub(crate) mod phone_page;
 #[cfg(all(test, feature = "desktop"))]
 mod pr_page_tests;
 mod press;
-mod probed;
+pub(crate) mod probed;
 pub(crate) mod project_run;
 mod removal_model;
 pub(crate) mod retro;
 mod review_page;
 mod rows;
 mod ship_model;
-mod ship_page;
+pub(crate) mod ship_page;
 pub(crate) mod start_files;
 pub(crate) mod starting;
-mod status_lines;
+pub(crate) mod status_lines;
 mod tab_model;
 mod tab_steps;
 #[cfg(test)]
@@ -137,7 +137,6 @@ pub(crate) use self::{
 };
 use self::{
     panel_model::{Guarded, KeyEffect, Synced, TickStep},
-    probed::{CodeIs, Merged, ProbeEffect},
     removal_model::{RemovalQuestion, Removed},
     ship_model::ship_steps,
     ship_page::*,
@@ -158,7 +157,7 @@ pub(crate) use crate::features::stages::review_cards::{
 };
 use crate::{
     agents::icons::AgentIcon,
-    ai_work::{self, observe::Follow},
+    ai_work,
     chrome::{
         self, ActivityRow, AgentChip, ButtonStyle, CardStripe, CheckLine, CheckTone, Dot,
         FeatureRepoRow, FeatureTabHit, FeatureTabView, FindingCard, FindingTag, MAX_CHECK_LINES,
@@ -533,7 +532,7 @@ impl AgentTail {
 /// How often the patch watch looks: the feature shown, and one whose
 /// squash is under way, are probed this often, the others every
 /// `WATCH_EVERY`.
-const PANEL_EVERY: Duration = Duration::from_secs(5);
+pub(crate) const PANEL_EVERY: Duration = Duration::from_secs(5);
 const WATCH_EVERY: Duration = Duration::from_secs(30);
 /// How far a notch of the wheel moves a column of the feature tab, in
 /// logical pixels: as far as the sidebar's.
@@ -546,22 +545,22 @@ const PAGE_KEEP: i32 = 48;
 #[derive(Debug, Default)]
 pub(crate) struct Probed {
     /// The latest one that came back.
-    last: Option<Probe>,
+    pub(crate) last: Option<Probe>,
     /// When the latest one started.
     pub(crate) at: Option<Instant>,
     /// One runs now: only one at a time per feature.
     pub(crate) running: bool,
     /// Probe again once the one running is back: what it reads may be
     /// from before a change.
-    again: bool,
+    pub(crate) again: bool,
     /// The reading error last logged: a new one only goes to the log.
     logged: Option<String>,
     /// When its bases were last fetched from origin (`ship::read_bases`).
-    fetch_at: Option<Instant>,
+    pub(crate) fetch_at: Option<Instant>,
 }
 
 /// How often a feature's bases are fetched from origin while its page shows.
-const FETCH_EVERY: Duration = Duration::from_secs(300);
+pub(crate) const FETCH_EVERY: Duration = Duration::from_secs(300);
 
 /// What the Ship sheet asked to do.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
