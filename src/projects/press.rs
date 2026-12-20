@@ -14,6 +14,8 @@ pub(crate) struct Sees<'a> {
     pub trusted: bool,
     /// Its herdr session runs.
     pub runs: bool,
+    /// Another gerdr's window shows it.
+    pub window: bool,
     /// Why its settings file doesn't read, if it doesn't.
     pub unreadable: Option<String>,
 }
@@ -87,6 +89,50 @@ pub(crate) fn runs(sees: &Sees, run: Run, yes: Option<&str>) -> Press {
     }
 }
 
+/// Stopping the project: its session, and the `apps` it keeps running,
+/// asked first. Its stop commands not trusted as they are now are listed,
+/// and a yes trusts them; a settings file that doesn't read runs none.
+/// `agents`: the names of those that run in it.
+pub(crate) fn stop(sees: &Sees, apps: &[String], agents: &[String], yes: Option<&str>) -> Press {
+    let project = sees.project;
+    let name = &project.name;
+    if sees.window {
+        return Press::Refused(format!("{name} is open in a gerdr window: stop it there"));
+    }
+    if !sees.runs && apps.is_empty() {
+        return Press::Refused(format!("{name} isn't running"));
+    }
+    let lists = sees.unreadable.is_none() && !sees.trusted && !project.after_stop.trim().is_empty();
+    if said_yes(project, yes) {
+        return Press::Go { trust: lists };
+    }
+    let mut body = match sees.runs {
+        true => "Its terminals and agents stop".to_owned(),
+        false => String::new(),
+    };
+    if sees.runs && !agents.is_empty() {
+        body.push_str(&format!(": {}", agents.join(", ")));
+    }
+    match (sees.runs, apps.join(", ")) {
+        (_, apps) if apps.is_empty() => {}
+        (true, apps) => body.push_str(&format!(", and {apps} closes")),
+        (false, apps) => body.push_str(&format!("{apps} closes")),
+    }
+    if let Some(why) = &sees.unreadable {
+        let line = super::run_commands::unreadable(name, why);
+        body.push_str(&format!("\n\n{line}"));
+    } else if lists {
+        body.push_str(&format!("\n\n{}", trust::body(project)));
+    }
+    Press::Ask {
+        title: format!("Stop \u{201c}{name}\u{201d}?"),
+        body,
+        go: "Stop project",
+        loses: true,
+        seen: trust::digest(project),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -103,8 +149,80 @@ mod tests {
             project: p,
             trusted: false,
             runs: false,
+            window: false,
             unreadable: None,
         }
+    }
+
+    fn running(p: &Project) -> Sees<'_> {
+        Sees {
+            runs: true,
+            ..sees(p)
+        }
+    }
+
+    fn body(press: Press) -> String {
+        match press {
+            Press::Ask { body, .. } => body,
+            other => panic!("no question: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn stopping_names_what_stops_and_its_stop_commands_to_trust() {
+        let p = project();
+        let trusted = Sees {
+            trusted: true,
+            ..running(&p)
+        };
+        assert_eq!(
+            body(stop(&trusted, &[], &[], None)),
+            "Its terminals and agents stop"
+        );
+        let both = stop(&trusted, &["Cursor".into()], &["api · Claude".into()], None);
+        assert_eq!(
+            body(both),
+            "Its terminals and agents stop: api · Claude, and Cursor closes"
+        );
+        let apps = Sees {
+            runs: false,
+            ..trusted
+        };
+        assert_eq!(body(stop(&apps, &["Cursor".into()], &[], None)), "Cursor closes");
+        let Press::Ask { seen, .. } = stop(&running(&p), &[], &[], None) else {
+            panic!("no question");
+        };
+        assert!(body(stop(&running(&p), &[], &[], None)).contains("After stop: make down"));
+        assert_eq!(
+            stop(&running(&p), &[], &[], Some(&seen)),
+            Press::Go { trust: true }
+        );
+        let broken = Sees {
+            unreadable: Some("bad toml".into()),
+            ..running(&p)
+        };
+        assert!(body(stop(&broken, &[], &[], None)).ends_with("Fix it: bad toml"));
+        assert_eq!(
+            stop(&broken, &[], &[], Some(&seen)),
+            Press::Go { trust: false }
+        );
+    }
+
+    #[test]
+    fn a_project_stops_where_it_is_shown_and_only_when_it_runs() {
+        let p = project();
+        let shown = Sees {
+            window: true,
+            ..running(&p)
+        };
+        assert_eq!(
+            stop(&shown, &[], &[], None),
+            Press::Refused("Shop is open in a gerdr window: stop it there".into())
+        );
+        assert_eq!(
+            stop(&sees(&p), &[], &[], None),
+            Press::Refused("Shop isn't running".into())
+        );
     }
 
     #[test]

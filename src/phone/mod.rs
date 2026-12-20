@@ -2025,6 +2025,17 @@ fn workspace_agents<'a>(
         .collect()
 }
 
+/// The names of the agents that run in herdr session `session`, as the
+/// phone calls them.
+pub(crate) fn agent_names(session: &str) -> Result<Vec<String>, String> {
+    let (agents, workspaces) = session_agents(session)?;
+    let names = (agents.iter()).map(|a| {
+        let ws = workspaces.iter().find(|w| w.workspace_id == a.workspace_id);
+        workspace_agent_label(a, ws.map(|w| w.label.as_str()))
+    });
+    Ok(names.collect())
+}
+
 /// What the phone calls a workspace's agent: its workspace, then its name.
 fn workspace_agent_label(agent: &AgentInfo, workspace: Option<&str>) -> String {
     match workspace {

@@ -198,6 +198,7 @@ impl Gerdr {
             project,
             trusted: crate::projects::trust::trusted(project),
             runs: crate::panes::herdr::is_running(&project.session),
+            window: self.open_elsewhere(&project.id),
             unreadable: self.projects.settings_unreadable(&project.id),
         }
     }

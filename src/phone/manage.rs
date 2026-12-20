@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
-use super::{Reply, flow_link, project_of, refused, session_agents, workspace_agent_label};
+use super::{Reply, agent_names, flow_link, project_of, refused};
 use crate::{
     feature::Status,
     flow::Request,
@@ -94,73 +94,40 @@ pub(super) fn run(id: &str, what: &str, command: &str, confirm: bool, seen: &str
     let only = (!command.is_empty()).then(|| command.to_owned());
     // What it runs may have come with a clone or a pull: asked once each
     // time it changes, as Stop project asks anyway.
-    let trusted = trust::trusted(&project);
-    // A yes counts only for the commands its question showed.
-    let digest = trust::digest(&project);
-    let confirm = confirm && (trusted || seen == digest);
-    let run = match what {
-        "start" => Some(press::Run::Start),
-        "restart" => Some(press::Run::Restart),
-        _ => None,
+    let sees = press::Sees {
+        project: &project,
+        trusted: trust::trusted(&project),
+        runs: herdr::is_running(&project.session),
+        window: in_window(id),
+        unreadable: broken,
     };
-    if let Some(run) = run {
-        let sees = press::Sees {
-            project: &project,
-            trusted,
-            runs: herdr::is_running(&project.session),
-            unreadable: broken.clone(),
-        };
-        let yes = confirm.then_some(seen);
-        if let Some(reply) = carry(&project, press::runs(&sees, run, yes)) {
-            return reply;
+    let yes = confirm.then_some(seen);
+    let plan = match what {
+        "start" => press::runs(&sees, press::Run::Start, yes),
+        "restart" => press::runs(&sees, press::Run::Restart, yes),
+        "stop-project" => {
+            // Its question names them; a yes doesn't need them.
+            let agents = match sees.runs && yes.is_none() {
+                true => match agent_names(&project.session) {
+                    Ok(names) => names,
+                    Err(why) => return refused(format!("Couldn't ask herdr: {why}")),
+                },
+                false => Vec::new(),
+            };
+            press::stop(&sees, &[], &agents, yes)
         }
+        _ => press::Press::Go { trust: false },
+    };
+    if let Some(reply) = carry(&project, plan) {
+        return reply;
     }
     let (ask, said) = match (what, only) {
         ("start", only) => (Ask::Start { only, hook: true }, "Starting"),
         ("stop", only) => (Ask::Stop { only }, "Stopping"),
         ("restart", Some(only)) => (Ask::Restart { only }, "Restarting"),
-        ("stop-project", None) => {
-            if in_window(id) {
-                return refused(format!(
-                    "{} is open in a gerdr window: stop it there",
-                    project.name
-                ));
-            }
-            if !confirm {
-                let (agents, workspaces) = match session_agents(&project.session) {
-                    Ok(asked) => asked,
-                    Err(why) => return refused(format!("Couldn't ask herdr: {why}")),
-                };
-                let names: Vec<String> = (agents.iter())
-                    .map(|a| {
-                        let ws = workspaces.iter().find(|w| w.workspace_id == a.workspace_id);
-                        workspace_agent_label(a, ws.map(|w| w.label.as_str()))
-                    })
-                    .collect();
-                let mut body = stop_body(&names);
-                if let Some(why) = &broken {
-                    let line = crate::projects::run_commands::unreadable(&project.name, why);
-                    body.push_str(&format!("\n\n{line}"));
-                } else if !trusted && !project.after_stop.trim().is_empty() {
-                    body.push_str(&format!("\n\n{}", trust::body(&project)));
-                }
-                let asks = json!({
-                    "title": format!("Stop \u{201c}{}\u{201d}?", project.name),
-                    "body": body,
-                    "go": "Stop project",
-                    "with": { "seen": digest },
-                });
-                return Reply::json(&json!({ "said": [], "asks": asks }));
-            }
-            (Ask::StopProject, "Stopping")
-        }
+        ("stop-project", None) => (Ask::StopProject, "Stopping"),
         _ => return Reply::error(400, "Bad request"),
     };
-    // Stop project's question shows its stop commands, when it has them.
-    let shown = what == "stop-project" && broken.is_none() && !project.after_stop.trim().is_empty();
-    if !trusted && confirm && shown {
-        trust::trust(&project);
-    }
     match flow_link::run_commands(id, ask) {
         Ok(_) => {
             let name = project.name;
@@ -196,16 +163,6 @@ fn carry(project: &Project, plan: press::Press) -> Option<Reply> {
             }
             None
         }
-    }
-}
-
-/// What stopping a project with these agents says.
-fn stop_body(agents: &[String]) -> String {
-    let all = "Everything running in it stops, its terminals too.";
-    match agents.len() {
-        0 => all.to_owned(),
-        1 => format!("{all} 1 agent stops: {}.", agents[0]),
-        n => format!("{all} {n} agents stop: {}.", agents.join(", ")),
     }
 }
 
@@ -457,13 +414,6 @@ mod tests {
         assert!(
             forget_body(&["A".into(), "B".into()]).starts_with("2 features aren't finished: A, B.")
         );
-    }
-
-    #[test]
-    fn stopping_a_project_names_its_agents() {
-        assert!(!stop_body(&[]).contains("agent"));
-        assert!(stop_body(&["api · Claude".into()]).ends_with("1 agent stops: api · Claude."));
-        assert!(stop_body(&["A".into(), "B".into()]).ends_with("2 agents stop: A, B."));
     }
 
     #[test]
