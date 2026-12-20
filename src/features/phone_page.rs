@@ -452,6 +452,13 @@ fn commented_file(feature: &Feature, name: &str) -> Option<DocFile> {
 }
 
 impl crate::flow::view::View {
+    /// Why the web can't act on feature `slug` of `project`: another
+    /// machine writes it.
+    pub(crate) fn writer_refusal(&self, project: &str, slug: &str) -> Option<String> {
+        let machine = self.feature(project, slug)?.writer.as_ref()?;
+        Some(format!("{machine} writes it: act there, or take it over on the desktop"))
+    }
+
     /// The line comments on file `name` of feature `slug`, for a browser,
     /// each by its place in those saved (`at`) and the lines it is on, in
     /// the words of the desktop's buttons. None for a file that takes none
@@ -554,10 +561,8 @@ impl crate::flow::view::View {
         let feature = self
             .feature(project, slug)
             .ok_or("gerdr has no such feature")?;
-        if let Some(machine) = &feature.writer {
-            return Err(format!(
-                "{machine} writes it: act there, or take it over on the desktop"
-            ));
+        if let Some(why) = self.writer_refusal(project, slug) {
+            return Err(why);
         }
         let file = commented_file(feature, name).ok_or_else(|| {
             format!("{name} takes no comments now: only a file waiting for your review does")
@@ -1313,10 +1318,8 @@ impl crate::flow::view::View {
         let feature = self
             .feature(project, slug)
             .ok_or("gerdr has no such feature")?;
-        if let Some(machine) = &feature.writer {
-            return Err(format!(
-                "{machine} writes it: act there, or take it over on the desktop"
-            ));
+        if let Some(why) = self.writer_refusal(project, slug) {
+            return Err(why);
         }
         let sees = WebSees {
             view: self,

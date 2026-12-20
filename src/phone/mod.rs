@@ -1204,8 +1204,7 @@ fn press(project: &str, slug: &str, args: &Value) -> Reply {
         use crate::features::PanelOutcome as O;
         let (before, pick, reads) = (&mut before, &mut pick, &mut reads);
         let feature = view.feature(project, slug);
-        if let Some(machine) = feature.and_then(|f| f.writer.as_deref()) {
-            let why = format!("{machine} writes it: act there, or take it over on the desktop");
+        if let Some(why) = view.writer_refusal(project, slug) {
             return Pressed::Refused(why);
         }
         if feature.is_none()
@@ -1375,14 +1374,11 @@ fn diff(project: &str, slug: &str, repo: &str, file: &str) -> Reply {
 /// desktop's is, by the gate), the comments sent to fix, or where fixes go.
 fn code_review(project: &str, slug: &str, args: &Value) -> Reply {
     use crate::flow::Act;
-    let writer = flow_link::with_view(|v| v.feature(project, slug).map(|f| f.writer.clone()));
-    match writer {
+    let refusal = flow_link::with_view(|v| v.feature(project, slug).map(|_| v.writer_refusal(project, slug)));
+    match refusal {
         Err(why) => return Reply::error(502, &why),
         Ok(None) => return Reply::error(404, "No such feature"),
-        Ok(Some(Some(machine))) => {
-            let why = format!("{machine} writes it: act there, or take it over on the desktop");
-            return Reply::json(&json!({ "error": why }));
-        }
+        Ok(Some(Some(why))) => return Reply::json(&json!({ "error": why })),
         Ok(Some(None)) => {}
     }
     let acts = match args["op"].as_str().unwrap_or_default() {
@@ -1497,11 +1493,8 @@ fn said_after(
 /// `text` and the line comments saved on it.
 fn send_back(project: &str, slug: &str, text: &str) -> Reply {
     let found = flow_link::with_view(|view| {
-        let feature = view.feature(project, slug);
-        if let Some(machine) = feature.and_then(|f| f.writer.as_deref()) {
-            return Err(format!(
-                "{machine} writes it: act there, or take it over on the desktop"
-            ));
+        if let Some(why) = view.writer_refusal(project, slug) {
+            return Err(why);
         }
         view.web_send_back(project, slug, text)
     });

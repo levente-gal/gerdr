@@ -34,10 +34,8 @@ fn actable(project: &str, slug: &str) -> Result<Feature, Reply> {
         let f = v
             .feature(project, slug)
             .ok_or("gerdr has no such feature")?;
-        if let Some(machine) = &f.writer {
-            return Err(format!(
-                "{machine} writes it: act there, or take it over on the desktop"
-            ));
+        if let Some(why) = v.writer_refusal(project, slug) {
+            return Err(why);
         }
         if v.feature_busy(project, slug) {
             let title = &f.title;
