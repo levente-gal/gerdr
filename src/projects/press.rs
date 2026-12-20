@@ -185,6 +185,36 @@ pub(crate) fn forget(sees: &Sees, unfinished: &[String], stops: bool, yes: Optio
     }
 }
 
+/// Why `name` can't be a project's name, `others` being the other
+/// projects' names, if so.
+pub(crate) fn name_refused<'a>(
+    name: &str,
+    mut others: impl Iterator<Item = &'a str>,
+) -> Option<String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Some("Write a name".into());
+    }
+    let name_low = name.to_lowercase();
+    (others.any(|other| other.trim().to_lowercase() == name_low))
+        .then(|| format!("A project named {name} exists."))
+}
+
+/// Renaming the project `name`, `others` being the other projects' names.
+pub(crate) fn rename<'a>(
+    sees: &Sees,
+    name: &str,
+    others: impl Iterator<Item = &'a str>,
+) -> Press {
+    if sees.edited {
+        return Press::Refused(CHANGED.into());
+    }
+    match name_refused(name, others) {
+        Some(why) => Press::Refused(why),
+        None => Press::Go { trust: false },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -305,6 +335,24 @@ mod tests {
             ..sees(&p)
         };
         assert_eq!(forget(&edited, &[], true, None), Press::Refused(CHANGED.into()));
+    }
+
+    #[test]
+    fn a_name_is_written_and_no_other_projects_in_any_case() {
+        let p = project();
+        let others = ["Relay", "Api"];
+        let rename = |sees: &Sees, name| rename(sees, name, others.iter().copied());
+        assert_eq!(rename(&sees(&p), " Shop 2 "), Press::Go { trust: false });
+        assert_eq!(rename(&sees(&p), "  "), Press::Refused("Write a name".into()));
+        assert_eq!(
+            rename(&sees(&p), "relay"),
+            Press::Refused("A project named relay exists.".into())
+        );
+        let edited = Sees {
+            edited: true,
+            ..sees(&p)
+        };
+        assert_eq!(rename(&edited, "Shop 2"), Press::Refused(CHANGED.into()));
     }
 
     #[test]

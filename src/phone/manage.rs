@@ -295,11 +295,13 @@ pub(super) fn add(typed: &str, name: &str) -> Reply {
 /// Call project `id` `name`.
 pub(super) fn rename(id: &str, name: &str) -> Reply {
     let name = name.trim();
-    if name.is_empty() {
-        return refused("Write a name".into());
+    let all = super::projects();
+    let others = all.iter().filter(|p| p.id != id).map(|p| p.name.as_str());
+    if let Some(why) = press::name_refused(name, others) {
+        return refused(why);
     }
-    if let Err(reply) = project_of(id) {
-        return reply;
+    if !all.iter().any(|p| p.id == id) {
+        return Reply::error(404, "No such project");
     }
     let (mut project, seen) = match projects::read_saved(id) {
         Ok(read) => read,

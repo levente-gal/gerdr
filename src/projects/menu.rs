@@ -454,19 +454,19 @@ impl ProjectMenu {
                 return Some(Outcome::ChangeId(id, name.trim().to_owned()));
             }
             Some(_) => {
-                let name = renaming.name.trim();
-                let taken = self.projects.iter().any(|(p, row)| {
-                    *p != renaming.id && row.name.to_lowercase() == name.to_lowercase()
-                });
+                let (id, name) = (&renaming.id, renaming.name.trim());
+                let unchanged = (self.projects.iter()).any(|(p, row)| p == id && row.name == name);
+                let others = (self.projects.iter())
+                    .filter(|(p, _)| p != id)
+                    .map(|(_, row)| row.name.as_str());
+                let refused = crate::projects::press::name_refused(name, others);
                 // The field stays open to pick another.
-                if taken {
-                    return Some(Outcome::Notice(format!("A project named {name} exists.")));
+                if let Some(why) = refused.filter(|_| !unchanged) {
+                    return Some(Outcome::Notice(why));
                 }
                 let Renaming { id, name, .. } = self.renaming.take()?;
-                let name = name.trim();
-                let old = self.projects.iter().find(|(p, _)| *p == id)?;
-                if !name.is_empty() && name != old.1.name {
-                    return Some(Outcome::Rename(id, name.to_owned()));
+                if !unchanged {
+                    return Some(Outcome::Rename(id, name.trim().to_owned()));
                 }
             }
             None => {
@@ -1973,7 +1973,7 @@ mod tests {
     }
 
     #[test]
-    fn renaming_saves_cancels_and_ignores_an_empty_name() {
+    fn renaming_saves_cancels_and_refuses_an_empty_name() {
         let mut m = menu(&["gerdr", "blog"]);
         press(&mut m, Keysym::F2);
         let renaming = |m: &ProjectMenu| {
@@ -2008,7 +2008,13 @@ mod tests {
         assert_eq!(renaming(&m).as_deref(), Some("gerd"));
         chord(&mut m, ctrl(), Keysym::u);
         type_text(&mut m, "  ");
-        assert_eq!(press(&mut m, Keysym::Return), None);
+        assert_eq!(
+            press(&mut m, Keysym::Return),
+            Some(Outcome::Notice("Write a name".into()))
+        );
+        // The field stays open to write one.
+        assert_eq!(renaming(&m).as_deref(), Some("  "));
+        press(&mut m, Keysym::Escape);
         assert_eq!(renaming(&m), None);
         // The shown project can be renamed too.
         press(&mut m, Keysym::Home);

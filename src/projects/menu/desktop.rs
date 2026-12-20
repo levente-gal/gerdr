@@ -73,7 +73,7 @@ impl Gerdr {
             }
             // Each lists the projects again once done: a rename at once,
             // a stop or forget once it is (after its question, if asked).
-            Outcome::Rename(id, name) => self.rename_project(&id, &name),
+            Outcome::Rename(id, name) => self.press_rename(&id, &name),
             Outcome::ChangeId(id, new) => self.change_project_id(&id, &new),
             Outcome::Stop(id) => self.stop_project(&id, None),
             Outcome::Settings(id) => {

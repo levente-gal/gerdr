@@ -6319,6 +6319,23 @@ impl Gerdr {
         }
     }
 
+    /// Rename project `id` to `name` as its project press plan says: not to
+    /// another's name, nor over a file changed outside gerdr.
+    pub fn press_rename(&mut self, id: &str, name: &str) {
+        let Some(project) = self.projects.project(id) else {
+            return tracing::warn!("no project {id} to rename");
+        };
+        let others = (self.projects.projects.iter())
+            .filter(|p| p.id != id)
+            .map(|p| p.name.as_str());
+        match projects::press::rename(&self.project_sees(project), name, others) {
+            projects::press::Press::Go { .. } => self.rename_project(id, name),
+            projects::press::Press::Refused(why) => self.show_warning(why),
+            // It doesn't ask.
+            projects::press::Press::Ask { .. } => {}
+        }
+    }
+
     /// Rename project `id` to `name` (trimmed; not to nothing); its id and
     /// session stay.
     pub fn rename_project(&mut self, id: &str, name: &str) {
