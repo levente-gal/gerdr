@@ -408,21 +408,51 @@ pub fn pass(mut held: HeldAsk) {
     );
 }
 
-/// Ask `a` as a web client's card shows it: a plan as its markdown,
-/// rendered here, and the agent's own answers from the left as the
+/// An ask as a web client's card shows it (`ask_json`): a plan as its
+/// markdown, rendered, and the agent's own answers from the left as the
 /// desktop card has them, each by its place among them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WebAsk {
+    pub ask: String,
+    pub tool: String,
+    pub gist: String,
+    pub input: String,
+    pub questions: Vec<Question>,
+    pub plan: Option<String>,
+    pub choices: Vec<WebChoice>,
+}
+
+/// One of an ask's own answers on a web card: `n` its place among them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WebChoice {
+    pub n: usize,
+    pub label: String,
+    pub kind: String,
+}
+
+/// Ask `a` as a web client's card shows it (`WebAsk`).
 pub fn ask_json(a: &PendingAsk) -> serde_json::Value {
     let plan = a.plan.then(|| crate::text::markdown_html::render(&a.input));
-    let choices: Vec<serde_json::Value> = (crate::chrome::choice_order(&a.choices).into_iter())
+    let choices = (crate::chrome::choice_order(&a.choices).into_iter())
         .map(|i| {
             let c = &a.choices[i];
-            serde_json::json!({ "n": i, "label": c.label, "kind": c.kind })
+            WebChoice {
+                n: i,
+                label: c.label.clone(),
+                kind: c.kind.clone(),
+            }
         })
         .collect();
-    serde_json::json!({
-        "ask": a.ask, "tool": a.tool, "gist": a.gist, "input": a.input,
-        "questions": a.questions, "plan": plan, "choices": choices,
-    })
+    let ask = WebAsk {
+        ask: a.ask.clone(),
+        tool: a.tool.clone(),
+        gist: a.gist.clone(),
+        input: a.input.clone(),
+        questions: a.questions.clone(),
+        plan,
+        choices,
+    };
+    serde_json::to_value(ask).unwrap_or_default()
 }
 
 /// Now, in ms since the epoch.

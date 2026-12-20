@@ -57,16 +57,16 @@ use serde_json::{Value, json};
 use crate::flow::outcome::Outcome;
 use crate::{
     agents::integrations::{self, ModelSwitch},
-    ai_work::AgentKind,
     ai_work::panel::chat_and_screen,
     chat::{
         drive::Act,
-        live::Running,
+        menu::Menu,
         offers::{self, Offers, Said, Told},
         screen::{self, Screen, ScreenFacts},
     },
     feature::{Feature, Stage, Status, layout, setup, store},
     features::stages::agents::{self, Gate},
+    features::stages::models::Offer,
     features::workspace::feature_on,
     flow::ChatOp,
     inbox::sources,
@@ -1536,30 +1536,6 @@ fn create(project: &str, args: Value) -> Reply {
     }
 }
 
-/// `reply` with what the phone's Send does (`compact_first`, as gerdr's
-/// chat decides it from `context` and the settings' limit), whether a
-/// reply waits for the compact, words given back, and what came of what
-/// was typed to it (`told`, `write`), as `answer` (`Request::Chat`) says.
-fn with_compact_send(
-    mut reply: Value,
-    answer: &Value,
-    context: Option<&crate::ai_work::context::Context>,
-    compact: bool,
-) -> Value {
-    let limit = crate::config::load().chat.compact_above;
-    let first = crate::chat::compact_send::compact_first(context, limit, compact, "");
-    reply["compact_first"] = json!(first);
-    reply["held"] = json!(answer["held"].as_bool().unwrap_or(false));
-    reply["given_back"] = answer["given_back"].clone();
-    reply["told"] = answer["told"].clone();
-    reply["write"] = json!(answer["write"].as_bool().unwrap_or(false));
-    if let Some(context) = context {
-        reply["context"] = json!(context.said_over(limit));
-        reply["context_over"] = json!(context.over(limit));
-    }
-    reply
-}
-
 /// How long agent pane `pane` of `project`'s turn has run, in seconds,
 /// while it works (`status`) and asks nothing (`unasked`), as its chat says
 /// it: its user's last words in `items` date the turn, else when this
@@ -1591,8 +1567,8 @@ fn turn_took(
 
 /// The models the CLI that lists its own lists (`chat::model::read_from`),
 /// read once on a thread of their own: none till then, or when it failed.
-fn listed_models() -> Value {
-    static LISTED: LazyLock<Mutex<Option<Vec<Value>>>> = LazyLock::new(Mutex::default);
+fn listed_models() -> Vec<Offer> {
+    static LISTED: LazyLock<Mutex<Option<Vec<Offer>>>> = LazyLock::new(Mutex::default);
     static READ: Once = Once::new();
     READ.call_once(|| {
         let Some(base) = crate::chat::model::read_from() else {
@@ -1604,10 +1580,7 @@ fn listed_models() -> Value {
                 let agent = integrations::by_command(base);
                 match agent.list_models(base) {
                     Ok(offers) => {
-                        let listed = (offers.iter())
-                            .map(|o| json!({ "id": o.id, "name": o.name }))
-                            .collect();
-                        *LISTED.lock().unwrap_or_else(PoisonError::into_inner) = Some(listed);
+                        *LISTED.lock().unwrap_or_else(PoisonError::into_inner) = Some(offers);
                     }
                     Err(why) => tracing::warn!("web: reading {base}'s models: {why}"),
                 }
@@ -1617,36 +1590,17 @@ fn listed_models() -> Value {
         }
     });
     let listed = LISTED.lock().unwrap_or_else(PoisonError::into_inner);
-    json!(listed.clone().unwrap_or_default())
+    listed.clone().unwrap_or_default()
 }
 
 /// The models a pane's chat offers (`offers`), for an agent switched by a
-/// typed line, the one it is on, and that one's id among them: `[models,
-/// model, model_id]`. Empty for an agent gerdr can't switch so.
-fn pane_models(offers: Option<&Offers>) -> [Value; 3] {
+/// typed line, the one it is on, and that one's id among them: `(models,
+/// model, model_id)`. Empty for an agent gerdr can't switch so.
+fn pane_models(offers: Option<&Offers>) -> (Vec<Offer>, Option<String>, Option<String>) {
     let Some(offers) = offers.filter(|o| o.models.how.typed()) else {
-        return [json!([]), Value::Null, Value::Null];
+        return (Vec::new(), None, None);
     };
-    let listed: Vec<Value> = (offers.models.list.iter())
-        .map(|o| json!({ "id": o.id, "name": o.name }))
-        .collect();
-    [
-        json!(listed),
-        json!(offers.models.on),
-        json!(offers.model_id()),
-    ]
-}
-
-/// The models gerdr read from an agent's CLI, as `pane_ask` gives them.
-fn read_models(read: &Value) -> Vec<crate::features::stages::models::Offer> {
-    (read.as_array().into_iter().flatten())
-        .filter_map(|o| {
-            Some(crate::features::stages::models::Offer {
-                id: o["id"].as_str()?.to_owned(),
-                name: o["name"].as_str()?.to_owned(),
-            })
-        })
-        .collect()
+    (offers.models.list.clone(), offers.models.on.clone(), offers.model_id())
 }
 
 /// Type `line` to an agent of feature `slug` (with no `slug`, of a
@@ -1795,23 +1749,6 @@ fn agent_menu(project: &str, slug: &str, pane: &str, row: &str, typed: &str, era
             agent_act(project, slug, pane, Act::Pick(row.to_owned()), &failed)
         }
     }
-}
-
-/// The model or effort menu agent `kind` shows on its screen (`facts`),
-/// as the page draws it (`{ask, rows: [{label, detail, at}], sideways}`),
-/// or null. Nothing for an agent without one.
-fn pane_menu(kind: Option<AgentKind>, facts: &ScreenFacts) -> Value {
-    if !kind.is_some_and(|k| integrations::caps(k).model == ModelSwitch::OwnMenu) {
-        return Value::Null;
-    }
-    let menu = facts.own_menu.as_ref().map(|m| {
-        let rows: Vec<Value> = (m.choices.iter())
-            .map(|c| json!({ "label": c.label, "detail": c.detail, "at": c.picked }))
-            .collect();
-        let ask: Vec<&str> = m.ask.iter().map(|(text, _)| text.as_str()).collect();
-        json!({ "ask": ask, "rows": rows, "sideways": m.sideways, "search": m.search })
-    });
-    menu.unwrap_or(Value::Null)
 }
 
 /// What a new feature can be started on: each project's repositories,
@@ -2464,12 +2401,6 @@ fn doc_comment(project: &str, slug: &str, args: &Value) -> Reply {
     }
 }
 
-/// The last lines of an agent's pane, with their colours: `lines` of them
-/// (`PANE_LINES` when not a number), or `all` its scrollback, plain. Only
-/// a pane an agent runs in (see `agent_of`): not the user's own shells.
-/// `more`: its scrollback holds more than was sent. A Claude Code pane on
-/// the alternate screen keeps no scrollback: read deeper, it gives the
-/// end of its chat's transcript, then its screen.
 /// The slash commands the agent in `pane` takes (as `agent_of` finds it), for the
 /// reply box's `/` menu: `[{name, about, hint}]`, none when herdr finds no
 /// agent there.
@@ -2495,11 +2426,55 @@ fn commands(project: &str, slug: &str, pane: &str) -> Reply {
     Reply::json(&Value::Array(listed))
 }
 
-fn pane(project: &str, slug: &str, pane: &str, lines: &str) -> Reply {
-    let (project, label) = match agent_of(project, slug, pane) {
-        Ok(found) => found,
-        Err(reply) => return reply,
-    };
+/// An agent pane as the web's agent tab draws it (`pane`): its screen or
+/// its chat, its ask and side questions, and the row under its reply box.
+#[derive(Debug, Default)]
+struct AgentPage {
+    label: String,
+    title: Option<String>,
+    /// Its screen's lines, with their colours.
+    text: String,
+    /// Its scrollback holds more than `text`.
+    more: bool,
+    ask: Option<crate::chat::live::WebAsk>,
+    /// How long its turn has run, in seconds, while it works.
+    working: Option<u64>,
+    sides: Vec<crate::chat::btw::WebSide>,
+    suggestion: Option<String>,
+    modes: Vec<String>,
+    mode: Option<String>,
+    models: Vec<Offer>,
+    model: Option<String>,
+    model_id: Option<String>,
+    /// How full its context is, as gerdr's chat head says it.
+    context: Option<String>,
+    context_over: bool,
+    chat: Option<Vec<chat::ChatRow>>,
+    /// Its own model menu while it shows.
+    picker: Option<Menu>,
+    /// It picks its model in a menu of its own.
+    menu: bool,
+    efforts: Vec<&'static str>,
+    effort: Option<String>,
+    compact: bool,
+    /// Send compacts first (`compact_send::compact_first`).
+    compact_first: bool,
+    /// A reply waits for the compact.
+    held: bool,
+    given_back: Option<String>,
+    /// Why what was typed to it failed.
+    told: Vec<String>,
+    auto_approve: Option<String>,
+}
+
+/// Agent pane `pane` as the agent tab draws it, its screen's last `lines`
+/// lines with their colours (`PANE_LINES` when not a number), or `all` its
+/// scrollback, plain. Only a pane an agent runs in (see `agent_of`): not
+/// the user's own shells. A Claude Code pane on the alternate screen keeps
+/// no scrollback: read deeper, it gives the end of its chat's transcript,
+/// then its screen.
+fn pane(project: &str, slug: &str, pane: &str, lines: &str) -> Result<AgentPage, String> {
+    let (project, label) = agent_of(project, slug, pane).map_err(|reply| reply.why())?;
     let mut herdr = Herdr::on_socket(herdr::socket_path(&project.session));
     // Its title, for the page's head, and what it suggests saying next.
     let agent =
@@ -2518,32 +2493,27 @@ fn pane(project: &str, slug: &str, pane: &str, lines: &str) -> Reply {
     let suggestion = (agent.as_ref())
         .filter(|a| crate::chat::suggests(a))
         .and(facts.suggestion.clone());
-    // The user's last words in its chat: the page keeps the last of them
-    // scrolled past on top.
     // Its models are read from its CLI: this server reads them once.
     let read = agent_kind.is_some_and(crate::chat::model::read);
     let listed = match read {
         true => listed_models(),
-        false => json!([]),
+        false => Vec::new(),
     };
     // Its ask, side questions, a reply held, its tools running: as the
     // flow daemon holds them, or the desktop running the project's flow.
     let answer = flow_link::chat_of(&project.id, pane).unwrap_or_else(|why| {
         tracing::debug!("web: the chat of pane {pane}: {why}");
-        Value::Null
+        flow_link::PaneChat::default()
     });
-    let (ask, sides) = (answer["ask"].clone(), answer["sides"].clone());
     // Its chat: the one gerdr's chat found (its hook may have named it),
     // else the one of the session gerdr takes for it, else the one herdr
     // names, else one guessed by folder and time.
-    let desktop = serde_json::from_value::<crate::chat::Source>(answer["source"].clone()).ok();
-    let heard = serde_json::from_value::<herdr::AgentSession>(answer["session"].clone()).ok();
-    let source = agent.as_ref().map(|agent| match desktop {
+    let source = agent.as_ref().map(|agent| match answer.source.clone() {
         Some(found) if Some(found.agent) == agent_kind => Ok(found),
         _ => {
             let mut agent = agent.clone();
-            if heard.is_some() {
-                agent.agent_session = heard;
+            if answer.session.is_some() {
+                agent.agent_session = answer.session.clone();
             }
             let homes = crate::ai_work::locate::Homes::here().ok_or("no home folder")?;
             crate::chat::tail::find_or_guess(&mut herdr, &agent, &homes)
@@ -2553,26 +2523,15 @@ fn pane(project: &str, slug: &str, pane: &str, lines: &str) -> Reply {
         .clone()
         .and_then(|source| chat::pane_chat(pane, source));
     let status = agent.as_ref().map(|a| a.agent_status);
-    let working = turn_took(&project.id, pane, status, ask.is_null(), items.as_deref());
-    let said = items.as_deref().map(chat::said_in).unwrap_or_default();
-    let said = json!(said[said.len().saturating_sub(chat::SAID)..]);
+    let working = turn_took(&project.id, pane, status, answer.ask.is_none(), items.as_deref());
     // Its chat drawn as gerdr's chat view has it: the page shows that in
     // place of the screen, which stays a button away. The tools its hooks
     // say run come with gerdr's `answer`.
     let cwd = agent.as_ref().and_then(|a| a.cwd.clone());
-    let chat_rows = |answer: &Value| {
-        let running: Vec<Running> =
-            serde_json::from_value(answer["running"].clone()).unwrap_or_default();
-        items.as_deref().map_or(Value::Null, |items| {
-            let home = crate::home_dir();
-            json!(chat::chat_json(
-                items,
-                &running,
-                cwd.as_deref(),
-                home.as_deref()
-            ))
-        })
-    };
+    let chat_rows = items.as_deref().map(|items| {
+        let home = crate::home_dir();
+        chat::chat_rows(items, &answer.running, cwd.as_deref(), home.as_deref())
+    });
     let all = lines == "all";
     let want = lines
         .parse()
@@ -2603,90 +2562,82 @@ fn pane(project: &str, slug: &str, pane: &str, lines: &str) -> Reply {
         said.shown(&facts, false);
         (kind, offers::of(kind, &said))
     });
-    let offers_listed = |listed: &Value| {
-        let (kind, offers) = offered.clone()?;
+    let offers = offered.clone().map(|(kind, offers)| {
         let agent = integrations::of(kind);
-        Some(offers.listed(kind, &read_models(listed), |model| agent.efforts(model)))
-    };
+        offers.listed(kind, &listed, |model| agent.efforts(model))
+    });
+    let offers = offers.as_ref();
     // The modes it offers and the one its screen shows.
     let base = offered.as_ref().map(|(_, offers)| offers);
-    let modes = json!(base.map_or_else(Vec::new, |o| o.modes.list.clone()));
-    let mode = json!(
-        base.filter(|o| !o.modes.list.is_empty())
-            .and_then(|o| o.modes.on.clone())
-    );
+    let mode = base
+        .filter(|o| !o.modes.list.is_empty())
+        .and_then(|o| o.modes.on.clone());
     // An agent picking its model in a menu of its own: the menu while it
     // shows, the model it is on, a button that opens the menu.
-    let picker = pane_menu(agent_kind, &facts);
     let menu = agent_kind.is_some_and(|k| integrations::caps(k).model == ModelSwitch::OwnMenu);
     let compact = base.is_some_and(|o| o.compact.is_some());
+    let (models, mut model, model_id) = pane_models(offers);
+    if menu {
+        model = offers.and_then(|o| o.models.on.clone());
+    }
     // Its effort: the levels its model has, for one gerdr can switch (typed
-    // or in its own menu), and the one it is on; Auto-approve, for one
-    // that can switch it.
-    let with_menu = |mut reply: Value, answer: &Value, offers: Option<&Offers>| {
-        reply["chat"] = chat_rows(answer);
-        reply["picker"] = picker.clone();
-        reply["menu"] = json!(menu);
-        if menu {
-            reply["model"] = json!(offers.and_then(|o| o.models.on.clone()));
-        }
-        let effort = (offers.and_then(|o| o.efforts.on.clone()))
-            .map(|e| integrations::effort::named(&e).map_or(e, str::to_owned));
-        reply["efforts"] = json!(offers.map_or_else(Vec::new, |o| o.efforts.list.clone()));
-        reply["effort"] = json!(effort);
-        reply["compact"] = json!(compact);
-        reply["auto_approve"] = json!(offers.and_then(|o| o.auto_approve.clone()));
-        reply
-    };
-    // How full its context is, as gerdr's chat head says it.
-    let context_said = context.map(|c| c.said());
-    if let Some(path) = &chat
-        && (all || want > PANE_LINES)
-    {
-        return match herdr.pane_read(pane, "visible", PANE_LINES) {
-            Ok(screen) => {
-                let text = chat_and_screen(path, &screen);
-                let offers = offers_listed(&listed);
-                let [models, model, model_id] = pane_models(offers.as_ref());
-                let reply = json!({ "label": label, "title": title, "text": text, "more": false, "ask": ask, "working": working, "sides": sides, "suggestion": suggestion, "modes": modes, "mode": mode, "models": models, "model": model, "model_id": model_id, "said": said, "context": context_said });
-                let reply = with_compact_send(
-                    with_menu(reply, &answer, offers.as_ref()),
-                    &answer,
-                    context.as_ref(),
-                    compact,
-                );
-                Reply::json(&reply)
-            }
-            Err(err) => Reply::error(502, &format!("Couldn't read the pane: {err}")),
-        };
-    }
-    let text = match all {
-        true => herdr.pane_scrollback(pane).map(|(text, _)| text),
-        false => herdr.pane_styled(pane, want),
-    };
-    // An app on the alternate screen has no scrollback: its screen.
-    let text = text.and_then(|text| match text.trim().is_empty() {
-        true => herdr.pane_read(pane, "visible", PANE_LINES),
-        false => Ok(text),
-    });
-    match text {
-        Ok(text) => {
+    // or in its own menu), and the one it is on.
+    let effort = (offers.and_then(|o| o.efforts.on.clone()))
+        .map(|e| integrations::effort::named(&e).map_or(e, str::to_owned));
+    // What Send does, as gerdr's chat decides it from its context and the
+    // settings' limit.
+    let limit = crate::config::load().chat.compact_above;
+    let read = match &chat {
+        Some(path) if all || want > PANE_LINES => herdr
+            .pane_read(pane, "visible", PANE_LINES)
+            .map(|screen| (chat_and_screen(path, &screen), false)),
+        _ => {
+            let text = match all {
+                true => herdr.pane_scrollback(pane).map(|(text, _)| text),
+                false => herdr.pane_styled(pane, want),
+            };
+            // An app on the alternate screen has no scrollback: its screen.
+            let text = text.and_then(|text| match text.trim().is_empty() {
+                true => herdr.pane_read(pane, "visible", PANE_LINES),
+                false => Ok(text),
+            });
             // The rows above its screen, wrapped: at worst one more read, of all.
-            let more = chat.is_some()
-                || (!all && rows.is_some_and(|rows| rows > text.lines().count() as u64));
-            let offers = offers_listed(&listed);
-            let [models, model, model_id] = pane_models(offers.as_ref());
-            let reply = json!({ "label": label, "title": title, "text": text, "more": more, "ask": ask, "working": working, "sides": sides, "suggestion": suggestion, "modes": modes, "mode": mode, "models": models, "model": model, "model_id": model_id, "said": said, "context": context_said });
-            let reply = with_compact_send(
-                with_menu(reply, &answer, offers.as_ref()),
-                &answer,
-                context.as_ref(),
-                compact,
-            );
-            Reply::json(&reply)
+            text.map(|text| {
+                let more = chat.is_some()
+                    || (!all && rows.is_some_and(|rows| rows > text.lines().count() as u64));
+                (text, more)
+            })
         }
-        Err(err) => Reply::error(502, &format!("Couldn't read the pane: {err}")),
-    }
+    };
+    let (text, more) = read.map_err(|err| format!("Couldn't read the pane: {err}"))?;
+    Ok(AgentPage {
+        label,
+        title,
+        text,
+        more,
+        ask: answer.ask,
+        working,
+        sides: answer.sides,
+        suggestion,
+        modes: base.map_or_else(Vec::new, |o| o.modes.list.clone()),
+        mode,
+        models,
+        model,
+        model_id,
+        context: context.map(|c| c.said_over(limit)),
+        context_over: context.is_some_and(|c| c.over(limit)),
+        chat: chat_rows,
+        picker: facts.own_menu.clone().filter(|_| menu),
+        menu,
+        efforts: offers.map_or_else(Vec::new, |o| o.efforts.list.clone()),
+        effort,
+        compact,
+        compact_first: crate::chat::compact_send::compact_first(context.as_ref(), limit, compact, ""),
+        held: answer.held,
+        given_back: answer.given_back,
+        told: answer.told,
+        auto_approve: offers.and_then(|o| o.auto_approve.clone()),
+    })
 }
 
 #[cfg(test)]
@@ -2830,7 +2781,7 @@ mod tests {
     fn a_model_is_one_word() {
         let body = br#"{"p":"no-such","s":"","pane":"w1:p1","model":"opus; rm"}"#;
         assert_eq!(act("/api/agent", body, "localhost", "").status, 400);
-        assert_eq!(pane_models(None), [json!([]), Value::Null, Value::Null]);
+        assert_eq!(pane_models(None), (Vec::new(), None, None));
     }
 
     #[test]
@@ -2842,7 +2793,7 @@ mod tests {
         text.push_str(include_str!("../chat/fixtures/screen/cursor-idle.ansi"));
         // The page's model is this, when Cursor's own chats name none: not
         // asked of its chats here, which are read on this machine.
-        let said = screen::facts(Some(AgentKind::Cursor), &Screen::parse(&text)).model;
+        let said = screen::facts(Some(crate::ai_work::AgentKind::Cursor), &Screen::parse(&text)).model;
         assert_eq!(said.as_deref(), Some("Composer 2.5 Fast"));
     }
 

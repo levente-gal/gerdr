@@ -11,7 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::Item;
 use crate::{
@@ -39,7 +39,7 @@ pub struct Side {
     pub own: Vec<AgentSession>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase", tag = "state", content = "why")]
 pub enum SideState {
     /// Sent: its panel hasn't shown yet.
@@ -510,18 +510,27 @@ fn side_items(n: usize, side: &Side) -> Vec<Item> {
     }]
 }
 
-/// Side questions `sides` as a web client's card lists them: each answer
-/// as HTML, by when it was asked (a new one is asked later).
+/// A side question as a web client's card lists it: its answer as HTML,
+/// by when it was asked (a new one is asked later).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WebSide {
+    pub question: String,
+    pub at: u64,
+    pub html: String,
+    #[serde(flatten)]
+    pub state: SideState,
+}
+
+/// Side questions `sides` as a web client's card lists them (`WebSide`).
 pub fn sides_json(sides: &[Side]) -> serde_json::Value {
     (sides.iter())
-        .map(|side| {
-            let html = crate::text::markdown_html::render(&answer_md(&side.lines));
-            let mut entry = serde_json::to_value(&side.state).unwrap_or_default();
-            entry["question"] = side.question.clone().into();
-            entry["at"] = side.at.into();
-            entry["html"] = html.into();
-            entry
+        .map(|side| WebSide {
+            question: side.question.clone(),
+            at: side.at,
+            html: crate::text::markdown_html::render(&answer_md(&side.lines)),
+            state: side.state.clone(),
         })
+        .map(|side| serde_json::to_value(side).unwrap_or_default())
         .collect()
 }
 
@@ -665,6 +674,20 @@ const WRAPS: usize = 40;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_web_side_reads_back_as_it_was_sent() {
+        let mut failed = Side::new("why", 7);
+        failed.state = SideState::Failed("gone".into());
+        let sides = [Side::new("how", 5), failed];
+        let sent = sides_json(&sides);
+        assert_eq!(sent[1]["state"], "failed");
+        assert_eq!(sent[1]["why"], "gone");
+        let read: Vec<WebSide> = serde_json::from_value(sent).unwrap();
+        assert_eq!(read[0].state, SideState::Asked);
+        assert_eq!((read[1].at, read[1].question.as_str()), (7, "why"));
+        assert_eq!(read[1].state, SideState::Failed("gone".into()));
+    }
 
     fn rows(screen: &str) -> Vec<&str> {
         screen.lines().collect()

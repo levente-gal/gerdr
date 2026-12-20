@@ -684,10 +684,29 @@ pub(crate) fn home_setup(project: &str, ask: Ask) -> Result<(), String> {
     Outcome::of(asked(request)).value().map(drop)
 }
 
+/// What an agent pane says for its chat (`chat_of`), as the flow daemon's
+/// `chat_of` and a desktop's `web_chats` put it.
+#[derive(Debug, Default, serde::Deserialize)]
+#[serde(default)]
+pub(crate) struct PaneChat {
+    pub ask: Option<crate::chat::live::WebAsk>,
+    pub sides: Vec<crate::chat::btw::WebSide>,
+    /// A reply waits for its compact.
+    pub held: bool,
+    /// Words a reply held for its compact gave back.
+    pub given_back: Option<String>,
+    pub running: Vec<crate::chat::live::Running>,
+    pub session: Option<crate::panes::herdr::AgentSession>,
+    /// Its chat as the desktop found it.
+    pub source: Option<crate::chat::Source>,
+    /// Why what was typed to it failed.
+    pub told: Vec<String>,
+}
+
 /// What agent pane `pane` of `project` says for its chat, as the flow
 /// daemon holds it, or the desktop running the project's flow
 /// (`Request::Chat`).
-pub(crate) fn chat_of(project: &str, pane: &str) -> Result<serde_json::Value, String> {
+pub(crate) fn chat_of(project: &str, pane: &str) -> Result<PaneChat, String> {
     let link = link()?;
     let request = Request::Chat {
         project: project.to_owned(),
@@ -696,7 +715,9 @@ pub(crate) fn chat_of(project: &str, pane: &str) -> Result<serde_json::Value, St
     let reply =
         (link.conn.lock().unwrap_or_else(PoisonError::into_inner)).call(&request, HELLO_TIME);
     match reply {
-        Ok(Reply::Chat { chat }) => Ok(chat),
+        Ok(Reply::Chat { chat }) => {
+            serde_json::from_value(chat).map_err(|why| format!("The flow daemon's chat: {why}"))
+        }
         Ok(other) => Err(format!("The flow daemon answered {other:?}")),
         Err(why) => {
             link.lost.store(true, Ordering::Relaxed);

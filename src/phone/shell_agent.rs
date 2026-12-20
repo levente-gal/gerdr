@@ -1,16 +1,23 @@
 //! An agent tab of the wide shell: an agent's chat as gerdr's chat view
 //! draws it (its screen when it has no chat), the permission it asks for,
-//! and `<gerdr-composer>` to write to it (ADR 0027). The page is read as
-//! the agent page reads it, `/api/pane`; what is sent goes the same ways.
+//! and `<gerdr-composer>` to write to it (ADR 0027). The page is drawn
+//! from `AgentPage` (`super::pane`); what is sent goes as `/api/agent` takes it.
 
 use std::collections::HashMap;
 
 use maud::{Markup, PreEscaped, html};
 use serde_json::{Value, json};
 
-use crate::chat::view;
+use crate::chat::{
+    DiffSide,
+    btw::{SideState, WebSide},
+    live::{Question, WebAsk},
+    menu::Menu,
+    view,
+};
 use super::{
-    Reply, encode,
+    AgentPage, Reply, encode,
+    chat::{ChatRow, Out},
     icons,
     shell::{DEPTHS, Look, Place, patch, said_html, text},
     shell_console::output_html,
@@ -37,33 +44,30 @@ const FILTER: &str = "el.closest('.menu-list').querySelectorAll('[data-name]')\
 
 /// The agent tab of `place`, for `pane`.
 pub(super) fn tab(place: &Place, pane: &str) -> Markup {
-    let reply = super::pane(&place.project, "", pane, DEPTHS[place.look.depth]);
-    let page: Value = serde_json::from_slice(&reply.body).unwrap_or_default();
-    if reply.status != 200 {
-        let why = page["error"].as_str().unwrap_or("Couldn't read the agent");
-        return html! { p.error { (why) } };
+    match super::pane(&place.project, "", pane, DEPTHS[place.look.depth]) {
+        Ok(page) => body(place, pane, &page),
+        Err(why) => html! { p.error { (why) } },
     }
-    body(place, pane, &page)
 }
 
-/// The tab, from what `/api/pane` said of `pane`.
-fn body(place: &Place, pane: &str, page: &Value) -> Markup {
+/// The tab, from what `super::pane` read of `pane`.
+fn body(place: &Place, pane: &str, page: &AgentPage) -> Markup {
     let project = place.project.as_str();
     let action = format!("/p/{}/agent?pane={}", encode(project), encode(pane));
     let go = |what: &str, v: &str| format!("@post('{action}&do={}&v={}')", encode(what), encode(v));
-    let has_chat = page["chat"].is_array();
+    let has_chat = page.chat.is_some();
     let as_chat = has_chat && !place.look.screen;
     let here = place.path();
     let look = |look: Look| format!("{here}{}", look.query());
-    let deeper = (!as_chat && page["more"] == true && place.look.depth + 1 < DEPTHS.len())
+    let deeper = (!as_chat && page.more && place.look.depth + 1 < DEPTHS.len())
         .then(|| look(Look { depth: place.look.depth + 1, ..place.look.clone() }));
-    let held = page["held"] == true;
+    let held = page.held;
     html! {
         div.agent-head {
-            b { (text(&page["label"])) }
-            @if let Some(title) = page["title"].as_str() { span.quiet { " · " (title) } }
+            b { (page.label) }
+            @if let Some(title) = &page.title { span.quiet { " · " (title) } }
             // How long it works, a second at a time between beats (shell.js).
-            @if let Some(secs) = page["working"].as_u64() {
+            @if let Some(secs) = page.working {
                 span #work data-secs=(secs) title="Working for" { span.sdot.blink {} " working " span.clock { (took(secs)) } }
             }
             @if has_chat {
@@ -78,30 +82,30 @@ fn body(place: &Place, pane: &str, page: &Value) -> Markup {
         div.agent-out {
             div {
                 @if let Some(deeper) = &deeper { a.quiet.above href=(deeper) { "Show earlier output" } }
-                @match page["chat"].as_array().filter(|_| as_chat) {
+                @match page.chat.as_deref().filter(|_| as_chat) {
                     Some(items) => div.chat { (rows(items)) },
-                    None => div.console { pre { (output_html(text(&page["text"]))) } },
+                    None => div.console { pre { (output_html(&page.text)) } },
                 }
-                @if let Some(secs) = page["working"].as_u64() {
+                @if let Some(secs) = page.working {
                     p.work-row.quiet data-secs=(secs) { span.sdot.blink {} " working · " (took(secs)) }
                 }
             }
         }
-        (sides(&page["sides"]))
-        @if !page["ask"].is_null() { (ask(&action, &page["ask"])) }
-        @if !page["picker"].is_null() { (picker(&go, &page["picker"])) }
-        @for told in page["told"].as_array().into_iter().flatten() { p.error role="alert" { (text(told)) } }
-        @if let Some(back) = page["given_back"].as_str().filter(|b| !b.is_empty()) {
+        (sides(&page.sides))
+        @if let Some(a) = &page.ask { (ask(&action, a)) }
+        @if let Some(m) = &page.picker { (picker(&go, m)) }
+        @for told in &page.told { p.error role="alert" { (told) } }
+        @if let Some(back) = page.given_back.as_deref().filter(|b| !b.is_empty()) {
             gerdr-give-back data-text=(back) {
                 p.error role="alert" { "Couldn't send the reply after the compact; it is back in the box" }
             }
         }
-        @if let Some(next) = page["suggestion"].as_str().filter(|s| !s.is_empty()) {
+        @if let Some(next) = page.suggestion.as_deref().filter(|s| !s.is_empty()) {
             button.suggest type="button" data-text=(next) { span.quiet { "Suggested: " } (next) }
         }
         // What Send does now, read by the composer when it sends.
-        span #agent-state hidden data-compact-first=[(page["compact_first"] == true).then_some("")]
-            data-held=[held.then_some("")] data-compact=[(page["compact"] == true).then_some("")] {}
+        span #agent-state hidden data-compact-first=[page.compact_first.then_some("")]
+            data-held=[held.then_some("")] data-compact=[page.compact.then_some("")] {}
         // The page morphs all but this: what is being typed stays.
         gerdr-composer data-ignore-morph data-action=(action)
             data-draft=(format!("gerdr.draft.{}/{}", encode(project), encode(pane)))
@@ -142,45 +146,42 @@ fn body(place: &Place, pane: &str, page: &Value) -> Markup {
 /// The row under the reply box, as on gerdr's chat: its modes, how full
 /// its context is, Compact and how Send sends, its model and effort,
 /// Auto-approve, and Keys for its screen's menus.
-fn controls(go: &dyn Fn(&str, &str) -> String, page: &Value, held: bool) -> Markup {
-    let modes = page["modes"].as_array().map_or(&[][..], Vec::as_slice);
-    let models: Vec<(&str, &str)> = (page["models"].as_array().into_iter().flatten())
-        .map(|m| (text(&m["id"]), m["name"].as_str().unwrap_or_else(|| text(&m["id"]))))
-        .collect();
-    let efforts: Vec<(&str, &str)> =
-        (page["efforts"].as_array().into_iter().flatten()).map(|e| (text(e), text(e))).collect();
-    let compact = page["compact"] == true && !held;
+fn controls(go: &dyn Fn(&str, &str) -> String, page: &AgentPage, held: bool) -> Markup {
+    let modes = &page.modes;
+    let models: Vec<(&str, &str)> = page.models.iter().map(|m| (m.id.as_str(), m.name.as_str())).collect();
+    let efforts: Vec<(&str, &str)> = page.efforts.iter().map(|e| (*e, *e)).collect();
+    let compact = page.compact && !held;
     let (compact_key, compact_tip) = chord(view::COMPACT_KEYS);
     let (model_key, model_tip) = chord(view::MODEL_KEYS);
     let (auto_key, auto_tip) = chord(view::AUTO_KEYS);
-    let auto = page["auto_approve"].as_str();
+    let auto = page.auto_approve.as_deref();
     html! {
         div.modes-row {
             @if !modes.is_empty() {
                 div.modes role="group" aria-label="Agent mode" {
                     @for m in modes {
-                        @let at = m == &page["mode"];
-                        button type="button" aria-pressed=(at) data-on:click=[(!at).then(|| go("mode", text(m)))] { (text(m)) }
+                        @let at = page.mode.as_ref() == Some(m);
+                        button type="button" aria-pressed=(at) data-on:click=[(!at).then(|| go("mode", m))] { (m) }
                     }
                 }
             }
             @if held {
                 span.context { "Sends after compacting" }
-            } @else if let Some(context) = page["context"].as_str() {
-                span.context.over[page["context_over"] == true] { (context) }
+            } @else if let Some(context) = &page.context {
+                span.context.over[page.context_over] { (context) }
             }
             @if compact {
                 button.quiet-chip type="button" data-chord=[compact_key] title=[compact_tip]
                     data-on:click=(go("compact", "1")) { "Compact" }
             }
             @if !models.is_empty() {
-                (list(go, "model", page["model"].as_str().unwrap_or("Model"), &models, text(&page["model_id"])))
-            } @else if page["menu"] == true {
+                (list(go, "model", page.model.as_deref().unwrap_or("Model"), &models, page.model_id.as_deref().unwrap_or_default()))
+            } @else if page.menu {
                 button.quiet-chip type="button" data-chord=[model_key] title=[model_tip]
-                    data-on:click=(go("menu", "1")) { (page["model"].as_str().unwrap_or("Model")) " ▾" }
+                    data-on:click=(go("menu", "1")) { (page.model.as_deref().unwrap_or("Model")) " ▾" }
             }
             @if !efforts.is_empty() {
-                (list(go, "effort", page["effort"].as_str().unwrap_or("Effort"), &efforts, text(&page["effort"])))
+                (list(go, "effort", page.effort.as_deref().unwrap_or("Effort"), &efforts, page.effort.as_deref().unwrap_or_default()))
             }
             @if let Some(auto) = auto {
                 // A press turns it on from off, else off.
@@ -232,23 +233,23 @@ fn list(go: &dyn Fn(&str, &str) -> String, what: &str, label: &str, rows: &[(&st
 
 /// The agent's own menu, as gerdr reads it off its screen: its rows to
 /// press, and keys to move in it.
-fn picker(go: &dyn Fn(&str, &str) -> String, m: &Value) -> Markup {
-    let mut said = (m["ask"].as_array().into_iter().flatten()).map(text);
+fn picker(go: &dyn Fn(&str, &str) -> String, m: &Menu) -> Markup {
+    let mut said = m.ask.iter().map(|(text, _)| text.as_str());
     html! {
         div.picker.ask-card {
             p { b { (said.next().filter(|t| !t.is_empty()).unwrap_or("Model")) } }
             @for more in said { p.quiet { (more) } }
             div.opts role="list" {
-                @for r in m["rows"].as_array().into_iter().flatten() {
-                    button.opt.at[r["at"] == true] type="button" aria-current=[(r["at"] == true).then_some("true")]
-                        data-on:click=(go("pick", text(&r["label"]))) {
-                        b { (text(&r["label"])) }
-                        @if let Some(detail) = r["detail"].as_str().filter(|d| !d.is_empty()) { " " small.quiet { (detail) } }
+                @for r in &m.choices {
+                    button.opt.at[r.picked] type="button" aria-current=[r.picked.then_some("true")]
+                        data-on:click=(go("pick", &r.label)) {
+                        b { (r.label) }
+                        @if !r.detail.is_empty() { " " small.quiet { (r.detail) } }
                     }
                 }
             }
             div.buttons {
-                @if m["sideways"] == true {
+                @if m.sideways {
                     button type="button" aria-label="Less effort" data-on:click=(go("key", "Left")) { "←" }
                     button type="button" aria-label="More effort" data-on:click=(go("key", "Right")) { "→" }
                 }
@@ -261,16 +262,16 @@ fn picker(go: &dyn Fn(&str, &str) -> String, m: &Value) -> Markup {
 /// The side questions (`/btw …`) asked of the agent this run: the last
 /// open, the earlier folded under it. Closing it hides it; a new one
 /// opens again, as its id is new.
-fn sides(sides: &Value) -> Markup {
-    let Some((last, earlier)) = sides.as_array().and_then(|s| s.split_last()) else {
+fn sides(sides: &[WebSide]) -> Markup {
+    let Some((last, earlier)) = sides.split_last() else {
         return html! {};
     };
-    let one = |x: &Value| {
-        let going = matches!(text(&x["state"]), "asked" | "answering");
-        let answer = text(&x["html"]);
+    let one = |x: &WebSide| {
+        let going = matches!(x.state, SideState::Asked | SideState::Answering);
+        let answer = &x.html;
         html! {
-            @if x["state"] == "failed" {
-                p.quiet { "Side question: " (text(&x["why"])) }
+            @if let SideState::Failed(why) = &x.state {
+                p.quiet { "Side question: " (why) }
             } @else if !answer.trim().is_empty() {
                 div.doc { (PreEscaped(answer)) }
             } @else if going {
@@ -280,14 +281,14 @@ fn sides(sides: &Value) -> Markup {
     };
     let n = earlier.len();
     html! {
-        details.side.ask-card id=(format!("side-{}", last["at"])) open data-preserve-attr="open" {
-            summary { b { "/btw" } " " (text(&last["question"])) }
+        details.side.ask-card id=(format!("side-{}", last.at)) open data-preserve-attr="open" {
+            summary { b { "/btw" } " " (last.question) }
             (one(last))
             @if n > 0 {
                 details {
                     summary.quiet { (n) " earlier side question" @if n > 1 { "s" } }
                     @for x in earlier.iter().rev() {
-                        p { b { "/btw" } " " (text(&x["question"])) }
+                        p { b { "/btw" } " " (x.question) }
                         (one(x))
                     }
                 }
@@ -307,17 +308,16 @@ fn took(secs: u64) -> String {
 
 /// The permission an agent asks for, with its answers; its questions on
 /// a card to answer (see `quiz`).
-fn ask(action: &str, ask: &Value) -> Markup {
-    let id = text(&ask["ask"]);
+fn ask(action: &str, ask: &WebAsk) -> Markup {
+    let id = ask.ask.as_str();
     let go = |reply: &str| format!("@post('{action}&ask={}&{reply}')", encode(id));
-    let choices = ask["choices"].as_array().filter(|c| !c.is_empty());
+    let choices = Some(&ask.choices).filter(|c| !c.is_empty());
     let answers = html! {
         div.buttons {
             @match choices {
                 Some(choices) => @for c in choices {
-                    @let n = c["n"].as_u64().unwrap_or_default();
-                    button type="button" class=[(c["kind"] == "allow_once").then_some("go")]
-                        data-on:click=(go(&format!("choice={n}"))) { (text(&c["label"])) }
+                    button type="button" class=[(c.kind == "allow_once").then_some("go")]
+                        data-on:click=(go(&format!("choice={}", c.n))) { (c.label) }
                 },
                 None => {
                     button type="button" data-on:click=(go("reply=deny")) { "Deny" }
@@ -326,19 +326,19 @@ fn ask(action: &str, ask: &Value) -> Markup {
             }
         }
     };
-    if let Some(questions) = ask["questions"].as_array().filter(|q| !q.is_empty()) {
-        return quiz(action, id, questions, &go("reply=pass"));
+    if !ask.questions.is_empty() {
+        return quiz(action, id, &ask.questions, &go("reply=pass"));
     }
     html! {
         div.ask-card {
-            @if let Some(plan) = ask["plan"].as_str() {
+            @if let Some(plan) = &ask.plan {
                 p { b { "Plan" } }
                 // Drawn by gerdr from markdown, with no raw HTML.
                 div.doc { (PreEscaped(plan)) }
                 (answers)
             } @else {
-                p { b { (text(&ask["tool"])) } " " code { (text(&ask["gist"])) } }
-                details { summary.quiet { "What it would run" } pre.out { (text(&ask["input"])) } }
+                p { b { (ask.tool) } " " code { (ask.gist) } }
+                details { summary.quiet { "What it would run" } pre.out { (ask.input) } }
                 (answers)
             }
         }
@@ -348,23 +348,24 @@ fn ask(action: &str, ask: &Value) -> Markup {
 /// The agent's questions on one card: each its options and an Other row
 /// to type in. The page morphs all but it, so what is picked holds; a new
 /// ask is a new card, as its id is new. The composer sends it.
-fn quiz(action: &str, id: &str, questions: &[Value], pass: &str) -> Markup {
+fn quiz(action: &str, id: &str, questions: &[Question], pass: &str) -> Markup {
     html! {
         div.ask-card.quiz id=(format!("quiz-{}", encode(id))) data-ignore-morph data-action=(action) data-ask=(id) {
             @for (i, q) in questions.iter().enumerate() {
-                @let kind = if q["multi"] == true { "checkbox" } else { "radio" };
+                @let kind = if q.multi { "checkbox" } else { "radio" };
                 @let name = format!("q{i}");
-                fieldset.q data-question=(text(&q["question"])) {
+                fieldset.q data-question=(q.question) {
                     legend {
-                        @if let Some(header) = q["header"].as_str() { b { (header) } " · " }
-                        (text(&q["question"]))
+                        // As the daemon always sent it: an empty header too.
+                        b { (q.header) } " · "
+                        (q.question)
                     }
-                    @for o in q["options"].as_array().into_iter().flatten() {
+                    @for o in &q.options {
                         label.opt {
-                            input type=(kind) name=(name) value=(text(&o["label"]));
+                            input type=(kind) name=(name) value=(o.label);
                             span {
-                                b { (text(&o["label"])) }
-                                @if let Some(about) = o["description"].as_str() { " " small.quiet { (about) } }
+                                b { (o.label) }
+                                " " small.quiet { (o.description) }
                             }
                         }
                     }
@@ -383,74 +384,80 @@ fn quiz(action: &str, id: &str, questions: &[Value], pass: &str) -> Markup {
     }
 }
 
-/// A chat's rows, as `chat_json` gives them.
-fn rows(items: &[Value]) -> Markup {
+/// A chat's rows, as `chat_rows` gives them.
+fn rows(items: &[ChatRow]) -> Markup {
     html! {
         @if items.is_empty() { p.quiet { "No messages yet." } }
         @for it in items { (row(it)) }
     }
 }
 
-fn row(it: &Value) -> Markup {
-    let n = |key: &str| it[key].as_u64().unwrap_or_default();
-    match text(&it["kind"]) {
-        "user" => html! { div.msg.you { (text(&it["text"])) } },
+fn row(it: &ChatRow) -> Markup {
+    match it {
+        ChatRow::User { text, .. } => html! { div.msg.you { (text) } },
         // Drawn by gerdr from markdown, with no raw HTML.
-        "assistant" => html! { div.msg.agent.doc { (PreEscaped(text(&it["html"]))) } },
-        "plan" => html! {
+        ChatRow::Assistant { html, .. } => html! { div.msg.agent.doc { (PreEscaped(html)) } },
+        ChatRow::Plan { path, html, .. } => html! {
             div.msg.plan {
-                p { b { "Plan" } @if let Some(path) = it["path"].as_str() { " " code { (path) } } }
-                div.doc { (PreEscaped(text(&it["html"]))) }
+                p { b { "Plan" } @if let Some(path) = path { " " code { (path) } } }
+                div.doc { (PreEscaped(html)) }
             }
         },
-        "thinking" => step(it, html! { span.quiet { "Thinking" } }, html! { pre.out { (text(&it["text"])) } }),
-        "tool" => step(
-            it,
-            html! { b { (text(&it["name"])) } " " code { (text(&it["gist"])) } @if it["out"].is_null() { " " span.sdot.blink {} } },
-            out(&it["out"]),
+        ChatRow::Thinking { id, text } => step(id, false, html! { span.quiet { "Thinking" } }, html! { pre.out { (text) } }),
+        ChatRow::Tool { id, name, gist, out: o } => step(
+            id,
+            o.as_ref().is_some_and(|o| o.failed),
+            html! { b { (name) } " " code { (gist) } @if o.is_none() { " " span.sdot.blink {} } },
+            out(o.as_ref()),
         ),
-        "edit" => step(
-            it,
-            html! { b { "Edit" } " " code { (text(&it["path"])) } " " span.add { "+" (n("added")) } " " span.del { "−" (n("removed")) } },
+        ChatRow::Edit { id, path, lines, cut, added, removed, failed } => step(
+            id,
+            *failed,
+            html! { b { "Edit" } " " code { (path) } " " span.add { "+" (added) } " " span.del { "−" (removed) } },
             html! {
                 pre.out.diff {
-                    @for line in it["lines"].as_array().into_iter().flatten() {
-                        @let (mark, words) = (text(&line[0]), text(&line[1]));
-                        span class=[match mark { "+" => Some("add"), "-" => Some("del"), _ => None }] { (mark) (words) } "\n"
+                    @for line in lines {
+                        @let (mark, class) = match line.side {
+                            DiffSide::Added => ("+", Some("add")),
+                            DiffSide::Removed => ("-", Some("del")),
+                            DiffSide::Context => (" ", None),
+                        };
+                        span class=[class] { (mark) (line.text) } "\n"
                     }
-                    @if n("cut") > 0 { span.quiet { "… " (n("cut")) " more lines" } }
+                    @if *cut > 0 { span.quiet { "… " (cut) " more lines" } }
                 }
             },
         ),
-        "steps" => step(
-            it,
+        ChatRow::Steps { id, summary: s, items } => step(
+            id,
+            s.failed > 0,
             html! {
-                (text(&it["text"]))
-                @if let Some(running) = it["running"].as_str() { " " code { (running) } " " span.sdot.blink {} }
-                @if n("failed") > 0 { " " span.del { "· " (n("failed")) " failed" } }
-                @if let Some(took) = step_took(n("ms")) { " · " (took) }
+                (s.text)
+                @if let Some(running) = &s.running { " " code { (running) } " " span.sdot.blink {} }
+                @if s.failed > 0 { " " span.del { "· " (s.failed) " failed" } }
+                @if let Some(took) = step_took(s.ms) { " · " (took) }
             },
-            html! { div.steps { (rows(it["items"].as_array().map_or(&[][..], Vec::as_slice))) } },
+            html! { div.steps { (rows(items)) } },
         ),
-        "subagent" => step(
-            it,
-            html! { b { "Subagent" } " " (text(&it["title"])) span.quiet { " · " (n("steps")) " steps" } },
+        ChatRow::Subagent { id, title, steps, out: o, items } => step(
+            id,
+            o.as_ref().is_some_and(|o| o.failed),
+            html! { b { "Subagent" } " " (title) span.quiet { " · " (steps) " steps" } },
             html! {
-                @if let Some(items) = it["items"].as_array().filter(|i| !i.is_empty()) { div.steps { (rows(items)) } }
-                (out(&it["out"]))
+                @if !items.is_empty() { div.steps { (rows(items)) } }
+                (out(o.as_ref()))
             },
         ),
-        _ => html! { p.note.quiet { (text(&it["text"])) } },
+        ChatRow::Note { text, .. } => html! { p.note.quiet { (text) } },
     }
 }
 
 /// A step: one line, its output folded under it. Its fold stays as the
 /// user left it when the page is morphed.
-fn step(it: &Value, head: Markup, body: Markup) -> Markup {
-    let failed = it["out"]["failed"] == true || it["failed"].as_u64().is_some_and(|n| n > 0) || it["failed"] == true;
+fn step(id: &str, failed: bool, head: Markup, body: Markup) -> Markup {
     let body = body.into_string();
     html! {
-        details.step.failed[failed] data-id=(text(&it["id"])) data-preserve-attr="open" {
+        details.step.failed[failed] data-id=(id) data-preserve-attr="open" {
             summary { (head) }
             @if body.is_empty() { p.quiet { "No output yet." } } @else { (PreEscaped(body)) }
         }
@@ -458,12 +465,12 @@ fn step(it: &Value, head: Markup, body: Markup) -> Markup {
 }
 
 /// A step's output, its end only when long.
-fn out(out: &Value) -> Markup {
+fn out(out: Option<&Out>) -> Markup {
     html! {
-        @if !out.is_null() {
-            pre.out.failed[out["failed"] == true] {
-                @if let Some(cut) = out["cut"].as_u64().filter(|&c| c > 0) { span.quiet { "… " (cut) " characters before this\n" } }
-                (text(&out["text"]))
+        @if let Some(out) = out {
+            pre.out.failed[out.failed] {
+                @if out.cut > 0 { span.quiet { "… " (out.cut) " characters before this\n" } }
+                (out.text)
             }
         }
     }
@@ -555,7 +562,14 @@ fn said(error: Option<&str>, done: &str) -> Reply {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::phone::shell::Tab;
+    use crate::{
+        chat::{
+            DiffLine,
+            live::{QuestionOption, WebChoice},
+        },
+        features::stages::models::Offer,
+        phone::shell::Tab,
+    };
 
     fn at(project: &str, pane: &str, look: Look) -> Place {
         Place {
@@ -569,17 +583,51 @@ mod tests {
         }
     }
 
+    /// A page with a chat of no rows yet.
+    fn chatting() -> AgentPage {
+        AgentPage { label: "c".into(), chat: Some(Vec::new()), ..AgentPage::default() }
+    }
+
+    fn ask_of(id: &str) -> WebAsk {
+        WebAsk {
+            ask: id.into(),
+            tool: String::new(),
+            gist: String::new(),
+            input: String::new(),
+            questions: Vec::new(),
+            plan: None,
+            choices: Vec::new(),
+        }
+    }
+
+    fn side(at: u64, question: &str, state: SideState, html: &str) -> WebSide {
+        WebSide { question: question.into(), at, html: html.into(), state }
+    }
+
     #[test]
     fn the_row_under_the_box_sets_modes_models_and_auto_approve() {
-        let page = json!({
-            "label": "c", "chat": [], "modes": ["plan", "auto"], "mode": "plan",
-            "models": [{ "id": "opus", "name": "Opus <4>" }, { "id": "haiku", "name": "Haiku" }],
-            "model": "Opus", "model_id": "opus", "efforts": ["low", "high"], "effort": "high",
-            "compact": true, "compact_first": true, "context": "80% full", "context_over": true,
-            "auto_approve": "off", "suggestion": "run <tests>", "told": ["Typed <x>"],
-            "sides": [{ "at": 1, "question": "old", "state": "done", "html": "<p>a</p>" },
-                      { "at": 2, "question": "why <y>", "state": "answering", "html": "" }],
-        });
+        let offer = |id: &str, name: &str| Offer { id: id.into(), name: name.into() };
+        let page = AgentPage {
+            modes: vec!["plan".into(), "auto".into()],
+            mode: Some("plan".into()),
+            models: vec![offer("opus", "Opus <4>"), offer("haiku", "Haiku")],
+            model: Some("Opus".into()),
+            model_id: Some("opus".into()),
+            efforts: vec!["low", "high"],
+            effort: Some("high".into()),
+            compact: true,
+            compact_first: true,
+            context: Some("80% full".into()),
+            context_over: true,
+            auto_approve: Some("off".into()),
+            suggestion: Some("run <tests>".into()),
+            told: vec!["Typed <x>".into()],
+            sides: vec![
+                side(1, "old", SideState::Answered, "<p>a</p>"),
+                side(2, "why <y>", SideState::Answering, ""),
+            ],
+            ..chatting()
+        };
         let html = body(&at("p", "x", Look::default()), "x", &page).into_string();
         assert!(html.contains("aria-pressed=\"true\"") && html.contains("do=mode&amp;v=auto"), "{html}");
         assert!(!html.contains("do=mode&amp;v=plan"), "{html}");
@@ -596,7 +644,7 @@ mod tests {
             assert!(html.contains(tip), "{tip} {html}");
         }
         assert_eq!(html.matches("data-chord=").count(), 5, "{html}");
-        let held = json!({ "label": "c", "chat": [], "compact": true, "held": true });
+        let held = AgentPage { compact: true, held: true, ..chatting() };
         let html = body(&at("p", "x", Look::default()), "x", &held).into_string();
         assert!(html.contains("Sends after compacting") && html.contains("label-held"), "{html}");
         assert!(html.contains("data-held") && !html.contains("do=compact"), "{html}");
@@ -604,7 +652,12 @@ mod tests {
 
     #[test]
     fn its_screen_shows_on_asking_and_reads_deeper() {
-        let page = json!({ "label": "c", "chat": [{ "kind": "user", "text": "hi" }], "text": "screen <s>", "more": true });
+        let page = AgentPage {
+            chat: Some(vec![ChatRow::User { id: "u".into(), text: "hi".into() }]),
+            text: "screen <s>".into(),
+            more: true,
+            ..chatting()
+        };
         let html = body(&at("p", "x", Look { screen: true, depth: 0, ..Look::default() }), "x", &page).into_string();
         assert!(html.contains("screen &lt;s&gt;") && !html.contains(">hi<"), "{html}");
         assert!(html.contains("href=\"/p/p/w/agent/x\"") && html.contains("Show chat"), "{html}");
@@ -618,10 +671,12 @@ mod tests {
 
     #[test]
     fn questions_come_on_a_card_to_answer() {
-        let page = json!({ "label": "c", "chat": [], "ask": { "ask": "q 1", "questions": [
-            { "header": "Pick", "question": "Which <one>?", "options": [{ "label": "A", "description": "first" }] },
-            { "question": "More?", "multi": true, "options": [{ "label": "B" }] },
-        ] } });
+        let option = |label: &str, about: &str| QuestionOption { label: label.into(), description: about.into() };
+        let questions = vec![
+            Question { question: "Which <one>?".into(), header: "Pick".into(), options: vec![option("A", "first")], multi: false },
+            Question { question: "More?".into(), header: String::new(), options: vec![option("B", "")], multi: true },
+        ];
+        let page = AgentPage { ask: Some(WebAsk { questions, ..ask_of("q 1") }), ..chatting() };
         let html = body(&at("p", "x", Look::default()), "x", &page).into_string();
         assert!(html.contains("id=\"quiz-q%201\"") && html.contains("data-ignore-morph data-action"), "{html}");
         assert!(html.contains("data-question=\"Which &lt;one&gt;?\"") && html.contains("type=\"radio\" name=\"q0\" value=\"A\""), "{html}");
@@ -631,16 +686,32 @@ mod tests {
 
     #[test]
     fn an_agent_tab_draws_its_chat_its_ask_and_a_composer() {
-        let page = json!({
-            "label": "<claude>", "title": "fix it", "working": 75,
-            "chat": [
-                { "kind": "user", "text": "do <it>" },
-                { "kind": "assistant", "html": "<p>done</p>" },
-                { "kind": "tool", "id": "t1", "name": "Bash", "gist": "ls <x>", "out": { "text": "a", "failed": true } },
-                { "kind": "edit", "id": "e1", "path": "a.rs", "added": 1, "removed": 0, "lines": [["+", "new <line>"]] },
-            ],
-            "ask": { "ask": "a 1", "tool": "Bash", "gist": "rm x", "input": "rm x" },
-        });
+        let page = AgentPage {
+            label: "<claude>".into(),
+            title: Some("fix it".into()),
+            working: Some(75),
+            chat: Some(vec![
+                ChatRow::User { id: "u".into(), text: "do <it>".into() },
+                ChatRow::Assistant { id: "a".into(), html: "<p>done</p>".into() },
+                ChatRow::Tool {
+                    id: "t1".into(),
+                    name: "Bash".into(),
+                    gist: "ls <x>".into(),
+                    out: Some(Out { text: "a".into(), cut: 0, failed: true }),
+                },
+                ChatRow::Edit {
+                    id: "e1".into(),
+                    path: "a.rs".into(),
+                    lines: vec![DiffLine { side: DiffSide::Added, text: "new <line>".into() }],
+                    cut: 0,
+                    added: 1,
+                    removed: 0,
+                    failed: false,
+                },
+            ]),
+            ask: Some(WebAsk { tool: "Bash".into(), gist: "rm x".into(), input: "rm x".into(), ..ask_of("a 1") }),
+            ..AgentPage::default()
+        };
         let html = body(&at("my app", "w:1", Look::default()), "w:1", &page).into_string();
         assert!(html.contains("&lt;claude&gt;") && html.contains(" · fix it"), "{html}");
         assert!(html.contains("do &lt;it&gt;") && html.contains("<p>done</p>"), "{html}");
@@ -657,15 +728,19 @@ mod tests {
 
     #[test]
     fn an_agent_with_no_chat_shows_its_screen_and_named_choices() {
-        let page = json!({
-            "label": "codex", "text": "\x1b[32mok\x1b[0m\n",
-            "ask": { "ask": "a", "choices": [{ "n": 2, "kind": "allow_once", "label": "Yes <once>" }] },
-        });
+        let choice = WebChoice { n: 2, label: "Yes <once>".into(), kind: "allow_once".into() };
+        let page = AgentPage {
+            label: "codex".into(),
+            text: "\x1b[32mok\x1b[0m\n".into(),
+            ask: Some(WebAsk { choices: vec![choice], ..ask_of("a") }),
+            ..AgentPage::default()
+        };
         let html = body(&at("p", "x", Look::default()), "x", &page).into_string();
         assert!(html.contains("<div class=\"console\"><pre>") && html.contains(">ok</span>"), "{html}");
         assert!(html.contains("Yes &lt;once&gt;") && html.contains("choice=2"), "{html}");
         assert!(!html.contains("working"), "{html}");
-        let questions = json!({ "label": "c", "chat": [], "ask": { "ask": "q", "questions": [{}] } });
+        let question = Question { question: String::new(), header: String::new(), options: Vec::new(), multi: false };
+        let questions = AgentPage { ask: Some(WebAsk { questions: vec![question], ..ask_of("q") }), ..chatting() };
         let html = body(&at("p", "x", Look::default()), "x", &questions).into_string();
         assert!(html.contains("No messages yet.") && html.contains("reply=pass"), "{html}");
         assert!(html.contains("Show screen"), "{html}");
