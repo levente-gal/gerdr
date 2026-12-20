@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use super::{Answer, Question, Reply, SaidLine, flow_link, project_of, refused, said_reply};
 use crate::{
     feature::layout::Found,
-    features::stages::code_review_flow::{FILE_LINES, binary, hunks_json},
+    features::stages::code_review_flow::{FILE_LINES, binary, hunks},
     git::{
         self, GitStatus, InProgress,
         diff_read::Got,
@@ -193,7 +193,7 @@ pub(super) fn read(id: &str, name: &str, file: Option<&str>) -> Result<Value, Re
             out["lines"] = lines.into();
             out["too_big"] = (lines > FILE_LINES).into();
             if file.is_none_or(|f| d.path == f) && !binary(d) && lines <= FILE_LINES {
-                out["hunks"] = hunks_json(d);
+                out["hunks"] = json!(hunks(d));
             }
             out
         })

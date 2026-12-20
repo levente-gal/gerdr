@@ -110,6 +110,19 @@ pub enum FindingState {
 }
 
 impl FindingState {
+    /// As the web's diff shows it: `open`, as it is written.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Open => "open",
+            Self::Fix => "fix",
+            Self::Sent => "sent",
+            Self::Fixed => "fixed",
+            Self::Kept => "kept",
+            Self::Dismissed => "dismissed",
+            Self::Posted => "posted",
+        }
+    }
+
     /// Whether AI review still waits on it.
     pub fn holds_up(self) -> bool {
         matches!(self, Self::Open | Self::Fix | Self::Sent)

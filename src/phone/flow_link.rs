@@ -527,7 +527,7 @@ pub(crate) fn diff_of(
     slug: &str,
     repo: Option<&str>,
     file: Option<&str>,
-) -> Result<serde_json::Value, String> {
+) -> Result<crate::features::stages::code_review_flow::DiffPage, String> {
     let link = link()?;
     let request = Request::DiffOf {
         project: project.to_owned(),
@@ -538,7 +538,7 @@ pub(crate) fn diff_of(
     let reply =
         (link.conn.lock().unwrap_or_else(PoisonError::into_inner)).call(&request, COMMAND_TIME);
     match reply {
-        Ok(Reply::Diff { diff }) => Ok(diff),
+        Ok(Reply::Diff { diff }) => Ok(*diff),
         Ok(Reply::Error { why }) => Err(why),
         Ok(other) => Err(format!("The flow daemon answered {other:?}")),
         Err(why) => {

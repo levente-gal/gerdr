@@ -9,14 +9,16 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use serde_json::{Value, json};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
-use super::code_review::{FEATURE_CLOSED, FeatureOf, approve_refusal, next_step};
+use super::code_review::{Counts, FEATURE_CLOSED, FeatureOf, approve_refusal, next_step};
 use super::doc_review::{DocCommentChange, changed_comments};
 use crate::{
-    feature::{Feature, Stage, Status, viewed},
+    feature::review_import::{FindingState, Severity},
+    feature::{Feature, Status, viewed},
     git::diff::{FileDiff, LineKind},
-    git::repos::review::{self, Comment, Review},
+    git::repos::review::{self, Comment, Flag, Review},
 };
 
 /// The most lines of one file's diff sent to a browser: a bigger one is
@@ -57,7 +59,7 @@ pub fn diff_of(
     store: &crate::projects::Store,
     repo: Option<&str>,
     file: Option<&str>,
-) -> Value {
+) -> DiffPage {
     let mut fe = FeatureOf::of(feature, &store.names(feature));
     for (r, of) in feature.touched().zip(fe.repos.iter_mut()) {
         let kept = kept(&fe.viewed, &r.key());
@@ -66,9 +68,10 @@ pub fn diff_of(
     }
     let own = review::load_file(&fe.comments).without_findings();
     let only = repo.zip(file);
-    let mut out = diff_json(&fe, &own, only);
-    out["fresh_fixes"] = feature.fresh_fixes.into();
-    out
+    DiffPage {
+        fresh_fixes: feature.fresh_fixes,
+        ..diff_page(&fe, &own, only)
+    }
 }
 
 /// The blobs each file of repository `key` was viewed on, by path.
@@ -79,9 +82,157 @@ fn kept(viewed: &viewed::Viewed, key: &str) -> BTreeMap<String, String> {
         .collect()
 }
 
+/// A feature's diff as a browser's Code review shows it (`Request::DiffOf`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiffPage {
+    pub title: String,
+    /// Where Code review stands (`FeatureOf::state`).
+    pub state: String,
+    /// Why Approve can't approve now, as a desktop's Approve asks it.
+    pub refusal: Option<String>,
+    /// What to do next, in words (`next_step`).
+    pub next: String,
+    /// Approve is the step to take.
+    pub approve: bool,
+    pub counts: Counts,
+    /// The user's comments on the change as a whole.
+    pub general: Vec<LineComment>,
+    /// The user's own findings on no file, listed with the general comments
+    /// as a desktop's review lists them.
+    pub general_findings: Vec<FindingOf>,
+    /// Findings on a file but on no line of its diff, as a desktop's review
+    /// lists them under `diff_view::OFF_DIFF`: each by its repository and place.
+    pub off_diff: Vec<(String, FindingOf)>,
+    pub repos: Vec<RepoPage>,
+    /// What its reviews want goes to GitHub (`FeatureOf::posts`).
+    pub posts: bool,
+    /// Its fixes go to a fresh agent (`Feature::fresh_fixes`).
+    pub fresh_fixes: bool,
+}
+
+/// A touched repository of a `DiffPage`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RepoPage {
+    /// `Repo::key`.
+    pub name: String,
+    /// What it is called on screen (`RepoOf::shown`).
+    pub label: String,
+    /// Why its read failed.
+    pub error: Option<String>,
+    pub files: Vec<FilePage>,
+}
+
+/// A changed file of a `RepoPage`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FilePage {
+    pub path: String,
+    /// The path it was renamed from.
+    pub orig: Option<String>,
+    /// Its viewed key (`viewed::key`).
+    pub key: String,
+    /// The committed blob a tick is on.
+    pub blob: Option<String>,
+    /// It has changes not committed.
+    pub dirty: bool,
+    pub tick: viewed::Tick,
+    /// Why it can't be ticked, or what changed since it was.
+    pub note: Option<String>,
+    pub added: usize,
+    pub removed: usize,
+    pub binary: bool,
+    /// How many of the user's comments and of the findings are on it.
+    pub comments: usize,
+    pub findings: usize,
+    /// The file asked for: its hunks and what is said at them.
+    pub open: Option<FileOpen>,
+}
+
+/// The file a `DiffPage` was asked for, with its hunks.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileOpen {
+    /// Over `FILE_LINES`: its hunks not sent.
+    pub too_big: bool,
+    pub lines: usize,
+    pub comments: Vec<LineComment>,
+    pub findings: Vec<FindingOf>,
+    pub hunks: Vec<Hunk>,
+}
+
+/// A comment of the user's, as a browser shows it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LineComment {
+    /// Its place in the review, which Edit and Delete name.
+    pub at: usize,
+    /// The hunk and line it is at in its file's diff: none if not there.
+    pub on: Option<(usize, usize)>,
+    /// The first and last line numbers it quotes.
+    pub first: Option<usize>,
+    pub last: Option<usize>,
+    /// It quotes lines.
+    pub lines: bool,
+    /// Its first line's words.
+    pub quote: Option<String>,
+    pub text: String,
+}
+
+/// A finding as a browser shows it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FindingOf {
+    /// Who raised it, in a desktop review's words ("AI review", "Your comment").
+    pub who: String,
+    pub id: String,
+    pub severity: Severity,
+    pub state: FindingState,
+    /// The user wrote it.
+    pub yours: bool,
+    /// The hunk and line it is at in its file's diff: none if not there.
+    pub on: Option<(usize, usize)>,
+    pub text: String,
+    /// The user's note on it.
+    pub note: Option<String>,
+}
+
+/// A hunk of a file's diff as a browser shows it; its JSON is what
+/// `/api/repos` sends.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Hunk {
+    pub context: String,
+    pub lines: Vec<HunkLine>,
+}
+
+/// A line of a `Hunk`, coloured.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HunkLine {
+    #[serde(rename = "k")]
+    pub mark: Mark,
+    /// Its old and new line numbers, where it has them.
+    #[serde(rename = "o")]
+    pub old: Option<usize>,
+    #[serde(rename = "n")]
+    pub new: Option<usize>,
+    /// The line as a comment quotes it.
+    pub number: usize,
+    #[serde(rename = "t")]
+    pub text: String,
+    /// Its text as coloured HTML.
+    #[serde(rename = "h")]
+    pub html: String,
+}
+
+/// A `HunkLine`'s kind, by the letter a browser's diff classes it with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Mark {
+    #[serde(rename = "a")]
+    Added,
+    #[serde(rename = "r")]
+    Removed,
+    #[serde(rename = "c")]
+    Context,
+}
+
 /// `fe`, read, as a browser shows it, the user's comments `own`; the hunks
 /// of file `only` (a repository's name and the file's path).
-pub(crate) fn diff_json(fe: &FeatureOf, own: &Review, only: Option<(&str, &str)>) -> Value {
+pub(crate) fn diff_page(fe: &FeatureOf, own: &Review, only: Option<(&str, &str)>) -> DiffPage {
     let gate = fe.gate(fe.stage, false, true, own.own());
     let counts = fe.counts(own.own());
     let (next, approve) = next_step(&gate, counts.files, counts.changed);
@@ -90,19 +241,15 @@ pub(crate) fn diff_json(fe: &FeatureOf, own: &Review, only: Option<(&str, &str)>
             .map(|r| (r.root.clone(), (None, r.files.clone())))
             .collect();
     let findings = findings_of(fe, &diffs);
-    let general: Vec<Value> = (own.comments.iter().enumerate())
+    let general = (own.comments.iter().enumerate())
         .filter(|(_, c)| review::is_general(c))
-        .map(|(at, c)| json!({ "at": at, "text": c.text }))
+        .map(|(at, c)| line_comment(at, c, None))
         .collect();
-    // The user's own findings on no file, listed with the general comments
-    // as a desktop's review lists them.
-    let general_findings: Vec<Value> = (findings.iter())
+    let general_findings = (findings.iter())
         .filter(|f| review::is_general(&f.at))
-        .map(|f| finding_json(f, Value::Null))
+        .map(|f| finding_of(f, None))
         .collect();
-    // Findings on a file but on no line of its diff, under one heading as a
-    // desktop's review has them, each by its repository and place.
-    let off_diff: Vec<Value> = (findings.iter())
+    let off_diff = (findings.iter())
         .filter(|f| !review::is_general(&f.at))
         .filter_map(|f| {
             let repo = fe.repos.iter().find(|r| r.root == f.at.root);
@@ -110,15 +257,14 @@ pub(crate) fn diff_json(fe: &FeatureOf, own: &Review, only: Option<(&str, &str)>
             if diff.is_some_and(|d| review::locate(d, &f.at).is_some()) {
                 return None;
             }
-            let mut out = finding_json(f, Value::Null);
             let label = repo.map_or("", |r| r.shown());
-            out["place"] = format!("{label} \u{203a} {}", review::place(&f.at)).into();
-            Some(out)
+            let place = format!("{label} \u{203a} {}", review::place(&f.at));
+            Some((place, finding_of(f, None)))
         })
         .collect();
-    let repos: Vec<Value> = (fe.repos.iter())
+    let repos = (fe.repos.iter())
         .map(|r| {
-            let files: Vec<Value> = (r.since.changes.iter())
+            let files = (r.since.changes.iter())
                 .map(|change| {
                     let path = change.path.as_str();
                     let diff = r.files.iter().find(|f| f.path == path);
@@ -127,66 +273,53 @@ pub(crate) fn diff_json(fe: &FeatureOf, own: &Review, only: Option<(&str, &str)>
                         .filter(|(_, c)| on(c))
                         .collect();
                     let theirs: Vec<&Finding> = findings.iter().filter(|f| on(&&f.at)).collect();
-                    let tick = match fe.tick(&r.root, path) {
-                        viewed::Tick::Yes => "yes",
-                        viewed::Tick::No => "no",
-                        viewed::Tick::Changed => "changed",
-                    };
-                    let mut out = json!({
-                        "path": path,
-                        "orig": change.orig,
-                        "code": change.code.to_string(),
-                        "key": viewed::key(&r.name, path),
-                        "blob": r.blobs.get(path),
-                        "dirty": r.dirty.contains(path),
-                        "tick": tick,
-                        "note": fe.note(&r.root, path),
-                        "added": diff.map_or(0, |d| d.added),
-                        "removed": diff.map_or(0, |d| d.removed),
-                        "binary": diff.is_some_and(binary),
-                        "comments": mine.len(),
-                        "findings": theirs.len(),
-                    });
-                    if only == Some((r.name.as_str(), path)) {
-                        file_json(&mut out, diff, &mine, &theirs);
+                    let asked = only == Some((r.name.as_str(), path));
+                    FilePage {
+                        path: path.to_owned(),
+                        orig: change.orig.clone(),
+                        key: viewed::key(&r.name, path),
+                        blob: r.blobs.get(path).cloned(),
+                        dirty: r.dirty.contains(path),
+                        tick: fe.tick(&r.root, path),
+                        note: fe.note(&r.root, path),
+                        added: diff.map_or(0, |d| d.added),
+                        removed: diff.map_or(0, |d| d.removed),
+                        binary: diff.is_some_and(binary),
+                        comments: mine.len(),
+                        findings: theirs.len(),
+                        open: asked.then(|| file_open(diff, &mine, &theirs)),
                     }
-                    out
                 })
                 .collect();
-            json!({
-                "name": r.name,
-                "label": r.shown(),
-                "error": r.error,
-                "files": files,
-            })
+            RepoPage {
+                name: r.name.clone(),
+                label: r.shown().to_owned(),
+                error: r.error.clone(),
+                files,
+            }
         })
         .collect();
-    json!({
-        "title": fe.title,
-        "state": fe.state,
-        "stage": fe.stage.map(Stage::label),
-        "refusal": approve_refusal(&gate),
-        "next": next,
-        "approve": approve,
-        "counts": {
-            "files": counts.files,
-            "viewed": counts.viewed,
-            "changed": counts.changed,
-            "comments": counts.comments,
-        },
-        "general": general,
-        "general_findings": general_findings,
-        "off_diff": off_diff,
-        "off_diff_head": crate::git::diff_view::OFF_DIFF,
-        "repos": repos,
-        "posts": fe.posts,
-    })
+    DiffPage {
+        title: fe.title.clone(),
+        state: fe.state.clone(),
+        refusal: approve_refusal(&gate),
+        next,
+        approve,
+        counts,
+        general,
+        general_findings,
+        off_diff,
+        repos,
+        posts: fe.posts,
+        fresh_fixes: false,
+    }
 }
 
 /// A finding as a browser shows it on its line: the comment that places
-/// it, and the user's note on it.
+/// it, its flag, and the user's note on it.
 struct Finding {
     at: Comment,
+    flag: Flag,
     note: Option<String>,
 }
 
@@ -199,7 +332,7 @@ fn findings_of(
     let mut out: Vec<Finding> = Vec::new();
     let mut note = None;
     for c in fe.finding_comments(diffs) {
-        let Some(flag) = c.flag.as_ref().filter(|f| !f.sent) else {
+        let Some(flag) = c.flag.clone().filter(|f| !f.sent) else {
             continue;
         };
         // A note comes right before the finding it is on.
@@ -209,6 +342,7 @@ fn findings_of(
         }
         out.push(Finding {
             at: c,
+            flag,
             note: note.take(),
         });
     }
@@ -217,20 +351,32 @@ fn findings_of(
 
 /// Finding `f` as a browser shows it, `on` the place in its file's hunks:
 /// `who` raised it in a desktop review's words ("AI review", "Your comment").
-fn finding_json(f: &Finding, on: Value) -> Value {
-    let flag = f.at.flag.as_ref();
-    let words = flag.map(|f| crate::feature::review_items::words(f.of));
-    let yours = flag.is_some_and(|f| f.yours);
-    json!({
-        "who": words.map(|w| if yours { w.own_head } else { w.by }),
-        "id": flag.map(|f| f.id.clone()),
-        "severity": flag.map(|f| f.severity.label()),
-        "state": flag.map(|f| f.state),
-        "yours": yours,
-        "on": on,
-        "text": f.at.text,
-        "note": f.note,
-    })
+fn finding_of(f: &Finding, on: Option<(usize, usize)>) -> FindingOf {
+    let words = crate::feature::review_items::words(f.flag.of);
+    FindingOf {
+        who: (if f.flag.yours { words.own_head } else { words.by }).to_owned(),
+        id: f.flag.id.clone(),
+        severity: f.flag.severity,
+        state: f.flag.state,
+        yours: f.flag.yours,
+        on,
+        text: f.at.text.clone(),
+        note: f.note.clone(),
+    }
+}
+
+/// The user's comment `c`, at place `at` in the review, `on` the place in
+/// its file's hunks.
+fn line_comment(at: usize, c: &Comment, on: Option<(usize, usize)>) -> LineComment {
+    LineComment {
+        at,
+        on,
+        first: c.lines.first().map(|q| q.number),
+        last: c.lines.last().map(|q| q.number),
+        lines: !c.lines.is_empty(),
+        quote: c.lines.first().map(|q| q.text.trim().to_owned()),
+        text: c.text.clone(),
+    }
 }
 
 /// Whether `file`'s diff is of a binary file: listed, not shown.
@@ -238,88 +384,50 @@ pub(crate) fn binary(file: &FileDiff) -> bool {
     file.notes.iter().any(|n| n == "Binary file")
 }
 
-/// Put file `diff`'s hunks on `out`, each line coloured, with the user's
-/// comments `mine` (by their place in the review) and the findings
-/// `theirs` at the lines they are on: none past `FILE_LINES`.
-fn file_json(
-    out: &mut Value,
-    diff: Option<&FileDiff>,
-    mine: &[(usize, &Comment)],
-    theirs: &[&Finding],
-) {
+/// File `diff`'s hunks, each line coloured, with the user's comments `mine`
+/// (by their place in the review) and the findings `theirs` at the lines
+/// they are on: none past `FILE_LINES`.
+fn file_open(diff: Option<&FileDiff>, mine: &[(usize, &Comment)], theirs: &[&Finding]) -> FileOpen {
     let Some(diff) = diff else {
-        out["hunks"] = json!([]);
-        return;
+        return FileOpen::default();
     };
-    out["notes"] = diff.notes.clone().into();
     let lines: usize = diff.hunks.iter().map(|h| h.lines.len()).sum();
-    let big = lines > FILE_LINES;
-    out["too_big"] = big.into();
-    out["lines"] = lines.into();
-    let at = |c: &Comment| -> Value {
-        match review::locate(diff, c) {
-            Some((h, l)) => json!({ "hunk": h, "line": l }),
-            None => Value::Null,
-        }
-    };
-    let span = |c: &Comment| {
-        (
-            c.lines.first().map(|q| q.number),
-            c.lines.last().map(|q| q.number),
-        )
-    };
-    out["comments"] = (mine.iter())
-        .map(|(n, c)| {
-            let (first, last) = span(c);
-            json!({
-                "at": n,
-                "on": at(c),
-                "first": first,
-                "last": last,
-                "lines": !c.lines.is_empty(),
-                "quote": c.lines.first().map(|q| q.text.trim()),
-                "text": c.text,
-            })
-        })
-        .collect::<Vec<_>>()
-        .into();
-    out["findings"] = (theirs.iter())
-        .map(|f| finding_json(f, at(&f.at)))
-        .collect::<Vec<_>>()
-        .into();
-    if big || binary(diff) {
-        out["hunks"] = json!([]);
-        return;
+    let too_big = lines > FILE_LINES;
+    let at = |c: &Comment| review::locate(diff, c);
+    FileOpen {
+        too_big,
+        lines,
+        comments: (mine.iter()).map(|(n, c)| line_comment(*n, c, at(c))).collect(),
+        findings: (theirs.iter()).map(|f| finding_of(f, at(&f.at))).collect(),
+        hunks: if too_big || binary(diff) {
+            Vec::new()
+        } else {
+            hunks(diff)
+        },
     }
-    out["hunks"] = hunks_json(diff);
 }
 
 /// File `diff`'s hunks as a browser shows them, each line coloured.
-pub(crate) fn hunks_json(diff: &FileDiff) -> Value {
+pub(crate) fn hunks(diff: &FileDiff) -> Vec<Hunk> {
     (diff.hunks.iter())
-        .map(|h| {
-            let lines: Vec<Value> = (h.lines.iter())
-                .map(|l| {
-                    let kind = match l.kind {
-                        LineKind::Added => "a",
-                        LineKind::Removed => "r",
-                        LineKind::Context => "c",
-                    };
-                    json!({
-                        "k": kind,
-                        "o": (l.kind != LineKind::Added).then_some(l.old),
-                        "n": (l.kind != LineKind::Removed).then_some(l.number),
-                        // The line as a comment quotes it.
-                        "number": l.number,
-                        "t": l.text,
-                        "h": crate::text::markdown_html::spans_html(&l.text, &l.syntax),
-                    })
+        .map(|h| Hunk {
+            context: h.context.clone(),
+            lines: (h.lines.iter())
+                .map(|l| HunkLine {
+                    mark: match l.kind {
+                        LineKind::Added => Mark::Added,
+                        LineKind::Removed => Mark::Removed,
+                        LineKind::Context => Mark::Context,
+                    },
+                    old: (l.kind != LineKind::Added).then_some(l.old),
+                    new: (l.kind != LineKind::Removed).then_some(l.number),
+                    number: l.number,
+                    text: l.text.clone(),
+                    html: crate::text::markdown_html::spans_html(&l.text, &l.syntax),
                 })
-                .collect();
-            json!({ "context": h.context, "lines": lines })
+                .collect(),
         })
-        .collect::<Vec<_>>()
-        .into()
+        .collect()
 }
 
 impl crate::flow::view::View {
@@ -384,6 +492,7 @@ impl crate::flow::view::View {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::feature::Stage;
     use crate::features::stages::code_review::COMMENTS;
     use crate::{
         feature::Repo,
@@ -539,65 +648,39 @@ mod tests {
         };
         let store = crate::projects::Store::default();
         let list = diff_of(&f, &store, None, None);
-        let files = list["repos"][0]["files"].as_array().expect("files").clone();
-        let paths: Vec<&str> = files.iter().filter_map(|f| f["path"].as_str()).collect();
-        assert_eq!(paths, ["a.rs", "big.txt", "img.png"], "{list}");
+        let files = &list.repos[0].files;
+        let paths: Vec<&str> = files.iter().map(|f| f.path.as_str()).collect();
+        assert_eq!(paths, ["a.rs", "big.txt", "img.png"], "{list:?}");
         // The list alone has no hunks.
-        assert!(files.iter().all(|f| f.get("hunks").is_none()));
+        assert!(files.iter().all(|f| f.open.is_none()));
         let png = &files[2];
-        assert_eq!(
-            (png["binary"].as_bool(), png["key"].as_str()),
-            (Some(true), Some("api/img.png"))
-        );
-        assert_eq!(list["counts"]["files"], 3);
-        assert_eq!(list["counts"]["viewed"], 0);
+        assert_eq!((png.binary, png.key.as_str()), (true, "api/img.png"));
+        assert_eq!(list.counts.files, 3);
+        assert_eq!(list.counts.viewed, 0);
         // Not all viewed: the gate says so, as a desktop's does.
-        let refusal = list["refusal"].as_str().unwrap_or_default();
+        let refusal = list.refusal.clone().unwrap_or_default();
         assert!(refusal.starts_with("3 files not viewed"), "{refusal}");
-        assert_eq!(list["approve"], false);
+        assert!(!list.approve);
         // One file's hunks, each line numbered old and new, coloured.
         let one = |path: &str| {
             let got = diff_of(&f, &store, Some("api"), Some(path));
-            got["repos"][0]["files"]
-                .as_array()
-                .expect("files")
-                .iter()
-                .find(|x| x["path"] == path)
-                .cloned()
+            (got.repos[0].files.iter())
+                .find(|x| x.path == path)
+                .and_then(|x| x.open.clone())
                 .expect("file")
         };
         let a = one("a.rs");
-        let lines = a["hunks"]
-            .as_array()
-            .expect("hunks")
-            .iter()
-            .flat_map(|h| h["lines"].as_array().cloned().unwrap_or_default())
-            .collect::<Vec<_>>();
-        let first_added = lines.iter().find(|l| l["k"] == "a").expect("added");
-        assert_eq!(
-            (first_added["o"].clone(), first_added["n"].clone()),
-            (Value::Null, json!(1))
-        );
-        assert!(
-            first_added["h"]
-                .as_str()
-                .unwrap_or_default()
-                .contains("c-keyword"),
-            "{first_added}"
-        );
-        let removed = lines.iter().find(|l| l["k"] == "r").expect("removed");
-        assert_eq!(
-            (removed["o"].clone(), removed["n"].clone()),
-            (json!(1), Value::Null)
-        );
+        let lines: Vec<HunkLine> = a.hunks.into_iter().flat_map(|h| h.lines).collect();
+        let first_added = lines.iter().find(|l| l.mark == Mark::Added).expect("added");
+        assert_eq!((first_added.old, first_added.new), (None, Some(1)));
+        assert!(first_added.html.contains("c-keyword"), "{first_added:?}");
+        let removed = lines.iter().find(|l| l.mark == Mark::Removed).expect("removed");
+        assert_eq!((removed.old, removed.new), (Some(1), None));
         // Binary: listed, not shown; past the cap: said, not sent.
-        assert_eq!(one("img.png")["hunks"], json!([]));
+        assert_eq!(one("img.png").hunks, []);
         let big = one("big.txt");
-        assert_eq!(
-            (big["too_big"].as_bool(), big["hunks"].clone()),
-            (Some(true), json!([]))
-        );
-        assert!(big["lines"].as_u64().unwrap_or(0) as usize > FILE_LINES);
+        assert_eq!((big.too_big, big.hunks), (true, Vec::new()));
+        assert!(big.lines > FILE_LINES);
         std::fs::remove_dir_all(&dir).expect("clean");
     }
 
@@ -627,22 +710,16 @@ mod tests {
         };
         fe.repos[0].take_read("api".into(), Ok(read));
         let own = Review::default();
-        let file = |fe: &FeatureOf| diff_json(fe, &own, None)["repos"][0]["files"][0].clone();
+        let file = |fe: &FeatureOf| diff_page(fe, &own, None).repos[0].files[0].clone();
         let f = file(&fe);
-        assert_eq!(f["tick"], "no");
+        assert_eq!(f.tick, viewed::Tick::No);
         // What a browser sends back for its tick, as the daemon takes it.
-        let key = f["key"].as_str().expect("key");
-        let ticked = fe
-            .viewed
-            .toggle(key, f["blob"].as_str(), f["dirty"] == true);
+        let ticked = fe.viewed.toggle(&f.key, f.blob.as_deref(), f.dirty);
         assert_eq!(ticked, Ok(true));
-        assert_eq!(file(&fe)["tick"], "yes");
-        let all = diff_json(&fe, &own, None);
-        assert_eq!(
-            (all["counts"]["viewed"].clone(), all["approve"].clone()),
-            (json!(1), json!(true))
-        );
-        assert_eq!(all["refusal"], Value::Null);
+        assert_eq!(file(&fe).tick, viewed::Tick::Yes);
+        let all = diff_page(&fe, &own, None);
+        assert_eq!((all.counts.viewed, all.approve), (1, true));
+        assert_eq!(all.refusal, None);
     }
 
     /// The user's own finding on no file is listed with the general
@@ -667,20 +744,12 @@ mod tests {
             }],
             ..FeatureOf::default()
         };
-        let all = diff_json(&fe, &Review::default(), None);
-        let got = &all["general_findings"];
-        assert_eq!(got.as_array().map(Vec::len), Some(1), "{all}");
+        let all = diff_page(&fe, &Review::default(), None);
+        let got = &all.general_findings;
+        assert_eq!(got.len(), 1, "{all:?}");
         assert_eq!(
-            (
-                got[0]["who"].clone(),
-                got[0]["id"].clone(),
-                got[0]["text"].clone()
-            ),
-            (
-                json!("Your comment"),
-                json!("u1"),
-                json!("Name the file in errors")
-            )
+            (got[0].who.as_str(), got[0].id.as_str(), got[0].text.as_str()),
+            ("Your comment", "u1", "Name the file in errors")
         );
     }
 
@@ -707,17 +776,11 @@ mod tests {
             }],
             ..FeatureOf::default()
         };
-        let all = diff_json(&fe, &Review::default(), None);
-        assert_eq!(all["off_diff_head"], "Findings not on a line of the diff");
-        let got = &all["off_diff"];
-        assert_eq!(got.as_array().map(Vec::len), Some(1), "{all}");
-        assert_eq!(got[0]["id"], "r1-1");
-        assert!(
-            got[0]["place"]
-                .as_str()
-                .is_some_and(|p| p.starts_with("api \u{203a} src/gone.rs")),
-            "{all}"
-        );
-        assert_eq!(all["general_findings"], json!([]));
+        let all = diff_page(&fe, &Review::default(), None);
+        let got = &all.off_diff;
+        assert_eq!(got.len(), 1, "{all:?}");
+        assert_eq!(got[0].1.id, "r1-1");
+        assert!(got[0].0.starts_with("api \u{203a} src/gone.rs"), "{all:?}");
+        assert_eq!(all.general_findings, []);
     }
 }

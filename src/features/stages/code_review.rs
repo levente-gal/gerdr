@@ -252,7 +252,7 @@ pub struct FeatureOf {
 }
 
 /// What code review counts of a feature, for its panel row.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Counts {
     pub files: usize,
     pub viewed: usize,
@@ -1958,7 +1958,7 @@ mod tests {
     /// the same `Gate`, and the browser is told the same refusal.
     #[test]
     fn the_desktops_gate_and_a_browsers_are_one() {
-        use crate::features::stages::code_review_flow::diff_json;
+        use crate::features::stages::code_review_flow::diff_page;
         let open = Finding {
             id: "r1-1".into(),
             state: FindingState::Open,
@@ -2002,8 +2002,8 @@ mod tests {
                     fe.repos[0].take_read("api".into(), Ok(got));
                     let web = fe.gate(fe.stage, false, true, own.own());
                     assert_eq!(desktop, web);
-                    let told = diff_json(&fe, &own, None)["refusal"].clone();
-                    assert_eq!(told, serde_json::json!(approve_refusal(&desktop)));
+                    let told = diff_page(&fe, &own, None).refusal;
+                    assert_eq!(told, approve_refusal(&desktop));
                     seen.push(approve_refusal(&web));
                 }
             }

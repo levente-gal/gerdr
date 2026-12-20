@@ -686,7 +686,7 @@ pub enum Reply {
     Subscribed,
     /// A feature's diff, as a browser shows it (`Request::DiffOf`).
     Diff {
-        diff: serde_json::Value,
+        diff: Box<crate::features::stages::code_review_flow::DiffPage>,
     },
     Accepted {
         version: Version,
@@ -2589,12 +2589,12 @@ fn connection(id: u64, stream: Stream, state: &Mutex<Daemon>, path: &Path) {
                 });
                 match held {
                     Some(feature) => Reply::Diff {
-                        diff: crate::features::stages::code_review_flow::diff_of(
+                        diff: Box::new(crate::features::stages::code_review_flow::diff_of(
                             &feature,
                             &crate::projects::Store::load().0,
                             repo.as_deref(),
                             file.as_deref(),
-                        ),
+                        )),
                     },
                     None => Reply::Error {
                         why: format!("No feature {slug} in {project}"),

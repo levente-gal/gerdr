@@ -1337,34 +1337,8 @@ fn code_review_refusal(project: &str, slug: &str, act: &crate::flow::Act) -> Opt
         return None;
     }
     match flow_link::diff_of(project, slug, None, None) {
-        Ok(diff) => diff["refusal"].as_str().map(str::to_owned),
+        Ok(diff) => diff.refusal,
         Err(why) => Some(why),
-    }
-}
-
-/// Feature `slug`'s diff for its Code review page (`Request::DiffOf`): of
-/// `repo`'s `file`, its hunks too.
-fn diff(project: &str, slug: &str, repo: &str, file: &str) -> Reply {
-    let only = |s: &str| (!s.is_empty()).then(|| s.to_owned());
-    let (repo, file) = (only(repo), only(file));
-    match flow_link::diff_of(project, slug, repo.as_deref(), file.as_deref()) {
-        Ok(mut diff) => {
-            let n = diff["counts"]["comments"].as_u64().unwrap_or(0) as usize;
-            diff["words"] = json!({
-                "clear": "Clear review",
-                "clearAsk": crate::features::clear_ask(n),
-                "add": "Comment",
-                "edit": "Edit comment",
-                "delete": "Delete",
-                "deleteAsk": "Delete this comment?",
-                "field": "Your comment",
-                "general": "Add comment",
-                "generalField": "What should change?",
-                "file": "Comment on file",
-            });
-            Reply::json(&diff)
-        }
-        Err(why) => Reply::error(502, &why),
     }
 }
 
@@ -2214,13 +2188,7 @@ fn code_counts(
     let diff = flow_link::diff_of(project, slug, None, None)
         .inspect_err(|why| tracing::warn!("web: {project}/{slug}: Code review's figures: {why}"))
         .ok()?;
-    let n = |k: &str| diff["counts"][k].as_u64().unwrap_or(0) as usize;
-    Some(crate::features::stages::code_review::Counts {
-        files: n("files"),
-        viewed: n("viewed"),
-        changed: n("changed"),
-        comments: n("comments"),
-    })
+    Some(diff.counts)
 }
 
 /// A stage's pages, the one to read first first: its own files' (as its

@@ -34,7 +34,7 @@ use crate::{git::diff::FileDiff, git::runner::Since};
 pub struct Viewed(pub BTreeMap<String, String>);
 
 /// A file's tick, as shown.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Tick {
     No,
     Yes,
