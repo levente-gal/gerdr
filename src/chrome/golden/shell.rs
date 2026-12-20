@@ -374,7 +374,6 @@ pub(super) fn welcome() -> WelcomeView {
         hover: Some(WelcomeHit::Row(2)),
         hover_alpha: 16,
         naming: None,
-        confirm_forget: None,
         note: Some("herdr isn't installed".into()),
         in_app: true,
         quit_keys: Some("Ctrl+B q".into()),
@@ -415,7 +414,6 @@ pub(super) fn project_menu() -> ProjectMenuView {
         row,
         digit,
         renaming: None,
-        confirm_forget: false,
         hits: vec![0, 1, 2],
     };
     ProjectMenuView {
@@ -462,7 +460,7 @@ pub(super) fn form() -> ProjectMenuView {
             focus: FormField::Folder,
             suggestions: vec!["~/Sites/blog".into(), "~/Sites/blog-old".into()],
             suggestion: Some(0),
-            error: Some((FormField::Name, "A project named blog-v2 exists.".into())),
+            error: Some((FormField::Name, "A project named blog-v2 exists".into())),
         }),
         hints: vec![("Esc".into(), "back".into())],
         hover_alpha: 16,

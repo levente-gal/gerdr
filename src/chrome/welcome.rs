@@ -59,8 +59,6 @@ pub struct WelcomeView {
     pub hover_alpha: u8,
     /// Set while naming a new project: the name typed so far.
     pub naming: Option<Line>,
-    /// The row asking to be confirmed for forgetting.
-    pub confirm_forget: Option<usize>,
     /// A line under the button, such as "herdr isn't installed".
     pub note: Option<String>,
     /// Opened over a project, which Esc goes back to.

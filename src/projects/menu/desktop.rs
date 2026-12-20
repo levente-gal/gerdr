@@ -193,11 +193,7 @@ impl Gerdr {
             }
             // A project's mark says whether it runs.
             MenuHit::Entry(i) => {
-                let MenuEntry::Project {
-                    row,
-                    confirm_forget: false,
-                    ..
-                } = view.entries.get(i)?
+                let MenuEntry::Project { row, .. } = view.entries.get(i)?
                 else {
                     return None;
                 };

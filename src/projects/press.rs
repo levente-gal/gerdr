@@ -197,7 +197,7 @@ pub(crate) fn name_refused<'a>(
     }
     let name_low = name.to_lowercase();
     (others.any(|other| other.trim().to_lowercase() == name_low))
-        .then(|| format!("A project named {name} exists."))
+        .then(|| format!("A project named {name} exists"))
 }
 
 /// Renaming the project `name`, `others` being the other projects' names.
@@ -346,7 +346,7 @@ mod tests {
         assert_eq!(rename(&sees(&p), "  "), Press::Refused("Write a name".into()));
         assert_eq!(
             rename(&sees(&p), "relay"),
-            Press::Refused("A project named relay exists.".into())
+            Press::Refused("A project named relay exists".into())
         );
         let edited = Sees {
             edited: true,

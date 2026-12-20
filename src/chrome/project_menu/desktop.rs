@@ -4,7 +4,7 @@ use super::super::folder;
 use super::super::layers::{Part, RowCache};
 use super::super::{
     BUTTON_RADIUS, CAP_RADIUS, Canvas, POPUP_RADIUS, PROJECT_MENU_WIDTH, Painter, Palette,
-    RADIO_SIZE, ROW_HIGHLIGHT_RADIUS, ROW_INSET, SHADOW, arrow, band, cross, detail_font_size,
+    RADIO_SIZE, ROW_INSET, SHADOW, arrow, band, cross, detail_font_size,
     file, focus_ring, folder_plus, footer_hint_spots, git_branch, hash_mark, hint_at, hint_strs,
     icon_sdf, label_font_size, mix, pencil, phys, plus, rect_px, sliders, small_font_size, stop,
 };
@@ -346,26 +346,13 @@ impl Painter {
             (rect.loc.x, rect.loc.y + 2).into(),
             (rect.size.w, rect.size.h - 4).into(),
         );
-        let confirm = matches!(
-            entry,
-            MenuEntry::Project {
-                confirm_forget: true,
-                ..
-            }
-        );
-        if confirm {
-            let (x, y, w, h) = rect_px(lit, scale);
-            let r = ROW_HIGHLIGHT_RADIUS * s;
-            c.rounded(x, y, w, h, r, mix(p.elevated, p.warning, 0.15));
+        // Fading in to the one hover colour.
+        let hover = if look.hovered {
+            look.hover_alpha as f32 / 16.0
         } else {
-            // Fading in to the one hover colour.
-            let hover = if look.hovered {
-                look.hover_alpha as f32 / 16.0
-            } else {
-                0.0
-            };
-            self.row_highlight(c, lit, (look.selected, hover), scale, p);
-        }
+            0.0
+        };
+        self.row_highlight(c, lit, (look.selected, hover), scale, p);
 
         // A keycap at the right end of the row; returns where it starts.
         let keycap = |c: &mut Canvas, keys: &str| {
@@ -384,17 +371,16 @@ impl Painter {
             } => {
                 let dot = move |x: f32, y: f32| x.hypot(y) - 4.2 * s;
                 let ring = move |x: f32, y: f32| (x.hypot(y) - 3.6 * s).abs() - 1.1 * s;
-                match (confirm, row.running) {
-                    (true, _) => icon_sdf(c, mark, scale, p.warning, dot),
-                    (false, Some(true)) => icon_sdf(c, mark, scale, p.success, dot),
-                    (false, Some(false)) => icon_sdf(c, mark, scale, p.placeholder, ring),
-                    (false, None) => {}
+                match row.running {
+                    Some(true) => icon_sdf(c, mark, scale, p.success, dot),
+                    Some(false) => icon_sdf(c, mark, scale, p.placeholder, ring),
+                    None => {}
                 }
                 let mut end = right;
                 if let Some((_, first)) = buttons.first() {
-                    self.row_buttons(c, look, buttons, confirm, scale, p);
+                    self.row_buttons(c, look, buttons, scale, p);
                     end = px(first.loc.x) as f32 - gap;
-                } else if !confirm && renaming.is_none() {
+                } else if renaming.is_none() {
                     if let Some(digit) = digit {
                         end = keycap(c, &format!("Alt+{digit}")) - gap;
                     }
@@ -411,18 +397,7 @@ impl Painter {
                     );
                     end = ago_x - gap;
                 }
-                if confirm {
-                    self.text(
-                        c,
-                        &format!("Press Del again to forget {}", row.name),
-                        font_size(),
-                        label_x,
-                        end,
-                        row_band,
-                        scale,
-                        p.warning,
-                    );
-                } else if let Some(name) = renaming {
+                if let Some(name) = renaming {
                     let field = rename_field(rect, buttons);
                     self.field(c, name, "Project name", field, true, scale, p);
                 } else {
@@ -495,14 +470,12 @@ impl Painter {
     }
 
     /// The `buttons` of an entry looking as `look` says: icons, the one
-    /// under the pointer on a rounded square; forget in the warning colour
-    /// while it asks to be confirmed.
+    /// under the pointer on a rounded square.
     pub(in crate::chrome) fn row_buttons(
         &self,
         c: &mut Canvas,
         look: EntryLook,
         buttons: &[(RowButton, Rect)],
-        confirm: bool,
         scale: f64,
         p: &Palette,
     ) {
@@ -513,11 +486,7 @@ impl Painter {
                 let (x, y, w, h) = rect_px(rect, scale);
                 c.rounded(x, y, w, h, CAP_RADIUS * s, mix(p.selected, p.text, 0.12));
             }
-            let color = match button {
-                RowButton::Forget if confirm => p.warning,
-                _ if hot => p.text,
-                _ => p.muted,
-            };
+            let color = if hot { p.text } else { p.muted };
             icon_sdf(c, rect, scale, color, |x, y| match button {
                 RowButton::Settings => sliders(x, y, s),
                 RowButton::ProjectFile => file(x, y, s),
@@ -982,7 +951,6 @@ mod tests {
             row,
             digit,
             renaming: None,
-            confirm_forget: false,
             hits: vec![0, 1, 2],
         }
     }
@@ -1036,7 +1004,7 @@ mod tests {
                     .map(|i| format!("~/Sites/blog{i}"))
                     .collect(),
                 suggestion: (suggestions > 0).then_some(0),
-                error: error.then(|| (FormField::Name, "A project named blog-v2 exists.".into())),
+                error: error.then(|| (FormField::Name, "A project named blog-v2 exists".into())),
             }),
             hints: vec![
                 ("Tab".into(), "next".into()),
@@ -1393,9 +1361,6 @@ mod tests {
         let painter = Painter::new();
         let mut list = list_view();
         list.hover = Some(MenuHit::Button(4, RowButton::Forget));
-        if let MenuEntry::Project { confirm_forget, .. } = &mut list.entries[4] {
-            *confirm_forget = true;
-        }
         let mut renaming = list_view();
         renaming.hover = Some(MenuHit::Entry(3));
         if let MenuEntry::Project { renaming: name, .. } = &mut renaming.entries[3] {

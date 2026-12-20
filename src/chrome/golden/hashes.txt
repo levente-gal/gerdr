@@ -486,10 +486,10 @@ popup_no_comments_850 dark 1 0x772b53a3a074079a
 popup_no_comments_850 dark 2 0x223a1b12e737b55c
 popup_no_comments_850 light 1 0xabecad7207b1f779
 popup_no_comments_850 light 2 0x17a62dcf62ff3983
-project_form dark 1 0xc1e2a13c9f5189be
-project_form dark 2 0xbb5428b735cfe970
-project_form light 1 0x1f0b1e031beb539e
-project_form light 2 0x606d1120a21bdc68
+project_form dark 1 0x625bb506a42f5f56
+project_form dark 2 0x0b1d0097d5568cc4
+project_form light 1 0xc784707c577022be
+project_form light 2 0x8a73b8c695e52911
 project_menu dark 1 0xee202658661bc63e
 project_menu dark 2 0x625fa5868beb8d86
 project_menu light 1 0xd6806720d3d24372

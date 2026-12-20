@@ -5,7 +5,7 @@
 //! as typed or in a folder zoxide knows that matches. Enter opens the
 //! selected entry, Alt+1 to 9 a recent project, Ctrl+N the form for a new
 //! one, F2 renames the selected project in place, Shift+F2 changes its id
-//! there (see `project_rename`), Ctrl+Q stops its session, Delete twice
+//! there (see `project_rename`), Ctrl+Q stops its session, Delete
 //! forgets it, Ctrl+R reads the projects again. The
 //! form asks for the name, an optional folder (typed, picked from zoxide's,
 //! or browsed for) and what the folder opens as. Ctrl+E opens the selected
@@ -79,8 +79,6 @@ pub struct ProjectMenu {
     room: i32,
     /// The project being renamed in place.
     renaming: Option<Renaming>,
-    /// The project Delete was pressed on once, by id.
-    confirm_forget: Option<String>,
     /// The form for a new project, while it replaces the list.
     form: Option<Form>,
 }
@@ -233,9 +231,6 @@ impl ProjectMenu {
             id.as_ref()
                 .is_some_and(|id| self.projects.iter().any(|(p, _)| p == id))
         };
-        if !has(&self.confirm_forget) {
-            self.confirm_forget = None;
-        }
         if !has(&self.renaming.as_ref().map(|r| r.id.clone())) {
             self.renaming = None;
         }
@@ -360,8 +355,6 @@ impl ProjectMenu {
         if self.form.is_some() {
             return self.form_key(mods, sym, typed);
         }
-        // Any key but Delete again takes back a first Delete.
-        let armed = self.confirm_forget.take();
         if self.renaming.is_some() {
             return self.rename_key(mods, sym, typed);
         }
@@ -377,9 +370,7 @@ impl ProjectMenu {
         let page = self.whole().count().max(1) as isize;
         match key_table::press(MENU_KEYS, &(), mods, sym) {
             Some(Key::Esc) => {
-                if armed.is_some() {
-                    // Esc took back the Delete.
-                } else if !self.query.is_empty() {
+                if !self.query.is_empty() {
                     self.query.clear();
                     self.refilter();
                 } else {
@@ -400,7 +391,7 @@ impl ProjectMenu {
             Some(Key::AddRepository) => {
                 return self.of_project(self.selected, Outcome::AddRepository);
             }
-            Some(Key::Forget) => return self.forget(self.selected, armed),
+            Some(Key::Forget) => return self.forget(self.selected),
             Some(_) => {}
             None => return self.move_key(mods, sym, page),
         }
@@ -622,21 +613,14 @@ impl ProjectMenu {
         self.hover.over()
     }
 
-    /// Delete (or the forget button) on entry `i`'s project: the second time
-    /// in a row (`armed` is the first's) forgets it. Not the shown one.
-    fn forget(&mut self, i: usize, armed: Option<String>) -> Option<Outcome> {
+    /// Delete (or the forget button) on entry `i`'s project forgets it, its
+    /// dialog asking first. Not the shown one.
+    fn forget(&self, i: usize) -> Option<Outcome> {
         let Item::Project(p) = *self.items.get(i)? else {
             return None;
         };
         let (id, row) = &self.projects[p];
-        if row.current {
-            // The project shown can't be forgotten here.
-        } else if armed.as_ref() == Some(id) {
-            return Some(Outcome::Forget(id.clone()));
-        } else {
-            self.confirm_forget = Some(id.clone());
-        }
-        None
+        (!row.current).then(|| Outcome::Forget(id.clone()))
     }
 
     /// The project Alt+`digit` opens: the `digit`th recent one.
@@ -779,7 +763,6 @@ impl ProjectMenu {
         if self.form.is_some() {
             return self.form_click(hit);
         }
-        let armed = self.confirm_forget.take();
         let first = self.scroll.first();
         let entry = |i: usize| (first + i < self.items.len()).then_some(first + i);
         // A click anywhere but in the name being edited ends the renaming.
@@ -822,7 +805,7 @@ impl ProjectMenu {
                         None
                     }
                     RowButton::Stop => self.stop(i),
-                    RowButton::Forget => self.forget(i, armed),
+                    RowButton::Forget => self.forget(i),
                 }
             }
             MenuHit::Query
@@ -973,7 +956,7 @@ impl ProjectMenu {
             .iter()
             .any(|(_, row)| row.name.trim().to_lowercase() == name.to_lowercase())
         {
-            (format!("A project named {name} exists."), FormField::Name)
+            (format!("A project named {name} exists"), FormField::Name)
         } else if let Some(url) = form.repo.clone() {
             let into = form.into.trim();
             let into = if into.is_empty() { "~" } else { into };
@@ -1098,7 +1081,6 @@ impl ProjectMenu {
                                 .as_ref()
                                 .filter(|r| r.id == *id)
                                 .map(|r| r.name.line()),
-                            confirm_forget: self.confirm_forget.as_ref() == Some(id),
                             hits: self.hits.get(p).cloned().unwrap_or_default(),
                         }
                     }
@@ -1124,11 +1106,7 @@ impl ProjectMenu {
                 _ => "cancel",
             })
         } else {
-            let (del, esc) = match (&self.confirm_forget, self.query.is_empty()) {
-                (Some(_), _) => ("again to forget", "cancel"),
-                (None, true) => ("forget", "close"),
-                (None, false) => ("forget", "clear"),
-            };
+            let esc = if self.query.is_empty() { "close" } else { "clear" };
             hints(MENU_KEYS, |key| match key {
                 Key::Enter => "open",
                 Key::New => "new",
@@ -1137,7 +1115,7 @@ impl ProjectMenu {
                 Key::ProjectFile => "project file",
                 Key::Share => "share",
                 Key::Stop => "stop",
-                Key::Forget => del,
+                Key::Forget => "forget",
                 _ => esc,
             })
         };
@@ -1472,7 +1450,7 @@ const MENU_KEYS: &[Binding<(), Key>] = &[
         chord: "Del",
         does: |_| Some(Key::Forget),
         footer: true,
-        f1: "Forget it, pressed twice",
+        f1: "Forget it",
     },
     Binding {
         chord: "Ctrl+R",
@@ -2036,12 +2014,10 @@ mod tests {
         assert_eq!((view(&m).query.as_str(), view(&m).query.caret), ("g", 1));
         assert_eq!(selected(&m), "gerdr");
         // Without, it is the selected project's.
-        press(&mut m, Keysym::Delete);
-        let confirming = view(&m)
-            .entries
-            .iter()
-            .any(|e| matches!(e, MenuEntry::Project { confirm_forget, .. } if *confirm_forget));
-        assert!(confirming);
+        assert_eq!(
+            press(&mut m, Keysym::Delete),
+            Some(Outcome::Forget("gerdr".into()))
+        );
         // So is End with the caret at the end, and Home at the start.
         press(&mut m, Keysym::End);
         let last = selected(&m);
@@ -2054,32 +2030,16 @@ mod tests {
     }
 
     #[test]
-    fn delete_twice_forgets_and_another_key_takes_it_back() {
+    fn delete_forgets_the_selected_project_but_not_the_shown_one() {
         let mut m = menu(&["gerdr", "blog"]);
         press(&mut m, Keysym::Down);
-        assert_eq!(press(&mut m, Keysym::Delete), None);
-        let confirm = |m: &ProjectMenu| {
-            view(m).entries.iter().position(
-                |e| matches!(e, MenuEntry::Project { confirm_forget, .. } if *confirm_forget),
-            )
-        };
-        assert_eq!(confirm(&m), Some(4));
-        // A modifier on its own doesn't count.
-        press(&mut m, Keysym::Shift_L);
         assert_eq!(
             press(&mut m, Keysym::Delete),
             Some(Outcome::Forget("blog".into()))
         );
-        press(&mut m, Keysym::Delete);
-        press(&mut m, Keysym::Up);
-        assert_eq!(confirm(&m), None);
-        assert_eq!(press(&mut m, Keysym::Delete), None);
-        assert_eq!(confirm(&m), Some(3));
         // Not the shown project.
         press(&mut m, Keysym::Home);
         assert_eq!(press(&mut m, Keysym::Delete), None);
-        assert_eq!(press(&mut m, Keysym::Delete), None);
-        assert_eq!(confirm(&m), None);
     }
 
     #[test]
@@ -2092,9 +2052,6 @@ mod tests {
         assert_eq!(esc(&m).as_deref(), Some("clear"));
         press(&mut m, Keysym::Escape);
         assert_eq!(esc(&m).as_deref(), Some("close"));
-        press(&mut m, Keysym::Down);
-        press(&mut m, Keysym::Delete);
-        assert_eq!(esc(&m).as_deref(), Some("cancel"));
         // Ctrl+N makes, it never moves the selection.
         let before = selected(&m);
         chord(&mut m, ctrl(), Keysym::p);
@@ -2169,9 +2126,6 @@ mod tests {
     fn escape_backs_out_of_the_list_a_step_at_a_time() {
         let mut m = menu(&["gerdr"]);
         type_text(&mut m, "ge");
-        press(&mut m, Keysym::Delete);
-        assert_eq!(press(&mut m, Keysym::Escape), None);
-        assert_eq!((m.confirm_forget.as_deref(), &*m.query), (None, "ge"));
         assert_eq!(press(&mut m, Keysym::Escape), None);
         assert_eq!(m.query, "");
         assert_eq!(press(&mut m, Keysym::Escape), Some(Outcome::Closed));
@@ -2313,7 +2267,7 @@ mod tests {
         assert_eq!(press(&mut m, Keysym::Return), None);
         assert_eq!(
             error(&m),
-            Some((FormField::Name, "A project named GERDR exists.".into()))
+            Some((FormField::Name, "A project named GERDR exists".into()))
         );
         chord(&mut m, ctrl(), Keysym::u);
         type_text(&mut m, "new");
@@ -2477,16 +2431,10 @@ mod tests {
             Some(Outcome::Switch("blog".into()))
         );
         assert_eq!(m.click(MenuHit::Entry(0)), None);
-        assert_eq!(m.click(MenuHit::Button(3, RowButton::Forget)), None);
-        assert_eq!(m.confirm_forget.as_deref(), Some("gerdr"));
         assert_eq!(
             m.click(MenuHit::Button(3, RowButton::Forget)),
             Some(Outcome::Forget("gerdr".into()))
         );
-        // A click elsewhere takes back the first.
-        m.click(MenuHit::Button(3, RowButton::Forget));
-        m.click(MenuHit::Panel);
-        assert_eq!(m.click(MenuHit::Button(3, RowButton::Forget)), None);
         assert_eq!(
             m.click(MenuHit::Button(4, RowButton::Stop)),
             Some(Outcome::Stop("blog".into()))
@@ -2571,7 +2519,7 @@ mod tests {
         type_text(&mut m, "BLOG");
         assert_eq!(
             press(&mut m, Keysym::Return),
-            Some(Outcome::Notice("A project named BLOG exists.".into()))
+            Some(Outcome::Notice("A project named BLOG exists".into()))
         );
         let renaming = view(&m).entries.iter().find_map(|e| match e {
             MenuEntry::Project { renaming, .. } => renaming.clone(),

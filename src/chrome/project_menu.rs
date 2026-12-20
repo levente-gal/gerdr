@@ -60,8 +60,6 @@ pub enum MenuEntry {
         digit: Option<u8>,
         /// Set while renaming it: the name typed so far.
         renaming: Option<Line>,
-        /// Delete was pressed on it once.
-        confirm_forget: bool,
         /// The characters of "name detail" the query matched.
         hits: Vec<usize>,
     },

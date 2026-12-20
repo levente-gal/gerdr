@@ -81,7 +81,6 @@ impl Gerdr {
         let Some(welcome) = self.ui.overlays.welcome.as_mut() else {
             return false;
         };
-        welcome.confirm_forget = None;
         let outcome = match layout.and_then(|layout| welcome_hit(&layout, pos)) {
             Some(WelcomeHit::Row(row)) => {
                 welcome.select_row(row, page);
@@ -125,9 +124,6 @@ impl Gerdr {
             return None;
         };
         let view = self.welcome_view()?;
-        if view.confirm_forget == Some(i) {
-            return None;
-        }
         let mark = chrome::welcome_mark(*layout.rows.get(i)?);
         let running = view.rows.get(i)?.running;
         mark.to_f64()

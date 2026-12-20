@@ -250,13 +250,10 @@ impl Painter {
         let name_x = px(mark.loc.x + STATUS_WIDTH + STATUS_GAP) as f32;
         let right = x + w - PADDING * s;
         let dot = move |x: f32, y: f32| x.hypot(y) - 4.2 * s;
-        let confirm = view.confirm_forget == Some(i);
         let hovered = view.hover == Some(WelcomeHit::Row(i));
         // The card: a fill in its border, lit while selected, lifting
         // under the pointer.
-        let (edge, fill) = if confirm {
-            (p.border, mix(p.tab_active, p.warning, 0.15))
-        } else if view.selected == Some(i) {
+        let (edge, fill) = if view.selected == Some(i) {
             (p.border, p.selected)
         } else if hovered {
             let t = 0.6 * view.hover_alpha as f32 / 16.0;
@@ -266,20 +263,6 @@ impl Painter {
         };
         c.rounded(x, y, w, h, r, edge);
         c.rounded(x + b, y + b, w - 2.0 * b, h - 2.0 * b, r - b, fill);
-        if confirm {
-            icon_sdf(c, mark, scale, p.warning, dot);
-            self.text(
-                c,
-                &format!("Press Delete again to forget {}", row.name),
-                font_size(),
-                name_x,
-                right,
-                band(rect, scale),
-                scale,
-                p.warning,
-            );
-            return;
-        }
 
         // A dot while its session runs, a ring while it doesn't, a fainter
         // ring until that is known.
@@ -401,7 +384,6 @@ mod tests {
             hover: Some(WelcomeHit::Row(2)),
             hover_alpha: 8,
             naming: None,
-            confirm_forget: Some(2),
             note: Some("herdr isn't installed".into()),
             in_app: true,
             quit_keys: Some("Ctrl+B q".into()),

@@ -8,8 +8,8 @@
 //! between the projects and the button. Enter opens the selected project, or
 //! on the button (or when nothing matches) asks for the new project's name,
 //! filled in with what was typed; Ctrl+N asks for it right away. Delete
-//! twice forgets the selected project (not the one shown behind). Esc backs
-//! out one step at a time: the name, the forgetting, the filter, then the
+//! forgets the selected project (not the one shown behind). Esc backs
+//! out one step at a time: the name, the filter, then the
 //! screen itself, if a project is behind it.
 
 #[cfg(feature = "desktop")]
@@ -83,7 +83,7 @@ const KEYS: &[Binding<KeyCtx, Key>] = &[
         chord: "Del",
         does: |c| (!c.naming).then_some(Key::Forget),
         footer: true,
-        f1: "Forget it, pressed twice",
+        f1: "Forget it",
     },
     // Hinted where it goes somewhere; else it clears the query.
     Binding {
@@ -158,8 +158,6 @@ pub struct Welcome {
     hover: Hover<WelcomeHit>,
     /// The new project's name typed so far, while asking for it.
     naming: Option<TextField>,
-    /// The project Delete was pressed on once, by id.
-    confirm_forget: Option<String>,
     /// herdr wasn't found on `PATH` when the screen opened.
     herdr_missing: bool,
     /// Why the project asked for isn't shown: another gerdr has it open.
@@ -237,8 +235,6 @@ impl Welcome {
         if sym.is_modifier_key() {
             return None;
         }
-        // Any key but Delete again takes back a first Delete.
-        let armed = self.confirm_forget.take();
         // The field typed in takes the keys that edit it first: the new
         // project's name while asking for it, else the query.
         let edit = match &mut self.naming {
@@ -262,7 +258,6 @@ impl Welcome {
             Some(Key::Esc) => {
                 if self.naming.is_some() {
                     self.naming = None;
-                } else if armed.is_some() {
                 } else if !self.query.is_empty() {
                     self.query.clear();
                     self.refilter();
@@ -286,12 +281,9 @@ impl Welcome {
             Some(Key::Forget) => {
                 let &(m, _) = self.selected.and_then(|i| self.matches.get(i))?;
                 let (id, row) = &self.projects[m];
-                if row.current {
-                    // The project shown behind can't be forgotten.
-                } else if armed.as_ref() == Some(id) {
+                // The project shown behind can't be forgotten.
+                if !row.current {
                     return Some(Outcome::Forget(id.clone()));
-                } else {
-                    self.confirm_forget = Some(id.clone());
                 }
             }
             Some(Key::Up) => self.step(-1, page),
@@ -434,10 +426,6 @@ impl Welcome {
             .filter(|_| self.naming.is_none())
             .and_then(|i| i.checked_sub(first))
             .filter(|i| *i < shown.len());
-        let confirm_forget = self
-            .confirm_forget
-            .as_ref()
-            .and_then(|id| shown.iter().position(|(m, _)| &self.projects[*m].0 == id));
         let mut subtitle = if self.projects.is_empty() {
             "Start your first project".to_owned()
         } else {
@@ -463,7 +451,6 @@ impl Welcome {
             hover: self.hover.over(),
             hover_alpha: self.hover.alpha_over(now),
             naming: self.naming.as_ref().map(TextField::line),
-            confirm_forget,
             note,
             in_app: self.in_app,
             quit_keys,
@@ -642,33 +629,13 @@ mod tests {
     }
 
     #[test]
-    fn delete_twice_forgets() {
+    fn delete_forgets() {
         let mut w = welcome(&["alpha", "beta"]);
         press(&mut w, Keysym::Down);
-        assert_eq!(press(&mut w, Keysym::Delete), None);
-        assert_eq!(view(&w).confirm_forget, Some(1));
         assert_eq!(
             press(&mut w, Keysym::Delete),
             Some(Outcome::Forget("beta".into()))
         );
-    }
-
-    #[test]
-    fn another_key_takes_back_delete() {
-        let mut w = welcome(&["alpha", "beta"]);
-        press(&mut w, Keysym::Delete);
-        assert!(w.confirm_forget.is_some());
-        // A modifier on its own doesn't count.
-        press(&mut w, Keysym::Shift_L);
-        assert!(w.confirm_forget.is_some());
-        press(&mut w, Keysym::Down);
-        assert_eq!(w.confirm_forget, None);
-        press(&mut w, Keysym::Up);
-        assert_eq!(press(&mut w, Keysym::Delete), None);
-        // Esc takes back the Delete, and nothing else.
-        assert_eq!(press(&mut w, Keysym::Escape), None);
-        assert_eq!(w.confirm_forget, None);
-        assert_eq!(press(&mut w, Keysym::Delete), None);
     }
 
     #[test]
@@ -686,7 +653,6 @@ mod tests {
         );
         for _ in 0..3 {
             assert_eq!(press(&mut w, Keysym::Delete), None);
-            assert_eq!(view(&w).confirm_forget, None);
         }
     }
 
