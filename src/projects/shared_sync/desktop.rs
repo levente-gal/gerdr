@@ -300,41 +300,50 @@ impl crate::Gerdr {
     /// Ask to write the user's item `key` into the shown project's shared
     /// file, showing what that changes in it.
     pub(crate) fn ask_port_shared(&mut self, key: String) {
-        let now = match self.shared_now() {
-            Some(Ok(now)) => now,
-            Some(Err(err)) => {
-                tracing::warn!("{err}");
-                return self.show_error(err);
-            }
-            None => return self.show_warning("This project has no shared file now".into()),
-        };
-        let (name, body) = now.porting(&key);
-        let Some(body) = body else {
-            return self.show_notice(format!("The shared file has {name} as you have it"));
-        };
-        let then = crate::ui::confirm::Then::PortShared {
-            project: now.id,
-            key,
-        };
-        self.ask(
-            format!("Port {name} to the shared file?"),
-            body,
-            "Port",
-            then,
-        );
+        self.press_port(key, None);
     }
 
     /// Write the user's item `key` into project `id`'s shared file, if it
-    /// is still the one shown.
-    pub(crate) fn port_shared(&mut self, id: &str, key: &str) {
-        let now = match self.shared_now() {
-            Some(Ok(now)) if now.id == id => now,
-            Some(Err(err)) => {
-                tracing::warn!("{err}");
-                return self.show_error(err);
+    /// is still the one shown and porting it changes what the question
+    /// showed (`seen`).
+    pub(crate) fn port_shared(&mut self, id: &str, key: &str, seen: &str) {
+        if self.project.as_deref() != Some(id) {
+            return self.show_warning("That project isn't shown now: nothing ported".into());
+        }
+        self.press_port(key.to_owned(), Some(seen));
+    }
+
+    /// Port item `key` of the shown project as its project press plan says
+    /// (`press::port`), `yes` the question's answer.
+    fn press_port(&mut self, key: String, yes: Option<&str>) {
+        use crate::projects::press::{self, Press};
+        let now = self.shared_now();
+        let porting = (now.as_ref()).map(|now| now.as_ref().map(|now| now.porting(&key)).map_err(Clone::clone));
+        match press::port(porting, yes) {
+            Press::Refused(why) => self.show_warning(why),
+            Press::Ask {
+                title, body, go, seen, ..
+            } => {
+                let Some(Ok(now)) = now else {
+                    return;
+                };
+                let then = crate::ui::confirm::Then::PortShared {
+                    project: now.id,
+                    key,
+                    seen,
+                };
+                self.ask(title, body, go, then);
             }
-            _ => return self.show_warning("That project isn't shown now: nothing ported".into()),
-        };
+            Press::Go { .. } => {
+                if let Some(Ok(now)) = now {
+                    self.port_now(now, &key);
+                }
+            }
+        }
+    }
+
+    /// Write the user's item `key` into the shared file of `now`'s project.
+    fn port_now(&mut self, now: Now, key: &str) {
         let Some(mut project) = self.projects.project(&now.id).cloned() else {
             return;
         };

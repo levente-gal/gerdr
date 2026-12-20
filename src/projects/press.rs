@@ -209,6 +209,37 @@ pub(crate) fn name_refused<'a>(
         .then(|| format!("A project named {name} exists"))
 }
 
+/// What a press on a project with no shared file says.
+pub(crate) const NO_SHARED: &str = "This project has no shared file now";
+
+/// Porting an item of the user's to the project's shared file: `porting`
+/// is its name and what porting it changes in the file
+/// (`shared_sync::Now::porting`), none when the file has it as the user
+/// does; none for a project without the file, else why it doesn't read.
+/// The question carries what it showed: a yes to another is refused.
+pub(crate) fn port(porting: Option<Result<(String, Option<String>), String>>, yes: Option<&str>) -> Press {
+    let (name, body) = match porting {
+        None => return Press::Refused(NO_SHARED.into()),
+        Some(Err(why)) => return Press::Refused(why),
+        Some(Ok(porting)) => porting,
+    };
+    let Some(body) = body else {
+        return Press::Refused(format!("The shared file has {name} as you have it"));
+    };
+    let seen = format!("{:016x}", super::digest(body.as_bytes()));
+    match yes {
+        None => Press::Ask {
+            title: format!("Port {name} to the shared file?"),
+            body,
+            go: "Port",
+            loses: false,
+            seen,
+        },
+        Some(yes) if yes == seen => Press::Go { trust: false },
+        Some(_) => Press::Refused(CHANGED.into()),
+    }
+}
+
 /// Renaming the project `name`, `others` being the other projects' names.
 pub(crate) fn rename<'a>(
     sees: &Sees,
@@ -441,5 +472,26 @@ mod tests {
             "Couldn't save Web's settings: disk full"
         );
         assert_eq!(unsaved("Web", CHANGED), CHANGED);
+    }
+
+    #[test]
+    fn port_asks_with_what_it_writes_and_a_yes_to_other_lines_is_refused() {
+        let porting = |body: &str| Some(Ok(("Start".to_owned(), Some(body.to_owned()))));
+        let Press::Ask { title, seen, .. } = port(porting("+ make up"), None) else {
+            panic!("no question");
+        };
+        assert_eq!(title, "Port Start to the shared file?");
+        assert_eq!(port(porting("+ make up"), Some(&seen)), Press::Go { trust: false });
+        // The file or the setting changed since it asked.
+        assert_eq!(
+            port(porting("+ make web"), Some(&seen)),
+            Press::Refused(CHANGED.into())
+        );
+        assert_eq!(
+            port(Some(Ok(("Start".into(), None))), None),
+            Press::Refused("The shared file has Start as you have it".into())
+        );
+        assert_eq!(port(None, None), Press::Refused(NO_SHARED.into()));
+        assert_eq!(port(Some(Err("bad toml".into())), None), Press::Refused("bad toml".into()));
     }
 }

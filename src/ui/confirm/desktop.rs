@@ -453,7 +453,7 @@ impl Gerdr {
                     self.clone_missing_in(home, Some(&seen));
                 }
             }
-            Then::PortShared { project, key } => self.port_shared(&project, &key),
+            Then::PortShared { project, key, seen } => self.port_shared(&project, &key, &seen),
             Then::StopKept(id) => {
                 let apps = keep::app_names(&id).join(", ");
                 let name = self.projects.project(&id).map(|p| p.name.clone());

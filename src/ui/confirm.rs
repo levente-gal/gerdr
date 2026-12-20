@@ -116,7 +116,11 @@ pub enum Then {
     ChangeProjectId(String, String),
     /// Write the user's item into this project's shared file (see
     /// `Gerdr::port_shared`).
-    PortShared { project: String, key: String },
+    PortShared {
+        project: String,
+        key: String,
+        seen: String,
+    },
     /// Raise the inotify limit (see `Gerdr::raise_inotify_limit`).
     RaiseInotifyLimit,
     /// Stop the apps this project keeps running (see `Gerdr::stop_kept`).

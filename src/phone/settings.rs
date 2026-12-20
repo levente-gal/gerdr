@@ -321,6 +321,9 @@ struct Ask {
     choice: Option<(usize, String)>,
     #[serde(default)]
     confirm: bool,
+    /// What the question a yes answers showed (`press::Press::Ask`).
+    #[serde(default)]
+    seen: String,
 }
 
 /// Do what a page asks (`Ask`) of project `id`'s settings.
@@ -362,7 +365,7 @@ pub(super) fn change(id: &str, args: Value) -> Reply {
                 false => said_reply(went),
             }
         }
-        Some(MenuAction::PortShared(key)) => port(seen, &key, ask.confirm),
+        Some(MenuAction::PortShared(key)) => port(seen, &key, ask.confirm.then_some(&ask.seen)),
         Some(MenuAction::TakeShared(Some(key))) => take(seen, key),
         Some(MenuAction::ShareProject(_)) => share(seen),
         _ => refused(CHANGED.into()),
@@ -469,21 +472,24 @@ fn show_pages(project: &Project) -> Option<Value> {
 }
 
 /// Write the user's item `key` into the project's shared file, once the
-/// page confirms what that changes in it.
-fn port(seen: Seen, key: &str, confirm: bool) -> Reply {
-    let Some(Ok((now, _))) = &seen.shared else {
-        return refused("This project has no shared file now".into());
-    };
-    let (name, body) = now.porting(key);
-    let Some(body) = body else {
-        let text = format!("The shared file has {name} as you have it");
-        return Reply::json(&json!({ "said": [{ "text": text }] }));
-    };
-    if !confirm {
-        let title = format!("Port {name} to the shared file?");
-        let asks = json!({ "title": title, "body": body, "go": "Port" });
-        return Reply::json(&json!({ "said": [], "asks": asks }));
+/// page confirms what that changes in it (`yes`: what the question showed).
+fn port(seen: Seen, key: &str, yes: Option<&str>) -> Reply {
+    let porting = (seen.shared.as_ref())
+        .map(|shared| shared.as_ref().map(|(now, _)| now.porting(key)).map_err(Clone::clone));
+    match press::port(porting, yes) {
+        press::Press::Refused(why) => return refused(why),
+        press::Press::Ask {
+            title, body, go, seen, ..
+        } => {
+            let asks = json!({ "title": title, "body": body, "go": go, "with": { "seen": seen } });
+            return Reply::json(&json!({ "said": [], "asks": asks }));
+        }
+        press::Press::Go { .. } => {}
     }
+    let Some(Ok((now, _))) = &seen.shared else {
+        return refused(press::NO_SHARED.into());
+    };
+    let name = now.porting(key).0;
     let mut project = seen.project.clone();
     let (path, undo) = match shared_sync::port(&mut project, now, key) {
         Ok((path, _, undo)) => (path, undo),
@@ -494,6 +500,7 @@ fn port(seen: Seen, key: &str, confirm: bool) -> Reply {
     let base = ProjectSettings::of(&project);
     if let Err(why) = flow_link::set_settings(&project.id, base, seen.stamp) {
         // The file is written all the same.
+        let why = press::unsaved(&project.name, &why);
         return refused(format!("Ported {name} to {file}, but: {why}"));
     }
     let text = format!("Ported {name} to {file}: commit it for the team");
