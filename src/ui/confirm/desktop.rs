@@ -427,6 +427,7 @@ impl Gerdr {
                     }
                     ProjectAct::StartCommands => self.run_start_commands_as(&id, yes),
                     ProjectAct::Start(only) => self.run_start_as(&id, only, yes),
+                    ProjectAct::Restart(only) => _ = self.run_restart_as(&id, only, yes),
                 }
             }
             Then::CloneMissing { id, home, seen } => {

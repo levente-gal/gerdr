@@ -79,11 +79,10 @@ impl Gerdr {
         if !restart && !runs {
             return false;
         }
-        let ask = match restart {
-            true => Ask::Restart { only: id },
-            false => Ask::Stop { only: Some(id) },
-        };
-        self.flow_runs(&project, ask);
+        match restart {
+            true => _ = self.run_restart_as(&project, vec![id], None),
+            false => _ = self.flow_runs(&project, Ask::Stop { only: Some(id) }),
+        }
         true
     }
 
@@ -185,6 +184,28 @@ impl Gerdr {
             return;
         };
         self.flow_runs(project, Ask::Start { only, hook: false });
+    }
+
+    /// Ask the daemon to restart project `project`'s run commands `only`;
+    /// commands not trusted yet ask first. `yes` as in `enter_project_as`.
+    /// Whether it was asked now.
+    pub(crate) fn run_restart_as(
+        &mut self,
+        project: &str,
+        only: Vec<String>,
+        yes: Option<&str>,
+    ) -> bool {
+        let Some(held) = self.projects.project(project) else {
+            return false;
+        };
+        let run = crate::projects::press::Run::Restart;
+        let press = crate::projects::press::runs(&self.project_sees(held), run, yes);
+        let act = ProjectAct::Restart(only);
+        let Some(ProjectAct::Restart(only)) = self.carry_press(project, press, act) else {
+            return false;
+        };
+        self.flow_runs(project, Ask::Restarts { only });
+        true
     }
 
     /// Ask the daemon to stop project `project`'s run commands, and once

@@ -1288,7 +1288,7 @@ impl Gerdr {
     /// as a reboot would: after a pull or a checkout, for what doesn't
     /// reload by itself (see `restart`).
     pub fn restart_commands(&mut self, restarts: Vec<(String, Captured)>) {
-        let count = restarts.len();
+        let mut count = restarts.len();
         let now = Instant::now();
         // Run commands' panes: the flow daemon restarts them, all in one ask.
         let mut runs: Vec<(String, String)> = Vec::new();
@@ -1317,13 +1317,18 @@ impl Gerdr {
         }
         if let Some((project, _)) = runs.first() {
             let project = project.clone();
+            let held = runs.len();
             let only = runs.into_iter().map(|(_, id)| id).collect();
-            self.flow_runs(&project, crate::projects::run_commands::Ask::Restarts { only });
+            // Not trusted yet, they wait for its question.
+            if !self.run_restart_as(&project, only, None) {
+                count -= held;
+            }
         }
-        self.show_notice(match count {
-            1 => "Restarting 1 command".to_owned(),
-            n => format!("Restarting {n} commands"),
-        });
+        match count {
+            0 => {}
+            1 => self.show_notice("Restarting 1 command".to_owned()),
+            n => self.show_notice(format!("Restarting {n} commands")),
+        }
     }
 
     /// Stop what runs in herdr pane `pane_id`; while it is being restarted,

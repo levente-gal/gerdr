@@ -47,6 +47,8 @@ pub enum ProjectAct {
     StartCommands,
     /// Start its run command, or all Start starts (see `Gerdr::run_start`).
     Start(Option<String>),
+    /// Restart these run commands (see `Gerdr::run_restart_as`).
+    Restart(Vec<String>),
 }
 
 /// What confirming does.
