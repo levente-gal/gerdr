@@ -46,37 +46,6 @@ impl Running {
     }
 }
 
-/// The work under way, the daemon's own and as its mirror says.
-impl crate::flow::engine::Engine {
-    /// The plan of repository `repo` of feature `slug`, kept from now on, with
-    /// the route it has now if it had no plan yet.
-    pub(crate) fn ship_repo_plan(
-        &mut self,
-        project: &str,
-        slug: &str,
-        repo: &str,
-    ) -> Option<&mut feature::RepoPlan> {
-        let key = (project.to_owned(), slug.to_owned());
-        let check = (self.view.features.probes.get(&key))
-            .and_then(|p| p.last.as_ref())
-            .and_then(|p| p.ship.as_ref())?;
-        // A review's pull request's ticks go with its repository too.
-        let default = match check.repos.iter().find(|r| r.key == repo) {
-            Some(r) => r.plan(),
-            None => check.pulls.iter().find(|p| p.key == repo)?.plan(),
-        };
-        let feature = self.feature_mut(project, slug)?;
-        let plans = &mut feature.ship_plan.repos;
-        Some(plans.entry(repo.to_owned()).or_insert(default))
-    }
-
-    /// `job` on feature `slug` of `project` is over.
-    pub(crate) fn unbusy(&mut self, project: &str, slug: &str, job: Job) {
-        self.jobs.running.unbusy(project, slug, job);
-        self.publish();
-    }
-}
-
 impl Features {
     /// Feature `slug` of project `project`, whichever machine writes it.
     pub(crate) fn feature(&self, project: &str, slug: &str) -> Option<&Feature> {

@@ -7,8 +7,8 @@ use super::*;
 /// What taking repositories out of a feature did, by key: those gone,
 /// those that failed and why, and the pull requests left out with them.
 #[derive(serde::Serialize, serde::Deserialize, Default)]
-pub(super) struct Removed {
-    pub(super) gone: Vec<String>,
+pub(crate) struct Removed {
+    pub(crate) gone: Vec<String>,
     pub(super) failed: Vec<(String, String)>,
     pub(super) left_out: Vec<String>,
 }
@@ -52,7 +52,7 @@ impl Feature {
 
     /// Repositories were taken out, or not, as `results` say: those gone
     /// leave it, kept as context when `to_context`, and logged.
-    pub(super) fn repos_removed(
+    pub(crate) fn repos_removed(
         &mut self,
         now: u64,
         to_context: bool,

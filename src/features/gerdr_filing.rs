@@ -69,7 +69,7 @@ fn file_on_tracker(
 
 impl crate::flow::engine::Engine {
     /// The proposals in `origin`'s file `path`, or `None`, said why.
-    pub(super) fn proposals_read(&mut self, origin: &Origin, path: &Path) -> Option<Vec<Proposal>> {
+    pub(crate) fn proposals_read(&mut self, origin: &Origin, path: &Path) -> Option<Vec<Proposal>> {
         match read_proposals(origin, path) {
             Ok(found) => {
                 // Read now: an earlier failure to is stale.

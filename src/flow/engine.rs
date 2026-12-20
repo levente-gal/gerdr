@@ -668,7 +668,7 @@ impl std::ops::Deref for Engine {
 impl Engine {
     /// What the flow has under way, for the desktops; work in `was` keeps
     /// the start it had there.
-    pub(crate) fn mirror(&self, was: &crate::features::Mirror) -> crate::features::Mirror {
+    pub(in crate::flow) fn mirror(&self, was: &crate::features::Mirror) -> crate::features::Mirror {
         crate::features::Mirror {
             machine_troubles: (self.machines.links.iter())
                 .filter_map(|(name, link)| link.work.as_ref()?.flow.as_ref()?.trouble(name))
@@ -775,7 +775,7 @@ impl Engine {
         }
     }
 
-    pub fn new(herdr: Box<dyn Herdr>) -> Self {
+    pub(crate) fn new(herdr: Box<dyn Herdr>) -> Self {
         Self {
             view: Default::default(),
             jobs: FeatureJobs::default(),
@@ -796,7 +796,7 @@ impl Engine {
 
     /// Run `project`'s flow with `facts` of its panes, and publish how
     /// they stand: the pane queries read the view.
-    pub(crate) fn set_facts(&mut self, project: &str, mut facts: PaneFacts) {
+    pub(in crate::flow) fn set_facts(&mut self, project: &str, mut facts: PaneFacts) {
         // One it just opened is there, though a desktop hasn't seen it yet:
         // a second Start then finds the first's agent, not none.
         let now = Instant::now();
@@ -823,7 +823,7 @@ impl Engine {
     }
 
     /// Whether the agent in herdr pane `pane` of the shown project is paused.
-    pub(crate) fn pane_paused(&self, pane: &str) -> bool {
+    pub(in crate::flow) fn pane_paused(&self, pane: &str) -> bool {
         let project = self.facts.shown.as_deref();
         (self.projects.paused_agents.iter())
             .any(|p| p.live() && Some(p.project.as_str()) == project && p.pane == pane)
@@ -831,14 +831,14 @@ impl Engine {
 
     /// Feature `slug` of `project`, to change: only this machine's own. The
     /// engine's alone: a client's view has none (ADR 0016).
-    pub fn feature_mut(&mut self, project: &str, slug: &str) -> Option<&mut Feature> {
+    pub(crate) fn feature_mut(&mut self, project: &str, slug: &str) -> Option<&mut Feature> {
         (self.view.features.all.get_mut(project)?)
             .iter_mut()
             .find(|f| f.slug == slug)
     }
 
     /// Save feature `slug` of `project` as it is now.
-    pub fn save_feature(&mut self, project: &str, slug: &str) {
+    pub(crate) fn save_feature(&mut self, project: &str, slug: &str) {
         let save = Effect::Save {
             project: project.to_owned(),
             slug: slug.to_owned(),
@@ -855,7 +855,7 @@ impl Engine {
     }
 
     /// The changes left uncommitted on machines in feature `slug`.
-    pub(crate) fn machine_dirt(&self, project: &str, slug: &str) -> Vec<String> {
+    pub(in crate::flow) fn machine_dirt(&self, project: &str, slug: &str) -> Vec<String> {
         self.machines.machine_dirt(project, slug)
     }
 
@@ -870,7 +870,7 @@ impl Engine {
     }
 
     /// What the latest read of feature `slug`'s code found, if one is back.
-    pub(crate) fn feature_reading(
+    pub(in crate::flow) fn feature_reading(
         &self,
         project: &str,
         slug: &str,
@@ -879,7 +879,7 @@ impl Engine {
     }
 
     /// The latest probe of feature `slug`, if one is back.
-    pub(crate) fn last_probe(
+    pub(in crate::flow) fn last_probe(
         &self,
         project: &str,
         slug: &str,
@@ -888,7 +888,7 @@ impl Engine {
     }
 
     /// The acceptance criteria of feature `slug`'s brief, as last read.
-    pub(crate) fn criteria(
+    pub(in crate::flow) fn criteria(
         &self,
         project: &str,
         slug: &str,
@@ -915,7 +915,7 @@ impl Engine {
 
     /// Whether something still runs in herdr pane `pane` of the shown
     /// project's session.
-    pub(crate) fn pane_runs(&mut self, pane: &str) -> Result<bool, String> {
+    pub(in crate::flow) fn pane_runs(&mut self, pane: &str) -> Result<bool, String> {
         let project = self.facts.shown.clone().ok_or("herdr isn't connected")?;
         let session = self.session(&project).ok_or("herdr isn't connected")?;
         self.herdr.runs(&session, pane)
@@ -923,7 +923,7 @@ impl Engine {
 
     /// Do `act` on the agent in pane `pane` through the agent driver: Ok
     /// once it is on its way. How it went comes back to the desktop.
-    pub(crate) fn drive(
+    pub(in crate::flow) fn drive(
         &mut self,
         pane: &str,
         act: crate::chat::drive::Act,
@@ -938,7 +938,7 @@ impl Engine {
     }
 
     /// Type `line` to the agent in pane `pane` (see `drive`).
-    pub(crate) fn type_to_agent(
+    pub(in crate::flow) fn type_to_agent(
         &mut self,
         pane: &str,
         line: &str,
@@ -954,7 +954,7 @@ impl Engine {
 
     /// The toasts offering to send feature `slug`'s fixes or write its
     /// final plan go: that was just done, or is under way.
-    pub(crate) fn forget_doc_tabs(
+    pub(in crate::flow) fn forget_doc_tabs(
         &mut self,
         project: &str,
         slug: &str,
@@ -967,7 +967,7 @@ impl Engine {
         });
     }
 
-    pub(crate) fn drop_fix_toasts(&mut self, project: &str, slug: &str) {
+    pub(in crate::flow) fn drop_fix_toasts(&mut self, project: &str, slug: &str) {
         use super::{Act, button::Button};
         let (p, s) = (project, slug);
         self.drop_toasts_doing(Button::act(p, s, Act::FindingsGo { unplanned: false }));
@@ -980,12 +980,12 @@ impl Engine {
         self.out.push(Effect::DropToastsSaying(start.to_owned()));
     }
 
-    pub(crate) fn feature_diff_changed(&mut self, project: &str, slug: &str) {
+    pub(in crate::flow) fn feature_diff_changed(&mut self, project: &str, slug: &str) {
         let (project, slug) = (project.to_owned(), slug.to_owned());
         self.out.push(Effect::DiffChanged { project, slug });
     }
 
-    pub(crate) fn show_shipped(&mut self, project: &str, slug: &str, text: String) {
+    pub(in crate::flow) fn show_shipped(&mut self, project: &str, slug: &str, text: String) {
         let (project, slug) = (project.to_owned(), slug.to_owned());
         self.out.push(Effect::Shipped {
             project,
@@ -994,7 +994,7 @@ impl Engine {
         });
     }
 
-    pub(crate) fn ship_failed(&mut self, project: &str, slug: &str, text: String) {
+    pub(in crate::flow) fn ship_failed(&mut self, project: &str, slug: &str, text: String) {
         let (project, slug) = (project.to_owned(), slug.to_owned());
         self.out.push(Effect::ShipFailed {
             project,
@@ -1003,7 +1003,7 @@ impl Engine {
         });
     }
 
-    pub(crate) fn ask_ship_checked(&mut self, project: &str, slug: &str, waited: bool) {
+    pub(in crate::flow) fn ask_ship_checked(&mut self, project: &str, slug: &str, waited: bool) {
         let (project, slug) = (project.to_owned(), slug.to_owned());
         self.out.push(Effect::AskShip {
             project,
@@ -1013,7 +1013,7 @@ impl Engine {
     }
 
     /// Bring feature `slug`'s Build agent up if it waits for the user.
-    pub(crate) fn show_build_agent(&mut self, project: &str, slug: &str) {
+    pub(in crate::flow) fn show_build_agent(&mut self, project: &str, slug: &str) {
         self.out.push(Effect::ShowBuildAgent {
             project: project.to_owned(),
             slug: slug.to_owned(),
@@ -1021,7 +1021,7 @@ impl Engine {
     }
 
     /// Feature `slug`'s findings went to its Build agent (`FindingsSent`).
-    pub(crate) fn findings_sent(&mut self, project: &str, slug: &str, comments: bool) {
+    pub(in crate::flow) fn findings_sent(&mut self, project: &str, slug: &str, comments: bool) {
         self.out.push(Effect::FindingsSent {
             project: project.to_owned(),
             slug: slug.to_owned(),
@@ -1030,7 +1030,7 @@ impl Engine {
     }
 
     /// Close feature `slug`'s doc tabs of `stage`, which is done.
-    pub(crate) fn close_done_docs(
+    pub(in crate::flow) fn close_done_docs(
         &mut self,
         project: &str,
         slug: &str,
@@ -1049,13 +1049,13 @@ impl Engine {
     }
 
     /// Make the check cards say what the features' Verify checks are at.
-    pub(crate) fn sync_check_cards(&mut self) {
+    pub(in crate::flow) fn sync_check_cards(&mut self) {
         self.out.push(Effect::CheckCards);
     }
 
     /// The open code review of feature `slug`, if any, shows its findings
     /// as the record has them.
-    pub(crate) fn feature_findings_changed(&mut self, project: &str, slug: &str) {
+    pub(in crate::flow) fn feature_findings_changed(&mut self, project: &str, slug: &str) {
         self.out.push(Effect::FindingsChanged {
             project: project.to_owned(),
             slug: slug.to_owned(),
@@ -1078,7 +1078,7 @@ impl Engine {
     }
 
     /// Read `file` of feature `slug` again if its tab shows.
-    pub(crate) fn doc_reread_shown(
+    pub(in crate::flow) fn doc_reread_shown(
         &mut self,
         project: &str,
         slug: &str,
@@ -1093,7 +1093,7 @@ impl Engine {
     }
 
     /// Feature `slug`'s fix plan is done with (`Effect::FixPlanDone`).
-    pub(crate) fn fix_plan_done(&mut self, project: &str, slug: &str, code_review: bool) {
+    pub(in crate::flow) fn fix_plan_done(&mut self, project: &str, slug: &str, code_review: bool) {
         self.out.push(Effect::FixPlanDone {
             project: project.to_owned(),
             slug: slug.to_owned(),
@@ -1103,7 +1103,7 @@ impl Engine {
 
     /// Code review's comments `back` of feature `slug` are back, `own` the
     /// user's own now.
-    pub(crate) fn code_review_comments_back(
+    pub(in crate::flow) fn code_review_comments_back(
         &mut self,
         project: &str,
         slug: &str,
@@ -1119,7 +1119,7 @@ impl Engine {
     }
 
     /// Bring feature `slug`'s stage page to the front of its workspace.
-    pub(crate) fn show_stage_page(&mut self, project: &str, slug: &str) {
+    pub(in crate::flow) fn show_stage_page(&mut self, project: &str, slug: &str) {
         self.out.push(Effect::ShowStagePage {
             project: project.to_owned(),
             slug: slug.to_owned(),
@@ -1127,14 +1127,14 @@ impl Engine {
     }
 
     /// Put the feature tab's cursor on the stage feature `slug` is at.
-    pub fn feature_cursor_to_current_of(&mut self, project: &str, slug: &str) {
+    pub(in crate::flow) fn feature_cursor_to_current_of(&mut self, project: &str, slug: &str) {
         self.out.push(Effect::CursorToCurrent {
             project: project.to_owned(),
             slug: slug.to_owned(),
         });
     }
 
-    pub fn toast_with(
+    pub(crate) fn toast_with(
         &mut self,
         text: String,
         level: crate::ui::toast::Level,
@@ -1147,34 +1147,34 @@ impl Engine {
         });
     }
 
-    pub fn show_notice(&mut self, text: String) {
+    pub(crate) fn show_notice(&mut self, text: String) {
         self.toast_with(text, crate::ui::toast::Level::Info, None);
     }
 
-    pub fn show_success(&mut self, text: String) {
+    pub(crate) fn show_success(&mut self, text: String) {
         self.toast_with(text, crate::ui::toast::Level::Success, None);
     }
 
-    pub fn show_warning(&mut self, text: String) {
+    pub(crate) fn show_warning(&mut self, text: String) {
         self.toast_with(text, crate::ui::toast::Level::Warning, None);
     }
 
-    pub fn show_error(&mut self, text: String) {
+    pub(crate) fn show_error(&mut self, text: String) {
         self.toast_with(text, crate::ui::toast::Level::Error, None);
     }
 
-    pub fn focus_agent(&mut self, key: &crate::agents::AgentKey) {
+    pub(in crate::flow) fn focus_agent(&mut self, key: &crate::agents::AgentKey) {
         self.out.push(Effect::Focus(key.clone()));
     }
 
     /// A desktop said hello with its display.
-    pub fn display(&mut self, display: Display) {
+    pub(in crate::flow) fn display(&mut self, display: Display) {
         self.display = Some(display);
     }
 
     /// An engine that reads the project list from disk itself, now and
     /// then: the daemon's.
-    pub fn reading_projects(herdr: Box<dyn Herdr>) -> Self {
+    pub(in crate::flow) fn reading_projects(herdr: Box<dyn Herdr>) -> Self {
         Self {
             projects_read: Some(None),
             ..Self::new(herdr)
@@ -1206,7 +1206,12 @@ impl Engine {
 
     /// Whether feature `slug` of `project` is held in `state`, read from
     /// disk if its project wasn't yet: refused, why not.
-    pub fn commanded(state: &mut State, project: &str, slug: &str, new: bool) -> Result<(), Reply> {
+    pub(in crate::flow) fn commanded(
+        state: &mut State,
+        project: &str,
+        slug: &str,
+        new: bool,
+    ) -> Result<(), Reply> {
         let held = state.held.get(project).and_then(|p| p.get(slug));
         if held.is_none()
             && let Err(why) = state.load(project)
@@ -1228,7 +1233,7 @@ impl Engine {
     }
 
     /// Do `act` to feature `slug` of `project`: what it answers.
-    pub fn act(&mut self, project: &str, slug: &str, act: Act) -> serde_json::Value {
+    pub(crate) fn act(&mut self, project: &str, slug: &str, act: Act) -> serde_json::Value {
         use serde_json::{Value, json};
         let (p, s) = (project, slug);
         match act {
@@ -1422,7 +1427,7 @@ impl Engine {
 
     /// Ask the session of every project of `projects` what runs there,
     /// and publish their workspaces.
-    pub fn poll<'a>(&mut self, projects: impl IntoIterator<Item = &'a str>) {
+    pub(in crate::flow) fn poll<'a>(&mut self, projects: impl IntoIterator<Item = &'a str>) {
         let projects: BTreeSet<String> = projects.into_iter().map(str::to_owned).collect();
         let sessions: BTreeSet<String> =
             (projects.iter()).filter_map(|p| self.session(p)).collect();
@@ -1472,7 +1477,7 @@ impl Engine {
     /// What herdr says of `pane` of project `project`'s session: its
     /// agent's status, if known, and whether the pane is there.
     #[cfg(test)]
-    pub fn pane_state(&self, project: &str, pane: &str) -> (Option<AgentStatus>, bool) {
+    fn pane_state(&self, project: &str, pane: &str) -> (Option<AgentStatus>, bool) {
         let session = self.projects.project(project).map(|p| &p.session);
         let Some(seen) = session.and_then(|s| self.seen.get(s)) else {
             return (None, false);
@@ -1486,7 +1491,7 @@ impl Engine {
     /// None while its session isn't seen running: better wait than call
     /// its panes gone, and a project stopped or forgotten isn't started
     /// again by its flow.
-    pub fn own_facts(&mut self, project: &str) -> Option<PaneFacts> {
+    pub(in crate::flow) fn own_facts(&mut self, project: &str) -> Option<PaneFacts> {
         let session = self.session(project)?;
         let seen = self.seen.get(&session)?;
         Some(PaneFacts {
@@ -1499,7 +1504,7 @@ impl Engine {
 
     /// Open a tab named `tab` of `feature`'s workspace running `command`:
     /// its pane.
-    pub fn open_feature_tab(
+    pub(in crate::flow) fn open_feature_tab(
         &mut self,
         feature: &Feature,
         tab: &str,
@@ -1536,7 +1541,7 @@ impl Engine {
 
     /// Where `feature`'s panes go: its project's session, the herdr
     /// workspace its record names, and the display they show on.
-    pub(crate) fn panes_of(
+    pub(in crate::flow) fn panes_of(
         &mut self,
         feature: &Feature,
     ) -> Result<(String, Option<String>, Display), String> {

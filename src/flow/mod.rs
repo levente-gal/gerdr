@@ -14,16 +14,22 @@
 //! doesn't know from every record it saves. It ends once idle (`IDLE`).
 //! See ADRs 0013 and 0015.
 
+mod access;
 pub(crate) mod agent_pane;
 pub mod button;
 pub mod client;
 pub mod engine;
+mod gerdr_state;
+mod gerdr_watch;
 pub(crate) mod github;
 mod lines;
 mod live;
 pub(crate) mod outcome;
+mod pr;
 pub mod sandbox_ask;
+mod shipping;
 pub mod spaces;
+mod stages;
 pub mod view;
 pub(crate) mod watching;
 

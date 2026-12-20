@@ -220,7 +220,7 @@ pub(super) fn repo_line(feature: &Feature, repo: &feature::Repo, probe: Option<&
 
 /// The "!" problems of features whose repositories are built on another
 /// branch than their base, one per feature.
-pub(super) const BASE_PROBLEM: &str = "feature-base";
+pub(crate) const BASE_PROBLEM: &str = "feature-base";
 
 /// What a read found of a feature's bases, each by `Repo::key`: the
 /// repositories built on another branch (`Reading::sits_on`), and those whose

@@ -84,7 +84,7 @@ fn blocked_text(blockers: &[String]) -> String {
 
 /// The warning when the code of `title` changed, its marks from `stage`
 /// on gone: it names the cause, as the page it shows over may say otherwise.
-pub(super) fn changed_text(title: &str, stage: Stage) -> String {
+pub(crate) fn changed_text(title: &str, stage: Stage) -> String {
     format!(
         "The code of \u{201c}{title}\u{201d} changed since it was checked: back to {}",
         stage.label()
@@ -406,7 +406,7 @@ pub(super) fn pr_wait(feature: &Feature, probe: Option<&Probe>) -> Option<String
 }
 
 /// What Ship's mark and the history say of a feature finished unshipped.
-pub(super) const FINISHED_UNSHIPPED: &str = "Finished without shipping";
+pub(crate) const FINISHED_UNSHIPPED: &str = "Finished without shipping";
 
 /// What the Ship check says with no step ticked.
 pub(super) const NOTHING_TICKED: &str = "No step ticked: Finish ends it without shipping";
@@ -835,7 +835,7 @@ fn ship_step_row(
 /// Whether probes of `feature` fetch its bases from origin, now and then:
 /// at Ship, and during Manual test already, so that once it is done Ship's
 /// first check has only this machine's git to read.
-pub(super) fn fetches_bases(feature: &Feature) -> bool {
+pub(crate) fn fetches_bases(feature: &Feature) -> bool {
     let testing = feature.status == Status::Open && feature.current() == Some(Stage::ManualTest);
     feature.ships() || testing
 }

@@ -20,7 +20,7 @@ impl crate::flow::engine::Engine {
     /// Issue `issue`'s text was read and the issue taken, or not, for the
     /// Starting page of `slug`: a desktop opens the new feature dialog
     /// seeded with it, or the page says why not.
-    pub(super) fn issue_taken(
+    pub(crate) fn issue_taken(
         &mut self,
         project: &str,
         slug: &str,

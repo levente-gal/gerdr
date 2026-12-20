@@ -7,7 +7,7 @@ use super::*;
 /// and the bases that wait for one), the rest through origin, and the
 /// repositories whose branch is pushed. A base merged already goes with
 /// the rest.
-pub(super) fn split_ship(actions: Vec<Action>) -> (Vec<Action>, Vec<Action>, Vec<String>) {
+pub(crate) fn split_ship(actions: Vec<Action>) -> (Vec<Action>, Vec<Action>, Vec<String>) {
     let squashing: Vec<String> = (actions.iter())
         .filter_map(|a| match a {
             Action::Squash { repo, .. } => Some(repo.clone()),

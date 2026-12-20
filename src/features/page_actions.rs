@@ -1083,7 +1083,7 @@ pub(super) fn mark_detail(mark: &feature::Mark, now: u64) -> String {
 
 /// Keep the prompt run `n` of `stage` of `feature` started on, in AI work
 /// folder `dir`; none when it can't be read.
-pub(super) fn keep_prompt(
+pub(crate) fn keep_prompt(
     dir: &Path,
     feature: &Feature,
     stage: Stage,
@@ -1098,7 +1098,7 @@ pub(super) fn keep_prompt(
 }
 
 /// Keep the whole record of `feature`, as it is now, in AI work folder `dir`.
-pub(super) fn snapshot(dir: &Path, feature: &Feature) -> std::io::Result<ai_work::BlobRef> {
+pub(crate) fn snapshot(dir: &Path, feature: &Feature) -> std::io::Result<ai_work::BlobRef> {
     let record = serde_json::to_vec_pretty(feature).map_err(std::io::Error::other)?;
     ai_work::blobs::put(dir, &record)
 }

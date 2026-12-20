@@ -64,6 +64,8 @@ _Avoid_: monitor, poll (it is told what herdr says; it reads nothing itself).
 **Agent pane**: the herdr pane a stage agent runs in: here, or on another machine, which a run keeps as `<machine id>/<pane>`. What is asked of it (is it there, type to it, close it) goes by where it is, in one place: `AgentPane` in the flow engine (`flow::agent_pane`). Links to other machines are the flow daemon's; clients only read how a pane stands, from the mirror (ADR 0016).
 _Avoid_: agent tab (a tab here may hold other panes), remote pane.
 
+**Stage flow**: a stage's `impl Engine` half, what the flow daemon does for it: start and watch its agent, take its file, write its record. It lives in `src/flow/stages/<stage>.rs` (Ship's in `flow/shipping`, a review's pull requests in `flow/pr`); the stage's types, page and desktop code stay in `src/features/stages/<stage>.rs` (ADR 0034).
+
 **Watching**: the one place that holds every watched agent and tab of a project: each stage run's Agent watch, each fix round's, each retro agent's, the conflicts agent's, each research agent's, and the tabs of own agents and of runs no agent watch looks at (gone only once they stay gone). Each tick it looks at them kind by kind, in a fixed order, and says what each calls for (`Call`); the flow does it. Owned by `flow::watching`. See ADR 0006.
 _Avoid_: watcher, monitor.
 

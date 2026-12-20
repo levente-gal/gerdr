@@ -2050,7 +2050,7 @@ fn recap_stage_words(feature: &Feature, stage: Stage, state: &PanelState) -> Vec
 
 /// Whether the patch watch keeps an eye on `feature`: open, with a mark
 /// bound to its code or a squash under way.
-pub(super) fn watched(feature: &Feature) -> bool {
+pub(crate) fn watched(feature: &Feature) -> bool {
     let open = feature.status == Status::Open
         && (feature.marks.keys().any(|s| s.bound()) || feature.shipping.squash_at.is_some());
     // A squash of a shipped one's is waited on as an open one's.
@@ -2061,7 +2061,7 @@ pub(super) fn watched(feature: &Feature) -> bool {
 /// shows another: as often as the one shown while its squash is under
 /// way, as the user waits on it in its tab (and the panel closed to show
 /// that tab), else every `WATCH_EVERY`.
-pub(super) fn watch_every(feature: &Feature) -> Duration {
+pub(crate) fn watch_every(feature: &Feature) -> Duration {
     // An agent merging its base in moves it on: the check follows.
     if feature.squash_going() || feature.shipping.resolving.is_some() {
         PANEL_EVERY

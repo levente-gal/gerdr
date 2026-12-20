@@ -313,7 +313,7 @@ impl crate::flow::engine::Engine {
 
     /// Take in projects linked and repositories joined to feature `slug`:
     /// the keys joined and the ignore files changed.
-    pub(crate) fn link_feature(
+    fn link_feature(
         &mut self,
         project: &str,
         slug: &str,
