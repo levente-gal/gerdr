@@ -25,5 +25,5 @@ The flow daemon is the one writer of a project's settings (ADR 0021). The web vi
 ## Consequences
 
 - `settings_to_send`, `settings_sent` and the window's rollback are gone. Saving a project file no longer marks its settings to send.
-- With the daemon down, the window can't change settings: the change is refused and says why. Before, it was kept until the daemon came back.
+- With the daemon down, the window can't change settings: the change is refused and says why, with its settings left as they were.
 - A writer that changed the store's project directly would now lose its change at the next `Push::Settings`. Every writer starts from a copy (`projects.project(id).cloned()`) instead.
