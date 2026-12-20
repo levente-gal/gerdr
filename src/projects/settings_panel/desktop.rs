@@ -211,7 +211,13 @@ impl Gerdr {
             return;
         };
         for (slug, change) in rows::pages_changed(&self.view, project, &w) {
-            self.sandbox_change::<()>(project, &slug, change);
+            let act = crate::flow::Act::Sandbox {
+                change: Box::new(change),
+            };
+            if let Err(why) = self.flow_quiet(project, &slug, act) {
+                tracing::warn!("the sandbox pages of {project}: {why}");
+                return self.show_warning(rows::pages_kept(&why));
+            }
         }
     }
 

@@ -96,6 +96,12 @@ pub(crate) fn listening(view: &View, project: &str) -> Option<Vec<u16>> {
     Some(run.listening())
 }
 
+/// What a client says of a running sandbox that didn't take the pages set,
+/// for `why`.
+pub(crate) fn pages_kept(why: &str) -> String {
+    format!("A running sandbox keeps its pages: {why}")
+}
+
 /// The sandboxes of `project` that show other pages than its workflow `w`
 /// now says, each its feature's slug with what changes it: they open them
 /// with no restart. With none set, they open what their commands told of as

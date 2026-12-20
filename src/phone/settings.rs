@@ -464,7 +464,7 @@ fn show_pages(project: &Project) -> Option<Value> {
     });
     let why = failed.err()?;
     tracing::warn!("web: the sandbox pages of {}: {why}", project.id);
-    let text = format!("A running sandbox keeps its pages: {why}");
+    let text = rows::pages_kept(&why);
     Some(json!({ "text": text, "level": "warning" }))
 }
 

@@ -912,7 +912,7 @@ impl Undo {
     /// refused when either changed since. What to say then.
     pub fn put_back(self, project: &mut Project) -> Result<&'static str, String> {
         if bare(ProjectSettings::of(project)) != self.after {
-            return Err("Your settings changed since: nothing undone".into());
+            return Err(super::press::CHANGED.into());
         }
         if let Some((path, before, wrote)) = &self.file {
             let file = crate::sys::paths::tilde(path, crate::home_dir().as_deref());

@@ -832,6 +832,27 @@ impl Gerdr {
         Ok((done.value, done.said))
     }
 
+    /// Have the flow do `act` to feature `slug` of `project`, as `flow_do`,
+    /// but why it wasn't done comes back for the caller to say.
+    pub(crate) fn flow_quiet(&mut self, project: &str, slug: &str, act: Act) -> Result<(), String> {
+        let request = Request::Command {
+            project: project.to_owned(),
+            slug: slug.to_owned(),
+            act,
+        };
+        let reply = self.flow.call(&request, COMMAND_TIME).inspect_err(|_| self.flow_down())?;
+        match Outcome::of(Ok(reply)) {
+            Outcome::Done(done) => {
+                for held in done.changed {
+                    self.flow_take(held, None);
+                }
+                self.desktop.said.extend(done.said);
+                Ok(())
+            }
+            Outcome::Refused { why, .. } | Outcome::NotDone(why) => Err(why),
+        }
+    }
+
     /// Ask the flow daemon `request`: what came of it, done. Refused or
     /// failed, the user is told why; not answering, the daemon is down.
     /// `what`: what it was asked of, for the log.
