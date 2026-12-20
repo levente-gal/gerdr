@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::{Reply, flow_link, manage, project_of, refused};
+use super::{Answer, Question, Reply, SaidLine, flow_link, manage, project_of, refused, said_reply};
 use crate::{
     flow::Request,
     git::runner::{self, Failure, Reach},
@@ -176,16 +176,20 @@ pub(super) fn act(id: &str, what: &str, confirm: bool, seen: &str) -> Reply {
             });
         }
         if !confirm {
-            let asks = json!({ "title": "Stop cloning?",
-                "body": "A repository cloned already stays, maybe half set up.", "go": "Stop" });
-            return Reply::json(&json!({ "said": [], "asks": asks }));
+            let asks = Question {
+                title: "Stop cloning?".into(),
+                body: "A repository cloned already stays, maybe half set up.".into(),
+                go: "Stop".into(),
+                ..Question::default()
+            };
+            return said_reply(Answer::asks(asks));
         }
         for (n, s) in before.iter().enumerate() {
             if let Some(process) = s.process {
                 stop(process, &file(id, n, "status"), STOPPED);
             }
         }
-        return Reply::json(&json!({ "said": [{ "text": "Stopped cloning" }] }));
+        return said_reply(Answer::said(SaidLine::plain("Stopped cloning")));
     }
     match what {
         "dismiss" if busy(id) => refused(BUSY.into()),
@@ -211,8 +215,8 @@ pub(super) fn act(id: &str, what: &str, confirm: bool, seen: &str) -> Reply {
                 Press::Ask {
                     title, body, go, seen, ..
                 } => {
-                    let asks = json!({ "title": title, "body": body, "go": go, "with": { "seen": seen } });
-                    return Reply::json(&json!({ "said": [], "asks": asks }));
+                    let with = Some(json!({ "seen": seen }));
+                    return said_reply(Answer::asks(Question { title, body, go: go.into(), with, ..Question::default() }));
                 }
                 Press::Go { .. } => {}
             }
@@ -227,7 +231,7 @@ pub(super) fn act(id: &str, what: &str, confirm: bool, seen: &str) -> Reply {
                         .map(|(r, _)| r.folder.display().to_string())
                         .collect();
                     let text = format!("Cloning {}", names.join(", "));
-                    Reply::json(&json!({ "said": [{ "text": text }] }))
+                    said_reply(Answer::said(SaidLine::plain(text)))
                 }
                 Err(why) => refused(why),
             }

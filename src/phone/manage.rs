@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
-use super::{Reply, agent_names, flow_link, project_of, refused};
+use super::{Answer, Question, Reply, SaidLine, agent_names, flow_link, project_of, refused, said_reply};
 use crate::{
     feature::Status,
     flow::Request,
@@ -135,7 +135,7 @@ pub(super) fn run(id: &str, what: &str, command: &str, confirm: bool, seen: &str
                 true => format!("{said} {name}"),
                 false => format!("{said} the command"),
             };
-            Reply::json(&json!({ "said": [{ "text": text }] }))
+            said_reply(Answer::said(SaidLine::plain(text)))
         }
         Err(why) => refused(why),
     }
@@ -154,8 +154,8 @@ fn carry(project: &Project, plan: press::Press) -> Option<Reply> {
             seen,
             ..
         } => {
-            let asks = json!({ "title": title, "body": body, "go": go, "with": { "seen": seen } });
-            Some(Reply::json(&json!({ "said": [], "asks": asks })))
+            let with = Some(json!({ "seen": seen }));
+            Some(said_reply(Answer::asks(Question { title, body, go: go.into(), with, ..Question::default() })))
         }
         press::Press::Go { trust } => {
             if trust {
@@ -260,11 +260,11 @@ pub(super) fn add(typed: &str, name: &str) -> Reply {
     let store = Store::load().0;
     if let Some((id, name)) = store.sharing(&dir) {
         let text = format!("{name} is on {} already", shown(&dir));
-        return Reply::json(&json!({ "id": id, "said": [{ "text": text }] }));
+        return Reply::json(&json!({ "id": id, "said": [SaidLine::plain(text)] }));
     }
     let shared = shared::read(&dir).unwrap_or_else(|why| {
         tracing::warn!("{why}");
-        said.push(json!({ "text": why, "level": "warning" }));
+        said.push(SaidLine::new(why, "warning"));
         None
     });
     let name = match (name.trim(), &shared) {
@@ -282,7 +282,7 @@ pub(super) fn add(typed: &str, name: &str) -> Reply {
         };
         match flow_link::keep_project(Request::SaveProject { save }) {
             Ok(Kept::Saved) => {
-                said.push(json!({ "text": format!("Added {name}"), "level": "success" }));
+                said.push(SaidLine::new(format!("Added {name}"), "success"));
                 return Reply::json(&json!({ "id": id, "said": said }));
             }
             Ok(Kept::Edited) => {}
@@ -314,9 +314,7 @@ pub(super) fn rename(id: &str, name: &str) -> Reply {
         seen: Some(seen),
     };
     match flow_link::keep_project(Request::SaveProject { save }) {
-        Ok(Kept::Saved) => Reply::json(
-            &json!({ "said": [{ "text": format!("Renamed to {name}"), "level": "success" }] }),
-        ),
+        Ok(Kept::Saved) => said_reply(Answer::said(SaidLine::new(format!("Renamed to {name}"), "success"))),
         Ok(Kept::Edited) => refused(press::CHANGED.into()),
         Err(why) => refused(format!("Couldn't rename it: {why}")),
     }
@@ -371,9 +369,7 @@ pub(super) fn forget(id: &str, confirm: bool, seen: &str) -> Reply {
         Ok(Kept::Saved) => {
             super::clone::forget(id);
             trust::untrust(id);
-            Reply::json(
-                &json!({ "said": [{ "text": format!("Forgot {name}"), "level": "success" }] }),
-            )
+            said_reply(Answer::said(SaidLine::new(format!("Forgot {name}"), "success")))
         }
         Ok(Kept::Edited) => refused(press::CHANGED.into()),
         Err(why) => refused(format!("Couldn't forget {name}: {why}")),

@@ -719,7 +719,7 @@ fn act(target: &str, body: &[u8], host: &str, from: &str) -> Reply {
         return match web_push::send_all(&note) {
             Ok(0) => Reply::error(400, "No phone asked for notifications"),
             Ok(n) => Reply::json(
-                &json!({ "said": [{ "text": format!("Sent to {n}"), "level": "success" }] }),
+                &json!({ "said": [SaidLine::new(format!("Sent to {n}"), "success")] }),
             ),
             Err(why) => Reply::error(502, &format!("Couldn't send: {why}")),
         };
@@ -872,19 +872,77 @@ fn act(target: &str, body: &[u8], host: &str, from: &str) -> Reply {
     }
 }
 
-/// What came of a press done here: what the flow said, a question it asks,
-/// or why not.
-#[derive(Debug, Default, PartialEq)]
-struct Went {
-    said: Vec<Value>,
-    asks: Option<Value>,
+/// What came of a press done here, as its page reads it: what the flow
+/// said, a question it asks first, or why not.
+#[derive(Debug, Default, PartialEq, serde::Serialize)]
+struct Answer {
+    said: Vec<SaidLine>,
+    asks: Option<Question>,
+    #[serde(skip)]
     error: Option<String>,
 }
 
-fn said_reply(said: Went) -> Reply {
+impl Answer {
+    fn asks(ask: Question) -> Self {
+        Self { asks: Some(ask), ..Self::default() }
+    }
+
+    fn said(said: SaidLine) -> Self {
+        Self { said: vec![said], ..Self::default() }
+    }
+}
+
+/// A line a page's `#said` shows: what the flow said, or what a press did.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub(crate) struct SaidLine {
+    pub text: String,
+    /// None: the page's own (info, or error for a refusal).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub level: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub button: Option<SaidButton>,
+}
+
+impl SaidLine {
+    fn new(text: impl Into<String>, level: &'static str) -> Self {
+        Self { text: text.into(), level: Some(level), button: None }
+    }
+
+    /// Said with no level: the page shows it as it says its own.
+    fn plain(text: impl Into<String>) -> Self {
+        Self { text: text.into(), level: None, button: None }
+    }
+}
+
+/// A said line's button: a press handed out (`flow`, feature.js) or a link.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+#[serde(untagged)]
+pub(crate) enum SaidButton {
+    Flow { label: String, flow: u64 },
+    Link { label: String, href: String },
+}
+
+/// A question a press asks first; a yes sends the press again with `with`.
+#[derive(Debug, Default, PartialEq, serde::Serialize)]
+struct Question {
+    title: String,
+    body: String,
+    go: String,
+    /// A second answer's label.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    other: Option<String>,
+    /// Its button loses work (`press::Press::Ask`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    loses: bool,
+    /// Sent back with the yes, as the page got it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    with: Option<Value>,
+}
+
+fn said_reply(said: Answer) -> Reply {
     match said.error {
         Some(why) => Reply::json(&json!({ "error": why })),
-        None => Reply::json(&json!({ "said": said.said, "asks": said.asks })),
+        None => Reply::ok("application/json", serde_json::to_string(&said).unwrap_or_default()),
     }
 }
 
@@ -896,9 +954,9 @@ fn bools(value: Option<&Value>) -> Vec<bool> {
 }
 
 fn refused(why: String) -> Reply {
-    said_reply(Went {
+    said_reply(Answer {
         error: Some(why),
-        ..Went::default()
+        ..Answer::default()
     })
 }
 
@@ -915,20 +973,20 @@ fn level_word(level: crate::ui::toast::Level) -> &'static str {
 
 /// What flow effect `effect` says, as a toast of the page; none for what
 /// shows a desktop's tab or page.
-pub(crate) fn said_json(effect: crate::flow::engine::Effect) -> Option<Value> {
+pub(crate) fn said_of(effect: crate::flow::engine::Effect) -> Option<SaidLine> {
     let crate::flow::engine::Words {
         text,
         level,
         button,
     } = effect.words()?;
-    let button = button.and_then(|(label, b)| button_json(&label, &b));
-    Some(json!({ "text": text, "level": level_word(level), "button": button }))
+    let button = button.and_then(|(label, b)| button_of(&label, &b));
+    Some(SaidLine { text, level: Some(level_word(level)), button })
 }
 
 /// A flow button as the page offers it on a toast: a link for what it
 /// shows, a press for what it does; none for one the page can't do.
 /// shortcut: Pause agents has no command yet: left off the page.
-fn button_json(label: &str, button: &crate::flow::button::Button) -> Option<Value> {
+fn button_of(label: &str, button: &crate::flow::button::Button) -> Option<SaidButton> {
     use crate::flow::button::{Button, Target};
     // Opened through `/go`, which finds the tab's workspace when pressed.
     let link = |pairs: &[(&str, &str)]| {
@@ -937,28 +995,28 @@ fn button_json(label: &str, button: &crate::flow::button::Button) -> Option<Valu
     };
     Some(match button {
         Button::Act { .. } | Button::FixAgent { .. } => {
-            json!({ "label": label, "flow": hand_out(Handed::Flow(button.clone())) })
+            SaidButton::Flow { label: label.into(), flow: hand_out(Handed::Flow(button.clone())) }
         }
         Button::Open(Target::Doc {
             project,
             slug,
             file,
         }) => match file.name() {
-            Some(name) => json!({ "label": label, "href": link(&[("p", project), ("s", slug), ("doc", name)]) }),
-            None => json!({ "label": label, "href": link(&[("p", project), ("s", slug)]) }),
+            Some(name) => SaidButton::Link { label: label.into(), href: link(&[("p", project), ("s", slug), ("doc", name)]) },
+            None => SaidButton::Link { label: label.into(), href: link(&[("p", project), ("s", slug)]) },
         },
         Button::Open(Target::SetupLog { project, slug }) => {
-            json!({ "label": label, "href": link(&[("p", project), ("s", slug), ("doc", setup::LOG)]) })
+            SaidButton::Link { label: label.into(), href: link(&[("p", project), ("s", slug), ("doc", setup::LOG)]) }
         }
         Button::Open(Target::SandboxLog { project, slug }) => {
             let name = crate::features::SANDBOX_LOG;
-            json!({ "label": label, "href": link(&[("p", project), ("s", slug), ("doc", name)]) })
+            SaidButton::Link { label: label.into(), href: link(&[("p", project), ("s", slug), ("doc", name)]) }
         }
         Button::Open(Target::Feature { project, slug }) => {
-            json!({ "label": label, "href": link(&[("p", project), ("s", slug)]) })
+            SaidButton::Link { label: label.into(), href: link(&[("p", project), ("s", slug)]) }
         }
         Button::Open(Target::Checks { project, .. }) => {
-            json!({ "label": label, "href": link(&[("p", project)]) })
+            SaidButton::Link { label: label.into(), href: link(&[("p", project)]) }
         }
         Button::PauseAgents => return None,
     })
@@ -1024,14 +1082,14 @@ pub(crate) fn encode(text: &str) -> String {
 /// false, nor warning): what it said, the question it asks (`confirm`:
 /// answered by its button, Go or `other`, as the phone asked the user
 /// first), or why not.
-fn run_acts(project: &str, slug: &str, acts: Vec<crate::flow::Act>, confirm: Option<bool>) -> Went {
+fn run_acts(project: &str, slug: &str, acts: Vec<crate::flow::Act>, confirm: Option<bool>) -> Answer {
     use crate::flow::{engine::Effect, outcome::Outcome};
-    let mut out = Went::default();
+    let mut out = Answer::default();
     for act in acts {
         let (said, value) = match flow_link::command(project, slug, act.clone()) {
             Outcome::Done(done) => (done.said, done.value),
             Outcome::Refused { why, level } => {
-                out.said.push(json!({ "text": why, "level": level.word() }));
+                out.said.push(SaidLine::new(why, level.word()));
                 return out;
             }
             Outcome::NotDone(why) => {
@@ -1041,7 +1099,7 @@ fn run_acts(project: &str, slug: &str, acts: Vec<crate::flow::Act>, confirm: Opt
         };
         let stop = crate::features::stopped(&act, &value, &said);
         if let Some(why) = crate::features::why_not(&act, &value) {
-            out.said.push(json!({ "text": why, "level": "warning" }));
+            out.said.push(SaidLine::new(why, "warning"));
         }
         for effect in said {
             let effect = match effect {
@@ -1049,9 +1107,7 @@ fn run_acts(project: &str, slug: &str, acts: Vec<crate::flow::Act>, confirm: Opt
                     match confirm {
                         None => {
                             let other = ask.other.as_ref().map(|(label, _)| label.clone());
-                            out.asks = Some(json!({
-                                "title": ask.title, "body": ask.body, "go": ask.go, "other": other,
-                            }));
+                            out.asks = Some(Question { title: ask.title, body: ask.body, go: ask.go, other, ..Question::default() });
                         }
                         Some(other) => {
                             let then = match (other, ask.other) {
@@ -1068,7 +1124,7 @@ fn run_acts(project: &str, slug: &str, acts: Vec<crate::flow::Act>, confirm: Opt
                 effect => effect,
             };
             // What shows a desktop's tab or page has nothing to show here.
-            let Some(line) = said_json(effect) else {
+            let Some(line) = said_of(effect) else {
                 continue;
             };
             out.said.push(line);
@@ -1082,7 +1138,7 @@ fn run_acts(project: &str, slug: &str, acts: Vec<crate::flow::Act>, confirm: Opt
 
 /// Do flow button `button`, pressed on the page: its command, or the fix
 /// round's agent picked and the round started again.
-fn do_button(button: crate::flow::button::Button) -> Went {
+fn do_button(button: crate::flow::button::Button) -> Answer {
     use crate::flow::{Act, button::Button};
     match button {
         Button::Act { project, slug, act } => run_acts(&project, &slug, vec![act], None),
@@ -1099,9 +1155,9 @@ fn do_button(button: crate::flow::button::Button) -> Went {
             };
             run_acts(&project, &slug, vec![picked, go], None)
         }
-        Button::Open(_) | Button::PauseAgents => Went {
+        Button::Open(_) | Button::PauseAgents => Answer {
             error: Some("Not from the web view".into()),
-            ..Went::default()
+            ..Answer::default()
         },
     }
 }
@@ -1124,7 +1180,7 @@ enum Pressed {
     Ship(Value, Vec<crate::flow::Act>),
     /// Asked first: these words, then `.1` once the user said Go; `.2`
     /// goes before it asks.
-    Asks(Value, Vec<crate::flow::Act>, Vec<crate::flow::Act>),
+    Asks(Question, Vec<crate::flow::Act>, Vec<crate::flow::Act>),
     Refused(String),
 }
 
@@ -1162,7 +1218,7 @@ fn press(project: &str, slug: &str, args: &Value) -> Reply {
             return match s.asks(act) {
                 None => Pressed::Acts(vec![start(act)]),
                 Some((title, body, go)) => {
-                    let asks = json!({ "title": title, "body": body, "go": go, "other": null });
+                    let asks = Question { title, body, go: go.into(), ..Question::default() };
                     // Ending a start stops it, as the desktop's confirm does.
                     let stop = start(crate::features::starting::Act::Stop);
                     Pressed::Asks(asks, vec![stop], Vec::new())
@@ -1200,9 +1256,7 @@ fn press(project: &str, slug: &str, args: &Value) -> Reply {
                 acts,
                 first,
             } => {
-                let asks = json!({
-                    "title": title, "body": body, "go": go, "loses": loses, "other": null,
-                });
+                let asks = Question { title, body, go, loses, ..Question::default() };
                 Pressed::Asks(asks, acts, first)
             }
             Press::Ship {
@@ -1238,10 +1292,7 @@ fn press(project: &str, slug: &str, args: &Value) -> Reply {
         Ok(Pressed::Refused(why)) => Reply::json(&json!({ "error": why })),
         Ok(Pressed::Asks(asks, _, first)) if !confirm => {
             let went = run_acts(project, slug, first, None);
-            match went.error {
-                Some(why) => Reply::json(&json!({ "error": why })),
-                None => Reply::json(&json!({ "said": went.said, "asks": asks })),
-            }
+            said_reply(Answer { asks: Some(asks), ..went })
         }
         Ok(Pressed::Ship(sheet, first)) => {
             let went = run_acts(project, slug, first, None);
@@ -1405,13 +1456,8 @@ fn doc_approve(project: &str, slug: &str, name: &str, confirm: bool) -> Reply {
                 acts
             } else {
                 let went = run_acts(project, slug, first, None);
-                let asks = json!({
-                    "title": title, "body": body, "go": go, "loses": loses, "other": null,
-                });
-                return match went.error {
-                    Some(why) => Reply::json(&json!({ "error": why })),
-                    None => Reply::json(&json!({ "said": went.said, "asks": asks })),
-                };
+                let asks = Question { title, body, go, loses, ..Question::default() };
+                return said_reply(Answer { asks: Some(asks), ..went });
             }
         }
     };
@@ -1427,20 +1473,20 @@ fn said_after(
     store: &projects::Store,
     before: &[(String, crate::feature::plan_review::State)],
     pick: Option<Stage>,
-    went: &mut Went,
+    went: &mut Answer,
 ) {
-    let bad = |s: &Value| matches!(s["level"].as_str(), Some("warning" | "error"));
+    let bad = |s: &SaidLine| matches!(s.level, Some("warning" | "error"));
     if went.error.is_some() || went.asks.is_some() || went.said.iter().any(bad) {
         return;
     }
     let more = flow_link::with_view(|view| {
         let mut said = Vec::new();
         if let Some((text, button)) = view.suggestions_said(project, slug, before) {
-            let button = button.and_then(|(label, b)| button_json(&label, &b));
-            said.push(json!({ "text": text, "level": "success", "button": button }));
+            let button = button.and_then(|(label, b)| button_of(&label, &b));
+            said.push(SaidLine { button, ..SaidLine::new(text, "success") });
         }
         if let Some(text) = pick.and_then(|s| view.picked_notice(store, project, slug, s)) {
-            said.push(json!({ "text": text, "level": "info" }));
+            said.push(SaidLine::new(text, "info"));
         }
         said
     });
@@ -1935,7 +1981,7 @@ fn review(project: &str, args: Value) -> Reply {
     };
     match flow_link::command(&p.id, "", act) {
         Outcome::Done(done) => {
-            let said = [json!({ "text": "Starting the review", "level": "success" })];
+            let said = [SaidLine::new("Starting the review", "success")];
             Reply::json(&json!({ "slug": done.value, "said": said }))
         }
         Outcome::Refused { why, .. } => Reply::json(&json!({ "error": why })),
@@ -2902,8 +2948,9 @@ mod tests {
                 stage: crate::feature::Stage::CodeReview,
             },
         };
-        let handed = button_json("Approve", &button).expect("offered");
-        let id = handed["flow"].as_u64().expect("an id, not the command");
+        let Some(SaidButton::Flow { flow: id, .. }) = button_of("Approve", &button) else {
+            panic!("an id, not the command");
+        };
         assert_eq!(handed_back(id), Some(Handed::Flow(button)));
         // Once pressed it is gone, and one never handed out isn't there.
         assert_eq!(handed_back(id), None);

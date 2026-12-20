@@ -193,7 +193,7 @@ pub(crate) struct Changes {
     /// What the flow said with no desktop there to say it, as toasts of the
     /// page, each with the change it came with and when it was said: the
     /// newest few.
-    said: Mutex<std::collections::VecDeque<(u64, u64, serde_json::Value)>>,
+    said: Mutex<std::collections::VecDeque<(u64, u64, super::SaidLine)>>,
 }
 
 pub(crate) static CHANGES: Changes = Changes::new();
@@ -210,7 +210,7 @@ impl Changes {
     /// A change that says `line`, a toast the flow said `at`, to the pages
     /// listening; one heard already (the daemon says them again when the
     /// link comes back) isn't.
-    pub(crate) fn say(&self, line: serde_json::Value, at: u64) {
+    pub(crate) fn say(&self, line: super::SaidLine, at: u64) {
         let mut n = self.n.lock().unwrap_or_else(PoisonError::into_inner);
         let mut said = self.said.lock().unwrap_or_else(PoisonError::into_inner);
         if said.back().is_some_and(|(_, last, _)| at <= *last) {
@@ -228,12 +228,12 @@ impl Changes {
 
     /// What was said after change `seen`, up to change `upto`, each with
     /// when.
-    pub(crate) fn said_between(&self, seen: u64, upto: u64) -> Vec<(u64, serde_json::Value)> {
+    pub(crate) fn said_between(&self, seen: u64, upto: u64) -> Vec<(u64, super::SaidLine)> {
         self.said_where(|n, _| n > seen && n <= upto)
     }
 
     /// What was said after time `after`, up to change `upto`, each with when.
-    pub(crate) fn said_after(&self, after: u64, upto: u64) -> Vec<(u64, serde_json::Value)> {
+    pub(crate) fn said_after(&self, after: u64, upto: u64) -> Vec<(u64, super::SaidLine)> {
         self.said_where(|n, at| at > after && n <= upto)
     }
 
@@ -242,7 +242,7 @@ impl Changes {
         self.said_where(|n, _| n <= upto).last().map_or(0, |(at, _)| *at)
     }
 
-    fn said_where(&self, take: impl Fn(u64, u64) -> bool) -> Vec<(u64, serde_json::Value)> {
+    fn said_where(&self, take: impl Fn(u64, u64) -> bool) -> Vec<(u64, super::SaidLine)> {
         let said = self.said.lock().unwrap_or_else(PoisonError::into_inner);
         (said.iter())
             .filter(|(n, at, _)| take(*n, *at))
@@ -456,7 +456,7 @@ fn took(view: &mut View, reply: Reply) {
         Reply::Settings { .. } => {}
         // What the flow said with no desktop there: the pages say it.
         Reply::Said { effect, at } => {
-            if let Some(line) = super::said_json(*effect) {
+            if let Some(line) = super::said_of(*effect) {
                 CHANGES.say(line, at);
             }
             return;

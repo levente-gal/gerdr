@@ -9,7 +9,7 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
-use super::{Reply, flow_link, project_of, refused};
+use super::{Answer, Question, Reply, SaidLine, flow_link, project_of, refused, said_reply};
 use crate::{
     feature::layout::Found,
     features::stages::code_review_flow::{FILE_LINES, binary, hunks_json},
@@ -348,8 +348,8 @@ pub(super) fn act(id: &str, name: &str, what: &str, branch: &str, msg: &str, con
                     Some(_) => format!("{} commits of {name} go to {remote}.", status.ahead),
                     None => format!("{on} goes to {remote} as a new branch."),
                 };
-                let asks = json!({ "title": format!("Push {on}?"), "body": body, "go": "Push" });
-                return Reply::json(&json!({ "said": [], "asks": asks }));
+                let asks = Question { title: format!("Push {on}?"), body, go: "Push".into(), ..Question::default() };
+                return said_reply(Answer::asks(asks));
             }
             let push = BatchKind::Push { force: false };
             (run(dir, &status, push), format!("Pushed {on}"))
@@ -365,7 +365,7 @@ pub(super) fn act(id: &str, name: &str, what: &str, branch: &str, msg: &str, con
         _ => running_in(id, name),
     };
     Reply::json(&json!({
-        "said": [{ "text": said, "level": "success" }],
+        "said": [SaidLine::new(said, "success")],
         "restart": restart,
     }))
 }

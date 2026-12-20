@@ -508,19 +508,19 @@ pub(super) fn said_html(text: &str, level: &str) -> Markup {
 
 /// `#said` holding `lines`, toasts of the flow's: each with its button, a
 /// link (`href`) or a press handed out (`flow`, feature.js).
-pub(super) fn said_lines(lines: &[serde_json::Value]) -> Markup {
+pub(super) fn said_lines(lines: &[super::SaidLine]) -> Markup {
+    use super::SaidButton;
     // Many at once, after a page was away: the last five.
     let lines = &lines[lines.len().saturating_sub(5)..];
     html! {
         div #said {
             @for l in lines {
-                p class=(format!("said {}", l["level"].as_str().unwrap_or("info"))) role="status" {
-                    (text(&l["text"]))
-                    @let b = &l["button"];
-                    @if let Some(href) = b["href"].as_str() {
-                        " " a.button href=(href) { (text(&b["label"])) }
-                    } @else if !b["flow"].is_null() {
-                        " " button type="button" data-flow=(b["flow"].to_string()) { (text(&b["label"])) }
+                p class=(format!("said {}", l.level.unwrap_or("info"))) role="status" {
+                    (l.text)
+                    @match &l.button {
+                        Some(SaidButton::Link { label, href }) => { " " a.button href=(href) { (label) } }
+                        Some(SaidButton::Flow { label, flow }) => { " " button type="button" data-flow=(flow) { (label) } }
+                        None => {}
                     }
                 }
             }
@@ -1224,9 +1224,9 @@ pub(super) fn stream(
 }
 
 /// `said`, what the flow said, to the page; when the last was said.
-fn said(out: &mut impl Write, said: &[(u64, serde_json::Value)]) -> std::io::Result<Option<u64>> {
+fn said(out: &mut impl Write, said: &[(u64, super::SaidLine)]) -> std::io::Result<Option<u64>> {
     let Some((at, _)) = said.last() else { return Ok(None) };
-    let lines: Vec<serde_json::Value> = said.iter().map(|(_, line)| line.clone()).collect();
+    let lines: Vec<super::SaidLine> = said.iter().map(|(_, line)| line.clone()).collect();
     patch(out, &said_lines(&lines).into_string())?;
     Ok(Some(*at))
 }
@@ -1320,14 +1320,15 @@ mod tests {
     #[test]
     fn a_stream_says_what_the_flow_said_once() {
         let changes = flow_link::Changes::new();
-        changes.say(serde_json::json!({ "text": "before" }), 1);
+        changes.say(super::super::SaidLine::plain("before"), 1);
         let mut out = Vec::new();
         let mut turns = 0;
         let still = || {
             turns += 1;
             if turns == 2 {
-                changes.say(serde_json::json!({ "text": "Review <posted>", "level": "success",
-                    "button": { "label": "Open", "href": "/go?p=a&s=b" } }), 2);
+                let button = super::super::SaidButton::Link { label: "Open".into(), href: "/go?p=a&s=b".into() };
+                let line = super::super::SaidLine { button: Some(button), ..super::super::SaidLine::new("Review <posted>", "success") };
+                changes.say(line, 2);
             }
             turns <= 3
         };
@@ -1346,10 +1347,10 @@ mod tests {
     fn a_page_back_hears_what_was_said_while_it_was_away() {
         let changes = flow_link::Changes::new();
         for n in 1..=7 {
-            changes.say(serde_json::json!({ "text": format!("line {n}") }), n * 10);
+            changes.say(super::super::SaidLine::plain(format!("line {n}")), n * 10);
         }
         // Said again when the link came back: heard already.
-        changes.say(serde_json::json!({ "text": "line 7 again" }), 70);
+        changes.say(super::super::SaidLine::plain("line 7 again"), 70);
         changes.bump();
         let back = |after| {
             let mut out = Vec::new();

@@ -3,7 +3,7 @@
 
 use serde_json::json;
 
-use super::{Reply, flow_link, run_acts, said_reply};
+use super::{Answer, Question, Reply, flow_link, run_acts, said_reply};
 use crate::feature::{AfterStep, Feature, Status, layout};
 use crate::features::{FeatureRemoval, shipping::after::after_refusal, shipping::run::ShipRun};
 use crate::flow::Act;
@@ -68,14 +68,14 @@ pub(super) fn remove(project: &str, slug: &str, confirm: bool, force: bool) -> R
         let mut lines = q.lines;
         lines.push("Its terminals close".to_owned());
         lines.push("Restore brings it back: this page's menu".to_owned());
-        let asks = json!({
-            "title": q.question,
-            "body": format!("{}.", lines.join(".\n")),
-            "go": q.go,
-            "other": null,
-            "with": { "force": !losses.is_empty() },
-        });
-        return Reply::json(&json!({ "asks": asks }));
+        let asks = Question {
+            title: q.question,
+            body: format!("{}.", lines.join(".\n")),
+            go: q.go.into(),
+            with: Some(json!({ "force": !losses.is_empty() })),
+            ..Question::default()
+        };
+        return said_reply(Answer::asks(asks));
     }
     let how = FeatureRemoval {
         abandon: feature.removal_question(&[]).abandon,

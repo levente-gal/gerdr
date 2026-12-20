@@ -17,7 +17,7 @@ use std::{
 
 use serde_json::{Value, json};
 
-use super::{Handed, Reply, Went, flow_link, hand_out, project_of, projects, refused, said_reply};
+use super::{Answer, Question, Handed, Reply, SaidLine, SaidButton, flow_link, hand_out, project_of, projects, refused, said_reply};
 use crate::{
     agents::cli::CliAgent,
     feature::skills,
@@ -442,7 +442,7 @@ pub(super) fn change(id: &str, args: Value) -> Reply {
     if let Some(text) = &ask.text {
         return match rows::typed(&seen.project, &ask.item, text, &seen.known()) {
             Ok(Some(to)) => said_reply(set(seen.project, seen.stamp, to)),
-            Ok(None) => said_reply(Went::default()),
+            Ok(None) => said_reply(Answer::default()),
             Err(why) => refused(why),
         };
     }
@@ -474,18 +474,18 @@ pub(super) fn change(id: &str, args: Value) -> Reply {
 }
 
 /// Make `change`, a toast's Undo, whatever the settings are by now.
-pub(super) fn undo(change: Change) -> Went {
+pub(super) fn undo(change: Change) -> Answer {
     match settled(&change.project) {
         Ok((project, stamp)) => set(project, stamp, change.to),
-        Err(why) => Went {
+        Err(why) => Answer {
             error: Some(why),
-            ..Went::default()
+            ..Answer::default()
         },
     }
 }
 
 /// Put back what a Take or Port changed, a toast's Undo.
-pub(super) fn undo_shared(undo: shared_sync::Undo) -> Went {
+pub(super) fn undo_shared(undo: shared_sync::Undo) -> Answer {
     let ported = undo.file.clone();
     let put = settled(&undo.project).and_then(|(mut project, stamp)| {
         let text = undo.put_back(&mut project)?;
@@ -502,13 +502,13 @@ pub(super) fn undo_shared(undo: shared_sync::Undo) -> Went {
         Ok(text)
     });
     match put {
-        Ok(text) => Went {
-            said: vec![json!({ "text": text, "level": "success" })],
-            ..Went::default()
+        Ok(text) => Answer {
+            said: vec![SaidLine::new(text, "success")],
+            ..Answer::default()
         },
-        Err(why) => Went {
+        Err(why) => Answer {
             error: Some(why),
-            ..Went::default()
+            ..Answer::default()
         },
     }
 }
@@ -522,16 +522,16 @@ fn settled(id: &str) -> Result<(Project, String), String> {
 }
 
 /// Set `to` in `project`, whose settings are of stamp `base`.
-fn set(mut project: Project, base: String, to: Setting) -> Went {
+fn set(mut project: Project, base: String, to: Setting) -> Answer {
     let was = rows::current(&project, &to);
     if was == to {
-        return Went::default();
+        return Answer::default();
     }
     rows::put(&mut project, to.clone());
     if let Err(why) = flow_link::set_settings(&project.id, ProjectSettings::of(&project), base) {
-        return Went {
+        return Answer {
             error: Some(press::unsaved(&project.name, &why)),
-            ..Went::default()
+            ..Answer::default()
         };
     }
     let mut said = Vec::new();
@@ -543,19 +543,17 @@ fn set(mut project: Project, base: String, to: Setting) -> Went {
         to: was,
         reopen: false,
     }));
-    said.push(json!({
-        "text": rows::told(&to), "level": "success",
-        "button": { "label": "Undo", "flow": undo },
-    }));
-    Went {
+    let button = Some(SaidButton::Flow { label: "Undo".into(), flow: undo });
+    said.push(SaidLine { button, ..SaidLine::new(rows::told(&to), "success") });
+    Answer {
         said,
-        ..Went::default()
+        ..Answer::default()
     }
 }
 
 /// Have `project`'s running sandboxes open the pages set: what to say of
 /// one that couldn't.
-fn show_pages(project: &Project) -> Option<Value> {
+fn show_pages(project: &Project) -> Option<SaidLine> {
     let changed = flow_link::with_view(|v| rows::pages_changed(v, &project.id, &project.workflow));
     let failed = changed.and_then(|changed| {
         changed.into_iter().try_for_each(|(slug, change)| {
@@ -569,7 +567,7 @@ fn show_pages(project: &Project) -> Option<Value> {
     let why = failed.err()?;
     tracing::warn!("web: the sandbox pages of {}: {why}", project.id);
     let text = rows::pages_kept(&why);
-    Some(json!({ "text": text, "level": "warning" }))
+    Some(SaidLine::new(text, "warning"))
 }
 
 /// Write the user's item `key` into the project's shared file, once the
@@ -582,8 +580,8 @@ fn port(seen: Seen, key: &str, yes: Option<&str>) -> Reply {
         press::Press::Ask {
             title, body, go, seen, ..
         } => {
-            let asks = json!({ "title": title, "body": body, "go": go, "with": { "seen": seen } });
-            return Reply::json(&json!({ "said": [], "asks": asks }));
+            let with = Some(json!({ "seen": seen }));
+            return said_reply(Answer::asks(Question { title, body, go: go.into(), with, ..Question::default() }));
         }
         press::Press::Go { .. } => {}
     }
