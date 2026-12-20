@@ -125,11 +125,15 @@ pub enum MenuAction {
     /// What of the shown project differs from its shared file, to take or
     /// port (see `Gerdr::open_shared_review`).
     SharedReview,
-    /// Take this item of the shown project's shared file over the user's;
+    /// Take item `key` of project `project`'s shared file over the user's;
     /// `None`, each one marked Shared changed.
-    TakeShared(Option<String>),
-    /// Ask to write the user's item into the shown project's shared file.
-    PortShared(String),
+    TakeShared {
+        project: String,
+        key: Option<String>,
+    },
+    /// Ask to write the user's item `key` into project `project`'s shared
+    /// file.
+    PortShared { project: String, key: String },
     /// Put back what a Take or Port changed (a toast's Undo).
     UndoShared(Box<crate::projects::shared_sync::Undo>),
     /// Write this project's shared file, which it has none of (see

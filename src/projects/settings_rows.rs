@@ -1152,7 +1152,11 @@ fn shared_rows(known: &Known) -> Vec<Row> {
 
 /// The menu of item `key` on the Shared file page: what porting it changes
 /// in the file, then taking the team's or sharing yours.
-fn shared_menu(key: &str, known: &Known) -> Vec<MenuItem> {
+fn shared_menu(project: &str, key: &str, known: &Known) -> Vec<MenuItem> {
+    let taking = |key: Option<&str>| MenuAction::TakeShared {
+        project: project.to_owned(),
+        key: key.map(str::to_owned),
+    };
     let Some(m) = known.marks.iter().find(|m| m.key == key) else {
         return Vec::new();
     };
@@ -1160,15 +1164,18 @@ fn shared_menu(key: &str, known: &Known) -> Vec<MenuItem> {
     let mut items: Vec<MenuItem> = diff.lines().map(MenuItem::note).collect();
     let take = MenuItem::new(
         &format!("Take shared {}", m.label),
-        MenuAction::TakeShared(Some(key.to_owned())),
+        taking(Some(key)),
     );
     let port = MenuItem::new(
         &format!("Port {} to shared", m.label),
-        MenuAction::PortShared(key.to_owned()),
+        MenuAction::PortShared {
+            project: project.to_owned(),
+            key: key.to_owned(),
+        },
     );
     // Of several the team changed, all at once too.
     let all = (known.marks.iter().filter(|m| m.mark == Mark::SharedChanged).count() > 1)
-        .then(|| MenuItem::new("Take all shared", MenuAction::TakeShared(None)));
+        .then(|| MenuItem::new("Take all shared", taking(None)));
     match m.mark {
         Mark::SharedChanged => items.extend([take, port].into_iter().chain(all)),
         Mark::Changed => items.extend([port, take]),
@@ -1176,8 +1183,7 @@ fn shared_menu(key: &str, known: &Known) -> Vec<MenuItem> {
             items.push(port);
             // Taking none of a workspace would close it: that is the sidebar's.
             if m.record.is_none() {
-                let remove = MenuAction::TakeShared(Some(key.to_owned()));
-                items.push(MenuItem::new("Remove yours", remove));
+                items.push(MenuItem::new("Remove yours", taking(Some(key))));
             }
         }
     }
@@ -1984,7 +1990,7 @@ pub(crate) fn menu(project: &Project, item: &Item, known: &Known) -> Vec<MenuIte
         return items;
     }
     match item {
-        Item::Shared(key) => return shared_menu(key, known),
+        Item::Shared(key) => return shared_menu(&project.id, key, known),
         Item::Share => {
             let share = MenuAction::ShareProject(project.id.clone());
             return vec![MenuItem::new("Share: write .gerdr/project.toml", share)];
@@ -2136,11 +2142,17 @@ pub(crate) fn menu(project: &Project, item: &Item, known: &Known) -> Vec<MenuIte
         .map(|(m, _)| match m.mark {
             Mark::SharedChanged => MenuItem::new(
                 &format!("Take shared {}", m.label),
-                MenuAction::TakeShared(Some(m.key.clone())),
+                MenuAction::TakeShared {
+                    project: project.id.clone(),
+                    key: Some(m.key.clone()),
+                },
             ),
             mark => MenuItem::new(
                 &format!("Port {} to shared ({})", m.label, mark.word()),
-                MenuAction::PortShared(m.key.clone()),
+                MenuAction::PortShared {
+                    project: project.id.clone(),
+                    key: m.key.clone(),
+                },
             ),
         })
         .collect();
@@ -2769,7 +2781,10 @@ mod tests {
             .map(|i| i.action)
             .collect();
         assert!(actions.contains(&MenuAction::RunStartCommands("p".into())));
-        assert!(actions.contains(&MenuAction::PortShared("before_start".into())));
+        assert!(actions.contains(&MenuAction::PortShared {
+            project: p.id.clone(),
+            key: "before_start".into()
+        }));
     }
 
     #[test]
@@ -2829,7 +2844,7 @@ mod tests {
         );
         let offers = |repo: &str| {
             (menu(&p, &Item::Repo(repo.into()), &known).iter())
-                .any(|i| matches!(i.action, MenuAction::TakeShared(_)))
+                .any(|i| matches!(i.action, MenuAction::TakeShared { .. }))
         };
         assert!(offers("api") && !offers("web"));
     }
@@ -3044,15 +3059,25 @@ mod tests {
         assert_eq!(
             acts,
             [
-                &MenuAction::PortShared("before_start".into()),
-                &MenuAction::TakeShared(Some("before_start".into())),
+                &MenuAction::PortShared {
+                    project: p.id.clone(),
+                    key: "before_start".into()
+                },
+                &MenuAction::TakeShared {
+                    project: p.id.clone(),
+                    key: Some("before_start".into())
+                },
             ]
         );
         // Of one the team changed: no Take all; of two, a Take all.
         let take_all = |marks: &[SharedMark]| {
             let known = Known { marks, ..fresh() };
             let verify = Item::Shared("workflow.verify".into());
-            (menu(&p, &verify, &known).into_iter()).any(|i| i.action == MenuAction::TakeShared(None))
+            let all = MenuAction::TakeShared {
+                project: p.id.clone(),
+                key: None,
+            };
+            (menu(&p, &verify, &known).into_iter()).any(|i| i.action == all)
         };
         assert!(!take_all(&marks));
         let two = [

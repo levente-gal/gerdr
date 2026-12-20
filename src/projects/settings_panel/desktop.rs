@@ -23,12 +23,14 @@ impl Gerdr {
             pages: look.map_or(&[], |l| &l.pages),
             listening: panel.and_then(|p| rows::listening(&self.view, &p.project)),
             shown,
-            // Only the shown project is set against its shared file.
             marks: match shown {
                 true => self.life.shared.marks(),
-                false => &[],
+                false => panel.and_then(|p| p.shared.as_deref()).unwrap_or(&[]),
             },
-            shared_file: shown && self.life.shared.has_file(),
+            shared_file: match shown {
+                true => self.life.shared.has_file(),
+                false => panel.is_some_and(|p| p.shared.is_some()),
+            },
             home: crate::home_dir(),
             file: (panel.and_then(|p| self.projects.project(&p.project)))
                 .and_then(crate::projects::home::of)
@@ -91,6 +93,7 @@ impl Gerdr {
         if self.project.as_deref() == Some(id.as_str()) {
             self.refresh_shared_marks();
         }
+        self.settings_shared_read();
         self.find_settings_repos(id);
         self.refresh_pointer_focus();
     }
@@ -289,6 +292,22 @@ impl Gerdr {
         if let Some(panel) = panel.filter(|p| p.project == project) {
             panel.armed = None;
             self.close_menu();
+            self.settings_shared_read();
+        }
+    }
+
+    /// Set the open panel's project, unless it is the shown one, against
+    /// its shared file again, as a page does (`shared_sync::beside`).
+    pub(crate) fn settings_shared_read(&mut self) {
+        let Some(panel) = self.ui.overlays.project_settings.as_ref() else {
+            return;
+        };
+        let shown = self.project.as_deref() == Some(panel.project.as_str());
+        let project = self.projects.project(&panel.project).filter(|_| !shown);
+        let read = project.and_then(|p| crate::projects::shared_sync::beside(p, &self.settings.agent_config));
+        let marks = read.and_then(Result::ok).map(|(_, sync)| sync.marks().to_vec());
+        if let Some(panel) = self.ui.overlays.project_settings.as_mut() {
+            panel.shared = marks;
         }
     }
 
@@ -349,7 +368,11 @@ impl Gerdr {
                 }
             }
             // Only yours goes as the shared file has none of it.
-            Outcome::Remove(Item::Shared(key)) => self.take_shared_item(Some(key)),
+            Outcome::Remove(Item::Shared(key)) => {
+                if let Some(project) = self.settings_project().map(|p| p.id.clone()) {
+                    self.take_shared_item(&project, Some(key));
+                }
+            }
             Outcome::Remove(item) => {
                 if let Some(project) = self.settings_project()
                     && let Some(to) = rows::removed(project, &item)

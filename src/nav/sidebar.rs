@@ -1557,12 +1557,15 @@ impl Gerdr {
                 // What differs from the shared file, to take or port.
                 let record = self.workspaces[i].record.clone();
                 if let Some(m) = self.shared_mark(&record).cloned() {
+                    let project = self.project.clone().unwrap_or_default();
                     items.push(match m.mark {
                         Mark::SharedChanged => {
-                            MenuItem::new("Take shared", MenuAction::TakeShared(Some(m.key)))
+                            let key = Some(m.key);
+                            MenuItem::new("Take shared", MenuAction::TakeShared { project, key })
                         }
                         Mark::Changed | Mark::OnlyYours => {
-                            MenuItem::new("Port to shared", MenuAction::PortShared(m.key))
+                            let key = m.key;
+                            MenuItem::new("Port to shared", MenuAction::PortShared { project, key })
                         }
                     });
                 }

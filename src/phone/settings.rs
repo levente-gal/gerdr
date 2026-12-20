@@ -115,8 +115,8 @@ fn here(action: &MenuAction) -> bool {
         action,
         MenuAction::ProjectSetting(_)
             | MenuAction::EditSetting(_)
-            | MenuAction::PortShared(_)
-            | MenuAction::TakeShared(_)
+            | MenuAction::PortShared { .. }
+            | MenuAction::TakeShared { .. }
             | MenuAction::ShareProject(_)
     )
 }
@@ -365,8 +365,8 @@ pub(super) fn change(id: &str, args: Value) -> Reply {
                 false => said_reply(went),
             }
         }
-        Some(MenuAction::PortShared(key)) => port(seen, &key, ask.confirm.then_some(&ask.seen)),
-        Some(MenuAction::TakeShared(key)) => take(seen, key),
+        Some(MenuAction::PortShared { key, .. }) => port(seen, &key, ask.confirm.then_some(&ask.seen)),
+        Some(MenuAction::TakeShared { key, .. }) => take(seen, key),
         Some(MenuAction::ShareProject(_)) => share(seen),
         _ => refused(CHANGED.into()),
     }

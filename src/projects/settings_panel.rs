@@ -305,6 +305,9 @@ pub struct SettingsPanel {
     /// The project's repositories, or why they couldn't be found; none
     /// while they are looked for.
     repos: Option<Result<Look, String>>,
+    /// What of a project not shown differs from its shared file, if it has
+    /// one that reads: the shown one's is `life.shared`.
+    shared: Option<Vec<crate::projects::shared_sync::SharedMark>>,
     /// Where it was opened at, the repositories that come first there and
     /// the page that came to, until they are found.
     at: Option<(Place, Vec<String>, Sheet)>,

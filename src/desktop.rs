@@ -2354,6 +2354,8 @@ impl Gerdr {
             }
         }
         self.watch_shared_file();
+        // A hand edit of a shown panel's shared file shows too.
+        self.settings_shared_read();
         self.watch_clones();
         self.watch_home_clone();
     }

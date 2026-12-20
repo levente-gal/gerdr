@@ -21,6 +21,27 @@ impl crate::Gerdr {
         Some(read.map(|(now, _)| now))
     }
 
+    /// Project `id` beside its shared file: the shown one as `shared_now`
+    /// reads it, with `life.shared`; any other as a page reads it
+    /// (`beside`), with a sync state of its own.
+    fn shared_of(&mut self, id: &str) -> Option<Result<(Now, Option<SharedSync>), String>> {
+        if self.project.as_deref() == Some(id) {
+            return self.shared_now().map(|read| read.map(|now| (now, None)));
+        }
+        let project = self.projects.project(id)?;
+        let read = beside(project, &self.settings.agent_config)?;
+        Some(read.map(|(now, sync)| (now, Some(sync))))
+    }
+
+    /// What of project `id` differs from its shared file may have changed:
+    /// mark it again where it shows.
+    fn shared_changed(&mut self, id: &str) {
+        if self.project.as_deref() == Some(id) {
+            self.refresh_shared_marks();
+        }
+        self.settings_shared_read();
+    }
+
     /// Set the shown project against its shared file once it shows, and
     /// again each time the file changes: every `RECORDS_INTERVAL`.
     pub(crate) fn watch_shared_file(&mut self) {
@@ -226,13 +247,16 @@ impl crate::Gerdr {
         }
     }
 
-    /// Take item `key` of the shown project's shared file, or each one
-    /// marked Shared changed (`None`), over the user's, as its project
-    /// press plan says (`press::take`).
-    pub(crate) fn take_shared_item(&mut self, key: Option<String>) {
+    /// Take item `key` of project `id`'s shared file, or each one marked
+    /// Shared changed (`None`), over the user's, as its project press plan
+    /// says (`press::take`).
+    pub(crate) fn take_shared_item(&mut self, id: &str, key: Option<String>) {
         use crate::projects::press::{self, Press};
-        let now = match self.shared_now() {
-            Some(Ok(now)) => now,
+        if self.projects.project(id).is_none() {
+            return self.show_error(format!("There is no project {id}"));
+        }
+        let (now, mut fresh) = match self.shared_of(id) {
+            Some(Ok(read)) => read,
             Some(Err(err)) => {
                 tracing::warn!("{err}");
                 return self.show_warning(err);
@@ -243,9 +267,12 @@ impl crate::Gerdr {
             return;
         };
         let undo = Undo::before(&project);
-        let effects = self.life.shared.take(&mut project, &now, key);
-        // The shown project's panes open here.
-        if let Press::Refused(why) = press::take(&project.name, &effects, true) {
+        let effects = match fresh.as_mut() {
+            Some(sync) => sync.take(&mut project, &now, key),
+            None => self.life.shared.take(&mut project, &now, key),
+        };
+        // Only the shown project's panes open here.
+        if let Press::Refused(why) = press::take(&project.name, &effects, fresh.is_none()) {
             return self.show_warning(why);
         }
         let undo = undo.done(&project);
@@ -260,7 +287,7 @@ impl crate::Gerdr {
             tracing::warn!("{why}");
             self.show_error(why);
         }
-        self.refresh_shared_marks();
+        self.shared_changed(id);
         if said.is_empty() {
             return;
         }
@@ -275,6 +302,7 @@ impl crate::Gerdr {
             return self.show_error(format!("There is no project {}", undo.project));
         };
         let ported = undo.file.clone();
+        let id = undo.project.clone();
         let put = undo.put_back(&mut project);
         let saved = put.and_then(|text| match self.save_settings(&project) {
             Ok(_) => Ok(text),
@@ -290,7 +318,7 @@ impl crate::Gerdr {
         });
         match saved {
             Ok(text) => {
-                self.refresh_shared_marks();
+                self.shared_changed(&id);
                 self.show_success(text.into());
             }
             Err(err) => {
@@ -300,27 +328,26 @@ impl crate::Gerdr {
         }
     }
 
-    /// Ask to write the user's item `key` into the shown project's shared
-    /// file, showing what that changes in it.
-    pub(crate) fn ask_port_shared(&mut self, key: String) {
-        self.press_port(key, None);
+    /// Ask to write the user's item `key` into project `id`'s shared file,
+    /// showing what that changes in it.
+    pub(crate) fn ask_port_shared(&mut self, id: &str, key: String) {
+        self.press_port(id, key, None);
     }
 
-    /// Write the user's item `key` into project `id`'s shared file, if it
-    /// is still the one shown and porting it changes what the question
-    /// showed (`seen`).
+    /// Write the user's item `key` into project `id`'s shared file, if
+    /// porting it changes what the question showed (`seen`).
     pub(crate) fn port_shared(&mut self, id: &str, key: &str, seen: &str) {
-        if self.project.as_deref() != Some(id) {
-            return self.show_warning("That project isn't shown now: nothing ported".into());
-        }
-        self.press_port(key.to_owned(), Some(seen));
+        self.press_port(id, key.to_owned(), Some(seen));
     }
 
-    /// Port item `key` of the shown project as its project press plan says
+    /// Port item `key` of project `id` as its project press plan says
     /// (`press::port`), `yes` the question's answer.
-    fn press_port(&mut self, key: String, yes: Option<&str>) {
+    fn press_port(&mut self, id: &str, key: String, yes: Option<&str>) {
         use crate::projects::press::{self, Press};
-        let now = self.shared_now();
+        if self.projects.project(id).is_none() {
+            return self.show_error(format!("There is no project {id}"));
+        }
+        let now = self.shared_of(id).map(|read| read.map(|(now, _)| now));
         let porting = (now.as_ref()).map(|now| now.as_ref().map(|now| now.porting(&key)).map_err(Clone::clone));
         match press::port(porting, yes) {
             Press::Refused(why) => self.show_warning(why),
@@ -364,7 +391,7 @@ impl crate::Gerdr {
             tracing::warn!("{text}");
             return self.show_error(text);
         }
-        self.refresh_shared_marks();
+        self.shared_changed(&now.id);
         let text = format!("Ported {name} to {file}: commit it for the team");
         tracing::info!("{text}");
         let undo = ("Undo".to_owned(), MenuAction::UndoShared(Box::new(undo)));
@@ -379,6 +406,7 @@ impl crate::Gerdr {
         let Some(home) = self.sides_home() else {
             return self.show_warning("This project has no shared file now".into());
         };
+        let project = self.project.clone().unwrap_or_default();
         let marks = self.life.shared.marks().to_vec();
         let theirs: Vec<&SharedMark> = marks
             .iter()
@@ -395,20 +423,29 @@ impl crate::Gerdr {
         if !theirs.is_empty() {
             items.push(MenuItem::note("Shared changed, yours kept"));
             for m in &theirs {
-                let take = MenuAction::TakeShared(Some(m.key.clone()));
+                let take = MenuAction::TakeShared {
+                    project: project.clone(),
+                    key: Some(m.key.clone()),
+                };
                 items.push(MenuItem::new(&format!("Take shared {}", m.label), take));
             }
             if theirs.len() > 1 {
                 items.push(MenuItem::new(
                     "Take all shared",
-                    MenuAction::TakeShared(None),
+                    MenuAction::TakeShared {
+                        project: project.clone(),
+                        key: None,
+                    },
                 ));
             }
         }
         if !yours.is_empty() {
             items.push(MenuItem::note("Yours, not in the shared file"));
             for m in &yours {
-                let port = MenuAction::PortShared(m.key.clone());
+                let port = MenuAction::PortShared {
+                    project: project.clone(),
+                    key: m.key.clone(),
+                };
                 let text = format!("Port {} to shared ({})", m.label, m.mark.word());
                 items.push(MenuItem::new(&text, port));
             }

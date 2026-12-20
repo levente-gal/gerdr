@@ -1254,6 +1254,28 @@ mod tests {
             .0
     }
 
+    /// A project the window doesn't show is set beside its file with a
+    /// sync state of its own: taking and porting through it change the
+    /// project and the file as they do for the shown one.
+    #[test]
+    fn a_project_beside_its_file_takes_and_ports_on_its_own() {
+        let tmp = home("name = \"app\"\nbefore_start = \"make db\"\n");
+        let mut p = project(&[&tmp.0]);
+        p.after_stop = "make down".into();
+        let read = |p: &Project| beside(p, &BTreeMap::new()).unwrap().unwrap();
+        let keys = |p: &Project| (read(p).1.marks().iter()).map(|m| m.key.clone()).collect::<Vec<_>>();
+        assert!(keys(&p).contains(&"before_start".to_owned()), "{:?}", keys(&p));
+        let (now, mut sync) = read(&p);
+        sync.take(&mut p, &now, Some("before_start".into()));
+        assert_eq!(p.before_start, "make db");
+        let (now, _) = read(&p);
+        port(&mut p, &now, "after_stop").unwrap();
+        let file = std::fs::read_to_string(tmp.0.join(FILE)).unwrap();
+        assert!(file.contains("make down"), "{file}");
+        let left = keys(&p);
+        assert!(!left.iter().any(|k| k == "before_start" || k == "after_stop"), "{left:?}");
+    }
+
     #[test]
     fn compare_shows_the_file_with_all_that_differs_ported() {
         let tmp = home("name = \"app\"\nbefore_start = \"make db\"\n");
