@@ -1091,21 +1091,59 @@ fn history(list: &[Event], now: u64) -> Markup {
 /// back, remove, restore or toast button, its JSON body with the feature's
 /// `s`, passed to the old page's handler with the project.
 pub(super) fn act(project: &str, query: &str, body: &[u8]) -> super::Reply {
-    const DOES: [&str; 9] =
-        ["press", "ship", "send-back", "remove", "restore", "button", "doc-comment", "doc-approve", "code-review"];
+    use super::removal;
     let what = parse_query(query).remove("do").unwrap_or_default();
-    if !DOES.contains(&what.as_str()) {
-        return super::Reply::error(400, "Bad request");
-    }
-    let Ok(Value::Object(mut args)) = serde_json::from_slice::<Value>(body) else {
+    let (Some(does), Some(mut args)) = (Does::of(&what), super::Args::of(body)) else {
         return super::Reply::error(400, "Bad request");
     };
-    args.insert("p".into(), project.into());
-    let body = Value::Object(args).to_string();
-    let reply = super::act(&format!("/api/{what}"), body.as_bytes(), "", "");
+    let slug = args.text("s");
+    let reply = match does {
+        Does::Press => super::press(project, &slug, &args.rest()),
+        Does::Ship => super::ship_press(project, &slug, args),
+        Does::SendBack => super::send_back(project, &slug, &args.text("text")),
+        Does::Remove => removal::remove(project, &slug, args.flag("confirm"), args.flag("force")),
+        Does::Restore => removal::restore(project, &slug),
+        Does::Button => super::toast_button(&args),
+        Does::DocComment => super::doc_comment(project, &slug, &args.rest()),
+        Does::DocApprove => {
+            let name = args.text("f");
+            super::doc_approve(project, &slug, &name, args.flag("confirm"))
+        }
+        Does::CodeReview => super::code_review(project, &slug, &args.rest()),
+    };
     // A comment or a tick is no news of the flow's: its pages are drawn again now.
     super::flow_link::CHANGES.bump();
     reply
+}
+
+/// What a press of the feature tab does (`do=`).
+enum Does {
+    Press,
+    Ship,
+    SendBack,
+    Remove,
+    Restore,
+    Button,
+    DocComment,
+    DocApprove,
+    CodeReview,
+}
+
+impl Does {
+    fn of(what: &str) -> Option<Self> {
+        Some(match what {
+            "press" => Self::Press,
+            "ship" => Self::Ship,
+            "send-back" => Self::SendBack,
+            "remove" => Self::Remove,
+            "restore" => Self::Restore,
+            "button" => Self::Button,
+            "doc-comment" => Self::DocComment,
+            "doc-approve" => Self::DocApprove,
+            "code-review" => Self::CodeReview,
+            _ => return None,
+        })
+    }
 }
 
 #[cfg(test)]

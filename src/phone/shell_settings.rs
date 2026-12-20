@@ -281,20 +281,45 @@ fn row(r: &SettingRow, at: usize, i: usize, to: &dyn Fn(&[String]) -> String) ->
 /// forget, clone or Undo, its JSON body passed to the old page's handler with the
 /// project.
 pub(super) fn act(project: &str, query: &str, body: &[u8]) -> super::Reply {
-    const DOES: [&str; 5] = ["settings", "project-rename", "project-forget", "missing", "button"];
     let what = parse_query(query).remove("do").unwrap_or_default();
-    if !DOES.contains(&what.as_str()) {
-        return super::Reply::error(400, "Bad request");
-    }
-    let Ok(Value::Object(mut args)) = serde_json::from_slice::<Value>(body) else {
+    let (Some(does), Some(mut args)) = (Does::of(&what), super::Args::of(body)) else {
         return super::Reply::error(400, "Bad request");
     };
-    args.insert("p".into(), project.into());
-    let body = Value::Object(args).to_string();
-    let reply = super::act(&format!("/api/{what}"), body.as_bytes(), "", "");
+    let reply = match does {
+        Does::Settings => super::settings::change(project, args.rest()),
+        Does::Rename => super::manage::rename(project, &args.text("name")),
+        Does::Forget => super::manage::forget(project, args.flag("confirm"), &args.text("seen")),
+        Does::Missing => {
+            let (what, seen) = (args.text("what"), args.text("seen"));
+            super::clone::act(project, &what, args.flag("confirm"), &seen)
+        }
+        Does::Button => super::toast_button(&args),
+    };
     // A setting changed is no news of the flow's: its pages are drawn again now.
     super::flow_link::CHANGES.bump();
     reply
+}
+
+/// What a press of the Settings tab does (`do=`).
+enum Does {
+    Settings,
+    Rename,
+    Forget,
+    Missing,
+    Button,
+}
+
+impl Does {
+    fn of(what: &str) -> Option<Self> {
+        Some(match what {
+            "settings" => Self::Settings,
+            "project-rename" => Self::Rename,
+            "project-forget" => Self::Forget,
+            "missing" => Self::Missing,
+            "button" => Self::Button,
+            _ => return None,
+        })
+    }
 }
 
 #[cfg(test)]

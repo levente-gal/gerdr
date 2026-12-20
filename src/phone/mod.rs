@@ -691,185 +691,185 @@ fn decode(text: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// A press from the page: `/api/new`, `/api/press`, `/api/button` and
-/// `/api/send-back` go to the flow daemon as commands, `/api/settings` as a
-/// project's settings changed, `/api/answer` to the
-/// gerdr on the desktop, `/api/agent` to the agent's pane.
+/// What the page itself posts to `/api` (with `X-Gerdr: phone`): a
+/// notification subscription and its test, a file attached to a reply,
+/// and the git drawer's presses. A tab's presses go to its own `act`.
 fn act(target: &str, body: &[u8], host: &str, from: &str) -> Reply {
     if target == "/api/push" {
         return push(body, host, from);
     }
     if let Some(query) = target.strip_prefix("/api/file?") {
         let name = parse_query(query).remove("name").unwrap_or_default();
-        return match crate::chat::files::save(&name, body) {
-            Ok(path) => Reply::json(&json!({ "path": path })),
-            Err(why) => {
-                tracing::warn!("a file sent from the phone: {why}");
-                Reply::error(500, &format!("Couldn't save the file: {why}"))
-            }
-        };
+        return file(&name, body);
     }
     if target == "/api/push-test" {
-        let note = web_push::Note {
-            title: "gerdr".into(),
-            body: "Notifications work.".into(),
-            tag: "test".into(),
-            url: "/".into(),
-        };
-        return match web_push::send_all(&note) {
-            Ok(0) => Reply::error(400, "No phone asked for notifications"),
-            Ok(n) => Reply::json(
-                &json!({ "said": [SaidLine::new(format!("Sent to {n}"), "success")] }),
-            ),
-            Err(why) => Reply::error(502, &format!("Couldn't send: {why}")),
-        };
+        return push_test();
     }
-    let Ok(Value::Object(mut args)) = serde_json::from_slice::<Value>(body) else {
+    if target != "/api/repo" {
+        return Reply::error(404, "Nothing here");
+    }
+    let Some(mut args) = Args::of(body) else {
         return Reply::error(400, "Bad request");
     };
-    let asked = args.remove("asked").unwrap_or_default();
-    let reply = args.remove("reply").unwrap_or_default();
-    let answers = args.remove("answers");
-    // How many letters of a model menu's search go before what is typed.
-    let erase = args.get("erase").and_then(Value::as_u64).unwrap_or(0);
-    let mut text = |name: &str| match args.remove(name) {
-        Some(Value::String(text)) => text,
-        _ => String::new(),
-    };
-    let (project, slug) = (text("p"), text("s"));
-    match target {
-        "/api/settings" => settings::change(&project, Value::Object(args)),
-        "/api/new" => create(&project, Value::Object(args)),
-        "/api/project-add" => manage::add(&text("folder"), &text("name")),
-        "/api/project-clone" => clone::project(&text("url"), &text("into"), &text("name")),
-        "/api/home-look" => {
-            let (name, folder) = (text("name"), text("folder"));
-            home::look(&name, &folder, &text("repos"))
+    let project = args.text("p");
+    let (repo, what, branch, msg) = (args.text("r"), args.text("what"), args.text("branch"), args.text("msg"));
+    let done = repos::act(&project, &repo, &what, branch.trim(), msg.trim(), args.flag("confirm"));
+    // The phone's git tab shows it at once.
+    flow_link::CHANGES.bump();
+    done
+}
+
+/// A press's JSON body, as the page sent it: its fields, each read once.
+struct Args(serde_json::Map<String, Value>);
+
+impl Args {
+    /// None for a body that isn't a JSON object.
+    fn of(body: &[u8]) -> Option<Self> {
+        match serde_json::from_slice(body) {
+            Ok(Value::Object(fields)) => Some(Self(fields)),
+            _ => None,
         }
-        "/api/home-start" => {
-            let (toml, agents, github_name) = (text("toml"), text("agents"), text("github_name"));
-            let author = crate::projects::home_setup::Author {
-                name: text("author_name"),
-                email: text("author_email"),
-            };
-            let edits = home::Edits {
-                toml,
-                agents,
-                commit: bools(args.get("commit")),
-                author,
-                github: args.get("github").and_then(Value::as_bool) == Some(true),
-                owner: args.get("owner").and_then(Value::as_u64).unwrap_or(0) as usize,
-                github_name,
-            };
-            home::start(&project, edits)
-        }
-        "/api/hooks" => hooks(&text("what")),
-        "/api/home" => {
-            let (what, url) = (text("what"), text("url"));
-            home::act(&project, &what, &url, &bools(args.get("ticked")))
-        }
-        "/api/missing" => {
-            let (what, seen) = (text("what"), text("seen"));
-            let confirm = args.get("confirm").and_then(Value::as_bool) == Some(true);
-            clone::act(&project, &what, confirm, &seen)
-        }
-        "/api/project-rename" => manage::rename(&project, &text("name")),
-        "/api/project-forget" => {
-            let seen = text("seen");
-            let confirm = args.get("confirm").and_then(Value::as_bool) == Some(true);
-            manage::forget(&project, confirm, &seen)
-        }
-        "/api/run" => {
-            let (what, command, seen) = (text("what"), text("c"), text("seen"));
-            let confirm = args.get("confirm").and_then(Value::as_bool) == Some(true);
-            manage::run(&project, &what, &command, confirm, &seen)
-        }
-        "/api/repo" => {
-            let (repo, what, branch, msg) = (text("r"), text("what"), text("branch"), text("msg"));
-            let confirm = args.get("confirm").and_then(Value::as_bool) == Some(true);
-            let done = repos::act(&project, &repo, &what, branch.trim(), msg.trim(), confirm);
-            // The phone's git tab shows it at once.
-            flow_link::CHANGES.bump();
-            done
-        }
-        "/api/review" => review(&project, Value::Object(args)),
-        "/api/press" => press(&project, &slug, &Value::Object(args)),
-        "/api/button" => match args.get("button").and_then(Value::as_u64) {
-            Some(id) => match handed_back(id) {
-                Some(Handed::Flow(button)) => said_reply(do_button(button)),
-                Some(Handed::Setting(change)) => said_reply(settings::undo(change)),
-                Some(Handed::Shared(undo)) => said_reply(settings::undo_shared(*undo)),
-                None => Reply::json(&json!({ "error": "That button is gone: look again" })),
-            },
-            None => Reply::error(400, "Bad request"),
-        },
-        "/api/send-back" => send_back(&project, &slug, &text("text")),
-        "/api/doc-comment" => doc_comment(&project, &slug, &Value::Object(args)),
-        "/api/doc-approve" => {
-            let name = text("f");
-            let confirm = args.get("confirm").and_then(Value::as_bool) == Some(true);
-            doc_approve(&project, &slug, &name, confirm)
-        }
-        "/api/code-review" => code_review(&project, &slug, &Value::Object(args)),
-        "/api/remove" => {
-            let flag = |name| args.get(name).and_then(Value::as_bool) == Some(true);
-            removal::remove(&project, &slug, flag("confirm"), flag("force"))
-        }
-        "/api/restore" => removal::restore(&project, &slug),
-        "/api/ship" => {
-            let Ok(asked) = serde_json::from_value(asked) else {
-                return Reply::error(400, "Bad request");
-            };
-            ship(&project, &slug, &asked, &text("message"))
-        }
-        "/api/answer" => {
-            let Ok(reply) = serde_json::from_value(reply) else {
-                return Reply::error(400, "Bad request");
-            };
-            let answers = answers.and_then(|a| serde_json::from_value(a).ok());
-            let (pane, ask) = (text("pane"), text("ask"));
-            let op = ChatOp::Answer {
-                ask,
-                reply,
-                answers,
-            };
-            agent_chat(&project, &slug, &pane, op, "Couldn't answer")
-        }
-        "/api/agent" => {
-            let (pane, line, key) = (text("pane"), text("text"), text("key"));
-            let mode = text("mode");
-            if !mode.is_empty() {
-                return agent_mode(&project, &slug, &pane, &mode);
-            }
-            let picked = text("model");
-            if !picked.is_empty() {
-                return agent_model(&project, &slug, &pane, &picked);
-            }
-            let effort = text("effort");
-            if !effort.is_empty() {
-                return agent_effort(&project, &slug, &pane, &effort);
-            }
-            if !text("compact").is_empty() {
-                return agent_compact(&project, &slug, &pane);
-            }
-            let auto = text("auto_approve");
-            if !auto.is_empty() {
-                return agent_auto_approve(&project, &slug, &pane, auto == "on");
-            }
-            if !text("compact_send").is_empty() {
-                return agent_compact_send(&project, &slug, &pane, &line);
-            }
-            if !text("take_back").is_empty() {
-                return agent_take_back(&project, &slug, &pane);
-            }
-            let (row, typed) = (text("pick"), text("type"));
-            if !row.is_empty() || !typed.is_empty() || erase > 0 {
-                return agent_menu(&project, &slug, &pane, &row, &typed, erase);
-            }
-            agent_input(&project, &slug, &pane, &line, &key)
-        }
-        _ => Reply::error(404, "Nothing here"),
     }
+
+    fn text(&mut self, name: &str) -> String {
+        match self.0.remove(name) {
+            Some(Value::String(text)) => text,
+            _ => String::new(),
+        }
+    }
+
+    fn flag(&self, name: &str) -> bool {
+        self.0.get(name).and_then(Value::as_bool) == Some(true)
+    }
+
+    fn take(&mut self, name: &str) -> Value {
+        self.0.remove(name).unwrap_or_default()
+    }
+
+    /// What is left, for a handler that reads its own fields.
+    fn rest(self) -> Value {
+        Value::Object(self.0)
+    }
+}
+
+/// A file sent from the page for an agent, saved as the agent page's are.
+fn file(name: &str, body: &[u8]) -> Reply {
+    match crate::chat::files::save(name, body) {
+        Ok(path) => Reply::json(&json!({ "path": path })),
+        Err(why) => {
+            tracing::warn!("a file sent from the phone: {why}");
+            Reply::error(500, &format!("Couldn't save the file: {why}"))
+        }
+    }
+}
+
+/// A notification to every phone that asked for them, to try them.
+fn push_test() -> Reply {
+    let note = web_push::Note {
+        title: "gerdr".into(),
+        body: "Notifications work.".into(),
+        tag: "test".into(),
+        url: "/".into(),
+    };
+    match web_push::send_all(&note) {
+        Ok(0) => Reply::error(400, "No phone asked for notifications"),
+        Ok(n) => Reply::json(&json!({ "said": [SaidLine::new(format!("Sent to {n}"), "success")] })),
+        Err(why) => Reply::error(502, &format!("Couldn't send: {why}")),
+    }
+}
+
+/// A toast's button pressed on a page (`button`, the id it was handed out
+/// with): the flow's press, a setting's Undo, or a shared file's.
+fn toast_button(args: &Args) -> Reply {
+    match args.0.get("button").and_then(Value::as_u64) {
+        Some(id) => match handed_back(id) {
+            Some(Handed::Flow(button)) => said_reply(do_button(button)),
+            Some(Handed::Setting(change)) => said_reply(settings::undo(change)),
+            Some(Handed::Shared(undo)) => said_reply(settings::undo_shared(*undo)),
+            None => Reply::json(&json!({ "error": "That button is gone: look again" })),
+        },
+        None => Reply::error(400, "Bad request"),
+    }
+}
+
+/// The home repository's setup started, with what the form edited.
+fn home_start(project: &str, mut args: Args) -> Reply {
+    let (toml, agents, github_name) = (args.text("toml"), args.text("agents"), args.text("github_name"));
+    let author = crate::projects::home_setup::Author {
+        name: args.text("author_name"),
+        email: args.text("author_email"),
+    };
+    let edits = home::Edits {
+        toml,
+        agents,
+        commit: bools(args.0.get("commit")),
+        author,
+        github: args.flag("github"),
+        owner: args.0.get("owner").and_then(Value::as_u64).unwrap_or(0) as usize,
+        github_name,
+    };
+    home::start(project, edits)
+}
+
+/// Feature `slug` shipped as its Ship sheet asked (`asked`), with `message`.
+fn ship_press(project: &str, slug: &str, mut args: Args) -> Reply {
+    let Ok(asked) = serde_json::from_value(args.take("asked")) else {
+        return Reply::error(400, "Bad request");
+    };
+    ship(project, slug, &asked, &args.text("message"))
+}
+
+/// The agent in `pane` answered on its ask (`ask`): `reply`, and a quiz's
+/// `answers`.
+fn answer_ask(project: &str, slug: &str, pane: &str, mut args: Args) -> Reply {
+    let Ok(reply) = serde_json::from_value(args.take("reply")) else {
+        return Reply::error(400, "Bad request");
+    };
+    let answers = serde_json::from_value(args.take("answers")).ok();
+    let op = ChatOp::Answer {
+        ask: args.text("ask"),
+        reply,
+        answers,
+    };
+    agent_chat(project, slug, pane, op, "Couldn't answer")
+}
+
+/// What the page sets on or sends to the agent in `pane`: its mode, model,
+/// effort, a compact, auto-approve, a pick in its own menu, or `text`.
+fn agent(project: &str, slug: &str, pane: &str, mut args: Args) -> Reply {
+    // How many letters of a model menu's search go before what is typed.
+    let erase = args.0.get("erase").and_then(Value::as_u64).unwrap_or(0);
+    let (line, key) = (args.text("text"), args.text("key"));
+    let mode = args.text("mode");
+    if !mode.is_empty() {
+        return agent_mode(project, slug, pane, &mode);
+    }
+    let picked = args.text("model");
+    if !picked.is_empty() {
+        return agent_model(project, slug, pane, &picked);
+    }
+    let effort = args.text("effort");
+    if !effort.is_empty() {
+        return agent_effort(project, slug, pane, &effort);
+    }
+    if !args.text("compact").is_empty() {
+        return agent_compact(project, slug, pane);
+    }
+    let auto = args.text("auto_approve");
+    if !auto.is_empty() {
+        return agent_auto_approve(project, slug, pane, auto == "on");
+    }
+    if !args.text("compact_send").is_empty() {
+        return agent_compact_send(project, slug, pane, &line);
+    }
+    if !args.text("take_back").is_empty() {
+        return agent_take_back(project, slug, pane);
+    }
+    let (row, typed) = (args.text("pick"), args.text("type"));
+    if !row.is_empty() || !typed.is_empty() || erase > 0 {
+        return agent_menu(project, slug, pane, &row, &typed, erase);
+    }
+    agent_input(project, slug, pane, &line, &key)
 }
 
 /// What came of a press done here, as its page reads it: what the flow
@@ -2703,52 +2703,61 @@ mod tests {
 
     #[test]
     fn a_press_needs_a_body_and_a_known_route() {
-        assert_eq!(act("/api/press", b"nope", "localhost", "").status, 400);
-        assert_eq!(act("/api/nope", b"{}", "localhost", "").status, 404);
+        assert_eq!(shell_feature::act("a", "do=press", b"nope").status, 400);
+        // A tab's press goes to the tab, not to `/api`.
+        for gone in ["/api/press", "/api/settings", "/api/agent", "/api/nope"] {
+            assert_eq!(act(gone, b"{}", "localhost", "").status, 404, "{gone}");
+        }
         // Ship takes back only what its sheet showed.
-        let ship = br#"{"p":"a","s":"b","asked":5,"message":"m"}"#;
-        assert_eq!(act("/api/ship", ship, "localhost", "").status, 400);
-        assert_eq!(
-            act("/api/agent", br#"{"p":"no-such","s":"x"}"#, "localhost", "").status,
-            404
-        );
+        let ship = br#"{"s":"b","asked":5,"message":"m"}"#;
+        assert_eq!(shell_feature::act("a", "do=ship", ship).status, 400);
+        assert_eq!(agent("no-such", "x", "", args(b"{}")).status, 404);
         // A workspace's agent: no feature named.
-        assert_eq!(
-            act("/api/agent", br#"{"p":"no-such","s":""}"#, "localhost", "").status,
-            404
-        );
+        assert_eq!(agent("no-such", "", "", args(b"{}")).status, 404);
+    }
+
+    #[test]
+    fn each_tab_refuses_a_press_it_does_not_name() {
+        assert_eq!(shell_feature::act("a", "do=run", b"{}").status, 400);
+        assert_eq!(shell_settings::act("a", "do=run", b"{}").status, 400);
+        assert_eq!(shell_new::act("a", "do=run", b"{}").status, 400);
+        assert_eq!(home_page::act("do=run", b"{}", "localhost", "").status, 400);
+    }
+
+    fn args(body: &[u8]) -> Args {
+        Args::of(body).expect("an object")
     }
 
     #[test]
     fn a_model_menus_search_is_letters_only() {
-        let typed = |body: &[u8]| act("/api/agent", body, "localhost", "").status;
+        let typed = |body: &[u8]| agent("no-such", "", "w1:p1", args(body)).status;
         assert_eq!(
-            typed(br#"{"p":"no-such","s":"","pane":"w1:p1","type":"son\r"}"#),
+            typed(br#"{"type":"son\r"}"#),
             400
         );
         assert_eq!(
-            typed(br#"{"p":"no-such","s":"","pane":"w1:p1","type":"\u001b[A"}"#),
+            typed(br#"{"type":"\u001b[A"}"#),
             400
         );
         assert_eq!(
-            typed(br#"{"p":"no-such","s":"","pane":"w1:p1","erase":1000}"#),
+            typed(br#"{"erase":1000}"#),
             400
         );
         // Fine words, for an agent that isn't there.
         assert_eq!(
-            typed(br#"{"p":"no-such","s":"","pane":"w1:p1","type":"son"}"#),
+            typed(br#"{"type":"son"}"#),
             404
         );
         assert_eq!(
-            typed(br#"{"p":"no-such","s":"","pane":"w1:p1","pick":"GPT-6"}"#),
+            typed(br#"{"pick":"GPT-6"}"#),
             404
         );
     }
 
     #[test]
     fn a_model_is_one_word() {
-        let body = br#"{"p":"no-such","s":"","pane":"w1:p1","model":"opus; rm"}"#;
-        assert_eq!(act("/api/agent", body, "localhost", "").status, 400);
+        let body = br#"{"model":"opus; rm"}"#;
+        assert_eq!(agent("no-such", "", "w1:p1", args(body)).status, 400);
         assert_eq!(pane_models(None), (Vec::new(), None, None));
     }
 
@@ -2870,13 +2879,7 @@ mod tests {
         // A crafted command in its place is a bad request.
         let crafted = json!({ "button": { "Act": { "project": "p", "slug": "s",
             "act": { "Approve": { "stage": "CodeReview" } } } } });
-        let reply = act(
-            "/api/button",
-            crafted.to_string().as_bytes(),
-            "localhost",
-            "127.0.0.1",
-        );
-        assert_eq!(reply.status, 400);
+        assert_eq!(toast_button(&args(crafted.to_string().as_bytes())).status, 400);
     }
 
     #[test]
@@ -2924,15 +2927,9 @@ mod tests {
 
     #[test]
     fn a_doc_comment_is_a_known_change_or_refused() {
-        let post = |body: &[u8]| act("/api/doc-comment", body, "localhost", "").status;
-        assert_eq!(
-            post(br#"{"p":"p","s":"s","f":"brief.md","op":"nope"}"#),
-            400
-        );
-        assert_eq!(
-            post(br#"{"p":"p","s":"s","f":"brief.md","op":"add","first":1}"#),
-            400
-        );
+        let post = |body: &[u8]| doc_comment("p", "s", &args(body).rest()).status;
+        assert_eq!(post(br#"{"f":"brief.md","op":"nope"}"#), 400);
+        assert_eq!(post(br#"{"f":"brief.md","op":"add","first":1}"#), 400);
     }
 
     #[test]

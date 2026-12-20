@@ -419,7 +419,7 @@ pub(super) fn act(target: &str, body: &[u8]) -> Reply {
     // A file for an agent, attached to a reply: saved as the agent page's are.
     if path.strip_prefix("/p/").is_some_and(|p| p.ends_with("/file")) {
         let name = parse_query(query).remove("name").unwrap_or_default();
-        return super::act(&format!("/api/file?name={}", encode(&name)), body, "", "");
+        return super::file(&name, body);
     }
     let Some(id) = path.strip_prefix("/p/").and_then(|p| p.strip_suffix("/run")) else {
         return Reply::error(404, "Not found");

@@ -466,12 +466,66 @@ pub(super) fn act(query: &str, body: &[u8], host: &str, from: &str) -> Reply {
             Err(why) => Reply::error(500, &why),
         },
         "folders" => super::manage::folders(text(&args["d"])),
-        "push" | "push-test" | "button" | "hooks" | "project-add" | "project-clone" | "home-look" | "home-start" | "home" => {
-            let reply = super::act(&format!("/api/{what}"), body, host, from);
+        "push" => super::push(body, host, from),
+        "push-test" => super::push_test(),
+        what => {
+            let (Some(does), Some(args)) = (Does::of(what), super::Args::of(body)) else {
+                return Reply::error(400, "Bad request");
+            };
+            let reply = does.act(args);
             flow_link::CHANGES.bump();
             reply
         }
-        _ => Reply::error(400, "Bad request"),
+    }
+}
+
+/// What a press of the home page does (`do=`), past reading.
+enum Does {
+    Button,
+    Hooks,
+    ProjectAdd,
+    ProjectClone,
+    HomeLook,
+    HomeStart,
+    Home,
+}
+
+impl Does {
+    fn of(what: &str) -> Option<Self> {
+        Some(match what {
+            "button" => Self::Button,
+            "hooks" => Self::Hooks,
+            "project-add" => Self::ProjectAdd,
+            "project-clone" => Self::ProjectClone,
+            "home-look" => Self::HomeLook,
+            "home-start" => Self::HomeStart,
+            "home" => Self::Home,
+            _ => return None,
+        })
+    }
+
+    fn act(self, mut args: super::Args) -> Reply {
+        match self {
+            Self::Button => super::toast_button(&args),
+            Self::Hooks => super::hooks(&args.text("what")),
+            Self::ProjectAdd => super::manage::add(&args.text("folder"), &args.text("name")),
+            Self::ProjectClone => {
+                let (url, into, name) = (args.text("url"), args.text("into"), args.text("name"));
+                super::clone::project(&url, &into, &name)
+            }
+            Self::HomeLook => {
+                let (name, folder, repos) = (args.text("name"), args.text("folder"), args.text("repos"));
+                super::home::look(&name, &folder, &repos)
+            }
+            Self::HomeStart => {
+                let project = args.text("p");
+                super::home_start(&project, args)
+            }
+            Self::Home => {
+                let (project, what, url) = (args.text("p"), args.text("what"), args.text("url"));
+                super::home::act(&project, &what, &url, &super::bools(args.0.get("ticked")))
+            }
+        }
     }
 }
 

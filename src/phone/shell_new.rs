@@ -132,22 +132,39 @@ fn branches(b: &Value) -> Vec<&str> {
     all
 }
 
-/// Passes a press of the New feature tab on: `do` is what it does. Only
-/// the form's own are passed.
+/// A press of the New feature tab: `do` is what it does.
 pub(super) fn act(project: &str, query: &str, body: &[u8]) -> super::Reply {
     let what = parse_query(query).remove("do").unwrap_or_default();
-    match what.as_str() {
-        "issues" => return super::issues(project),
-        "pulls" => return super::pulls(project),
-        "new" | "review" => {}
-        _ => return super::Reply::error(400, "Bad request"),
-    }
-    let Ok(Value::Object(mut args)) = serde_json::from_slice::<Value>(body) else {
+    let Some(does) = Does::of(&what) else {
         return super::Reply::error(400, "Bad request");
     };
-    args.insert("p".into(), project.into());
-    let body = Value::Object(args).to_string();
-    super::act(&format!("/api/{what}"), body.as_bytes(), "", "")
+    let args = || super::Args::of(body).map(super::Args::rest);
+    match does {
+        Does::Issues => super::issues(project),
+        Does::Pulls => super::pulls(project),
+        Does::New => args().map_or_else(|| super::Reply::error(400, "Bad request"), |a| super::create(project, a)),
+        Does::Review => args().map_or_else(|| super::Reply::error(400, "Bad request"), |a| super::review(project, a)),
+    }
+}
+
+/// What a press of the New feature tab does (`do=`).
+enum Does {
+    Issues,
+    Pulls,
+    New,
+    Review,
+}
+
+impl Does {
+    fn of(what: &str) -> Option<Self> {
+        Some(match what {
+            "issues" => Self::Issues,
+            "pulls" => Self::Pulls,
+            "new" => Self::New,
+            "review" => Self::Review,
+            _ => return None,
+        })
+    }
 }
 
 #[cfg(test)]

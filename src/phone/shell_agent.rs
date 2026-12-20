@@ -1,7 +1,8 @@
 //! An agent tab of the wide shell: an agent's chat as gerdr's chat view
 //! draws it (its screen when it has no chat), the permission it asks for,
 //! and `<gerdr-composer>` to write to it (ADR 0027). The page is drawn
-//! from `AgentPage` (`super::pane`); what is sent goes as `/api/agent` takes it.
+//! from `AgentPage` (`super::pane`); what is sent goes to `super::agent`
+//! and `super::answer_ask`.
 
 use std::collections::HashMap;
 
@@ -485,26 +486,31 @@ fn step_took(ms: u64) -> Option<String> {
     }
 }
 
-/// What a button may set on an agent, as `/api/agent` takes it: `menu`
+/// What a button may set on an agent, as `super::agent` takes it: `menu`
 /// opens the agent's own model menu, typing its `/model`.
 const SETS: [&str; 8] = ["mode", "model", "effort", "compact", "auto_approve", "pick", "key", "menu"];
 
 /// `POST /p/<project>/agent?pane=…`: with `ask`, an answer to it, and
 /// with `do`, a button's setting (both answered with `#said`); else what
 /// the composer sends as JSON (`text`, `compact_send`, `take_back`, or a
-/// quiz's `ask` and `answers`), answered as `/api/agent` answers.
+/// quiz's `ask` and `answers`), answered as `super::agent` answers.
 pub(super) fn act(project: &str, query: &HashMap<String, String>, body: &[u8]) -> Reply {
     let arg = |name: &str| query.get(name).map(String::as_str).unwrap_or_default();
     let pane = arg("pane");
     if pane.is_empty() {
         return Reply::error(400, "No agent named");
     }
-    let to = |target: &str, mut args: Value| {
-        args["p"] = json!(project);
-        args["s"] = json!("");
-        args["pane"] = json!(pane);
-        super::act(target, args.to_string().as_bytes(), "", "")
+    // Its presses, with what the page sent: an answer to its ask, or else.
+    let to = |answer: bool, args: Value| {
+        let Value::Object(fields) = args else {
+            return Reply::error(400, "Bad request");
+        };
+        match answer {
+            true => super::answer_ask(project, "", pane, super::Args(fields)),
+            false => super::agent(project, "", pane, super::Args(fields)),
+        }
     };
+    let why = |reply: Reply| Some(reply.why()).filter(|why| !why.is_empty());
     if let Some(what) = query.get("do") {
         let v = arg("v");
         let args = match what.as_str() {
@@ -512,14 +518,14 @@ pub(super) fn act(project: &str, query: &HashMap<String, String>, body: &[u8]) -
             what if SETS.contains(&what) => json!({ what: v }),
             _ => return Reply::error(400, "Nothing to set"),
         };
-        let went: Value = serde_json::from_slice(&to("/api/agent", args).body).unwrap_or_default();
+        let why = why(to(false, args));
         let done = match (what.as_str(), v) {
             ("compact", _) => "Compacting the agent's context",
             ("auto_approve", "on") => "Auto-approve on: the agent runs every tool without asking",
             ("auto_approve", _) => "Auto-approve off: the agent asks before tools",
             _ => "",
         };
-        return said(went["error"].as_str(), done);
+        return said(why.as_deref(), done);
     }
     let Some(ask) = query.get("ask") else {
         let Ok(sent) = serde_json::from_slice::<Value>(body) else {
@@ -527,7 +533,7 @@ pub(super) fn act(project: &str, query: &HashMap<String, String>, body: &[u8]) -
         };
         if let Some(ask) = sent["ask"].as_str() {
             let answer = json!({ "ask": ask, "reply": "allow", "answers": sent["answers"] });
-            return to("/api/answer", answer);
+            return to(true, answer);
         }
         let mut args = json!({ "text": text(&sent["text"]) });
         for flag in ["compact_send", "take_back"] {
@@ -535,16 +541,15 @@ pub(super) fn act(project: &str, query: &HashMap<String, String>, body: &[u8]) -
                 args[flag] = json!("1");
             }
         }
-        return to("/api/agent", args);
+        return to(false, args);
     };
     let reply = match (arg("reply"), arg("choice").parse::<u64>()) {
         (_, Ok(n)) => json!({ "choice": n }),
         (r @ ("allow" | "deny" | "pass"), _) => json!(r),
         _ => return Reply::error(400, "No answer named"),
     };
-    let went = to("/api/answer", json!({ "ask": ask, "reply": reply }));
-    let went: Value = serde_json::from_slice(&went.body).unwrap_or_default();
-    said(went["error"].as_str(), "")
+    let why = why(to(true, json!({ "ask": ask, "reply": reply })));
+    said(why.as_deref(), "")
 }
 
 /// `#said` patched over SSE: why something failed, or `done`.
