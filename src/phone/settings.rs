@@ -116,7 +116,7 @@ fn here(action: &MenuAction) -> bool {
         MenuAction::ProjectSetting(_)
             | MenuAction::EditSetting(_)
             | MenuAction::PortShared(_)
-            | MenuAction::TakeShared(Some(_))
+            | MenuAction::TakeShared(_)
             | MenuAction::ShareProject(_)
     )
 }
@@ -366,7 +366,7 @@ pub(super) fn change(id: &str, args: Value) -> Reply {
             }
         }
         Some(MenuAction::PortShared(key)) => port(seen, &key, ask.confirm.then_some(&ask.seen)),
-        Some(MenuAction::TakeShared(Some(key))) => take(seen, key),
+        Some(MenuAction::TakeShared(key)) => take(seen, key),
         Some(MenuAction::ShareProject(_)) => share(seen),
         _ => refused(CHANGED.into()),
     }
@@ -514,30 +514,36 @@ fn said_undo(text: String, undo: shared_sync::Undo) -> Reply {
     Reply::json(&json!({ "said": [{ "text": text, "level": "success", "button": button }] }))
 }
 
-/// Take item `key` of the project's shared file over the user's.
-fn take(seen: Seen, key: String) -> Reply {
-    use shared_sync::Effect;
-    let Some(Ok((now, mut sync))) = seen.shared else {
-        return refused("This project has no shared file now".into());
+/// Take item `key` of the project's shared file over the user's, or each
+/// one marked Shared changed (`None`), as its project press plan says
+/// (`press::take`): one that opens or closes panes is a window's.
+fn take(seen: Seen, key: Option<String>) -> Reply {
+    let (now, mut sync) = match seen.shared {
+        Some(Ok(shared)) => shared,
+        Some(Err(why)) => return refused(why),
+        None => return refused(press::NO_SHARED.into()),
     };
     let mut project = seen.project;
     let undo = shared_sync::Undo::before(&project);
-    let mut text = String::new();
-    for effect in sync.take(&mut project, &now, Some(key)) {
-        match effect {
-            Effect::Notice(took) => text = took,
-            Effect::Error(why) => return refused(why),
-            // Its panes are on the desktop.
-            Effect::Workspace { .. } => {
-                return refused("A workspace is taken on the desktop".into());
-            }
-        }
+    let effects = sync.take(&mut project, &now, key);
+    if let press::Press::Refused(why) = press::take(&project.name, &effects, false) {
+        return refused(why);
+    }
+    let (text, errors, _) = shared_sync::told(&effects);
+    if text.is_empty() {
+        return refused(errors.join("; "));
     }
     let undo = undo.done(&project);
-    match flow_link::set_settings(&project.id, ProjectSettings::of(&project), seen.stamp) {
-        Ok(()) => said_undo(text, undo),
-        Err(why) => refused(press::unsaved(&project.name, &why)),
+    if let Err(why) = flow_link::set_settings(&project.id, ProjectSettings::of(&project), seen.stamp) {
+        return refused(press::unsaved(&project.name, &why));
     }
+    let undo = hand_out(Handed::Shared(Box::new(undo)));
+    let button = json!({ "label": "Undo", "flow": undo });
+    let mut said: Vec<Value> = (errors.into_iter())
+        .map(|why| json!({ "text": why, "level": "error" }))
+        .collect();
+    said.push(json!({ "text": text, "level": "success", "button": button }));
+    Reply::json(&json!({ "said": said }))
 }
 
 /// Write the project's shared file, which it has none of.

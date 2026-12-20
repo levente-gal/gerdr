@@ -240,6 +240,20 @@ pub(crate) fn port(porting: Option<Result<(String, Option<String>), String>>, ye
     }
 }
 
+/// Taking items of project `name`'s shared file over the user's, which
+/// does `effects` (`shared_sync::SharedSync::take`, on a copy of it).
+/// `panes`: the client can open and close the project's panes, a window
+/// showing it; a Take that would is refused elsewhere.
+pub(crate) fn take(name: &str, effects: &[super::shared_sync::Effect], panes: bool) -> Press {
+    let workspace = |e: &&_| matches!(e, super::shared_sync::Effect::Workspace { .. });
+    match effects.iter().find(workspace) {
+        Some(_) if !panes => Press::Refused(format!(
+            "Open {name} in a gerdr window to take its workspaces"
+        )),
+        _ => Press::Go { trust: false },
+    }
+}
+
 /// Renaming the project `name`, `others` being the other projects' names.
 pub(crate) fn rename<'a>(
     sees: &Sees,
@@ -493,5 +507,22 @@ mod tests {
         );
         assert_eq!(port(None, None), Press::Refused(NO_SHARED.into()));
         assert_eq!(port(Some(Err("bad toml".into())), None), Press::Refused("bad toml".into()));
+    }
+
+    #[test]
+    fn a_take_opening_panes_is_refused_where_none_open() {
+        use crate::projects::shared_sync::Effect;
+        let notice = [Effect::Notice("Took Start from Web's shared file".into())];
+        assert_eq!(take("Web", &notice, false), Press::Go { trust: false });
+        let panes = [Effect::Workspace {
+            key: "workspace:web".into(),
+            shared: None,
+            base: None,
+        }];
+        assert_eq!(take("Web", &panes, true), Press::Go { trust: false });
+        assert_eq!(
+            take("Web", &panes, false),
+            Press::Refused("Open Web in a gerdr window to take its workspaces".into())
+        );
     }
 }

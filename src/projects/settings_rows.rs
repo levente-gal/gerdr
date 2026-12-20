@@ -1166,8 +1166,11 @@ fn shared_menu(key: &str, known: &Known) -> Vec<MenuItem> {
         &format!("Port {} to shared", m.label),
         MenuAction::PortShared(key.to_owned()),
     );
+    // Of several the team changed, all at once too.
+    let all = (known.marks.iter().filter(|m| m.mark == Mark::SharedChanged).count() > 1)
+        .then(|| MenuItem::new("Take all shared", MenuAction::TakeShared(None)));
     match m.mark {
-        Mark::SharedChanged => items.extend([take, port]),
+        Mark::SharedChanged => items.extend([take, port].into_iter().chain(all)),
         Mark::Changed => items.extend([port, take]),
         Mark::OnlyYours => {
             items.push(port);
@@ -2974,6 +2977,7 @@ mod tests {
     #[test]
     fn the_shared_file_page_groups_what_differs_and_advises() {
         let skills = nothing();
+        let fresh = || known(&[], &skills);
         let mark = |key: &str, mark, mine: Value| SharedMark {
             key: key.into(),
             label: crate::projects::shared_sync::label(key, &[]),
@@ -3044,6 +3048,18 @@ mod tests {
                 &MenuAction::TakeShared(Some("before_start".into())),
             ]
         );
+        // Of one the team changed: no Take all; of two, a Take all.
+        let take_all = |marks: &[SharedMark]| {
+            let known = Known { marks, ..fresh() };
+            let verify = Item::Shared("workflow.verify".into());
+            (menu(&p, &verify, &known).into_iter()).any(|i| i.action == MenuAction::TakeShared(None))
+        };
+        assert!(!take_all(&marks));
+        let two = [
+            marks[0].clone(),
+            mark("after_stop", Mark::SharedChanged, Value::from("y")),
+        ];
+        assert!(take_all(&two));
         // Its title counts them.
         let titles = sheets(&p, &known);
         assert!(titles.iter().any(|(_, t, _)| t == "Shared file (3)"));

@@ -227,43 +227,46 @@ impl crate::Gerdr {
     }
 
     /// Take item `key` of the shown project's shared file, or each one
-    /// marked Shared changed (`None`), over the user's.
+    /// marked Shared changed (`None`), over the user's, as its project
+    /// press plan says (`press::take`).
     pub(crate) fn take_shared_item(&mut self, key: Option<String>) {
+        use crate::projects::press::{self, Press};
         let now = match self.shared_now() {
             Some(Ok(now)) => now,
             Some(Err(err)) => {
                 tracing::warn!("{err}");
-                return self.show_error(err);
+                return self.show_warning(err);
             }
-            None => return self.show_warning("This project has no shared file now".into()),
+            None => return self.show_warning(press::NO_SHARED.into()),
         };
         let Some(mut project) = self.projects.project(&now.id).cloned() else {
             return;
         };
         let undo = Undo::before(&project);
         let effects = self.life.shared.take(&mut project, &now, key);
+        // The shown project's panes open here.
+        if let Press::Refused(why) = press::take(&project.name, &effects, true) {
+            return self.show_warning(why);
+        }
         let undo = undo.done(&project);
         if let Err(why) = self.save_settings(&project) {
             tracing::warn!("{why}");
             return self.show_error(why);
         }
-        // Panes opened or closed don't come back: no Undo then.
-        let plain = (effects.iter()).all(|e| matches!(e, Effect::Notice(_)));
-        if !plain {
-            self.run_shared(&now.home, effects, true);
-            return self.refresh_shared_marks();
+        let (said, errors, plain) = told(&effects);
+        let panes = effects.into_iter().filter(|e| matches!(e, Effect::Workspace { .. }));
+        self.run_shared(&now.home, panes.collect(), true);
+        for why in errors {
+            tracing::warn!("{why}");
+            self.show_error(why);
         }
-        let said: Vec<String> = (effects.into_iter())
-            .filter_map(|e| match e {
-                Effect::Notice(text) => Some(text),
-                _ => None,
-            })
-            .collect();
         self.refresh_shared_marks();
-        if !said.is_empty() {
-            let undo = ("Undo".to_owned(), MenuAction::UndoShared(Box::new(undo)));
-            self.toast_with(said.join("; "), Level::Success, Some(undo));
+        if said.is_empty() {
+            return;
         }
+        // Panes opened or closed don't come back: no Undo then.
+        let undo = plain.then(|| ("Undo".to_owned(), MenuAction::UndoShared(Box::new(undo))));
+        self.toast_with(said, Level::Success, undo);
     }
 
     /// Put back what a Take or Port changed.

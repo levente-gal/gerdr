@@ -625,6 +625,20 @@ pub enum Effect {
     Error(String),
 }
 
+/// What a Take says of its `effects`: their notices, joined, and their
+/// errors; and whether it can be undone, no workspace touched.
+pub fn told(effects: &[Effect]) -> (String, Vec<String>, bool) {
+    let (mut notices, mut errors, mut plain) = (Vec::new(), Vec::new(), true);
+    for effect in effects {
+        match effect {
+            Effect::Notice(text) => notices.push(text.as_str()),
+            Effect::Error(text) => errors.push(text.clone()),
+            Effect::Workspace { .. } => plain = false,
+        }
+    }
+    (notices.join("; "), errors, plain)
+}
+
 /// The shown project's sync with its shared file: its Home, when the file
 /// was last set against it, what of it differs, and what the user was
 /// told. The shell runs the effects it returns and saves the project.
