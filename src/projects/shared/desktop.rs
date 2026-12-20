@@ -14,13 +14,22 @@ impl crate::Gerdr {
         let Some(project) = self.projects.project(id).cloned() else {
             return tracing::warn!("no project {id} to share");
         };
-        let Some(home) = super::super::home::of(&project) else {
-            return self.show_warning(format!("{} has no workspace to share", project.name));
-        };
-        let path = home.join(FILE);
-        if path.is_file() {
-            return self.open_in_zed(&path, crate::panes::launch::Place::Tab, "the shared file");
+        let home = super::super::home::of(&project);
+        let path = home.as_ref().map(|home| home.join(FILE));
+        let file = (path.as_ref()).map(|p| crate::sys::paths::tilde(p, crate::home_dir().as_deref()));
+        let there = path.as_ref().is_some_and(|p| p.is_file());
+        let plan = super::super::press::share(&project.name, file.as_deref().map(|f| (f, there)));
+        if let super::super::press::Press::Refused(why) = plan {
+            self.show_warning(why);
+            // One there opens, to change it.
+            if let Some(path) = path.filter(|_| there) {
+                self.open_in_zed(&path, crate::panes::launch::Place::Tab, "the shared file");
+            }
+            return;
         }
+        let Some(home) = home else {
+            return;
+        };
         let agents = self.settings.agent_config.clone();
         let (tx, rx) = channel::channel::<Result<Written, String>>();
         let inserted = self.loop_handle.insert_source(rx, |event, _, state| {
@@ -41,18 +50,9 @@ impl crate::Gerdr {
     /// A shared file was written, or why not.
     fn shared_written(&mut self, done: Result<Written, String>) {
         match done {
-            Ok(Written {
-                name,
-                path,
-                left_out,
-            }) => {
+            Ok(Written { path, left_out }) => {
                 let file = crate::sys::paths::tilde(&path, crate::home_dir().as_deref());
-                let text = match left_out {
-                    0 => format!("Wrote {name}'s shared file {file}"),
-                    n => format!(
-                        "Wrote {name}'s shared file {file}: {n} left out, listed at its end"
-                    ),
-                };
+                let text = super::super::press::wrote(&file, left_out);
                 tracing::info!("{text}");
                 // Workspaces outside the home are sides now.
                 self.forget_sides_home();

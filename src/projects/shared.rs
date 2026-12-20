@@ -738,24 +738,25 @@ pub fn item_dir(ws: &WorkspaceRecord, home: &Path) -> Result<PathBuf, &'static s
     Ok(rel)
 }
 
-/// What writing a shared file did: the project's name, the file, and how
-/// many things of the project it left out.
+/// What writing a shared file did: the file, and how many things of the
+/// project it left out.
 struct Written {
-    name: String,
     path: PathBuf,
     left_out: usize,
 }
 
 /// Write `project`'s shared file in its home, never over one there, for
 /// a client with no window: off any event loop, as it asks git.
+/// The file and how many things it left out (see `press::wrote`). The
+/// client asked `press::share` first.
 pub(crate) fn share(
     project: &Project,
     agents: &BTreeMap<String, String>,
-) -> Result<PathBuf, String> {
+) -> Result<(PathBuf, usize), String> {
     let Some(home) = super::home::of(project) else {
         return Err(format!("{} has no workspace to share", project.name));
     };
-    write_export(project, &home, agents).map(|w| w.path)
+    write_export(project, &home, agents).map(|w| (w.path, w.left_out))
 }
 
 /// Write `project`'s shared file in `home`, never over one there: off the
@@ -779,7 +780,6 @@ fn write_export(
         .map_err(failed)?;
     file.write_all(text.as_bytes()).map_err(failed)?;
     Ok(Written {
-        name: project.name.clone(),
         path,
         left_out,
     })

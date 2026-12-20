@@ -254,6 +254,25 @@ pub(crate) fn take(name: &str, effects: &[super::shared_sync::Effect], panes: bo
     }
 }
 
+/// Writing project `name`'s shared file: `file`, where it goes, written as
+/// said, and whether one is there; none without a home to write it in.
+pub(crate) fn share(name: &str, file: Option<(&str, bool)>) -> Press {
+    match file {
+        None => Press::Refused(format!("{name} has no workspace to share")),
+        Some((file, true)) => Press::Refused(format!("{file} exists: open it to change it")),
+        Some((_, false)) => Press::Go { trust: false },
+    }
+}
+
+/// What a client says of the shared file `file` written, `left_out` things
+/// of the project left out of it.
+pub(crate) fn wrote(file: &str, left_out: usize) -> String {
+    match left_out {
+        0 => format!("Wrote {file}: commit it for the team"),
+        n => format!("Wrote {file}: commit it for the team: {n} left out, listed at its end"),
+    }
+}
+
 /// Renaming the project `name`, `others` being the other projects' names.
 pub(crate) fn rename<'a>(
     sees: &Sees,
@@ -524,5 +543,21 @@ mod tests {
             take("Web", &panes, false),
             Press::Refused("Open Web in a gerdr window to take its workspaces".into())
         );
+    }
+
+    #[test]
+    fn share_never_writes_over_a_file_and_says_what_it_left_out() {
+        assert_eq!(
+            share("Web", None),
+            Press::Refused("Web has no workspace to share".into())
+        );
+        let file = "~/web/.gerdr/project.toml";
+        assert_eq!(
+            share("Web", Some((file, true))),
+            Press::Refused(format!("{file} exists: open it to change it"))
+        );
+        assert_eq!(share("Web", Some((file, false))), Press::Go { trust: false });
+        assert_eq!(wrote(file, 0), format!("Wrote {file}: commit it for the team"));
+        assert!(wrote(file, 2).ends_with(": 2 left out, listed at its end"));
     }
 }

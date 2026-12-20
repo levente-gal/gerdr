@@ -549,11 +549,20 @@ fn take(seen: Seen, key: Option<String>) -> Reply {
 /// Write the project's shared file, which it has none of.
 fn share(seen: Seen) -> Reply {
     let config = crate::config::load();
+    let home = crate::projects::home::of(&seen.project);
+    let path = home.map(|home| home.join(crate::projects::shared::FILE));
+    let file = (path.as_ref()).map(|p| crate::sys::paths::tilde(p, crate::home_dir().as_deref()));
+    let there = path.as_ref().is_some_and(|p| p.is_file());
+    if let press::Press::Refused(why) =
+        press::share(&seen.project.name, file.as_deref().map(|f| (f, there)))
+    {
+        return refused(why);
+    }
     match crate::projects::shared::share(&seen.project, &config.agents) {
-        Ok(path) => {
+        Ok((path, left_out)) => {
             let file = crate::sys::paths::tilde(&path, crate::home_dir().as_deref());
             tracing::info!("web: wrote {file}");
-            let text = format!("Wrote {file}: commit it for the team");
+            let text = press::wrote(&file, left_out);
             Reply::json(&json!({ "said": [{ "text": text, "level": "success" }] }))
         }
         Err(why) => refused(why),
