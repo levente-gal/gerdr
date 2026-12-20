@@ -121,10 +121,11 @@ impl Gerdr {
                 ));
                 return;
             }
-            if let Some(p) = self.projects.project_mut(project) {
-                let folders = p.workflow.machine_folders.entry(name.clone()).or_default();
-                folders.extend(new.iter().cloned());
-            }
+            let Some(mut p) = self.projects.project(project).cloned() else {
+                return;
+            };
+            let folders = p.workflow.machine_folders.entry(name.clone()).or_default();
+            folders.extend(new.iter().cloned());
             let said: Vec<String> = (new.iter())
                 .map(|(here, there)| {
                     format!(
@@ -135,16 +136,12 @@ impl Gerdr {
                 })
                 .collect();
             tracing::info!("{project}: paired on {name}: {new:?}");
-            if self.projects.save_projects(&[project.to_owned()]) {
-                self.show_success(format!(
+            match self.save_settings(&p) {
+                Ok(_) => self.show_success(format!(
                     "Same repositories on {name}: {}. Kept on the Project tab of its settings",
                     said.join(", ")
-                ));
-            } else {
-                self.show_error(format!(
-                    "Same repositories on {name} ({}) couldn't be saved in the project's file",
-                    said.join(", ")
-                ));
+                )),
+                Err(why) => self.show_error(why),
             }
         }
         for (folder, many) in paired.unsure {

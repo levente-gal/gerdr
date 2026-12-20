@@ -36,9 +36,6 @@ const REJOIN_EVERY: Duration = Duration::from_secs(3);
 /// What the toast says when the daemon doesn't answer.
 pub const NOT_RUNNING: &str = "Flow not running";
 
-/// The source of the problem of project settings that aren't saved.
-const SETTINGS_PROBLEM: &str = "project-settings";
-
 /// The source of the problem of a project's settings file that couldn't be
 /// read, by project id (`problems::report_at`).
 pub(crate) const SETTINGS_READ_PROBLEM: &str = "project-settings-read";

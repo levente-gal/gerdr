@@ -226,8 +226,8 @@ struct Books {
     /// Per project id, the stamp of its settings as the flow daemon last
     /// had them (`settings::ProjectSettings::stamp`).
     settings: BTreeMap<String, String>,
-    /// The projects whose settings changed here since: the desktop sends
-    /// them to the daemon, the one writer of their file (`settings`).
+    /// The projects whose settings were edited by hand in their file since:
+    /// the desktop sends them to the daemon, the one writer of their file.
     settings_out: BTreeSet<String>,
     /// The flow daemon saves the files (`Store::through_daemon`): a window's
     /// store, not a test's nor the one that moves an old store over.
@@ -1118,10 +1118,6 @@ impl Store {
                     continue;
                 }
             };
-            let stamp = settings::ProjectSettings::of(project).stamp();
-            if self.books.settings.get(id) != Some(&stamp) {
-                self.books.settings_out.insert(id.clone());
-            }
             let disk = self.books.files.entry(id.clone()).or_default();
             let written = digest(&json);
             if disk.written == Some(written) || disk.settled == Some(written) {
@@ -1320,28 +1316,30 @@ impl Store {
         }
     }
 
-    /// The projects whose settings changed here since the flow daemon had
-    /// them: each id, its settings now, and the stamp of the daemon's last.
-    pub fn settings_to_send(&mut self) -> Vec<(String, settings::ProjectSettings, Option<String>)> {
+    /// The projects whose settings were edited by hand in their file since
+    /// the flow daemon had them (`own_settings`): each id and its settings
+    /// now, to send it. Nothing else changes them here first (ADR 0036).
+    pub fn hand_edits(&mut self) -> Vec<(String, settings::ProjectSettings)> {
         let out = std::mem::take(&mut self.books.settings_out);
         (out.into_iter())
             .filter_map(|id| {
                 let now = settings::ProjectSettings::of(self.project(&id)?);
-                let base = self.books.settings.get(&id).cloned();
-                (base.as_deref() != Some(&now.stamp())).then_some((id, now, base))
+                let base = self.books.settings.get(&id);
+                (base != Some(&now.stamp())).then_some((id, now))
             })
             .collect()
     }
 
-    /// Have `settings_to_send` look at every project's settings.
+    /// Have `hand_edits` look at every project's settings.
     pub fn settings_all_out(&mut self) {
         let ids = self.projects.iter().map(|p| p.id.clone());
         self.books.settings_out.extend(ids);
     }
 
-    /// The flow daemon holds project `id`'s settings, of stamp `stamp`.
-    pub fn settings_sent(&mut self, id: &str, stamp: String) {
-        self.books.settings.insert(id.to_owned(), stamp);
+    /// The stamp of the flow daemon's last settings of project `id`, as
+    /// heard here; none before any.
+    pub fn settings_stamp(&self, id: &str) -> Option<&str> {
+        self.books.settings.get(id).map(String::as_str)
     }
 
     /// Where project `id`'s settings file is.
@@ -3360,7 +3358,7 @@ mod tests {
     }
 
     #[test]
-    fn settings_come_from_their_file_and_a_change_is_to_send() {
+    fn settings_come_from_their_file_and_only_a_hand_edit_is_to_send() {
         let root = scratch("settings");
         at(&root, two()).save();
         let mut own = settings::ProjectSettings::of(&two().projects[1]);
@@ -3371,20 +3369,16 @@ mod tests {
         // Settings files aren't projects.
         assert_eq!(store.projects.len(), 2);
         store.save();
-        assert!(store.settings_to_send().is_empty());
+        assert!(store.hand_edits().is_empty());
+        assert_eq!(store.settings_stamp("web"), Some(own.stamp().as_str()));
 
-        store
-            .project_mut("web")
-            .unwrap()
-            .workflow
-            .allow_same_reviewer = true;
+        // Saved by the daemon: heard here.
+        let mut now = own.clone();
+        now.workflow.allow_same_reviewer = true;
+        assert!(store.settings_came("web", now.clone()));
+        assert!(store.project("web").unwrap().workflow.allow_same_reviewer);
         store.save();
-        let out = store.settings_to_send();
-        assert_eq!(out.len(), 1);
-        let (id, now, base) = &out[0];
-        assert_eq!((id.as_str(), base), ("web", &Some(own.stamp())));
-        assert!(now.workflow.allow_same_reviewer);
-        store.settings_sent("web", now.stamp());
+        assert!(store.hand_edits().is_empty());
 
         // Changed on the web since: not worth a write, and no hand edit.
         let before = std::fs::read(root.join("projects/web.json")).unwrap();
@@ -3399,7 +3393,7 @@ mod tests {
         );
         let mut reread = store.reread().store;
         assert_eq!(reread.project("web").unwrap().before_start, "make web");
-        assert!(reread.settings_to_send().is_empty());
+        assert!(reread.hand_edits().is_empty());
         let own = web;
 
         // An edit of the project file by hand stays, to be sent on a reload.
@@ -3411,9 +3405,10 @@ mod tests {
             store: mut reread, ..
         } = store.reread();
         assert_eq!(reread.project("web").unwrap().after_stop, "make down");
-        let out = reread.settings_to_send();
+        let out = reread.hand_edits();
         assert_eq!(out.len(), 1);
-        assert_eq!(out[0].2, Some(own.stamp()));
+        assert_eq!(out[0].1.after_stop, "make down");
+        assert_eq!(reread.settings_stamp("web"), Some(own.stamp().as_str()));
 
         // A project gone takes its settings file along.
         reread.projects.retain(|p| p.id != "web");

@@ -751,10 +751,9 @@ impl Gerdr {
             project: None,
         };
         let key = repo.key();
-        let Some(project) = self
-            .project
-            .as_deref()
-            .and_then(|id| self.projects.project_mut(id))
+        let Some(mut project) = (self.project.as_deref())
+            .and_then(|id| self.projects.project(id))
+            .cloned()
         else {
             return self
                 .show_notice("Ticket repositories are kept per project: open one first".into());
@@ -764,7 +763,9 @@ impl Gerdr {
         }
         let name = repo.repo.clone();
         project.tickets.push(repo);
-        self.projects.save();
+        if let Err(why) = self.save_settings(&project) {
+            return self.show_error(why);
+        }
         self.show_notice(format!("Reading the tickets of {name}"));
         self.refresh_github();
     }

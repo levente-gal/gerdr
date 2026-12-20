@@ -387,7 +387,7 @@ impl Gerdr {
             return;
         };
         let names: Vec<String> = self.machines.saved.keys().cloned().collect();
-        let Some(project) = self.projects.projects.iter_mut().find(|p| p.id == id) else {
+        let Some(mut project) = self.projects.project(&id).cloned() else {
             return;
         };
         let machines = &mut project.workflow.machines;
@@ -395,8 +395,8 @@ impl Gerdr {
             None => machines.remove(&stage),
             Some(to) => machines.insert(stage, to),
         };
-        if !self.projects.save_projects(&[id]) {
-            self.show_error("gerdr couldn't write the project's file".to_owned());
+        if let Err(why) = self.save_settings(&project) {
+            self.show_error(why);
         }
     }
 

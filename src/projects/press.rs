@@ -30,6 +30,15 @@ pub(crate) const CHANGED: &str = "The project changed meanwhile: look again";
 /// What a press on a project being cloned says.
 pub(crate) const CLONING: &str = "Its repositories are still being cloned";
 
+/// What a client says of a settings change of project `name` the flow
+/// daemon didn't save, for `why`; `CHANGED` as it is.
+pub(crate) fn unsaved(name: &str, why: &str) -> String {
+    match why {
+        CHANGED => CHANGED.to_owned(),
+        why => format!("Couldn't save {name}'s settings: {why}"),
+    }
+}
+
 /// What a press does.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Press {
@@ -423,5 +432,14 @@ mod tests {
         assert!(why.ends_with("Fix it: bad toml"));
         // Opening it says so as its start commands don't run.
         assert_eq!(runs(&broken, Run::Open, None), Press::Go { trust: false });
+    }
+
+    #[test]
+    fn an_unsaved_change_says_whose_settings_but_changed_says_only_that() {
+        assert_eq!(
+            unsaved("Web", "disk full"),
+            "Couldn't save Web's settings: disk full"
+        );
+        assert_eq!(unsaved("Web", CHANGED), CHANGED);
     }
 }

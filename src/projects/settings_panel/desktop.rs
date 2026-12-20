@@ -573,19 +573,19 @@ impl Gerdr {
                 Some(("Reload".into(), MenuAction::ReloadProjects)),
             );
         }
-        let Some(project) = self.projects.projects.iter_mut().find(|p| p.id == id) else {
+        let Some(mut project) = self.projects.project(&id).cloned() else {
             return self.show_error(format!("There is no project {id}"));
         };
-        let was = rows::current(project, &to);
+        let was = rows::current(&project, &to);
         if was == to {
             return;
         }
-        rows::put(project, to.clone());
-        if !self.projects.save_projects(std::slice::from_ref(&id)) {
-            if let Some(project) = self.projects.project_mut(&id) {
-                rows::put(project, was);
-            }
-            return self.show_error("gerdr couldn't write the project's file".into());
+        rows::put(&mut project, to.clone());
+        // Said once the flow daemon saved it (ADR 0036).
+        match self.save_settings(&project) {
+            Ok(true) => {}
+            Ok(false) => return,
+            Err(why) => return self.show_error(why),
         }
         if matches!(to, Setting::Pages(..)) {
             self.sandbox_pages_set(&id);
@@ -597,9 +597,6 @@ impl Gerdr {
         };
         let undo = MenuAction::ProjectSetting(Box::new(undo));
         self.toast_with(rows::told(&to), Level::Success, Some(("Undo".into(), undo)));
-        if self.project.as_deref() == Some(id.as_str()) {
-            self.refresh_shared_marks();
-        }
         if reopen
             && let Some(panel) = self.ui.overlays.project_settings.as_ref()
             && let Setting::Skills(stage, _) = to

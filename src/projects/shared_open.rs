@@ -63,11 +63,14 @@ impl Gerdr {
     /// whole project: its start and stop commands, tickets and workflow
     /// keys. Its workspaces open once it is shown (`open_pending_shared`).
     pub(crate) fn take_shared(&mut self, id: &str, home: PathBuf, shared: &Shared) {
-        let Some(project) = self.projects.project_mut(id) else {
+        let Some(mut project) = self.projects.project(id).cloned() else {
             return tracing::warn!("no project {id} to start from its shared file");
         };
         project.take_shared(shared);
-        self.projects.save();
+        if let Err(why) = self.save_settings(&project) {
+            tracing::warn!("{why}");
+            self.show_error(why);
+        }
         self.life.open_shared = Some((id.to_owned(), home));
     }
 

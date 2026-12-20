@@ -24,6 +24,7 @@ use crate::{
     flow::Act,
     projects::{
         Project,
+        press::{self, CHANGED},
         settings::ProjectSettings,
         settings_rows::{self as rows, Change, Item, Known, Look, Row, Search, Setting, Sheet},
         shared_sync::{self, Now, SharedMark, SharedSync},
@@ -33,8 +34,6 @@ use crate::{
 
 /// How long what git said of a project's repositories is shown again.
 const LOOK_AGAIN: Duration = Duration::from_secs(30);
-/// What a change made on settings since changed says.
-const CHANGED: &str = "The settings changed meanwhile: look again";
 
 /// A project's settings, with what their rows say past them.
 struct Seen {
@@ -427,7 +426,7 @@ fn set(mut project: Project, base: String, to: Setting) -> Went {
     rows::put(&mut project, to.clone());
     if let Err(why) = flow_link::set_settings(&project.id, ProjectSettings::of(&project), base) {
         return Went {
-            error: Some(why),
+            error: Some(press::unsaved(&project.name, &why)),
             ..Went::default()
         };
     }
@@ -530,7 +529,7 @@ fn take(seen: Seen, key: String) -> Reply {
     let undo = undo.done(&project);
     match flow_link::set_settings(&project.id, ProjectSettings::of(&project), seen.stamp) {
         Ok(()) => said_undo(text, undo),
-        Err(why) => refused(why),
+        Err(why) => refused(press::unsaved(&project.name, &why)),
     }
 }
 

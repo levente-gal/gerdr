@@ -7191,7 +7191,7 @@ pub(crate) fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
         // Once all an event did is done: a tab shown on the way to
         // another isn't a visit.
         state.engine_said();
-        state.flow_put_settings();
+        state.flow_put_hand_edits();
         state.flow_saves_down();
         state.flow_showing();
         state.note_visit();

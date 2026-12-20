@@ -575,7 +575,7 @@ pub(crate) fn set_settings(
     };
     match asked(request)? {
         Reply::SettingsSaved { .. } => Ok(()),
-        Reply::Settings { .. } => Err("The settings changed meanwhile: look again".into()),
+        Reply::Settings { .. } => Err(crate::projects::press::CHANGED.into()),
         Reply::Error { why } => Err(why),
         other => Err(format!("The flow daemon answered {other:?}")),
     }

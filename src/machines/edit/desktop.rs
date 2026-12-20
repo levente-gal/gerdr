@@ -309,16 +309,13 @@ impl Gerdr {
                 trouble = true;
             }
         }
-        let changed: Vec<String> = (self.projects.projects.iter_mut())
-            .filter_map(|p| p.workflow.rename_machine(old, new).then(|| p.id.clone()))
+        let renamed: Vec<_> = (self.projects.projects.iter().cloned())
+            .filter_map(|mut p| p.workflow.rename_machine(old, new).then_some(p))
             .collect();
-        if !changed.is_empty() {
-            tracing::info!(
-                "machines: {old} renamed to {new} in the files of {}",
-                changed.join(", ")
-            );
-            if !self.projects.save_projects(&changed) {
-                tracing::warn!("machines: couldn't save the rename of {old} in {changed:?}");
+        for project in renamed {
+            tracing::info!("machines: {old} renamed to {new} in {}", project.id);
+            if let Err(why) = self.save_settings(&project) {
+                tracing::warn!("machines: the rename of {old}: {why}");
                 trouble = true;
             }
         }
@@ -408,7 +405,7 @@ impl Gerdr {
             }
         }
         let mut changed = Vec::new();
-        for project in &mut self.projects.projects {
+        for mut project in self.projects.projects.iter().cloned() {
             let (moved, clashes) = merge_workflow(&mut project.workflow, keep, drop);
             for folder in clashes {
                 tracing::warn!(
@@ -417,16 +414,13 @@ impl Gerdr {
                 );
             }
             if moved {
-                changed.push(project.id.clone());
+                changed.push(project);
             }
         }
-        if !changed.is_empty() {
-            tracing::info!(
-                "machines: {drop} merged into {keep} in the files of {}",
-                changed.join(", ")
-            );
-            if !self.projects.save_projects(&changed) {
-                tracing::warn!("machines: couldn't save the merge of {drop} in {changed:?}");
+        for project in changed {
+            tracing::info!("machines: {drop} merged into {keep} in {}", project.id);
+            if let Err(why) = self.save_settings(&project) {
+                tracing::warn!("machines: the merge of {drop}: {why}");
                 trouble = true;
             }
         }

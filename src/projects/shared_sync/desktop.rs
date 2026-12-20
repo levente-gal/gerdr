@@ -52,11 +52,14 @@ impl crate::Gerdr {
             }
             Some(Ok(now)) => now,
         };
-        let Some(project) = self.projects.project_mut(&now.id) else {
+        let Some(mut project) = self.projects.project(&now.id).cloned() else {
             return;
         };
-        let effects = self.life.shared.sync(project, &now);
-        self.projects.save();
+        let effects = self.life.shared.sync(&mut project, &now);
+        if let Err(why) = self.save_settings(&project) {
+            tracing::warn!("{why}");
+            return self.show_error(why);
+        }
         self.run_shared(&now.home, effects, false);
         self.refresh_shared_marks();
         let new = self.life.shared.news();
@@ -234,13 +237,16 @@ impl crate::Gerdr {
             }
             None => return self.show_warning("This project has no shared file now".into()),
         };
-        let Some(project) = self.projects.project_mut(&now.id) else {
+        let Some(mut project) = self.projects.project(&now.id).cloned() else {
             return;
         };
-        let undo = Undo::before(project);
-        let effects = self.life.shared.take(project, &now, key);
-        let undo = undo.done(project);
-        self.projects.save();
+        let undo = Undo::before(&project);
+        let effects = self.life.shared.take(&mut project, &now, key);
+        let undo = undo.done(&project);
+        if let Err(why) = self.save_settings(&project) {
+            tracing::warn!("{why}");
+            return self.show_error(why);
+        }
         // Panes opened or closed don't come back: no Undo then.
         let plain = (effects.iter()).all(|e| matches!(e, Effect::Notice(_)));
         if !plain {
@@ -262,12 +268,25 @@ impl crate::Gerdr {
 
     /// Put back what a Take or Port changed.
     pub(crate) fn undo_shared(&mut self, undo: Undo) {
-        let Some(project) = self.projects.project_mut(&undo.project) else {
+        let Some(mut project) = self.projects.project(&undo.project).cloned() else {
             return self.show_error(format!("There is no project {}", undo.project));
         };
-        match undo.put_back(project) {
+        let ported = undo.file.clone();
+        let put = undo.put_back(&mut project);
+        let saved = put.and_then(|text| match self.save_settings(&project) {
+            Ok(_) => Ok(text),
+            Err(why) => {
+                // Settings not put back: neither is the file, so the two agree.
+                if let Some((path, _, wrote)) = ported
+                    && let Err(err) = std::fs::write(&path, wrote)
+                {
+                    tracing::warn!("Couldn't write {} again: {err}", path.display());
+                }
+                Err(why)
+            }
+        });
+        match saved {
             Ok(text) => {
-                self.projects.save();
                 self.refresh_shared_marks();
                 self.show_success(text.into());
             }
@@ -316,19 +335,24 @@ impl crate::Gerdr {
             }
             _ => return self.show_warning("That project isn't shown now: nothing ported".into()),
         };
-        let Some(project) = self.projects.project_mut(&now.id) else {
+        let Some(mut project) = self.projects.project(&now.id).cloned() else {
             return;
         };
-        let (path, name, undo) = match port(project, &now, key) {
+        let (path, name, undo) = match port(&mut project, &now, key) {
             Ok(done) => done,
             Err(err) => {
                 tracing::warn!("{err}");
                 return self.show_error(err);
             }
         };
-        self.projects.save();
-        self.refresh_shared_marks();
         let file = crate::sys::paths::tilde(&path, crate::home_dir().as_deref());
+        if let Err(why) = self.save_settings(&project) {
+            // The file is written all the same.
+            let text = format!("Ported {name} to {file}, but: {why}");
+            tracing::warn!("{text}");
+            return self.show_error(text);
+        }
+        self.refresh_shared_marks();
         let text = format!("Ported {name} to {file}: commit it for the team");
         tracing::info!("{text}");
         let undo = ("Undo".to_owned(), MenuAction::UndoShared(Box::new(undo)));
