@@ -14,7 +14,7 @@
 //! so a web page can't reach it by rebinding a name of its own to localhost.
 
 mod chat;
-mod clone;
+pub(crate) mod clone;
 pub(crate) mod control;
 pub(crate) mod devices;
 mod feature_tab;
@@ -769,8 +769,9 @@ fn act(target: &str, body: &[u8], host: &str, from: &str) -> Reply {
         }
         "/api/project-rename" => manage::rename(&project, &text("name")),
         "/api/project-forget" => {
+            let seen = text("seen");
             let confirm = args.get("confirm").and_then(Value::as_bool) == Some(true);
-            manage::forget(&project, confirm)
+            manage::forget(&project, confirm, &seen)
         }
         "/api/run" => {
             let (what, command, seen) = (text("what"), text("c"), text("seen"));

@@ -314,6 +314,12 @@ impl Gerdr {
         });
     }
 
+    /// Whether a Clone tab clones project `id`'s repositories.
+    pub(crate) fn clones_in_tab(&self, id: &str) -> bool {
+        (self.life.shared_clones.as_ref())
+            .is_some_and(|c| c.project == id && self.tab_by_id(c.tab).is_some())
+    }
+
     /// Once each repository of a Clone tab is done: open the workspaces in
     /// those that cloned, and close the tab when all went through.
     pub(crate) fn watch_clones(&mut self) {

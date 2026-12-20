@@ -22,9 +22,6 @@ use crate::{
     sys::paths::{folder_name, tilde},
 };
 
-/// What a change made on a project since changed says.
-const CHANGED: &str = "The project changed meanwhile: look again";
-
 pub(super) fn shown(dir: &Path) -> String {
     tilde(dir, home_dir().as_deref())
 }
@@ -99,6 +96,9 @@ pub(super) fn run(id: &str, what: &str, command: &str, confirm: bool, seen: &str
         trusted: trust::trusted(&project),
         runs: herdr::is_running(&project.session),
         window: in_window(id),
+        cloning: super::clone::busy(id),
+        // Saves read its file fresh: the daemon says if it changed.
+        edited: false,
         unreadable: broken,
     };
     let yes = confirm.then_some(seen);
@@ -315,71 +315,48 @@ pub(super) fn rename(id: &str, name: &str) -> Reply {
         Ok(Kept::Saved) => Reply::json(
             &json!({ "said": [{ "text": format!("Renamed to {name}"), "level": "success" }] }),
         ),
-        Ok(Kept::Edited) => refused(CHANGED.into()),
+        Ok(Kept::Edited) => refused(press::CHANGED.into()),
         Err(why) => refused(format!("Couldn't rename it: {why}")),
     }
 }
 
-/// Why project `name` can't be forgotten now, if so.
-fn kept_by(name: &str, window: bool, running: bool) -> Option<String> {
-    if window {
-        Some(format!(
-            "{name} is open in a gerdr window: close it there first"
-        ))
-    } else if running {
-        Some(format!("{name} still runs: stop it first"))
-    } else {
-        None
-    }
-}
-
-/// What forgetting a project with these unfinished features says.
-fn forget_body(unfinished: &[String]) -> String {
-    let files = "Its folders and files stay on disk; its gerdr settings go.";
-    match unfinished.len() {
-        0 => files.to_owned(),
-        1 => format!("1 feature isn't finished: {}. {files}", unfinished[0]),
-        n => format!(
-            "{n} features aren't finished: {}. {files}",
-            unfinished.join(", ")
-        ),
-    }
-}
-
-/// Forget project `id`, once the page confirms it: only a stopped one no
-/// window shows.
-pub(super) fn forget(id: &str, confirm: bool) -> Reply {
+/// Forget project `id`, as its project press plan says: asked first, only
+/// a stopped one no window shows. `seen` as in `run`.
+pub(super) fn forget(id: &str, confirm: bool, seen: &str) -> Reply {
     let project = match project_of(id) {
         Ok(project) => project,
         Err(reply) => return reply,
     };
-    let running = herdr::is_running(&project.session);
-    if let Some(why) = kept_by(&project.name, in_window(id), running) {
-        return refused(why);
-    }
-    let name = project.name;
-    if super::clone::busy(id) {
-        return refused(super::clone::BUSY.into());
-    }
-    if !confirm {
-        let unfinished = flow_link::with_view(|view| {
+    let yes = confirm.then_some(seen);
+    // Its question names them; a yes doesn't need them.
+    let unfinished = match yes {
+        Some(_) => Ok(Vec::new()),
+        None => flow_link::with_view(|view| {
             let all = view.features.all.get(id).map_or(&[][..], Vec::as_slice);
             (all.iter())
                 .filter(|f| f.status == Status::Open)
                 .map(|f| f.title.clone())
                 .collect::<Vec<_>>()
-        });
-        let unfinished = match unfinished {
-            Ok(unfinished) => unfinished,
-            Err(why) => return Reply::error(502, &why),
-        };
-        let asks = json!({
-            "title": format!("Forget \u{201c}{name}\u{201d}?"),
-            "body": forget_body(&unfinished),
-            "go": "Forget",
-        });
-        return Reply::json(&json!({ "said": [], "asks": asks }));
+        }),
+    };
+    let unfinished = match unfinished {
+        Ok(unfinished) => unfinished,
+        Err(why) => return Reply::error(502, &why),
+    };
+    let sees = press::Sees {
+        project: &project,
+        trusted: true,
+        runs: herdr::is_running(&project.session),
+        window: in_window(id),
+        cloning: super::clone::busy(id),
+        // Saves read its file fresh: the daemon says if it changed.
+        edited: false,
+        unreadable: None,
+    };
+    if let Some(reply) = carry(&project, press::forget(&sees, &unfinished, false, yes)) {
+        return reply;
     }
+    let name = project.name;
     let seen = match projects::read_saved(id) {
         Ok((_, seen)) => Some(seen),
         Err(why) => return refused(format!("Couldn't read the project: {why}")),
@@ -396,7 +373,7 @@ pub(super) fn forget(id: &str, confirm: bool) -> Reply {
                 &json!({ "said": [{ "text": format!("Forgot {name}"), "level": "success" }] }),
             )
         }
-        Ok(Kept::Edited) => refused(CHANGED.into()),
+        Ok(Kept::Edited) => refused(press::CHANGED.into()),
         Err(why) => refused(format!("Couldn't forget {name}: {why}")),
     }
 }
@@ -405,16 +382,6 @@ pub(super) fn forget(id: &str, confirm: bool) -> Reply {
 mod tests {
     use super::*;
     use crate::projects::fixtures::TempDir;
-
-    #[test]
-    fn only_a_stopped_project_no_window_shows_is_forgotten() {
-        assert!(kept_by("App", true, true).unwrap().contains("window"));
-        assert!(kept_by("App", false, true).unwrap().contains("stop it"));
-        assert_eq!(kept_by("App", false, false), None);
-        assert!(
-            forget_body(&["A".into(), "B".into()]).starts_with("2 features aren't finished: A, B.")
-        );
-    }
 
     #[test]
     fn a_team_folder_becomes_a_project_set_up_as_its_file_says() {

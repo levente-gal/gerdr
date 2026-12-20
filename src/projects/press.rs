@@ -16,9 +16,19 @@ pub(crate) struct Sees<'a> {
     pub runs: bool,
     /// Another gerdr's window shows it.
     pub window: bool,
+    /// Its repositories are being cloned, by any client.
+    pub cloning: bool,
+    /// Its file changed since the client read it.
+    pub edited: bool,
     /// Why its settings file doesn't read, if it doesn't.
     pub unreadable: Option<String>,
 }
+
+/// What a press on a project whose file changed since says.
+pub(crate) const CHANGED: &str = "The project changed meanwhile: look again";
+
+/// What a press on a project being cloned says.
+pub(crate) const CLONING: &str = "Its repositories are still being cloned";
 
 /// What a press does.
 #[derive(Debug, PartialEq, Eq)]
@@ -133,6 +143,48 @@ pub(crate) fn stop(sees: &Sees, apps: &[String], agents: &[String], yes: Option<
     }
 }
 
+/// Forgetting the project, asked first: its files stay. Not while a
+/// window shows it or it is being cloned; one that runs is stopped first
+/// if the client `stops` it, else refused. `unfinished`: the titles of its
+/// features not finished.
+pub(crate) fn forget(sees: &Sees, unfinished: &[String], stops: bool, yes: Option<&str>) -> Press {
+    let project = sees.project;
+    let name = &project.name;
+    if sees.window {
+        return Press::Refused(format!(
+            "{name} is open in a gerdr window: close it there first"
+        ));
+    }
+    if sees.cloning {
+        return Press::Refused(CLONING.into());
+    }
+    if sees.edited {
+        return Press::Refused(CHANGED.into());
+    }
+    if sees.runs && !stops {
+        return Press::Refused(format!("{name} still runs: stop it first"));
+    }
+    if said_yes(project, yes) {
+        return Press::Go { trust: false };
+    }
+    let files = "Its folders and files stay on disk; its gerdr settings go.";
+    let body = match unfinished.len() {
+        0 => files.to_owned(),
+        1 => format!("1 feature isn't finished: {}. {files}", unfinished[0]),
+        n => format!(
+            "{n} features aren't finished: {}. {files}",
+            unfinished.join(", ")
+        ),
+    };
+    Press::Ask {
+        title: format!("Forget \u{201c}{name}\u{201d}?"),
+        body,
+        go: if sees.runs { "Stop and forget" } else { "Forget" },
+        loses: true,
+        seen: trust::digest(project),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -150,6 +202,8 @@ mod tests {
             trusted: false,
             runs: false,
             window: false,
+            cloning: false,
+            edited: false,
             unreadable: None,
         }
     }
@@ -206,6 +260,51 @@ mod tests {
             stop(&broken, &[], &[], Some(&seen)),
             Press::Go { trust: false }
         );
+    }
+
+    #[test]
+    fn forgetting_asks_naming_unfinished_features_and_stops_one_that_runs_first() {
+        let p = project();
+        let Press::Ask { title, body, go, seen, .. } = forget(&sees(&p), &[], false, None) else {
+            panic!("no question");
+        };
+        assert_eq!(title, "Forget \u{201c}Shop\u{201d}?");
+        assert_eq!(body, "Its folders and files stay on disk; its gerdr settings go.");
+        assert_eq!(go, "Forget");
+        assert_eq!(
+            forget(&sees(&p), &[], false, Some(&seen)),
+            Press::Go { trust: false }
+        );
+        let two = ["A".to_owned(), "B".to_owned()];
+        let Press::Ask { body, go, .. } = forget(&running(&p), &two, true, None) else {
+            panic!("no question");
+        };
+        assert!(body.starts_with("2 features aren't finished: A, B. Its folders"));
+        assert_eq!(go, "Stop and forget");
+        assert_eq!(
+            forget(&running(&p), &[], false, None),
+            Press::Refused("Shop still runs: stop it first".into())
+        );
+    }
+
+    #[test]
+    fn a_project_shown_cloned_or_changed_since_isnt_forgotten() {
+        let p = project();
+        let shown = Sees {
+            window: true,
+            ..sees(&p)
+        };
+        assert!(matches!(forget(&shown, &[], true, None), Press::Refused(why) if why.contains("close it there")));
+        let cloning = Sees {
+            cloning: true,
+            ..sees(&p)
+        };
+        assert_eq!(forget(&cloning, &[], true, None), Press::Refused(CLONING.into()));
+        let edited = Sees {
+            edited: true,
+            ..sees(&p)
+        };
+        assert_eq!(forget(&edited, &[], true, None), Press::Refused(CHANGED.into()));
     }
 
     #[test]

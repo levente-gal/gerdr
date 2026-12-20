@@ -240,15 +240,15 @@ pub(super) fn act(id: &str, what: &str, confirm: bool, seen: &str) -> Reply {
     }
 }
 
-pub(super) const BUSY: &str = "Its repositories are still being cloned";
+pub(super) const BUSY: &str = crate::projects::press::CLONING;
 
 /// Whether a script of project `id`'s runs.
-pub(super) fn busy(id: &str) -> bool {
+pub(crate) fn busy(id: &str) -> bool {
     (started(id).iter().enumerate()).any(|(n, s)| state(id, n, s).0 == "running")
 }
 
 /// Remove project `id`'s scripts and their logs: it is forgotten.
-pub(super) fn forget(id: &str) {
+pub(crate) fn forget(id: &str) {
     forget_scripts(id, started(id).len());
 }
 

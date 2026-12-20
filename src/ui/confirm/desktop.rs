@@ -200,6 +200,8 @@ impl Gerdr {
             trusted: crate::projects::trust::trusted(project),
             runs: crate::panes::herdr::is_running(&project.session),
             window: self.open_elsewhere(&project.id),
+            cloning: self.clones_in_tab(&project.id) || crate::phone::clone::busy(&project.id),
+            edited: self.projects.file_changed(&project.id),
             unreadable: self.projects.settings_unreadable(&project.id),
         }
     }
