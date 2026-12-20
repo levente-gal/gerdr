@@ -17,7 +17,7 @@ The window and the web view each decided on their own what pressing an action on
   - The window stops a project itself and runs its stop commands. The web view asks the daemon (`Ask::StopProject`).
   - Only the window stops the apps a project keeps running, so only it can forget a project that runs, by stopping it first. The web view refuses that.
 - What each client says once an action is done stays its own.
-- Not in the plan yet: cloning a shared file's missing repositories, Port, Take shared and Share, and changing a setting. Each client still decides those itself.
+- Not in the plan yet: cloning a shared file's missing repositories, Port, Take shared and Share, and changing a setting. Each client still decides those itself. (Amended 2026-12-20: they are in it now; see below.)
 
 ## Why
 
@@ -28,3 +28,11 @@ The window and the web view each decided on their own what pressing an action on
 
 - The window's project questions are no longer `Then` variants of their own: `TrustStart`, `TrustRuns`, `StopProject` and `ForgetProject` went into `Then::Project`.
 - `Sees` grows a field when a rule needs another fact. Every client then has to fill it.
+
+### Group B in the plan too (2026-12-20)
+
+- `projects::press` also decides cloning a shared file's missing repositories (`clone`), Port (`port`), Take shared (`take`) and Share (`share`). The words that every client says go there too: `unsaved`, `wrote`, `NO_SHARED`, `TAB_CLONING`.
+- Port's question carries a digest of what porting writes, and a yes to anything else is refused with `CHANGED`. Clone's question carries `clones::digest`, and a yes to anything else asks again.
+- Take refuses to open or close panes where the client can't: the web view always, the window for any project it doesn't show. The web view gets Take all too.
+- Each clone script notes its process id, so a client sees a clone running in another client (`clones::in_tab`). `Sees::cloning` covers both clients.
+- A settings change is said only once the flow daemon has saved it, on both clients (ADR 0036).
