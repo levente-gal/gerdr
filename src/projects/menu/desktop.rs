@@ -115,7 +115,7 @@ impl Gerdr {
                     ));
                 }
             }
-            Outcome::Forget(id) => self.forget_project(&id),
+            Outcome::Forget(id) => self.forget_project(&id, None),
             Outcome::Refresh => {
                 self.refresh_project_menu();
                 self.check_running();

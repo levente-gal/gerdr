@@ -47,7 +47,7 @@ impl Gerdr {
                 self.create_project(&name);
             }
             // Asked first while it runs; the rows follow once it is gone.
-            Outcome::Forget(id) => self.forget_project(&id),
+            Outcome::Forget(id) => self.forget_project(&id, None),
             Outcome::Closed => self.ui.overlays.welcome = None,
         }
         // Gone, the client under the pointer gets it back.

@@ -51,6 +51,8 @@ pub enum ProjectAct {
     Restart(Vec<String>),
     /// Stop it, its session and its apps (see `Gerdr::stop_project`).
     Stop,
+    /// Forget it, stopped first if it runs (see `Gerdr::forget_project`).
+    Forget,
 }
 
 /// What confirming does.
@@ -109,9 +111,6 @@ pub enum Then {
         home: std::path::PathBuf,
         seen: String,
     },
-    /// Stop this project's session and apps, then forget it (see
-    /// `Gerdr::forget_project`).
-    ForgetProject(String),
     /// Stop this project's session and apps, then give it the second id
     /// (see `Gerdr::change_project_id`).
     ChangeProjectId(String, String),
@@ -464,15 +463,6 @@ fn close_many_question(what: &str, name: &str, running: &[String]) -> (String, S
     (title, body)
 }
 
-/// What a confirm dialog about forgetting project `name`, which still
-/// runs, says: its title and the line under it.
-fn forget_question(name: &str) -> (String, String) {
-    (
-        format!("Forget \u{201c}{name}\u{201d}?"),
-        "It still runs: forgetting it stops its terminals, agents and apps".to_owned(),
-    )
-}
-
 /// What a confirm dialog about stopping `apps`, which project `name`
 /// keeps running, says.
 fn stop_kept_question(name: &str, apps: &[String]) -> (String, String) {
@@ -668,11 +658,6 @@ mod tests {
             body,
             "2 commands are still running: closing the workspace stops them"
         );
-    }
-
-    #[test]
-    fn the_forget_question_names_the_project() {
-        assert_eq!(forget_question("aft").0, "Forget \u{201c}aft\u{201d}?");
     }
 
     #[test]

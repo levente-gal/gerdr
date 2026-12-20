@@ -245,26 +245,38 @@ impl Gerdr {
         None
     }
 
-    /// Forget project `id` (see `forget_project_now`); one that still runs
-    /// asks first, and stops before it is forgotten: a session left behind
-    /// could never be reached again. Not the shown one.
-    pub fn forget_project(&mut self, id: &str) {
+    /// Forget project `id` (see `forget_project_now`), as its project press
+    /// plan says: asked first; one that still runs stops before it is
+    /// forgotten: a session left behind could never be reached again. Not
+    /// the shown one. `yes` as in `enter_project_as`.
+    pub fn forget_project(&mut self, id: &str, yes: Option<&str>) {
         if self.project.as_deref() == Some(id) {
             return tracing::warn!("not forgetting project {id}: it is the one shown");
         }
-        let Some(name) = self.projects.project(id).map(|p| p.name.clone()) else {
+        let Some(project) = self.projects.project(id) else {
             return;
         };
-        if !self.life.session_runs(&self.projects, id) && keep::app_names(id).is_empty() {
-            return self.forget_project_now(id);
+        let runs = self.life.session_runs(&self.projects, id) || !keep::app_names(id).is_empty();
+        let sees = crate::projects::press::Sees {
+            runs,
+            ..self.project_sees(project)
+        };
+        let all = self.view.features.all.get(id).into_iter().flatten();
+        let unfinished: Vec<String> = (all.filter(|f| f.status == crate::feature::Status::Open))
+            .map(|f| f.title.clone())
+            .collect();
+        let press = crate::projects::press::forget(&sees, &unfinished, true, yes);
+        let name = project.name.clone();
+        if self.carry_press(id, press, ProjectAct::Forget).is_none() {
+            return;
         }
-        let (title, body) = forget_question(&name);
-        self.ask(
-            title,
-            body,
-            "Stop and forget",
-            Then::ForgetProject(id.to_owned()),
-        );
+        if !runs {
+            self.forget_project_now(id);
+            return self.show_success(format!("Forgot {name}"));
+        }
+        self.life.forget_after_stop.insert(id.to_owned());
+        self.stop_project_now(id, Stops::ALL);
+        self.refresh_project_menu();
     }
 
     /// Whether herdr pane `pane_id` runs a command (an agent, say), as its
@@ -433,6 +445,7 @@ impl Gerdr {
                     ProjectAct::Start(only) => self.run_start_as(&id, only, yes),
                     ProjectAct::Restart(only) => _ = self.run_restart_as(&id, only, yes),
                     ProjectAct::Stop => self.stop_project(&id, yes),
+                    ProjectAct::Forget => self.forget_project(&id, yes),
                 }
             }
             Then::CloneMissing { id, home, seen } => {
@@ -574,11 +587,6 @@ impl Gerdr {
                         gerdr.close_workspace_asked(idx);
                     }
                 });
-            }
-            Then::ForgetProject(id) => {
-                self.life.forget_after_stop.insert(id.clone());
-                self.stop_project_now(&id, Stops::ALL);
-                self.refresh_project_menu();
             }
             Then::ChangeProjectId(id, new) => {
                 self.life.id_after_stop.insert(id.clone(), new);

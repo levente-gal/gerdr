@@ -6448,15 +6448,15 @@ impl Gerdr {
         }
     }
 
-    /// Forget project `id` without asking (`forget_project` asks while it
-    /// runs). Not the shown one. The welcome screen and the project menu
-    /// show it gone.
+    /// Forget project `id` without asking (`forget_project` asks). Not the
+    /// shown one. The welcome screen and the project menu show it gone.
     pub fn forget_project_now(&mut self, id: &str) {
         if self.project.as_deref() == Some(id) {
             return tracing::warn!("not forgetting project {id}: it is the one shown");
         }
         self.drop_home_setup(id);
         projects::trust::untrust(id);
+        crate::phone::clone::forget(id);
         self.projects.projects.retain(|p| p.id != id);
         if self.projects.last_active.as_deref() == Some(id) {
             self.projects.last_active = None;
