@@ -163,29 +163,30 @@ impl Gerdr {
         );
     }
 
-    /// Stop what `stops` says of project `id` (see `stop_project_now`):
-    /// asked first when any of it runs; nothing to stop says so.
-    pub fn stop_project(&mut self, id: &str, stops: Stops) {
+    /// Stop project `id`, its session and its apps (see
+    /// `stop_project_now`), as its project press plan says: asked first.
+    /// `yes` as in `enter_project_as`.
+    pub fn stop_project(&mut self, id: &str, yes: Option<&str>) {
         let Some(project) = self.projects.project(id) else {
             return tracing::warn!("no project {id} to stop");
         };
-        let name = project.name.clone();
-        let session = stops.session && self.life.session_runs(&self.projects, id);
-        let apps = if stops.apps {
-            keep::app_names(id)
-        } else {
-            Vec::new()
+        let sees = crate::projects::press::Sees {
+            runs: self.life.session_runs(&self.projects, id),
+            ..self.project_sees(project)
         };
-        if !session && apps.is_empty() {
-            return self.show_notice(format!("{name} isn't running"));
+        // Its question names them; a yes doesn't need them.
+        let agents = match sees.runs && yes.is_none() {
+            true => crate::phone::agent_names(&project.session).unwrap_or_else(|why| {
+                tracing::warn!("asking herdr for project {id}'s agents: {why}");
+                Vec::new()
+            }),
+            false => Vec::new(),
+        };
+        let press = crate::projects::press::stop(&sees, &keep::app_names(id), &agents, yes);
+        if self.carry_press(id, press, ProjectAct::Stop).is_some() {
+            self.stop_project_now(id, Stops::ALL);
+            self.refresh_project_menu();
         }
-        let (title, body) = stop_question(&name, session, &apps);
-        self.ask(
-            title,
-            body,
-            "Stop project",
-            Then::StopProject(id.to_owned(), stops),
-        );
     }
 
     /// What this window sees of `project`, for its project press plan
@@ -429,6 +430,7 @@ impl Gerdr {
                     ProjectAct::StartCommands => self.run_start_commands_as(&id, yes),
                     ProjectAct::Start(only) => self.run_start_as(&id, only, yes),
                     ProjectAct::Restart(only) => _ = self.run_restart_as(&id, only, yes),
+                    ProjectAct::Stop => self.stop_project(&id, yes),
                 }
             }
             Then::CloneMissing { id, home, seen } => {
@@ -570,10 +572,6 @@ impl Gerdr {
                         gerdr.close_workspace_asked(idx);
                     }
                 });
-            }
-            Then::StopProject(id, stops) => {
-                self.stop_project_now(&id, stops);
-                self.refresh_project_menu();
             }
             Then::ForgetProject(id) => {
                 self.life.forget_after_stop.insert(id.clone());

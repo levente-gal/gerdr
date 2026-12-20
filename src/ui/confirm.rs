@@ -49,6 +49,8 @@ pub enum ProjectAct {
     Start(Option<String>),
     /// Restart these run commands (see `Gerdr::run_restart_as`).
     Restart(Vec<String>),
+    /// Stop it, its session and its apps (see `Gerdr::stop_project`).
+    Stop,
 }
 
 /// What confirming does.
@@ -90,8 +92,6 @@ pub enum Then {
     /// Close those of these tabs (`Tab::id`) still holding old agents only
     /// (see `Gerdr::close_old_agent_tabs`).
     CloseOldAgentTabs(Vec<u64>),
-    /// Stop what `Stops` says of this project (see `Gerdr::stop_project`).
-    StopProject(String, Stops),
     /// Press `act` on this project again, a yes to its project press
     /// plan's question that carried `seen` (see `projects::press`).
     Project {
@@ -464,22 +464,6 @@ fn close_many_question(what: &str, name: &str, running: &[String]) -> (String, S
     (title, body)
 }
 
-/// What a confirm dialog about stopping project `name` says: its title and
-/// the line under it, from what runs of it: its `session`, and the `apps`
-/// it keeps running.
-fn stop_question(name: &str, session: bool, apps: &[String]) -> (String, String) {
-    let title = format!("Stop \u{201c}{name}\u{201d}?");
-    let body = match (session, apps) {
-        (true, []) => "Its terminals and agents stop".to_owned(),
-        (true, apps) => format!(
-            "Its terminals and agents stop, and {} closes",
-            apps.join(", ")
-        ),
-        (false, apps) => format!("{} closes", apps.join(", ")),
-    };
-    (title, body)
-}
-
 /// What a confirm dialog about forgetting project `name`, which still
 /// runs, says: its title and the line under it.
 fn forget_question(name: &str) -> (String, String) {
@@ -687,16 +671,7 @@ mod tests {
     }
 
     #[test]
-    fn the_stop_and_forget_questions_say_what_stops() {
-        let (title, body) = stop_question("aft", true, &[]);
-        assert_eq!(title, "Stop \u{201c}aft\u{201d}?");
-        assert_eq!(body, "Its terminals and agents stop");
-        let cursor = ["Cursor".to_owned()];
-        assert_eq!(
-            stop_question("aft", true, &cursor).1,
-            "Its terminals and agents stop, and Cursor closes"
-        );
-        assert_eq!(stop_question("aft", false, &cursor).1, "Cursor closes");
+    fn the_forget_question_names_the_project() {
         assert_eq!(forget_question("aft").0, "Forget \u{201c}aft\u{201d}?");
     }
 

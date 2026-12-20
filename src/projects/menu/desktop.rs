@@ -75,7 +75,7 @@ impl Gerdr {
             // a stop or forget once it is (after its question, if asked).
             Outcome::Rename(id, name) => self.rename_project(&id, &name),
             Outcome::ChangeId(id, new) => self.change_project_id(&id, &new),
-            Outcome::Stop(id) => self.stop_project(&id, crate::projects::Stops::ALL),
+            Outcome::Stop(id) => self.stop_project(&id, None),
             Outcome::Settings(id) => {
                 self.ui.overlays.project_menu = None;
                 self.toggle_project_settings(Some(id));
