@@ -449,9 +449,7 @@ impl Gerdr {
                 }
             }
             Then::CloneMissing { id, home, seen } => {
-                if self.project.as_deref() == Some(id.as_str()) {
-                    self.clone_missing_in(home, Some(&seen));
-                }
+                self.clone_missing_in(&id, Some(home), Some(&seen));
             }
             Then::PortShared { project, key, seen } => self.port_shared(&project, &key, &seen),
             Then::StopKept(id) => {

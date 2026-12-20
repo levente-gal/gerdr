@@ -273,6 +273,45 @@ pub(crate) fn wrote(file: &str, left_out: usize) -> String {
     }
 }
 
+/// What a Stop of the web view's clone says while a window's runs instead.
+pub(crate) const TAB_CLONING: &str = "It's cloning in a gerdr window's Clone tab: stop it there";
+
+/// Cloning the repositories of the project's shared file missing under its
+/// home. `here`: the client clones it here, a window only the project it
+/// shows. `found`: what there is to clone (`clones::found`). The question
+/// carries their digest: a yes to another asks again.
+pub(crate) fn clone(sees: &Sees, here: bool, found: &super::clones::Found, yes: Option<&str>) -> Press {
+    use super::clones::{self, Found};
+    let name = &sees.project.name;
+    if !here {
+        return Press::Refused(format!("Open {name} to clone its repositories"));
+    }
+    if sees.cloning {
+        return Press::Refused(CLONING.into());
+    }
+    let repos = match found {
+        Found::NoHome => return Press::Refused(format!("{name} has no home folder")),
+        Found::NoFile => return Press::Refused(format!("{name} has no shared file")),
+        Found::Unreadable(why) => return Press::Refused(why.clone()),
+        Found::Repos(repos) => repos,
+    };
+    if repos.is_empty() {
+        return Press::Refused("Every repository of its shared file is here".into());
+    }
+    let seen = clones::digest(repos);
+    if yes == Some(seen.as_str()) {
+        return Press::Go { trust: false };
+    }
+    let (title, body) = clones::question(repos);
+    Press::Ask {
+        title,
+        body,
+        go: "Clone and set up",
+        loses: false,
+        seen,
+    }
+}
+
 /// Renaming the project `name`, `others` being the other projects' names.
 pub(crate) fn rename<'a>(
     sees: &Sees,
@@ -559,5 +598,48 @@ mod tests {
         assert_eq!(share("Web", Some((file, false))), Press::Go { trust: false });
         assert_eq!(wrote(file, 0), format!("Wrote {file}: commit it for the team"));
         assert!(wrote(file, 2).ends_with(": 2 left out, listed at its end"));
+    }
+
+    #[test]
+    fn clone_refuses_in_one_set_of_words_and_asks_with_what_it_runs() {
+        use crate::projects::clones::Found;
+        let p = project();
+        let none = Found::Repos(Vec::new());
+        let refused = |plan: Press| match plan {
+            Press::Refused(why) => why,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(
+            refused(clone(&sees(&p), false, &none, None)),
+            "Open Shop to clone its repositories"
+        );
+        let busy = Sees {
+            cloning: true,
+            ..sees(&p)
+        };
+        assert_eq!(refused(clone(&busy, true, &none, None)), CLONING);
+        assert_eq!(
+            refused(clone(&sees(&p), true, &Found::NoHome, None)),
+            "Shop has no home folder"
+        );
+        assert_eq!(
+            refused(clone(&sees(&p), true, &Found::NoFile, None)),
+            "Shop has no shared file"
+        );
+        assert_eq!(
+            refused(clone(&sees(&p), true, &none, None)),
+            "Every repository of its shared file is here"
+        );
+        let repo = crate::projects::shared::Repo {
+            folder: "api".into(),
+            url: "u".into(),
+        };
+        let found = Found::Repos(vec![(repo, vec!["make".into()])]);
+        let Press::Ask { seen, go, .. } = clone(&sees(&p), true, &found, None) else {
+            panic!("no question");
+        };
+        assert_eq!(go, "Clone and set up");
+        assert_eq!(clone(&sees(&p), true, &found, Some(&seen)), Press::Go { trust: false });
+        assert!(matches!(clone(&sees(&p), true, &found, Some("old")), Press::Ask { .. }));
     }
 }

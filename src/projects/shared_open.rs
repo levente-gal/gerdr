@@ -104,7 +104,7 @@ impl Gerdr {
         // Added from its repository: the rest is cloned as well, once the
         // question listing what that runs is said yes to.
         if self.life.clone_all.take_if(|h| *h == home).is_some() {
-            return self.clone_missing_in(home, None);
+            return self.clone_missing_in(id, Some(home), None);
         }
         if missing.is_empty() {
             return;

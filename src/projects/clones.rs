@@ -16,7 +16,8 @@ pub fn missing<'a>(home: &Path, repos: &'a [Repo]) -> Vec<&'a Repo> {
 }
 
 /// The script that clones `repo` into the folder it runs in, sets it up
-/// with `setup` and writes its exit status to `status`.
+/// with `setup` and writes its exit status to `status`. Its process id
+/// goes beside it first (`.pid`): another client sees it run (`in_tab`).
 pub fn script(repo: &Repo, setup: &[String], status: &Path) -> String {
     let folder = quote(&repo.folder.to_string_lossy());
     let mut steps = vec![format!("git clone -- {} {folder}", quote(&repo.url))];
@@ -31,10 +32,63 @@ pub fn script(repo: &Repo, setup: &[String], status: &Path) -> String {
             .map(|s| format!("(\n{s}\n)")),
     );
     format!(
-        "set -x\n{}\n{{ status=$?; set +x; }} 2>/dev/null\necho \"$status\" > {}\n",
+        "echo $$ > {}\nset -x\n{}\n{{ status=$?; set +x; }} 2>/dev/null\necho \"$status\" > {}\n",
+        quote(&status.with_extension("pid").to_string_lossy()),
         steps.join(" &&\n"),
         quote(&status.to_string_lossy()),
     )
+}
+
+/// Whether a window's Clone tab clones project `id`'s repositories now: a
+/// script of its (`<id>-<n>.sh` in `dir`) runs, by the process it noted,
+/// with no status written yet.
+pub fn in_tab(dir: &Path, id: &str) -> bool {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    entries.flatten().any(|entry| {
+        let name = entry.file_name();
+        let n = (name.to_str())
+            .and_then(|name| name.strip_prefix(id)?.strip_prefix('-')?.strip_suffix(".pid"));
+        if !n.is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())) {
+            return false;
+        }
+        let path = entry.path();
+        if path.with_extension("status").exists() {
+            return false;
+        }
+        // shortcut: a pid reused after a crash killed the tab's shell reads
+        // as running; note the start time too if that is ever seen.
+        let pid = std::fs::read_to_string(&path).ok().and_then(|t| t.trim().parse().ok());
+        pid.is_some_and(|pid| crate::sys::process::start_time(pid).is_some())
+    })
+}
+
+/// What a client found to clone of a project's shared file.
+pub enum Found {
+    /// It has no home folder.
+    NoHome,
+    /// Its home has no shared file.
+    NoFile,
+    /// The file doesn't read: why.
+    Unreadable(String),
+    /// The file's repositories missing under the home, with their setup.
+    Repos(Vec<ToClone>),
+}
+
+/// What there is to clone of `project`'s shared file in `home`, its home.
+pub fn found(home: Option<&Path>, project: &super::Project) -> Found {
+    let Some(home) = home else {
+        return Found::NoHome;
+    };
+    match super::shared::read(home) {
+        Ok(Some(file)) => {
+            let setups = setups(&file, Some(project));
+            Found::Repos(with_setup(missing(home, &file.repos), Some(&setups)))
+        }
+        Ok(None) => Found::NoFile,
+        Err(why) => Found::Unreadable(why),
+    }
 }
 
 /// A repository to clone, with its setup commands.
@@ -128,7 +182,7 @@ mod tests {
         );
         assert_eq!(
             text,
-            "set -x\ngit clone -- git@github.com:o/api.git services/api &&\ncd services/api &&\n\
+            "echo $$ > /d/s.pid\nset -x\ngit clone -- git@github.com:o/api.git services/api &&\ncd services/api &&\n\
              (\nuv sync\n) &&\n(\nnpm ci\n)\n{ status=$?; set +x; } 2>/dev/null\necho \"$status\" > /d/s\n"
         );
     }
@@ -149,6 +203,7 @@ mod tests {
             .unwrap();
         assert!(ok.status.success());
         assert_eq!(went_through(&status), Some(false));
+        assert!(t.path().join("s.pid").exists());
         assert!(!t.path().join("made").exists());
         std::fs::write(&status, "0\n").unwrap();
         assert_eq!(went_through(&status), Some(true));
@@ -196,5 +251,21 @@ mod tests {
         let repos = [repo("a", "u"), repo("b", "v")];
         let m = missing(t.path(), &repos);
         assert_eq!(m, [&repos[1]]);
+    }
+
+    #[test]
+    fn a_clone_tab_runs_while_its_noted_process_does_and_wrote_no_status() {
+        let t = crate::chat::live::tests::TempDir::new();
+        let dir = t.path();
+        assert!(!in_tab(dir, "web"));
+        let me = std::process::id().to_string();
+        std::fs::write(dir.join("web-0.pid"), &me).unwrap();
+        assert!(in_tab(dir, "web"));
+        // Another project's, or the web view's own, isn't the tab's.
+        assert!(!in_tab(dir, "we"));
+        std::fs::write(dir.join("shop-web-0.pid"), &me).unwrap();
+        assert!(!in_tab(dir, "shop"));
+        std::fs::write(dir.join("web-0.status"), "0\n").unwrap();
+        assert!(!in_tab(dir, "web"));
     }
 }

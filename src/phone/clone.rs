@@ -147,35 +147,16 @@ pub(super) fn missing(project: &Project) -> Value {
         })
         .collect();
     // No shared file is no team project; one that can't be read says so.
-    let (repos, error) = match to_clone(project) {
-        Ok((_, repos)) => (repos, None),
-        Err(_) => {
-            let home = projects::home::of(project);
-            (Vec::new(), home.and_then(|home| shared::read(&home).err()))
-        }
+    let home = projects::home::of(project);
+    let (repos, error) = match clones::found(home.as_deref(), project) {
+        clones::Found::Repos(repos) => (repos, None),
+        clones::Found::Unreadable(why) => (Vec::new(), Some(why)),
+        clones::Found::NoHome | clones::Found::NoFile => (Vec::new(), None),
     };
     let missing: Vec<Value> = (repos.iter())
         .map(|(repo, setup)| json!({ "folder": repo.folder, "url": repo.url, "setup": setup }))
         .collect();
     json!({ "repos": missing, "cloning": cloning, "error": error })
-}
-
-/// Project `project`'s home, and its shared file's repositories missing
-/// there, each with its setup commands.
-fn to_clone(project: &Project) -> Result<(PathBuf, Vec<ToClone>), String> {
-    let home = projects::home::of(project).ok_or("It has no home folder")?;
-    let file = shared::read(&home)?.ok_or("It has no shared file")?;
-    let setups = clones::setups(&file, Some(project));
-    let repos = clones::with_setup(clones::missing(&home, &file.repos), Some(&setups));
-    Ok((home, repos))
-}
-
-/// The question asked before cloning `repos`: what each clones and runs,
-/// and the fingerprint a yes sends back.
-fn asks(repos: &[ToClone]) -> Value {
-    let (title, body) = clones::question(repos);
-    json!({ "title": title, "body": body, "go": "Clone and set up",
-        "with": { "seen": clones::digest(repos) } })
 }
 
 /// Clone project `id`'s missing repositories and set each up, once
@@ -188,8 +169,11 @@ pub(super) fn act(id: &str, what: &str, confirm: bool, seen: &str) -> Reply {
     };
     let before = started(id);
     if what == "stop" {
-        if !busy(id) {
-            return refused("Nothing is being cloned".into());
+        if !runs(id) {
+            return refused(match clones::in_tab(&dir(), id) {
+                true => crate::projects::press::TAB_CLONING.into(),
+                false => "Nothing is being cloned".into(),
+            });
         }
         if !confirm {
             let asks = json!({ "title": "Stop cloning?",
@@ -203,26 +187,38 @@ pub(super) fn act(id: &str, what: &str, confirm: bool, seen: &str) -> Reply {
         }
         return Reply::json(&json!({ "said": [{ "text": "Stopped cloning" }] }));
     }
-    if busy(id) {
-        return refused(BUSY.into());
-    }
     match what {
+        "dismiss" if busy(id) => refused(BUSY.into()),
         "dismiss" => {
             forget_scripts(id, before.len());
             Reply::json(&json!({ "said": [] }))
         }
         "clone" => {
-            let (home, repos) = match to_clone(&project) {
-                Ok(found) => found,
-                Err(why) => return refused(why),
+            use crate::projects::press::{self, Press};
+            let home = projects::home::of(&project);
+            let found = clones::found(home.as_deref(), &project);
+            let sees = press::Sees {
+                project: &project,
+                trusted: true,
+                runs: false,
+                window: false,
+                cloning: busy(id),
+                edited: false,
+                unreadable: None,
             };
-            if repos.is_empty() {
-                return refused("Every repository of its shared file is here".into());
+            match press::clone(&sees, true, &found, confirm.then_some(seen)) {
+                Press::Refused(why) => return refused(why),
+                Press::Ask {
+                    title, body, go, seen, ..
+                } => {
+                    let asks = json!({ "title": title, "body": body, "go": go, "with": { "seen": seen } });
+                    return Reply::json(&json!({ "said": [], "asks": asks }));
+                }
+                Press::Go { .. } => {}
             }
-            // A yes counts only for what its question showed.
-            if !confirm || seen != clones::digest(&repos) {
-                return Reply::json(&json!({ "said": [], "asks": asks(&repos) }));
-            }
+            let (Some(home), clones::Found::Repos(repos)) = (home, found) else {
+                return Reply::error(500, "Nothing to clone");
+            };
             forget_scripts(id, before.len());
             match start(id, &home, &repos) {
                 Ok(()) => {
@@ -242,8 +238,14 @@ pub(super) fn act(id: &str, what: &str, confirm: bool, seen: &str) -> Reply {
 
 pub(super) const BUSY: &str = crate::projects::press::CLONING;
 
-/// Whether a script of project `id`'s runs.
+/// Whether project `id`'s repositories are being cloned: by a script of
+/// the web view's, or in a window's Clone tab.
 pub(crate) fn busy(id: &str) -> bool {
+    runs(id) || clones::in_tab(&dir(), id)
+}
+
+/// Whether a script of the web view's for project `id` runs.
+fn runs(id: &str) -> bool {
     (started(id).iter().enumerate()).any(|(n, s)| state(id, n, s).0 == "running")
 }
 
@@ -254,7 +256,7 @@ pub(crate) fn forget(id: &str) {
 
 fn forget_scripts(id: &str, n: usize) {
     for n in 0..n {
-        for ext in ["sh", "status", "log"] {
+        for ext in ["sh", "status", "log", "pid"] {
             let _ = std::fs::remove_file(file(id, n, ext));
         }
     }
@@ -418,12 +420,11 @@ mod tests {
             folder: f.into(),
             url: format!("git@h:o/{f}.git"),
         };
-        let a = asks(&[
+        let (title, body) = clones::question(&[
             (repo("api"), vec!["uv sync".into(), " ".into()]),
             (repo("web"), vec![]),
         ]);
-        assert_eq!(a["title"], "Clone 2 repositories?");
-        let body = a["body"].as_str().unwrap();
+        assert_eq!(title, "Clone 2 repositories?");
         assert!(
             body.starts_with(
                 "api from git@h:o/api.git\n  then: uv sync\nweb from git@h:o/web.git\n\n"
@@ -431,7 +432,7 @@ mod tests {
             "{body}"
         );
         assert_eq!(
-            asks(&[(repo("api"), vec![])])["title"],
+            clones::question(&[(repo("api"), vec![])]).0,
             "Clone 1 repository?"
         );
     }

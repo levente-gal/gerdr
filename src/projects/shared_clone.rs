@@ -213,46 +213,43 @@ impl Gerdr {
     /// Clone the shown project's missing repositories, each in a terminal
     /// of a Clone tab of the home's workspace.
     pub(crate) fn clone_missing_repos(&mut self) {
-        let Some(home) = self.sides_home() else {
-            return self.show_warning("This project has no shared file now".into());
-        };
-        self.clone_missing_in(home, None);
-    }
-
-    /// Clone the missing repositories of the shared file in `home`, the
-    /// shown project's, once a question listing what that runs was said
-    /// yes to; `seen` is the `clones::digest` of the one said yes to.
-    pub(crate) fn clone_missing_in(&mut self, home: PathBuf, seen: Option<&str>) {
         let Some(id) = self.project.clone() else {
             return;
         };
-        if let Some(c) = &self.life.shared_clones
-            && self.tab_by_id(c.tab).is_some()
-        {
-            return self.show_notice("Cloning still runs in its Clone tab".into());
-        }
-        let file = match shared::read(&home) {
-            Ok(Some(file)) => file,
-            Ok(None) => return self.show_warning("This project has no shared file now".into()),
-            Err(err) => return self.show_error(err),
+        let home = self.shown_home().map(|(home, _)| home);
+        self.clone_missing_in(&id, home, None);
+    }
+
+    /// Clone the missing repositories of project `id`'s shared file in
+    /// `home`, its home, as its project press plan says (`press::clone`):
+    /// only the shown project's, once a question listing what that runs
+    /// was said yes to; `seen` is the `clones::digest` of the one said yes
+    /// to. No toast: its Clone tab shows.
+    pub(crate) fn clone_missing_in(&mut self, id: &str, home: Option<PathBuf>, seen: Option<&str>) {
+        use crate::projects::press::{self, Press};
+        let Some(project) = self.projects.project(id) else {
+            return;
         };
-        let setups = clones::setups(&file, self.projects.project(&id));
-        let to_clone = clones::with_setup(missing(&home, &file.repos), Some(&setups));
-        if to_clone.is_empty() {
-            return self.show_notice("Every repository of the shared file is here".into());
+        let found = clones::found(home.as_deref(), project);
+        let here = self.project.as_deref() == Some(id);
+        match press::clone(&self.project_sees(project), here, &found, seen) {
+            Press::Refused(why) => return self.show_warning(why),
+            Press::Ask {
+                title, body, go, seen, ..
+            } => {
+                let then = crate::ui::confirm::Then::CloneMissing {
+                    id: id.to_owned(),
+                    home: home.unwrap_or_default(),
+                    seen,
+                };
+                return self.ask(title, body, go, then);
+            }
+            Press::Go { .. } => {}
         }
-        // The setup commands come from the shared file: a yes counts only
-        // for what its question showed.
-        let digest = clones::digest(&to_clone);
-        if seen != Some(digest.as_str()) {
-            let (title, body) = clones::question(&to_clone);
-            let then = crate::ui::confirm::Then::CloneMissing {
-                id,
-                home,
-                seen: digest,
-            };
-            return self.ask(title, body, "Clone and set up", then);
-        }
+        let (Some(home), clones::Found::Repos(to_clone)) = (home, found) else {
+            return;
+        };
+        let id = id.to_owned();
         let dir = crate::projects::data_dir().join("clone");
         if let Err(err) = std::fs::create_dir_all(&dir) {
             return self.show_error(format!("Couldn't make {}: {err}", dir.display()));
@@ -338,8 +335,9 @@ impl Gerdr {
             return;
         };
         for (_, status) in &c.repos {
-            let _ = std::fs::remove_file(status);
-            let _ = std::fs::remove_file(status.with_extension("sh"));
+            for ext in ["status", "sh", "pid"] {
+                let _ = std::fs::remove_file(status.with_extension(ext));
+            }
         }
         let failed: Vec<String> = (c.repos.iter().zip(&ends))
             .filter(|(_, end)| **end != Some(true))
