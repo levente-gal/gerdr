@@ -19,6 +19,7 @@ pub(crate) mod keeper;
 pub(crate) mod list;
 pub(crate) mod lock;
 pub(crate) mod menu;
+pub(crate) mod press;
 pub(crate) mod quit;
 pub(crate) mod reboot;
 #[cfg(feature = "desktop")]

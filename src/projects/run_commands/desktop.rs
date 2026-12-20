@@ -8,7 +8,7 @@ use std::{path::Path, time::Instant};
 use calloop::timer::{TimeoutAction, Timer};
 
 use super::{Ask, CommandState, POLL, PROJECT_STOP_WAIT, RunNow};
-use crate::Gerdr;
+use crate::{Gerdr, ui::confirm::ProjectAct};
 
 impl Gerdr {
     /// How the shown project's run commands stand, asked of the daemon and
@@ -170,13 +170,20 @@ impl Gerdr {
     /// Ask the daemon to start project `project`'s run command `only`, or
     /// all Start starts; commands not trusted yet ask first.
     pub(crate) fn run_start(&mut self, project: &str, only: Option<String>) {
-        let Some(trusted) = (self.projects.project(project)).map(crate::projects::trust::trusted)
+        self.run_start_as(project, only, None);
+    }
+
+    /// `run_start`, `yes` as in `enter_project_as`.
+    pub(crate) fn run_start_as(&mut self, project: &str, only: Option<String>, yes: Option<&str>) {
+        let Some(held) = self.projects.project(project) else {
+            return;
+        };
+        let run = crate::projects::press::Run::Start;
+        let press = crate::projects::press::runs(&self.project_sees(held), run, yes);
+        let Some(ProjectAct::Start(only)) = self.carry_press(project, press, ProjectAct::Start(only))
         else {
             return;
         };
-        if !trusted {
-            return self.ask_trust_runs(project, only);
-        }
         self.flow_runs(project, Ask::Start { only, hook: false });
     }
 

@@ -31,6 +31,7 @@ use nav::frecency::Frecency;
 use overlay::Overlay;
 use panes::layout::{Dir, Node, SavedLeaf, SavedNode};
 use projects::hooks::Hook;
+use ui::confirm::ProjectAct;
 use projects::{PaneRecord, RunState, TabRecord, VenvSetting, WorkspaceRecord};
 use smithay::{
     backend::{
@@ -5779,6 +5780,18 @@ impl Gerdr {
     /// it; when its session doesn't run and it has start commands, once
     /// they are done (see `hook_done`). The project shown stays meanwhile.
     pub(crate) fn enter_project(&mut self, id: &str, pick: bool, folders: Vec<PathBuf>) {
+        self.enter_project_as(id, pick, folders, None);
+    }
+
+    /// `enter_project`, `yes` being the `seen` of the question about its
+    /// commands said yes to (see `projects::press`).
+    pub(crate) fn enter_project_as(
+        &mut self,
+        id: &str,
+        pick: bool,
+        mut folders: Vec<PathBuf>,
+        yes: Option<&str>,
+    ) {
         // Not even its start commands: they belong to the gerdr it is open in.
         if self.open_elsewhere(id) {
             return self.refuse_open(id);
@@ -5788,24 +5801,26 @@ impl Gerdr {
             && let Some(project) = self.projects.project(id)
         {
             let name = project.name.clone();
-            let cold = || {
-                !Hook::BeforeStart.line(project).is_empty()
-                    && !panes::herdr::is_running(&project.session)
-            };
+            let cold = !Hook::BeforeStart.line(project).is_empty()
+                && !panes::herdr::is_running(&project.session);
             let still_starting = self.life.starting.contains(id);
             // Its start, run and stop commands may come from a shared file.
-            let hooks = [Hook::BeforeStart, Hook::AfterStop]
-                .into_iter()
-                .any(|hook| !hook.line(project).is_empty())
-                || !project.workflow.run.is_empty();
-            if !still_starting
-                && hooks
-                && !panes::herdr::is_running(&project.session)
-                && !projects::trust::trusted(project)
-            {
-                return self.ask_trust(id, Some((pick, folders)));
-            }
-            if still_starting || cold() {
+            let sees = self.project_sees(project);
+            let sees = projects::press::Sees {
+                runs: sees.runs || still_starting,
+                ..sees
+            };
+            let press = projects::press::runs(&sees, projects::press::Run::Open, yes);
+            let act = ProjectAct::Open {
+                pick,
+                folders: std::mem::take(&mut folders),
+            };
+            let Some(ProjectAct::Open { folders: back, .. }) = self.carry_press(id, press, act)
+            else {
+                return;
+            };
+            folders = back;
+            if still_starting || cold {
                 self.life.pending_enter = Some(PendingEnter {
                     id: id.to_owned(),
                     pick,
@@ -6732,17 +6747,26 @@ impl Gerdr {
     /// Run project `id`'s start commands again, whether its session runs or
     /// not.
     pub fn run_start_commands(&mut self, id: &str) {
+        self.run_start_commands_as(id, None);
+    }
+
+    /// `run_start_commands`, `yes` as in `enter_project_as`.
+    pub(crate) fn run_start_commands_as(&mut self, id: &str, yes: Option<&str>) {
         let Some(project) = self.projects.project(id) else {
             return;
         };
         let name = project.name.clone();
         if Hook::BeforeStart.line(project).is_empty() {
-            self.show_notice(format!("{name} has no start commands"));
-        } else if self.life.starting.contains(id) {
-            self.show_notice(format!("{name}'s start commands are running"));
-        } else if !projects::trust::trusted(project) {
-            self.ask_trust(id, None);
-        } else if self.run_hook(id, Hook::BeforeStart) {
+            return self.show_notice(format!("{name} has no start commands"));
+        }
+        if self.life.starting.contains(id) {
+            return self.show_notice(format!("{name}'s start commands are running"));
+        }
+        let run = projects::press::Run::StartCommands;
+        let press = projects::press::runs(&self.project_sees(project), run, yes);
+        if self.carry_press(id, press, ProjectAct::StartCommands).is_some()
+            && self.run_hook(id, Hook::BeforeStart)
+        {
             self.show_notice(format!("Running {name}'s start commands…"));
         }
     }

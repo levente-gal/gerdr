@@ -34,6 +34,21 @@ use crate::{
 /// Cancel, the first and the default.
 const CANCEL: usize = 0;
 
+/// An action on a project, pressed again once its question is said yes to
+/// (see `Then::Project`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ProjectAct {
+    /// Show it (see `Gerdr::enter_project`).
+    Open {
+        pick: bool,
+        folders: Vec<std::path::PathBuf>,
+    },
+    /// Run its start commands again (see `Gerdr::run_start_commands`).
+    StartCommands,
+    /// Start its run command, or all Start starts (see `Gerdr::run_start`).
+    Start(Option<String>),
+}
+
 /// What confirming does.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[allow(clippy::enum_variant_names)]
@@ -75,23 +90,13 @@ pub enum Then {
     CloseOldAgentTabs(Vec<u64>),
     /// Stop what `Stops` says of this project (see `Gerdr::stop_project`).
     StopProject(String, Stops),
-    /// Trust what this project runs (see `projects::trust`), then show it
-    /// as `Gerdr::enter_project` does with `enter` (pick, folders), or,
-    /// without, run its start commands. `seen` is the `trust::digest` the
-    /// question showed: commands changed since are not trusted, and ask
-    /// again.
-    TrustStart {
+    /// Press `act` on this project again, a yes to its project press
+    /// plan's question that carried `seen` (see `projects::press`).
+    Project {
         id: String,
-        enter: Option<(bool, Vec<std::path::PathBuf>)>,
+        act: ProjectAct,
         seen: String,
-    },
-    /// Trust what this project runs, then ask the flow daemon to start its
-    /// run command `only`, or all Start starts (see `Gerdr::run_start`).
-    /// `seen` as in `TrustStart`.
-    TrustRuns {
-        id: String,
-        only: Option<String>,
-        seen: String,
+        loses: bool,
     },
     /// Clone the missing repositories of this project's shared file in
     /// `home` and run their setup commands (see `Gerdr::clone_missing_in`).
@@ -258,14 +263,12 @@ impl Then {
     /// (ship, approve, finish, change decisions) is not, and gets the
     /// primary button, so red keeps meaning "lost".
     pub fn loses(&self) -> bool {
-        if let Then::Acts { loses, .. } = self {
+        if let Then::Acts { loses, .. } | Then::Project { loses, .. } = self {
             return *loses;
         }
         !matches!(
             self,
             Then::TakeOver(..)
-                | Then::TrustStart { .. }
-                | Then::TrustRuns { .. }
                 | Then::CloneMissing { .. }
                 | Then::PortShared { .. }
                 | Then::ChangeProjectId(..)

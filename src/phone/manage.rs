@@ -15,7 +15,7 @@ use crate::{
     projects::{
         self, Kind, Project, Store, VenvSetting, WorkspaceRecord,
         keeper::{Kept, Save},
-        lock, menu,
+        lock, menu, press,
         run_commands::Ask,
         shared, trust,
     },
@@ -91,14 +91,6 @@ pub(super) fn run(id: &str, what: &str, command: &str, confirm: bool, seen: &str
     // its stop commands.
     let root = crate::projects::data_dir();
     let broken = crate::projects::settings::read(&root, id).err();
-    if let Some(why) = &broken
-        && !matches!(what, "stop" | "stop-project")
-    {
-        return refused(crate::projects::run_commands::unreadable(
-            &project.name,
-            why,
-        ));
-    }
     let only = (!command.is_empty()).then(|| command.to_owned());
     // What it runs may have come with a clone or a pull: asked once each
     // time it changes, as Stop project asks anyway.
@@ -106,11 +98,22 @@ pub(super) fn run(id: &str, what: &str, command: &str, confirm: bool, seen: &str
     // A yes counts only for the commands its question showed.
     let digest = trust::digest(&project);
     let confirm = confirm && (trusted || seen == digest);
-    if !trusted && !confirm && matches!(what, "start" | "restart") {
-        let asks = json!({ "title": "Run its commands?",
-            "body": trust::body(&project), "go": "Trust and run",
-            "with": { "seen": digest } });
-        return Reply::json(&json!({ "said": [], "asks": asks }));
+    let run = match what {
+        "start" => Some(press::Run::Start),
+        "restart" => Some(press::Run::Restart),
+        _ => None,
+    };
+    if let Some(run) = run {
+        let sees = press::Sees {
+            project: &project,
+            trusted,
+            runs: herdr::is_running(&project.session),
+            unreadable: broken.clone(),
+        };
+        let yes = confirm.then_some(seen);
+        if let Some(reply) = carry(&project, press::runs(&sees, run, yes)) {
+            return reply;
+        }
     }
     let (ask, said) = match (what, only) {
         ("start", only) => (Ask::Start { only, hook: true }, "Starting"),
@@ -153,13 +156,8 @@ pub(super) fn run(id: &str, what: &str, command: &str, confirm: bool, seen: &str
         }
         _ => return Reply::error(400, "Bad request"),
     };
-    // Start's question shows them all, and so does Stop project's when it
-    // has stop commands; stopping one runs nothing new.
-    let shown = match what {
-        "start" | "restart" => true,
-        "stop-project" => broken.is_none() && !project.after_stop.trim().is_empty(),
-        _ => false,
-    };
+    // Stop project's question shows its stop commands, when it has them.
+    let shown = what == "stop-project" && broken.is_none() && !project.after_stop.trim().is_empty();
     if !trusted && confirm && shown {
         trust::trust(&project);
     }
@@ -173,6 +171,31 @@ pub(super) fn run(id: &str, what: &str, command: &str, confirm: bool, seen: &str
             Reply::json(&json!({ "said": [{ "text": text }] }))
         }
         Err(why) => refused(why),
+    }
+}
+
+/// The reply carrying out a project press plan that doesn't go on (see
+/// `projects::press`): its refusal or its question; going on, none, what
+/// it runs trusted first when the plan says so.
+fn carry(project: &Project, plan: press::Press) -> Option<Reply> {
+    match plan {
+        press::Press::Refused(why) => Some(refused(why)),
+        press::Press::Ask {
+            title,
+            body,
+            go,
+            seen,
+            ..
+        } => {
+            let asks = json!({ "title": title, "body": body, "go": go, "with": { "seen": seen } });
+            Some(Reply::json(&json!({ "said": [], "asks": asks })))
+        }
+        press::Press::Go { trust } => {
+            if trust {
+                trust::trust(project);
+            }
+            None
+        }
     }
 }
 

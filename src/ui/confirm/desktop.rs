@@ -188,34 +188,57 @@ impl Gerdr {
         );
     }
 
-    /// Ask whether to trust the commands project `id` runs before running
-    /// any (see `Then::TrustStart`).
-    pub(crate) fn ask_trust(&mut self, id: &str, enter: Option<(bool, Vec<std::path::PathBuf>)>) {
-        let Some(project) = self.projects.project(id) else {
-            return;
-        };
-        let body = crate::projects::trust::body(project);
-        let then = Then::TrustStart {
-            id: id.to_owned(),
-            enter,
-            seen: crate::projects::trust::digest(project),
-        };
-        self.ask("Run its commands?".into(), body, "Trust and run", then);
+    /// What this window sees of `project`, for its project press plan
+    /// (see `projects::press`).
+    pub(crate) fn project_sees<'a>(
+        &self,
+        project: &'a crate::projects::Project,
+    ) -> crate::projects::press::Sees<'a> {
+        crate::projects::press::Sees {
+            project,
+            trusted: crate::projects::trust::trusted(project),
+            runs: crate::panes::herdr::is_running(&project.session),
+            unreadable: self.projects.settings_unreadable(&project.id),
+        }
     }
 
-    /// Ask whether to trust the commands project `id` runs before the flow
-    /// daemon starts its run command `only`, or all (see `Then::TrustRuns`).
-    pub(crate) fn ask_trust_runs(&mut self, id: &str, only: Option<String>) {
-        let Some(project) = self.projects.project(id) else {
-            return;
-        };
-        let body = crate::projects::trust::body(project);
-        let then = Then::TrustRuns {
-            id: id.to_owned(),
-            only,
-            seen: crate::projects::trust::digest(project),
-        };
-        self.ask("Run its commands?".into(), body, "Trust and run", then);
+    /// Carry out project `id`'s press plan `press` of `act`: what it
+    /// refuses says why, a question asks and presses `act` again on a yes;
+    /// going on, `act` comes back to be done, what it runs trusted first
+    /// when the plan says so.
+    pub(crate) fn carry_press(
+        &mut self,
+        id: &str,
+        press: crate::projects::press::Press,
+        act: ProjectAct,
+    ) -> Option<ProjectAct> {
+        use crate::projects::press::Press;
+        match press {
+            Press::Refused(why) => self.show_warning(why),
+            Press::Ask {
+                title,
+                body,
+                go,
+                loses,
+                seen,
+            } => {
+                let id = id.to_owned();
+                let then = Then::Project {
+                    id,
+                    act,
+                    seen,
+                    loses,
+                };
+                self.ask(title, body, go, then);
+            }
+            Press::Go { trust } => {
+                if let Some(project) = self.projects.project(id).filter(|_| trust) {
+                    crate::projects::trust::trust(project);
+                }
+                return Some(act);
+            }
+        }
+        None
     }
 
     /// Forget project `id` (see `forget_project_now`); one that still runs
@@ -396,26 +419,15 @@ impl Gerdr {
             }
             Then::OpenSandboxLan(project, slug) => self.open_sandbox_lan(&project, &slug),
             Then::RaiseInotifyLimit => self.raise_inotify_limit(),
-            Then::TrustStart { id, enter, seen } => {
-                // Changed since it asked: not trusted, so going on asks again.
-                let project = self.projects.project(&id);
-                if let Some(project) = project.filter(|p| crate::projects::trust::digest(p) == seen)
-                {
-                    crate::projects::trust::trust(project);
+            Then::Project { id, act, seen, .. } => {
+                let yes = Some(seen.as_str());
+                match act {
+                    ProjectAct::Open { pick, folders } => {
+                        self.enter_project_as(&id, pick, folders, yes)
+                    }
+                    ProjectAct::StartCommands => self.run_start_commands_as(&id, yes),
+                    ProjectAct::Start(only) => self.run_start_as(&id, only, yes),
                 }
-                match enter {
-                    Some((pick, folders)) => self.enter_project(&id, pick, folders),
-                    None => self.run_start_commands(&id),
-                }
-            }
-            Then::TrustRuns { id, only, seen } => {
-                // Changed since it asked: not trusted, so going on asks again.
-                let project = self.projects.project(&id);
-                if let Some(project) = project.filter(|p| crate::projects::trust::digest(p) == seen)
-                {
-                    crate::projects::trust::trust(project);
-                }
-                self.run_start(&id, only);
             }
             Then::CloneMissing { id, home, seen } => {
                 if self.project.as_deref() == Some(id.as_str()) {
