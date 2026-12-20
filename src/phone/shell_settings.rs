@@ -1,12 +1,14 @@
 //! A project's Settings tab (ADR 0027): the project's name, folder and how it
 //! runs, its Rename and Forget, the repositories its shared file lists that
 //! aren't cloned yet, and its settings on the desktop panel's pages. The
-//! old settings page's JSON is drawn here; settings.js asks what a press
-//! asks and posts it to `/p/<project>/settings?do=…`.
+//! settings are drawn from their own types (`settings::SettingsPage`);
+//! settings.js asks what a press asks and posts it to
+//! `/p/<project>/settings?do=…`.
 
 use maud::{Markup, PreEscaped, html};
 use serde_json::Value;
 
+use super::settings::{SettingRow, SettingsPage};
 use super::shell::{Look, Place, Tab, text};
 use super::parse_query;
 
@@ -21,11 +23,10 @@ pub(super) fn tab(place: &Place) -> Markup {
         }
     };
     let project = read(super::manage::page(id));
-    let settings = read(super::settings::page(id));
-    let to = |path: &[Value]| {
-        let page: Vec<&str> = path.iter().map(|p| p.as_str().unwrap_or_default()).collect();
+    let settings = super::settings::page(id);
+    let to = |path: &[String]| {
         let mut p = place.with(Some(Tab::Settings));
-        p.look = Look { page: Some(page.join("/")), ..Look::default() };
+        p.look = Look { page: Some(path.join("/")), ..Look::default() };
         format!("{}{}", p.path(), p.look.query())
     };
     html! {
@@ -130,13 +131,8 @@ fn missing(m: &Value) -> Markup {
 /// The settings' pages: their list, and page `page` (a path, `sandbox` or
 /// `repositories/api`) with its rows. A page that went shows its section;
 /// none, the first. What was read goes with them for settings.js.
-fn pages(d: &Value, page: &str, to: &dyn Fn(&[Value]) -> String) -> Markup {
-    let all = d["pages"].as_array().cloned().unwrap_or_default();
-    let path = |x: &Value| -> Vec<Value> { x["path"].as_array().cloned().unwrap_or_default() };
-    let joined = |x: &Value| -> String {
-        let parts: Vec<&str> = (x["path"].as_array().into_iter().flatten()).filter_map(Value::as_str).collect();
-        parts.join("/")
-    };
+fn pages(d: &SettingsPage, page: &str, to: &dyn Fn(&[String]) -> String) -> Markup {
+    let all = &d.pages;
     // A section named before dashes, as old links have it: "shared file".
     let dashed = |page: &str| match page.split_once('/') {
         Some((section, rest)) => format!("{}/{rest}", section.replace(' ', "-")),
@@ -145,39 +141,38 @@ fn pages(d: &Value, page: &str, to: &dyn Fn(&[Value]) -> String) -> Markup {
     let page = dashed(page);
     let page = page.as_str();
     let section = page.split('/').next().unwrap_or_default();
-    let at = (all.iter().position(|x| dashed(&joined(x)) == page))
-        .or_else(|| all.iter().position(|x| dashed(&joined(x)) == section))
+    let at = (all.iter().position(|x| dashed(&x.path.join("/")) == page))
+        .or_else(|| all.iter().position(|x| dashed(&x.path.join("/")) == section))
         .unwrap_or(0);
     let Some(shown) = all.get(at) else {
         return html! { p.quiet { "Nothing to set." } };
     };
-    let shown_section = path(shown).first().cloned().unwrap_or_default();
-    let errors = [d["error"].as_str(), shown["error"].as_str()];
+    let shown_section = shown.path.first();
+    let errors = [d.error.as_deref(), shown.error.as_deref()];
     // `</script>` in a value can't end the script it is in.
-    let data = d.to_string().replace("</", "<\\/");
+    let data = serde_json::to_string(d).unwrap_or_default().replace("</", "<\\/");
     html! {
         div.set {
             nav aria-label="Settings pages" {
                 @for (i, x) in all.iter().enumerate() {
-                    @let under = path(x).len() > 1;
-                    @let over = !under && path(x).first() == Some(&shown_section);
+                    @let under = x.path.len() > 1;
+                    @let over = !under && x.path.first() == shown_section;
                     @let cls = if under { "under" } else if over { "over" } else { "" };
-                    a class=[(!cls.is_empty()).then_some(cls)] href=(to(&path(x)))
+                    a class=[(!cls.is_empty()).then_some(cls)] href=(to(&x.path))
                         aria-current=[(i == at).then_some("page")] {
-                        (text(&x["title"]))
-                        @if let Some(tag) = x["tag"].as_str() { " " span.quiet.small { (tag) } }
+                        (x.title)
+                        " " span.quiet.small { (x.tag) }
                     }
                 }
                 @let (key, tip) = super::shell::keyed(crate::projects::settings_panel::compare_chord(), None);
                 button.compare type="button" data-compare data-chord=[key] title=[tip] { "Compare with the shared file" }
             }
             section {
-                h2 { (text(&shown["title"])) }
+                h2 { (shown.title) }
                 @for why in errors.into_iter().flatten() { p.error.small { (why) } }
-                @if let Some(note) = shown["note"].as_str() { p.quiet.small { (note) } }
-                @let rows = shown["rows"].as_array().cloned().unwrap_or_default();
-                @if rows.is_empty() { p.quiet.small { "Nothing to set." } }
-                @for (i, r) in rows.iter().enumerate() { (row(r, at, i, to)) }
+                @if let Some(note) = shown.note { p.quiet.small { (note) } }
+                @if shown.rows.is_empty() { p.quiet.small { "Nothing to set." } }
+                @for (i, r) in shown.rows.iter().enumerate() { (row(r, at, i, to)) }
             }
         }
         script #set-data type="application/json" data-at=(at) { (PreEscaped(data)) }
@@ -194,20 +189,18 @@ fn button(at: usize, key: &str, how: &str, cls: &str, label: Option<&str>, press
 }
 
 /// A row of a settings page, as the old page drew it.
-fn row(r: &Value, at: usize, i: usize, to: &dyn Fn(&[Value]) -> String) -> Markup {
+fn row(r: &SettingRow, at: usize, i: usize, to: &dyn Fn(&[String]) -> String) -> Markup {
     let key = i.to_string();
-    let ask = text(&r["ask"]);
-    let value = text(&r["value"]);
-    let quiet = |x: &Value| html! { span.quiet[x["quiet"] == true] { (text(&x["value"])) } };
-    let picks = |x: &Value, key: &str| {
-        let label = format!("{}: {}", text(&x["ask"]), text(&x["value"]));
-        button(at, key, "menu", "pick", Some(&label), None, quiet(x))
+    let quiet = |quiet: bool, value: &str| html! { span.quiet[quiet] { (value) } };
+    let picks = |ask: &str, value: &str, q: bool, key: &str| {
+        let label = format!("{ask}: {value}");
+        button(at, key, "menu", "pick", Some(&label), None, quiet(q, value))
     };
-    let more = || {
+    let more = |ask: &str| {
         let label = format!("More for {ask}");
         button(at, &key, "menu", "more", Some(&label), None, html! { "⋯" })
     };
-    let mark = || match r["mark"].as_str() {
+    let mark = |m: Option<&str>| match m {
         Some(m) => {
             let same = [
                 "never shared",
@@ -220,66 +213,64 @@ fn row(r: &Value, at: usize, i: usize, to: &dyn Fn(&[Value]) -> String) -> Marku
         }
         None => html! {},
     };
-    let menu = r["menu"].as_array().cloned().unwrap_or_default();
-    // What its menu has past picking it: to put it back, or the shared file's.
-    let shares = r["mark"].is_string() && menu.iter().any(|m| m["note"] == true);
-    match text(&r["kind"]) {
-        "stage" => html! {
+    match r {
+        SettingRow::Stage { label, parts } => html! {
             div.stop {
-                h3 { (text(&r["label"])) }
+                h3 { (label) }
                 div.parts {
-                    @for (k, x) in (r["parts"].as_array().into_iter().flatten()).enumerate() {
-                        div { div.caption { (text(&x["name"])) } (picks(x, &format!("{i}.{k}"))) }
+                    @for (k, x) in parts.iter().enumerate() {
+                        div { div.caption { (x.name) } (picks(&x.ask, &x.value, x.quiet, &format!("{i}.{k}"))) }
                     }
                 }
             }
         },
-        "heading" => html! { h3.sub { (text(&r["label"])) (mark()) } },
-        "note" => html! { p.quiet.small { (text(&r["label"])) } },
-        "repo" => html! {
-            a.row href=(to(r["path"].as_array().map(Vec::as_slice).unwrap_or_default())) {
-                span.two { span { (text(&r["label"])) } span.quiet.small { (value) } }
-                (mark()) span.chev { "›" }
+        SettingRow::Heading { label, mark: m } => html! { h3.sub { (label) (mark(m.as_deref())) } },
+        SettingRow::Note { label } => html! { p.quiet.small { (label) } },
+        SettingRow::Repo { label, value, mark: m, path } => html! {
+            a.row href=(to(path)) {
+                span.two { span { (label) } span.quiet.small { (value) } }
+                (mark(Some(m))) span.chev { "›" }
             }
         },
-        "head" => html! {
+        SettingRow::Head(s) => html! {
             div.head {
                 div {
-                    h3 { (text(&r["label"])) (mark()) }
-                    @if !value.is_empty() { div.quiet.small { (value) } }
+                    h3 { (s.label) (mark(Some(&s.mark))) }
+                    @if !s.value.is_empty() { div.quiet.small { (s.value) } }
                 }
-                (button(at, &key, "menu", "add", Some(&format!("Add: {ask}")), None, html! { "Add" }))
+                (button(at, &key, "menu", "add", Some(&format!("Add: {}", s.ask)), None, html! { "Add" }))
             }
         },
-        "line" => html! {
+        SettingRow::Line(s) => html! {
             div.line {
                 (button(at, &key, "edit", "text", None, None, html! {
-                    @if let Some(l) = r["label"].as_str().filter(|l| !l.is_empty()) { b { (l) } " " }
-                    (value)
+                    @if !s.label.is_empty() { b { (s.label) } " " }
+                    (s.value)
                 }))
-                (more())
+                (more(&s.ask))
             }
         },
-        "choice" => html! {
+        // What its menu has past picking it: to put it back, or the shared file's.
+        SettingRow::Choice(s) => html! {
             div.one {
-                div.label { (text(&r["label"])) (mark()) }
-                div.seg role="group" aria-label=(ask) {
-                    @for (k, c) in (r["choices"].as_array().into_iter().flatten()).enumerate() {
-                        (button(at, &key, &k.to_string(), "", None, Some(r["on"] == k), html! { (text(c)) }))
+                div.label { (s.label) (mark(Some(&s.mark))) }
+                div.seg role="group" aria-label=(s.ask) {
+                    @for (k, c) in s.choices.iter().enumerate() {
+                        (button(at, &key, &k.to_string(), "", None, Some(s.on == k), html! { (c) }))
                     }
                 }
-                @if shares { (more()) }
-                @if !value.is_empty() { div.quiet.small { (value) } }
+                @if s.menu.iter().any(|m| m.note) { (more(&s.ask)) }
+                @if !s.value.is_empty() { div.quiet.small { (s.value) } }
             }
         },
-        _ => html! {
+        SettingRow::Value(s) => html! {
             div.one {
-                div.label { (text(&r["label"])) (mark()) }
-                @if menu.first().is_some_and(|m| !m["edit"].is_null()) {
-                    (button(at, &key, "edit", "field", Some(&format!("{ask}: {value}")), None, quiet(r)))
-                    @if menu.len() > 1 { (more()) }
+                div.label { (s.label) (mark(Some(&s.mark))) }
+                @if s.menu.first().is_some_and(|m| m.edit.is_some()) {
+                    (button(at, &key, "edit", "field", Some(&format!("{}: {}", s.ask, s.value)), None, quiet(s.quiet, &s.value)))
+                    @if s.menu.len() > 1 { (more(&s.ask)) }
                 } @else {
-                    (picks(r, &key))
+                    (picks(&s.ask, &s.value, s.quiet, &key))
                 }
             }
         },
@@ -311,31 +302,64 @@ mod tests {
     use super::*;
     use serde_json::json;
     use crate::phone::encode;
+    use crate::phone::settings::{Compared, Editing, Offer, SettingView, SheetPage};
+    use crate::projects::settings_rows::Item;
 
-    fn to(path: &[Value]) -> String {
-        let parts: Vec<&str> = path.iter().filter_map(Value::as_str).collect();
-        format!("/s?page={}", encode(&parts.join("/")))
+    fn to(path: &[String]) -> String {
+        format!("/s?page={}", encode(&path.join("/")))
     }
 
-    fn read() -> Value {
-        json!({
-            "id": "p", "name": "P", "stamp": "1", "error": null,
-            "pages": [
-                { "path": ["features"], "title": "Features", "tag": null, "rows": [
-                    { "kind": "choice", "label": "Sandbox", "ask": "Sandbox", "choices": ["Off", "On <b>"],
-                      "on": 1, "menu": [], "value": "" },
-                    { "kind": "value", "label": "Model", "ask": "Model", "value": "opus", "quiet": true,
-                      "menu": [{ "label": "Edit…", "edit": { "x": 1 }, "text": "opus" }, { "label": "Clear" }] },
-                ] },
-                { "path": ["repositories"], "title": "Repositories", "tag": "2", "rows": [
-                    { "kind": "repo", "label": "api", "value": "main", "path": ["repositories", "api"] },
-                ] },
-                { "path": ["repositories", "api"], "title": "api", "tag": null, "rows": [] },
-                { "path": ["shared-file"], "title": "Shared file", "tag": null, "rows": [
-                    { "kind": "value", "label": "Ship", "ask": "Ship", "value": "pr", "mark": "safe to share", "menu": [] },
-                ] },
+    fn page(path: &[&str], title: &str, rows: Vec<SettingRow>) -> SheetPage {
+        SheetPage {
+            path: path.iter().map(|p| (*p).to_owned()).collect(),
+            title: title.into(),
+            tag: "",
+            rows,
+            error: None,
+            note: None,
+        }
+    }
+
+    fn setting(label: &str, value: &str, mark: &str, choices: Vec<&'static str>, menu: Vec<Offer>) -> SettingView {
+        SettingView {
+            item: Item::Heading,
+            label: label.into(),
+            ask: label.into(),
+            value: value.into(),
+            quiet: true,
+            mark: mark.into(),
+            choices,
+            on: 1,
+            menu,
+        }
+    }
+
+    fn read() -> SettingsPage {
+        let offer = |label: &str, edit| Offer { label: label.into(), note: false, edit };
+        let field = Editing { edit: Item::Heading, text: "opus".into(), hint: "" };
+        SettingsPage {
+            id: "p".into(),
+            name: "P".into(),
+            stamp: "1".into(),
+            error: None,
+            compare: Compared::default(),
+            pages: vec![
+                page(&["features"], "Features", vec![
+                    SettingRow::Choice(setting("Sandbox", "", "", vec!["Off", "On <b>"], vec![])),
+                    SettingRow::Value(setting("Model", "opus", "", vec![], vec![offer("Edit…", Some(field)), offer("Clear", None)])),
+                ]),
+                page(&["repositories"], "Repositories", vec![SettingRow::Repo {
+                    label: "api".into(),
+                    value: "main".into(),
+                    mark: String::new(),
+                    path: vec!["repositories".into(), "api".into()],
+                }]),
+                page(&["repositories", "api"], "api", vec![]),
+                page(&["shared-file"], "Shared file", vec![
+                    SettingRow::Value(setting("Ship", "pr", "safe to share", vec![], vec![])),
+                ]),
             ],
-        })
+        }
     }
 
     #[test]
@@ -368,8 +392,8 @@ mod tests {
         assert!(html.contains(r#"<span class="mark">safe to share</span>"#), "{html}");
         // A section still named with its space opens from its own link.
         let mut d = read();
-        let last = d["pages"].as_array().unwrap().len() - 1;
-        d["pages"][last]["path"] = json!(["shared file"]);
+        let last = d.pages.len() - 1;
+        d.pages[last].path = vec!["shared file".into()];
         let html = pages(&d, "shared file", &to).into_string();
         assert!(html.contains(r#"href="/s?page=shared%20file" aria-current="page""#), "{html}");
     }
@@ -377,7 +401,7 @@ mod tests {
     #[test]
     fn what_was_read_cannot_end_its_script() {
         let mut d = read();
-        d["name"] = json!("</script><b>");
+        d.name = "</script><b>".into();
         let html = pages(&d, "", &to).into_string();
         assert!(!html.contains("</script><b>"), "{html}");
         assert!(html.contains(r#"<\/script><b>"#), "{html}");

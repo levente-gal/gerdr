@@ -318,6 +318,12 @@ impl Reply {
             eval: false,
         }
     }
+
+    /// What a refusing reply (`Reply::error`) says.
+    fn why(&self) -> String {
+        let v: Value = serde_json::from_slice(&self.body).unwrap_or_default();
+        v["error"].as_str().unwrap_or_default().to_owned()
+    }
 }
 
 fn serve(stream: TcpStream, icons: &Icons) {

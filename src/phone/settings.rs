@@ -153,30 +153,123 @@ fn look(project: &Project) -> Result<Look, String> {
     look
 }
 
-/// The settings page of project `id`; with none, the projects to pick from.
-pub(super) fn page(id: &str) -> Reply {
-    if id.is_empty() {
-        let (all, error) = super::listed();
-        let all: Vec<Value> = (all.iter())
-            .map(|p| json!({ "id": p.id, "name": p.name }))
-            .collect();
-        return Reply::json(&json!({ "projects": all, "error": error }));
-    }
-    match Seen::read(id) {
-        Ok(seen) => Reply::json(&page_json(&seen)),
-        Err(reply) => reply,
-    }
+/// A project's settings as its Settings tab draws them, and as settings.js
+/// reads them back from the page (`#set-data`).
+#[derive(serde::Serialize)]
+pub(super) struct SettingsPage {
+    pub id: String,
+    pub name: String,
+    pub stamp: String,
+    pub pages: Vec<SheetPage>,
+    /// What is wrong with the shared file.
+    pub error: Option<String>,
+    pub compare: Compared,
 }
 
-fn page_json(seen: &Seen) -> Value {
+/// One of the desktop panel's pages: a section, or a repository's.
+#[derive(serde::Serialize)]
+pub(super) struct SheetPage {
+    /// Where it opens: `["features"]`, `["repositories", "api"]`.
+    pub path: Vec<String>,
+    pub title: String,
+    pub tag: &'static str,
+    pub rows: Vec<SettingRow>,
+    pub error: Option<String>,
+    pub note: Option<&'static str>,
+}
+
+/// The shared file compared, for settings.js's Compare.
+#[derive(serde::Serialize, Default)]
+pub(super) struct Compared {
+    pub title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lines: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// A row of a page, with what it is set with.
+#[derive(serde::Serialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub(super) enum SettingRow {
+    /// A stage, set a part each.
+    Stage { label: String, parts: Vec<Part> },
+    /// A repository's link to its page.
+    Repo { label: String, value: String, mark: String, path: Vec<String> },
+    /// A list's title; a list the shared file gives says so.
+    Heading {
+        label: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        mark: Option<String>,
+    },
+    Note { label: String },
+    /// A list's title that adds a line to it.
+    Head(SettingView),
+    /// A line of a list.
+    Line(SettingView),
+    /// The choices shown at once.
+    Choice(SettingView),
+    Value(SettingView),
+}
+
+/// A row's setting: `ask` what a field or menu for it asks.
+#[derive(serde::Serialize)]
+pub(super) struct SettingView {
+    pub item: Item,
+    pub label: String,
+    pub ask: String,
+    pub value: String,
+    pub quiet: bool,
+    pub mark: String,
+    pub choices: Vec<&'static str>,
+    pub on: usize,
+    pub menu: Vec<Offer>,
+}
+
+/// A stage's agent, skills or machine.
+#[derive(serde::Serialize)]
+pub(super) struct Part {
+    pub item: Item,
+    pub name: &'static str,
+    pub ask: String,
+    pub value: String,
+    pub quiet: bool,
+    pub menu: Vec<Offer>,
+}
+
+/// A row of a menu as the page offers it: a note, what a field opens for,
+/// or a pick, sent back by its place.
+#[derive(serde::Serialize)]
+pub(super) struct Offer {
+    pub label: String,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub note: bool,
+    #[serde(flatten)]
+    pub edit: Option<Editing>,
+}
+
+/// What a field opens for: `edit` the item it sets, with `text` in it.
+#[derive(serde::Serialize)]
+pub(super) struct Editing {
+    pub edit: Item,
+    pub text: String,
+    pub hint: &'static str,
+}
+
+/// The settings page of project `id`, or why it can't be read.
+pub(super) fn page(id: &str) -> Result<SettingsPage, String> {
+    Seen::read(id).map(|seen| page_of(&seen)).map_err(|reply| reply.why())
+}
+
+fn page_of(seen: &Seen) -> SettingsPage {
     let known = seen.known();
     let sheets = rows::sheets(&seen.project, &known);
-    let pages: Vec<Value> = (sheets.into_iter())
+    let pages = (sheets.into_iter())
         .map(|(sheet, title, tag)| {
             // A list's lines are asked for by its title.
             let mut under = title.clone();
-            let rows: Vec<Value> = (rows::sheet_rows(&sheet, &seen.project, &known).into_iter())
-                .map(|row| row_json(seen, row, &title, &mut under))
+            let rows = (rows::sheet_rows(&sheet, &seen.project, &known).into_iter())
+                .map(|row| row_of(seen, row, &title, &mut under))
                 .collect();
             let error = match &seen.look {
                 Err(why) if sheet == Sheet::Section(rows::REPOS) => {
@@ -189,57 +282,65 @@ fn page_json(seen: &Seen) -> Value {
                 Sheet::Section(tab) => vec![rows::SECTIONS[*tab].to_lowercase().replace(' ', "-")],
                 Sheet::Repo(name) => vec![rows::SECTIONS[rows::REPOS].to_lowercase(), name.clone()],
             };
-            json!({
-                "path": path, "title": title, "tag": tag, "rows": rows,
-                "error": error, "note": note,
-            })
+            SheetPage { path, title, tag, rows, error, note }
         })
         .collect();
-    let shared_error = match &seen.shared {
-        Some(Err(why)) => Some(why),
+    let error = match &seen.shared {
+        Some(Err(why)) => Some(why.clone()),
         _ => None,
     };
     let name = &seen.project.name;
     let compare = match &seen.compare {
-        Ok((lines, true)) => json!({
-            "title": format!("{name}'s shared file, with all that differs ported"),
-            "lines": lines,
-        }),
-        Ok((lines, false)) => json!({
-            "title": format!("No shared file: what Share would write for {name}"),
-            "lines": lines,
-        }),
-        Err(why) => json!({ "title": "Compare with the shared file", "error": why }),
+        Ok((lines, true)) => Compared {
+            title: format!("{name}'s shared file, with all that differs ported"),
+            lines: Some(lines.clone()),
+            error: None,
+        },
+        Ok((lines, false)) => Compared {
+            title: format!("No shared file: what Share would write for {name}"),
+            lines: Some(lines.clone()),
+            error: None,
+        },
+        Err(why) => Compared {
+            title: "Compare with the shared file".into(),
+            lines: None,
+            error: Some(why.clone()),
+        },
     };
-    json!({
-        "id": seen.project.id, "name": seen.project.name, "stamp": seen.stamp,
-        "pages": pages, "error": shared_error, "compare": compare,
-    })
+    SettingsPage {
+        id: seen.project.id.clone(),
+        name: seen.project.name.clone(),
+        stamp: seen.stamp.clone(),
+        pages,
+        error,
+        compare,
+    }
 }
 
 /// A row of page `title`, with what it is set with: a stage's settings a
 /// part each, a repository's link, a list's title or one of its lines, the
 /// choices shown at once, or a value. `under` is the title it is under.
-fn row_json(seen: &Seen, row: Row, title: &str, under: &mut String) -> Value {
-    let menu = |item: &Item| -> Vec<Value> {
+fn row_of(seen: &Seen, row: Row, title: &str, under: &mut String) -> SettingRow {
+    let menu = |item: &Item| -> Vec<Offer> {
         let offers = seen.offers(item);
-        offers.iter().map(|i| offer_json(seen, i)).collect()
+        offers.iter().map(|i| offer_of(seen, i)).collect()
     };
     let label = row.cells[0].clone();
     if let Item::Stage(stage) = row.item {
         // A dash stands for what the stage doesn't have.
         let cells = (["Agent", "Skills", "Machine"].into_iter()).zip(&row.cells[1..]);
-        let parts: Vec<Value> = (Item::stage_parts(stage).iter().zip(cells))
+        let parts = (Item::stage_parts(stage).into_iter().zip(cells))
             .filter(|(_, (_, cell))| *cell != "\u{2014}")
-            .map(|(item, (name, cell))| {
-                json!({
-                    "item": item, "name": name, "ask": format!("{label}: {name}"),
-                    "value": rows::short(cell), "quiet": rows::is_default(cell),
-                    "menu": menu(item),
-                })
+            .map(|(item, (name, cell))| Part {
+                menu: menu(&item),
+                item,
+                name,
+                ask: format!("{label}: {name}"),
+                value: rows::short(cell),
+                quiet: rows::is_default(cell),
             })
             .collect();
-        return json!({ "kind": "stage", "label": label, "parts": parts });
+        return SettingRow::Stage { label, parts };
     }
     let last = row.cells.last().map_or("", String::as_str);
     // A Shared file page row ends in its advice, not in a Shared file cell.
@@ -247,33 +348,25 @@ fn row_json(seen: &Seen, row: Row, title: &str, under: &mut String) -> Value {
         Item::Shared(_) => last.to_owned(),
         _ => rows::shared_said(last),
     };
-    let value = &row.cells[1];
+    let value = row.cells[1].clone();
     if let Item::Repo(name) = &row.item {
-        let about = format!("From {value}; features change it: {}", row.cells[2]);
-        return json!({
-            "kind": "repo", "label": label, "value": about, "mark": mark,
-            "path": [rows::SECTIONS[rows::REPOS].to_lowercase(), name],
-        });
+        let value = format!("From {value}; features change it: {}", row.cells[2]);
+        let path = vec![rows::SECTIONS[rows::REPOS].to_lowercase(), name.clone()];
+        return SettingRow::Repo { label, value, mark, path };
     }
-    let item = &row.item;
+    let item = row.item;
     match item {
         // A list the shared file gives says so on its title.
-        Item::Heading if !mark.is_empty() => {
-            return json!({ "kind": "heading", "label": label, "mark": mark });
+        Item::Heading => {
+            let mark = (!mark.is_empty()).then_some(mark);
+            return SettingRow::Heading { label, mark };
         }
-        Item::Heading => return json!({ "kind": "heading", "label": label }),
-        Item::Note => return json!({ "kind": "note", "label": label }),
+        Item::Note => return SettingRow::Note { label },
         _ => {}
     }
-    let choices: Vec<&str> = item.choices().into_iter().map(|(label, _)| label).collect();
+    let choices: Vec<&'static str> = item.choices().into_iter().map(|(label, _)| label).collect();
     let adds = item.adds() || matches!(item, Item::AddLine(_));
-    let kind = match item {
-        _ if adds => "head",
-        _ if item.listed() => "line",
-        _ if !choices.is_empty() => "choice",
-        _ => "value",
-    };
-    let ask = match item {
+    let ask = match &item {
         Item::AddLine(_) => title.to_owned(),
         _ if adds => {
             under.clone_from(&label);
@@ -282,28 +375,36 @@ fn row_json(seen: &Seen, row: Row, title: &str, under: &mut String) -> Value {
         _ if item.listed() && label.is_empty() => under.clone(),
         _ => label.clone(),
     };
-    json!({
-        "kind": kind, "item": item, "label": label, "ask": ask, "value": value,
-        "quiet": !row.removable || rows::is_default(value), "mark": mark,
-        "choices": choices, "on": row.on, "menu": menu(item),
-    })
+    let listed = item.listed();
+    let setting = SettingView {
+        menu: menu(&item),
+        quiet: !row.removable || rows::is_default(&value),
+        item,
+        label,
+        ask,
+        value,
+        mark,
+        on: row.on,
+        choices,
+    };
+    match () {
+        _ if adds => SettingRow::Head(setting),
+        _ if listed => SettingRow::Line(setting),
+        _ if !setting.choices.is_empty() => SettingRow::Choice(setting),
+        _ => SettingRow::Value(setting),
+    }
 }
 
-/// A row of a menu as the page offers it: a note, what a field opens for,
-/// or a pick, sent back by its place.
-fn offer_json(seen: &Seen, offer: &MenuItem) -> Value {
-    if offer.note {
-        return json!({ "label": offer.label, "note": true });
-    }
-    match &offer.action {
-        MenuAction::EditSetting(item) => json!({
-            "label": offer.label,
-            "edit": item,
-            "text": rows::field_text(&seen.project, item).unwrap_or_default(),
-            "hint": item.placeholder(),
+fn offer_of(seen: &Seen, offer: &MenuItem) -> Offer {
+    let edit = match &offer.action {
+        MenuAction::EditSetting(item) if !offer.note => Some(Editing {
+            edit: item.clone(),
+            text: rows::field_text(&seen.project, item).unwrap_or_default(),
+            hint: item.placeholder(),
         }),
-        _ => json!({ "label": offer.label }),
-    }
+        _ => None,
+    };
+    Offer { label: offer.label.clone(), note: offer.note, edit }
 }
 
 /// What a page asks of a row: `text` typed in its field, `pick`, the place
@@ -598,7 +699,7 @@ mod tests {
     #[test]
     fn the_page_has_every_page_of_the_panel_and_only_what_it_can_do() {
         let seen = seen();
-        let page = page_json(&seen);
+        let page = serde_json::to_value(page_of(&seen)).unwrap();
         let pages = page["pages"].as_array().unwrap();
         let sheets = rows::sheets(&seen.project, &seen.known());
         assert_eq!(pages.len(), sheets.len());
@@ -646,7 +747,7 @@ mod tests {
 
     #[test]
     fn a_row_says_what_it_is_set_with() {
-        let page = page_json(&seen());
+        let page = serde_json::to_value(page_of(&seen())).unwrap();
         let find = |path: &str, label: &str| {
             let pages = page["pages"].as_array().unwrap();
             let of = pages.iter().find(|p| p["path"].to_string().contains(path));
@@ -687,7 +788,7 @@ mod tests {
         let line = |i| Item::Line(rows::List::Checks, "api".into(), Some(i));
         let edit = |item: &Item| {
             let offers = seen.offers(item);
-            let found = offers.iter().map(|i| offer_json(&seen, i));
+            let found = offers.iter().map(|i| serde_json::to_value(offer_of(&seen, i)).unwrap());
             found.into_iter().find(|o| o.get("edit").is_some())
         };
         let first = edit(&line(0)).unwrap();
