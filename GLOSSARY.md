@@ -55,6 +55,9 @@ _Avoid_: action table, outcome flags.
 
 **Press plan**: what a press of a feature page's outcome does, decided once for every client (`features::press`): refused and why, commands to send, a question to ask first (red when it loses something), the Ship sheet, pull requests' checks to read first, or the client's own (`Here`: what shows or opens something, only a desktop's). A client says what it sees that the flow view doesn't (`Sees`: an agent at work in its tab, a draft open, what runs in the workspace) and carries the plan out: the desktop with its dialogs, a browser with its sheets.
 
+**Project press plan**: what pressing an action on a project does, decided once for every client (`projects::press`, ADR 0035): opening or starting it (the trust question), restarting its run commands, Stop project, Forget and Rename. It says refused and why, a question to ask first, or go, trusting its commands first when the question listed them. A client says what it sees (`Sees`: commands trusted, its session running, another gerdr window showing it, cloning, its file changed outside gerdr, its settings file unreadable) and carries the plan out. A yes presses again with the question's `seen`, so what changed since asks again.
+_Avoid_: project plan (the Plan stage, a fix plan).
+
 **Code check**: gerdr reading a feature's code once a Plan, Build, AI review or Plan review agent rests with its file written, to take the file or refuse it: Plan and the reviews may only read the code, and Build must have committed every milestone. A refusal is said once until its reason changes, and the code is read again every 10 s. Owned by `features::stages::code_check`.
 _Avoid_: file check, verify (Verify runs the project's checks).
 
