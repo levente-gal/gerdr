@@ -552,7 +552,7 @@ fn hooks(what: &str) -> Reply {
     let (ask, done) = match what {
         "look" => (Ask::Look, ""),
         "add" => (Ask::Add, "Agent chats now hear their agents at once"),
-        "undo" => (Ask::Undo, "gerdr's hooks are out"),
+        "undo" => (Ask::Undo, "gerdr put back what it changed"),
         "decline" => (Ask::Decline, "gerdr adds no hooks"),
         _ => return Reply::error(400, "Bad request"),
     };

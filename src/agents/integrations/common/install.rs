@@ -48,6 +48,7 @@ pub fn install(
         return Ok(Some(Changed {
             path: path.to_owned(),
             before,
+            took_out: false,
         }));
     }
     if let Some(dir) = path.parent() {

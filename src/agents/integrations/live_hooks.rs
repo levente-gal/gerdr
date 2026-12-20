@@ -29,6 +29,9 @@ struct Kept {
     path: PathBuf,
     before: Option<String>,
     after: String,
+    /// Whether gerdr took its hooks out of it, not put them in.
+    #[serde(default)]
+    took_out: bool,
 }
 
 /// Answer `ask`: a look (`look`), or why it couldn't be done.
@@ -60,16 +63,26 @@ fn all_install(home: &Path) -> Vec<Result<Option<Changed>, String>> {
 
 type Install<'a> = &'a dyn Fn(&Path) -> Vec<Result<Option<Changed>, String>>;
 
-/// `{ask, missing, added}`: whether to ask (they are `wanted` and some are
-/// missing), the files they'd go in, and the files the daemon changed.
+/// `{ask, missing, leaving, added, took_out}`: whether to ask (they are
+/// `wanted` and a file would change), the files they'd go in, the files
+/// gerdr's old ones would come out of, and the files the daemon changed,
+/// by which it did.
 fn look(home: &Path, kept: &Path, wanted: bool, install: Install) -> Value {
     let shown = |path: &Path| crate::sys::paths::tilde(path, Some(home));
-    let missing: Vec<String> = (dry(|| install(home)).into_iter())
+    let (leaving, missing): (Vec<Changed>, Vec<Changed>) = (dry(|| install(home)).into_iter())
         .filter_map(|r| r.ok().flatten())
-        .map(|c| shown(&c.path))
-        .collect();
-    let added: Vec<String> = read(kept).iter().map(|k| shown(&k.path)).collect();
-    json!({ "ask": wanted && !missing.is_empty(), "missing": missing, "added": added })
+        .partition(|c| c.took_out);
+    let (took_out, added): (Vec<Kept>, Vec<Kept>) =
+        read(kept).into_iter().partition(|k| k.took_out);
+    let changed = |cs: &[Changed]| cs.iter().map(|c| shown(&c.path)).collect::<Vec<_>>();
+    let kept = |ks: &[Kept]| ks.iter().map(|k| shown(&k.path)).collect::<Vec<_>>();
+    json!({
+        "ask": wanted && !(missing.is_empty() && leaving.is_empty()),
+        "missing": changed(&missing),
+        "leaving": changed(&leaving),
+        "added": kept(&added),
+        "took_out": kept(&took_out),
+    })
 }
 
 /// Add the hooks, keeping each changed file's first `before`.
@@ -86,6 +99,7 @@ fn add(home: &Path, kept: &Path, install: Install) -> Result<(), String> {
                         path: changed.path,
                         before: changed.before,
                         after,
+                        took_out: changed.took_out,
                     }),
                 }
             }
@@ -109,13 +123,15 @@ fn undo(kept: &Path) -> Result<(), String> {
         let now = std::fs::read_to_string(&k.path).ok();
         let put_back = if now.as_deref() != Some(k.after.as_str()) {
             Err(format!(
-                "{} changed since gerdr added its hooks",
-                k.path.display()
+                "{} changed since gerdr {} its hooks",
+                k.path.display(),
+                if k.took_out { "took out" } else { "added" }
             ))
         } else {
             super::common::install::undo(&Changed {
                 path: k.path.clone(),
                 before: k.before.clone(),
+                took_out: k.took_out,
             })
         };
         if let Err(err) = put_back {
@@ -125,7 +141,7 @@ fn undo(kept: &Path) -> Result<(), String> {
     }
     write(kept, &left)?;
     match failed.first() {
-        Some(err) => Err(format!("Couldn't take gerdr's hooks out: {err}")),
+        Some(err) => Err(format!("Couldn't put back what gerdr changed: {err}")),
         None => Ok(()),
     }
 }
@@ -165,6 +181,37 @@ mod tests {
         vec![install(&home.join(".agent/settings.json"), |_| {
             Ok("{\"hooks\": 1}".into())
         })]
+    }
+
+    /// One file gerdr's hooks go in, one its old ones come out of.
+    fn both(home: &Path) -> Vec<Result<Option<Changed>, String>> {
+        let out = install(&home.join(".old/hooks.json"), |_| Ok("{}".into()));
+        vec![
+            install(&home.join(".agent/settings.json"), |_| Ok("{\"hooks\": 1}".into())),
+            out.map(|c| c.map(|c| Changed { took_out: true, ..c })),
+        ]
+    }
+
+    #[test]
+    fn took_out_is_told_apart_from_added() {
+        let dir = TempDir::new();
+        let (home, kept) = (dir.path().join("home"), dir.path().join("data/live-hooks.json"));
+        for (file, text) in [(".agent/settings.json", "{}"), (".old/hooks.json", "{\"old\": 1}")] {
+            std::fs::create_dir_all(home.join(file).parent().unwrap()).unwrap();
+            std::fs::write(home.join(file), text).unwrap();
+        }
+        let before = look(&home, &kept, true, &both);
+        assert_eq!(before["missing"].as_array().unwrap().len(), 1);
+        assert!(before["leaving"][0].as_str().unwrap().ends_with(".old/hooks.json"));
+
+        add(&home, &kept, &both).unwrap();
+        let after = look(&home, &kept, true, &both);
+        assert_eq!(after["ask"], false);
+        assert!(after["added"][0].as_str().unwrap().ends_with(".agent/settings.json"));
+        assert!(after["took_out"][0].as_str().unwrap().ends_with(".old/hooks.json"));
+
+        undo(&kept).unwrap();
+        assert_eq!(std::fs::read_to_string(home.join(".old/hooks.json")).unwrap(), "{\"old\": 1}");
     }
 
     #[test]

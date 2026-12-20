@@ -36,7 +36,7 @@ function told(a) {
 
 // gerdr's live hooks: Undo and No ask first.
 const HOOKS = {
-  undo: { title: "Take gerdr's hooks out?", body: "Each file gets back what it held before. gerdr adds no hooks after this, in a window either.", go: "Take them out" },
+  undo: { title: "Put back what gerdr changed?", body: "Each file gets back what it held before. gerdr adds no hooks after this, in a window either.", go: "Put back" },
   decline: { title: "Add no hooks?", body: "Agent chats then hear their agents only every few seconds. gerdr asks no more, in a window either.", go: "Add none" },
 };
 async function hooks(what) {

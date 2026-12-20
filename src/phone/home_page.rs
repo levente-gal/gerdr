@@ -234,21 +234,32 @@ fn hooks_card(h: &Value) -> Markup {
         let all: Vec<&str> = (h[k].as_array().into_iter().flatten()).filter_map(Value::as_str).collect();
         all.join(", ")
     };
+    let (missing, leaving) = (names("missing"), names("leaving"));
+    let (added, took_out) = (names("added"), names("took_out"));
     html! {
         @if h["ask"] == true {
             div.card {
                 div.small {
-                    "Agent chats can hear their agents at once, and show their questions here. gerdr adds its hooks to "
-                    (names("missing")) " for that."
+                    @if !missing.is_empty() {
+                        "Agent chats can hear their agents at once, and show their questions here. gerdr adds its hooks to "
+                        (missing) " for that."
+                    }
+                    @if !leaving.is_empty() {
+                        @if !missing.is_empty() { " " }
+                        "gerdr takes its old hooks out of " (leaving) "."
+                    }
                 }
                 div.buttons {
-                    button.primary data-hooks="add" { "Add hooks" }
+                    button.primary data-hooks="add" {
+                        @if missing.is_empty() { "Take them out" } @else { "Add hooks" }
+                    }
                     button data-hooks="decline" { "No" }
                 }
             }
-        } @else if h["added"].as_array().is_some_and(|a| !a.is_empty()) {
+        } @else if !(added.is_empty() && took_out.is_empty()) {
             p.hooks-note.quiet.small {
-                "gerdr added its hooks to " (names("added")) ". "
+                @if !added.is_empty() { "gerdr added its hooks to " (added) ". " }
+                @if !took_out.is_empty() { "gerdr took its old hooks out of " (took_out) ". " }
                 button.quiet data-hooks="undo" { "Undo" }
             }
         }

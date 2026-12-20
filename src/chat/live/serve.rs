@@ -356,9 +356,10 @@ impl Gerdr {
             return self.show_error(format!("Couldn't save that gerdr adds no hooks: {err}"));
         }
         match failed.first() {
-            Some(err) => self.show_error(format!("Couldn't take gerdr's hooks out: {err}")),
+            Some(err) => self.show_error(format!("Couldn't put back what gerdr changed: {err}")),
             None => self.show_success(
-                "gerdr's hooks are out; [ui] agent_hooks = true adds them again".into(),
+                "gerdr put back what it changed; [ui] agent_hooks = true adds its hooks again"
+                    .into(),
             ),
         }
     }
