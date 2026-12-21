@@ -9,7 +9,6 @@ use serde_json::{Value, json};
 use super::{Answer, Question, Reply, SaidLine, agent_names, flow_link, project_of, refused, said_reply};
 use crate::{
     feature::Status,
-    flow::Request,
     home_dir,
     panes::herdr,
     projects::{
@@ -59,8 +58,8 @@ pub(super) fn page(id: &str) -> Reply {
         Err(why) => (Vec::new(), Some(why)),
     };
     // Its commands; the rest of the page shows without them.
-    let run = flow_link::run_commands(id, Ask::Standing)
-        .unwrap_or_else(|why| json!({ "commands": [], "failed": why }));
+    let run = flow_link::ask(crate::flow::ask::RunStanding { project: id.to_owned() })
+        .map_or_else(|why| json!({ "commands": [], "failed": String::from(why) }), |run| json!(run));
     let repos: Vec<Value> = (repos.iter())
         .map(|r| super::repos::line(r, &shown(&r.main)))
         .collect();
@@ -128,7 +127,7 @@ pub(super) fn run(id: &str, what: &str, command: &str, confirm: bool, seen: &str
         ("stop-project", None) => (Ask::StopProject, "Stopping"),
         _ => return Reply::error(400, "Bad request"),
     };
-    match flow_link::run_commands(id, ask) {
+    match flow_link::ask(crate::flow::ask::RunCommands { project: id.to_owned(), ask }).map_err(String::from) {
         Ok(_) => {
             let name = project.name;
             let text = match command.is_empty() {
@@ -280,7 +279,7 @@ pub(super) fn add(typed: &str, name: &str) -> Reply {
             changed: Vec::new(),
             seen: None,
         };
-        match flow_link::keep_project(Request::SaveProject { save }) {
+        match flow_link::ask(crate::flow::ask::SaveProject { save }).map_err(String::from) {
             Ok(Kept::Saved) => {
                 said.push(SaidLine::new(format!("Added {name}"), "success"));
                 return Reply::json(&json!({ "id": id, "said": said }));
@@ -313,7 +312,7 @@ pub(super) fn rename(id: &str, name: &str) -> Reply {
         changed: vec!["name".into()],
         seen: Some(seen),
     };
-    match flow_link::keep_project(Request::SaveProject { save }) {
+    match flow_link::ask(crate::flow::ask::SaveProject { save }).map_err(String::from) {
         Ok(Kept::Saved) => said_reply(Answer::said(SaidLine::new(format!("Renamed to {name}"), "success"))),
         Ok(Kept::Edited) => refused(press::CHANGED.into()),
         Err(why) => refused(format!("Couldn't rename it: {why}")),
@@ -361,11 +360,11 @@ pub(super) fn forget(id: &str, confirm: bool, seen: &str) -> Reply {
         Ok((_, seen)) => Some(seen),
         Err(why) => return refused(format!("Couldn't read the project: {why}")),
     };
-    if let Err(why) = flow_link::home_setup(id, projects::home_setup::Ask::Dismiss) {
+    if let Err(why) = flow_link::ask(crate::flow::ask::HomeSetup { project: id.to_owned(), ask: projects::home_setup::Ask::Dismiss }).map_err(String::from) {
         return refused(format!("Couldn't forget {name}: {why}"));
     }
     let project = id.to_owned();
-    match flow_link::keep_project(Request::ForgetProject { project, seen }) {
+    match flow_link::ask(crate::flow::ask::ForgetProject { project, seen }).map_err(String::from) {
         Ok(Kept::Saved) => {
             super::clone::forget(id);
             trust::untrust(id);

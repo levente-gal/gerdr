@@ -54,7 +54,7 @@ use serde_json::Value;
 
 use keeper::Kept;
 
-use crate::flow::Request;
+use crate::flow::ask::{self, Asked, Failed};
 use crate::{
     agents::cursor::History,
     git::repos::Grouping,
@@ -264,21 +264,18 @@ impl Books {
         self.root.clone().unwrap_or_else(data_dir)
     }
 
-    /// Have a project's file saved or removed, as `request` asks.
-    fn keep(&mut self, request: Request) -> Result<Kept, String> {
+    /// Have a project's file saved or removed, as `asked` asks.
+    fn keep<A: Asked<Answer = Kept>>(&mut self, asked: A) -> Result<Kept, String> {
         if !self.daemon {
-            return keeper::Keeper::default().done(&self.root(), &request);
+            return keeper::Keeper::default().done(&self.root(), &asked.into());
         }
         if self.down {
             return Err("the flow daemon isn't running".into());
         }
-        match crate::flow::client::keep(&request) {
-            Ok(answer) => answer,
-            Err(err) => {
-                self.down = true;
-                Err(err)
-            }
-        }
+        crate::flow::client::keep(asked).map_err(|failed| {
+            self.down |= matches!(failed, Failed::Down(_));
+            failed.into()
+        })
     }
 }
 
@@ -1131,7 +1128,7 @@ impl Store {
                 seen: disk.written,
                 project: Box::new(project.clone()),
             };
-            match self.books.keep(Request::SaveProject { save }) {
+            match self.books.keep(ask::SaveProject { save }) {
                 Ok(Kept::Saved) => saved.push(id.clone()),
                 Ok(Kept::Edited) => {
                     all = false;
@@ -1159,11 +1156,11 @@ impl Store {
             .map(|(id, disk)| (id.clone(), disk.written))
             .collect();
         for (id, seen) in gone {
-            let request = Request::ForgetProject {
+            let forget = ask::ForgetProject {
                 project: id.clone(),
                 seen,
             };
-            match self.books.keep(request) {
+            match self.books.keep(forget) {
                 Ok(Kept::Saved) => {}
                 Ok(Kept::Edited) => {
                     tracing::warn!("project {id}'s file changed outside gerdr: not removing it");

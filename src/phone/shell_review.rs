@@ -7,7 +7,7 @@
 
 use maud::{Markup, PreEscaped, html};
 
-use super::flow_link::diff_of;
+use super::flow_link;
 use super::shell::keyed;
 use crate::feature::viewed::Tick;
 use crate::features::stages::code_review_flow::{FileOpen, FindingOf, LineComment, Mark};
@@ -24,7 +24,7 @@ fn plural(n: usize, word: &str) -> String {
 /// The Code review of feature `slug`: `back` the stage page's path, `to`
 /// the path with a file open (none, all folded).
 pub(super) fn page(project: &str, slug: &str, open: Option<&str>, back: &str, to: &dyn Fn(Option<&str>) -> String) -> Markup {
-    let d = match diff_of(project, slug, None, None) {
+    let d = match flow_link::ask(crate::flow::ask::DiffOf { project: project.to_owned(), slug: slug.to_owned(), repo: None, file: None }).map_err(String::from) {
         Ok(d) => d,
         Err(why) => return html! { a.back-link href=(back) { "‹ Back" } p.error { (why) } },
     };
@@ -35,7 +35,7 @@ pub(super) fn page(project: &str, slug: &str, open: Option<&str>, back: &str, to
         })
     });
     let hunks = found.and_then(|(repo, path)| {
-        let x = diff_of(project, slug, Some(repo), Some(path)).ok()?;
+        let x = flow_link::ask(crate::flow::ask::DiffOf { project: project.to_owned(), slug: slug.to_owned(), repo: Some(repo.to_owned()), file: Some(path.to_owned()) }).map_err(String::from).ok()?;
         let f = (x.repos.into_iter())
             .find(|r| r.name == repo)
             .and_then(|r| r.files.into_iter().find(|f| f.path == path))?;

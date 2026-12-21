@@ -447,22 +447,23 @@ impl TakeJob {
             epoch: record.epoch + 1,
             forced: false,
         };
-        let ask = crate::flow::Request::Lease {
+        let ask = crate::flow::ask::Lease {
             project: self.project.clone(),
             slug: self.slug.clone(),
             ask: LeaseAsk::LetGo(request),
         };
-        let answer = match peer.ask(&ask, lease::ASK_FOR) {
-            Ok(crate::flow::Reply::Leased { refused: None }) => Ok(()),
-            Ok(crate::flow::Reply::Leased { refused: Some(why) }) => Err(TakeEnd::Refused(why)),
-            Ok(other) => Err(TakeEnd::Failed(format!(
-                "gerdr on {} answered {other:?}",
-                self.from_name
-            ))),
-            Err(why) => {
+        let answer = match peer.ask(ask, lease::ASK_FOR) {
+            Ok(None) => Ok(()),
+            Ok(Some(why)) => Err(TakeEnd::Refused(why)),
+            Err(crate::flow::ask::Failed::Down(why)) => {
                 tracing::info!("{}/{}: asking to let go: {why}", self.project, self.slug);
                 Err(TakeEnd::NoAnswer)
             }
+            Err(failed) => Err(TakeEnd::Failed(format!(
+                "gerdr on {}: {}",
+                self.from_name,
+                failed.why()
+            ))),
         };
         // What was asked may have been said yes to just now: the record goes back.
         if !matches!(answer, Ok(()) | Err(TakeEnd::Refused(_))) {
@@ -1650,13 +1651,13 @@ impl Engine {
             .spawn(move || {
                 // With its flow daemon there, that one sets it aside.
                 if peer.up() {
-                    let ask = crate::flow::Request::Lease {
+                    let ask = crate::flow::ask::Lease {
                         project,
                         slug,
                         ask: LeaseAsk::LetGo(request),
                     };
-                    if let Err(why) = peer.ask(&ask, lease::ASK_FOR) {
-                        tracing::warn!("telling a machine its record lost: {why}");
+                    if let Err(failed) = peer.ask(ask, lease::ASK_FOR) {
+                        tracing::warn!("telling a machine its record lost: {}", failed.why());
                     }
                     return;
                 }

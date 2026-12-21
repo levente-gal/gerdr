@@ -72,7 +72,7 @@ impl Gerdr {
             _ => {
                 let mut panel = Panel::new(&self.repos.items);
                 if let Some(project) = self.project.clone() {
-                    match self.flow_review(review::Ask::Project { project }) {
+                    match self.flow_ask(crate::flow::ask::Review { ask: review::Ask::Project { project } }).map_err(String::from) {
                         Ok(review) => panel.diff.review = review,
                         Err(why) => {
                             tracing::warn!("reading the review: {why}");
@@ -235,7 +235,7 @@ impl Gerdr {
             panel.diff.review = review.clone();
             panel.diff.review_unread = false;
         }
-        if let Err(err) = self.flow_review(review::Ask::KeepProject { project, review }) {
+        if let Err(err) = self.flow_ask(crate::flow::ask::Review { ask: review::Ask::KeepProject { project, review } }).map_err(String::from) {
             tracing::warn!("saving the review: {err}");
             self.toast(format!("Couldn't save the review: {err}"), Level::Error);
         }
@@ -254,7 +254,7 @@ impl Gerdr {
         if !unread {
             return Some(review);
         }
-        match self.flow_review(read) {
+        match self.flow_ask(crate::flow::ask::Review { ask: read }).map_err(String::from) {
             Ok(mut kept) => {
                 for comment in review.comments {
                     if !kept.comments.contains(&comment) {

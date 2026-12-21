@@ -3,6 +3,7 @@
 use super::*;
 use crate::Gerdr;
 use crate::flow::outcome::{self, Outcome};
+use crate::flow::ask::{self, Asked, Failed};
 use calloop::timer::{TimeoutAction, Timer};
 
 /// The problems' source for what reading the shown project's GitHub state
@@ -26,21 +27,12 @@ impl Gerdr {
 
     /// Project `project`'s features, read from disk again by the daemon.
     pub(crate) fn flow_load(&mut self, project: &str) -> Result<Vec<Held>, String> {
-        let request = Request::Load {
+        let load = ask::Load {
             project: project.to_owned(),
         };
-        match self.flow.call(&request, LOAD_TIME)? {
-            Reply::Loaded {
-                features,
-                problems,
-                moved,
-            } => {
-                told(project, problems, moved);
-                Ok(features)
-            }
-            Reply::Error { why } => Err(why),
-            other => Err(unexpected(&other)),
-        }
+        let loaded = ask::ask(load, |request| self.flow.call(request, LOAD_TIME))?;
+        told(project, loaded.problems, loaded.moved);
+        Ok(loaded.features)
     }
 
     /// Hear the changes of the projects shown here.
@@ -291,16 +283,14 @@ impl Gerdr {
             if !self.projects.settings_unchanged(&project) {
                 continue;
             }
-            let request = Request::Settings {
+            let of = ask::SettingsOf {
                 project: project.clone(),
             };
-            match self.flow.call(&request, LOAD_TIME) {
-                Ok(Reply::Settings { settings, .. }) => {
-                    self.project_settings_came(&project, *settings)
-                }
-                Ok(Reply::Error { why }) => settings_unread(&project, &why),
-                Ok(_) => {}
-                Err(err) => {
+            match ask::ask(of, |request| self.flow.call(request, LOAD_TIME)) {
+                Ok(held) => self.project_settings_came(&project, held.settings),
+                Err(Failed::NotDone(why)) => settings_unread(&project, &why),
+                Err(Failed::Refused { .. }) => {}
+                Err(Failed::Down(err)) => {
                     tracing::warn!("flow: reading {project}'s settings: {err}");
                     return;
                 }
@@ -341,28 +331,22 @@ impl Gerdr {
         use crate::projects::press;
         let unsaved = |why: &str| press::unsaved(name, why);
         let base = self.settings_base(id).map_err(|why| unsaved(&why))?;
-        let request = Request::SetSettings {
+        let set = ask::SetSettings {
             project: id.to_owned(),
-            settings: Box::new(settings.clone()),
+            settings: settings.clone(),
             base: Some(base),
         };
-        match self.flow.call(&request, PUT_TIME) {
-            Ok(Reply::SettingsSaved { .. }) => {
+        match self.flow_ask_within(set, PUT_TIME) {
+            Ok(ask::SettingsSet::Saved) => {
                 self.project_settings_came(id, settings);
                 Ok(())
             }
-            Ok(Reply::Settings { settings, .. }) => {
+            Ok(ask::SettingsSet::Newer { settings }) => {
                 self.project_settings_came(id, *settings);
                 self.drop_setting_undo(id);
                 Err(press::CHANGED.into())
             }
-            Ok(Reply::Error { why }) => Err(unsaved(&why)),
-            Ok(other) => Err(unsaved(&unexpected(&other))),
-            Err(err) => {
-                tracing::warn!("flow: saving {id}'s settings: {err}");
-                self.flow_down();
-                Err(unsaved(&err))
-            }
+            Err(failed) => Err(unsaved(failed.why())),
         }
     }
 
@@ -372,23 +356,9 @@ impl Gerdr {
         if let Some(stamp) = self.projects.settings_stamp(id) {
             return Ok(stamp.to_owned());
         }
-        let request = Request::Settings {
-            project: id.to_owned(),
-        };
-        match self.flow.call(&request, LOAD_TIME) {
-            Ok(Reply::Settings {
-                settings, stamp, ..
-            }) => {
-                self.project_settings_came(id, *settings);
-                Ok(stamp)
-            }
-            Ok(Reply::Error { why }) => Err(why),
-            Ok(other) => Err(unexpected(&other)),
-            Err(err) => {
-                self.flow_down();
-                Err(err)
-            }
-        }
+        let held = self.flow_ask_within(ask::SettingsOf { project: id.to_owned() }, LOAD_TIME)?;
+        self.project_settings_came(id, held.settings);
+        Ok(held.stamp)
     }
 
     /// Send the flow daemon the settings edited by hand in the project
@@ -879,85 +849,37 @@ impl Gerdr {
         }
     }
 
-    /// Ask the flow daemon `ask` of project `project`'s home setup: whether
-    /// it took it; the user is told why not. Where it stands comes later
-    /// (`home_setup_came`).
-    pub(crate) fn flow_home_setup(
-        &mut self,
-        project: &str,
-        ask: crate::projects::home_setup::Ask,
-    ) -> bool {
-        self.flow_home_ask(project, ask).is_some()
+    /// Ask the flow daemon `asked` (ADR 0038): its answer, or why not. Not
+    /// answering, the daemon is down, and said to be.
+    pub(crate) fn flow_ask<A: Asked>(&mut self, asked: A) -> Result<A::Answer, Failed> {
+        self.flow_ask_within(asked, COMMAND_TIME)
     }
 
-    /// `flow_home_setup`, and what the daemon answers: none when it didn't
-    /// take it.
-    pub(crate) fn flow_home_ask(
-        &mut self,
-        project: &str,
-        ask: crate::projects::home_setup::Ask,
-    ) -> Option<serde_json::Value> {
-        let request = Request::HomeSetup {
-            project: project.to_owned(),
-            ask,
-        };
-        let what = format!("{project}'s home setup");
-        self.flow_done(&request, &what).ok().map(|done| done.value)
-    }
-
-    /// Ask the flow daemon `ask` of project `project`'s run commands (ADR
-    /// 0025): what it answers, none when it didn't take it; the user is
-    /// told why not.
-    pub(crate) fn flow_runs(
-        &mut self,
-        project: &str,
-        ask: crate::projects::run_commands::Ask,
-    ) -> Option<serde_json::Value> {
-        use crate::projects::run_commands::Ask;
-        let work = !matches!(
-            ask,
-            Ask::Standing | Ask::Console { .. } | Ask::Closing { .. }
-        );
-        let request = Request::RunCommands {
-            project: project.to_owned(),
-            ask,
-        };
-        let what = format!("{project}'s run commands");
-        let done = self.flow_done(&request, &what).ok()?;
-        if work {
-            self.life.runs_asked.insert(project.to_owned());
-        }
-        Some(done.value)
-    }
-
-    /// How project `project`'s run commands stand, asked of the flow
-    /// daemon: none when it didn't answer, or answered what doesn't read
-    /// (the user is told).
-    pub(crate) fn flow_standing(
-        &mut self,
-        project: &str,
-    ) -> Option<crate::projects::run_commands::RunStanding> {
-        let value = self.flow_runs(project, crate::projects::run_commands::Ask::Standing)?;
-        serde_json::from_value(value)
-            .map_err(|err| {
-                tracing::error!("flow: {project}'s run commands don't read: {err}");
-                self.show_warning("gerdr couldn't read what the flow daemon answered".into());
-            })
-            .ok()
-    }
-
-    /// Ask the flow daemon `ask` of the review files it keeps (ADR 0026):
-    /// the review asked for, else why not; a daemon down is raised as such.
-    pub(crate) fn flow_review(
-        &mut self,
-        ask: crate::git::repos::review::Ask,
-    ) -> Result<crate::git::repos::review::Review, String> {
-        let reply = self.flow.call(&Request::Review { ask }, COMMAND_TIME);
-        if reply.is_err() {
+    /// `flow_ask`, waiting `time` for the answer.
+    fn flow_ask_within<A: Asked>(&mut self, asked: A, time: Duration) -> Result<A::Answer, Failed> {
+        let answer = ask::ask(asked, |request| self.flow.call(request, time));
+        if let Err(Failed::Down(why)) = &answer {
+            tracing::warn!("flow: {why}");
             self.flow_down();
         }
-        let value = Outcome::of(reply).value()?;
-        serde_json::from_value(value).map_err(|e| e.to_string())
+        answer
+    }
+
+    /// `flow_ask`, the user told why not: refused at the level the flow
+    /// said, failed as an error. None then.
+    pub(crate) fn flow_ask_told<A: Asked>(&mut self, asked: A) -> Option<A::Answer> {
+        match self.flow_ask(asked) {
+            Ok(answer) => Some(answer),
+            Err(Failed::Down(_)) => None,
+            Err(Failed::Refused { why, level }) => {
+                self.toast_with(why, toast_level(level), None);
+                None
+            }
+            Err(Failed::NotDone(why)) => {
+                self.show_error(why);
+                None
+            }
+        }
     }
 
     /// Take record `held` from the daemon in place of the one here, unless
@@ -1134,18 +1056,12 @@ impl Gerdr {
         let projects: Vec<String> = self.view.features.all.keys().cloned().collect();
         for project in projects {
             // Only the versions: what is here was never taken, and goes on.
-            if let Ok(Reply::Loaded {
-                features,
-                problems,
-                moved,
-            }) = self.flow.call(
-                &Request::Load {
-                    project: project.clone(),
-                },
-                LOAD_TIME,
-            ) {
-                told(&project, problems, moved);
-                self.view.know_versions(features);
+            let load = ask::Load {
+                project: project.clone(),
+            };
+            if let Ok(loaded) = ask::ask(load, |request| self.flow.call(request, LOAD_TIME)) {
+                told(&project, loaded.problems, loaded.moved);
+                self.view.know_versions(loaded.features);
             }
         }
         self.flow_subscribe();

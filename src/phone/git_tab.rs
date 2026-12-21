@@ -364,9 +364,12 @@ fn refresh(c: &mut Client) {
     let fresh = c.repos.panel.is_none();
     if fresh {
         let mut panel = Panel::new(&c.repos.items);
-        match flow_link::review(review::Ask::Project {
-            project: c.project.clone(),
-        }) {
+        match flow_link::ask(crate::flow::ask::Review {
+            ask: review::Ask::Project {
+                project: c.project.clone(),
+            },
+        })
+        .map_err(String::from) {
             Ok(review) => panel.diff.review = review,
             Err(why) => {
                 tracing::warn!("web git tab: reading the review: {why}");
@@ -419,9 +422,12 @@ fn save_review(c: &mut Client) {
     };
     let mut review = panel.diff.review.clone();
     if panel.diff.review_unread {
-        match flow_link::review(review::Ask::Project {
-            project: project.clone(),
-        }) {
+        match flow_link::ask(crate::flow::ask::Review {
+            ask: review::Ask::Project {
+                project: project.clone(),
+            },
+        })
+        .map_err(String::from) {
             Ok(mut kept) => {
                 for comment in review.comments {
                     if !kept.comments.contains(&comment) {
@@ -439,7 +445,7 @@ fn save_review(c: &mut Client) {
             }
         }
     }
-    if let Err(why) = flow_link::review(review::Ask::KeepProject { project, review }) {
+    if let Err(why) = flow_link::ask(crate::flow::ask::Review { ask: review::Ask::KeepProject { project, review } }).map_err(String::from) {
         tracing::warn!("web git tab: saving the review: {why}");
         c.told = Some((format!("Couldn't save the review: {why}"), Level::Error));
     }

@@ -16,7 +16,7 @@ mod desktop;
 use crate::{
     feature::{Status, lease},
     features::{Busy, Done, Job},
-    flow::{Reply, engine::Engine},
+    flow::{ask::Failed, engine::Engine},
     machines::{
         flow_link::Peer,
         lease::{own_id_made, this_machines_name},
@@ -36,19 +36,19 @@ struct HandBackJob {
 impl HandBackJob {
     /// Ask, and wait to see that the flow daemon there took it up. `Err`: why not.
     fn go(&self) -> Result<(), String> {
-        let ask = crate::flow::Request::Lease {
+        let ask = crate::flow::ask::Lease {
             project: self.project.clone(),
             slug: self.slug.clone(),
             ask: lease::LeaseAsk::HandBack(self.request.clone()),
         };
-        match self.peer.ask(&ask, lease::ASK_FOR) {
-            Ok(Reply::Leased { refused: None }) => Ok(()),
-            Ok(Reply::Leased { refused: Some(why) }) => Err(why),
-            Ok(other) => Err(format!("gerdr on {} answered {other:?}", self.name)),
-            Err(why) => Err(format!(
+        match self.peer.ask(ask, lease::ASK_FOR) {
+            Ok(None) => Ok(()),
+            Ok(Some(why)) => Err(why),
+            Err(Failed::Down(why)) => Err(format!(
                 "gerdr on {} can't be reached ({why}): the feature stays here",
                 self.name
             )),
+            Err(failed) => Err(format!("gerdr on {}: {}", self.name, failed.why())),
         }
     }
 }

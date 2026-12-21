@@ -12,7 +12,10 @@ use std::{
 
 use calloop::channel;
 
-use super::{Act, Display, Held, PROTOCOL, Reply, Request};
+use super::{
+    Act, Display, Held, PROTOCOL, Reply, Request,
+    ask::{self, Asked, Failed},
+};
 use crate::{
     projects::keeper::Kept,
     sys::ipc::Stream,
@@ -134,6 +137,13 @@ impl Conn {
         }
     }
 
+    /// Ask `asked`, waiting `time` (ADR 0038): its answer, or why not.
+    pub(crate) fn ask<A: Asked>(&mut self, asked: A, time: Duration) -> Result<A::Answer, Failed> {
+        super::ask::ask(asked, |request| {
+            self.call(request, time).map_err(|e| e.to_string())
+        })
+    }
+
     pub(crate) fn call(&mut self, request: &Request, time: Duration) -> std::io::Result<Reply> {
         let line = serde_json::to_string(request).map_err(std::io::Error::other)?;
         self.write.set_write_timeout(Some(time))?;
@@ -204,60 +214,54 @@ pub enum Push {
     Lost(u64),
 }
 
-/// Have the daemon save or remove a project's file, as `request` asks: what
-/// it answered, or why it couldn't be asked. On a connection of its own, as
-/// what holds the projects (`projects::Store`) has no `Client`.
-pub(crate) fn keep(request: &Request) -> Result<Result<Kept, String>, String> {
+/// Have the daemon save or remove a project's file, as `asked` asks: what
+/// it answered, or why not. On a connection of its own, as what holds the
+/// projects (`projects::Store`) has no `Client`.
+pub(crate) fn keep<A: Asked<Answer = Kept>>(asked: A) -> Result<Kept, Failed> {
     static CONN: Mutex<Option<Conn>> = Mutex::new(None);
     let mut held = CONN.lock().unwrap_or_else(PoisonError::into_inner);
-    // A daemon started again since ended that one: then on a new one.
-    let first = held.take().and_then(|mut conn| {
-        let reply = conn.call(request, PUT_TIME);
-        let gone = (reply.as_ref()).is_err_and(|err| {
-            use std::io::ErrorKind::{TimedOut, WouldBlock};
-            !matches!(err.kind(), TimedOut | WouldBlock)
-        });
-        (!gone).then_some((conn, reply))
-    });
-    let (conn, reply) = match first {
-        Some(asked) => asked,
-        None => {
-            let (mut conn, ours) = Conn::open(None).map_err(|e| e.to_string())?;
-            ours?;
+    super::ask::ask(asked, |request| {
+        // A daemon started again since ended that one: then on a new one.
+        let first = held.take().and_then(|mut conn| {
             let reply = conn.call(request, PUT_TIME);
-            (conn, reply)
-        }
-    };
-    let reply = reply.map_err(|e| e.to_string())?;
-    *held = Some(conn);
-    match reply {
-        Reply::Kept { kept } => Ok(Ok(kept)),
-        Reply::Error { why } => Ok(Err(why)),
-        other => Ok(Err(unexpected(&other))),
-    }
+            let gone = (reply.as_ref()).is_err_and(|err| {
+                use std::io::ErrorKind::{TimedOut, WouldBlock};
+                !matches!(err.kind(), TimedOut | WouldBlock)
+            });
+            (!gone).then_some((conn, reply))
+        });
+        let (conn, reply) = match first {
+            Some(asked) => asked,
+            None => {
+                let (mut conn, ours) = Conn::open(None).map_err(|e| e.to_string())?;
+                ours?;
+                let reply = conn.call(request, PUT_TIME);
+                (conn, reply)
+            }
+        };
+        let reply = reply.map_err(|e| e.to_string())?;
+        *held = Some(conn);
+        Ok(reply)
+    })
 }
 
 /// Have the daemon stop project `project`'s run commands, and wait up to
 /// `wait` for them to end: on a connection of its own, for a thread that
 /// stops the project. Why not, if it couldn't be asked.
 pub(crate) fn stop_runs(project: &str, wait: Duration) -> Result<(), String> {
-    use crate::projects::run_commands::{Ask, CommandState, RunStanding};
+    use crate::projects::run_commands::{Ask, CommandState};
     let (mut conn, ours) = Conn::open(None).map_err(|e| e.to_string())?;
     ours?;
-    let mut ask = |ask| {
-        let request = Request::RunCommands {
-            project: project.to_owned(),
-            ask,
-        };
-        let reply = conn.call(&request, COMMAND_TIME).map_err(|e| e.to_string());
-        super::outcome::Outcome::of(reply).value()
+    let stop = ask::RunCommands {
+        project: project.to_owned(),
+        ask: Ask::Stop { only: None },
     };
-    ask(Ask::Stop { only: None })?;
+    conn.ask(stop, COMMAND_TIME)?;
     let deadline = std::time::Instant::now() + wait;
     while std::time::Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(200));
-        let standing: RunStanding =
-            serde_json::from_value(ask(Ask::Standing)?).map_err(|e| e.to_string())?;
+        let project = project.to_owned();
+        let standing = conn.ask(ask::RunStanding { project }, COMMAND_TIME)?;
         if !standing.commands.iter().any(CommandState::up) && standing.doing.is_none() {
             return Ok(());
         }
@@ -339,13 +343,6 @@ impl Client {
         }
         self.sub_gen += 1;
     }
-}
-
-/// What the user is told of an answer that isn't one of the request's;
-/// the answer itself goes to the log.
-fn unexpected(reply: &Reply) -> String {
-    tracing::warn!("flow: unexpected answer: {reply:?}");
-    "the flow daemon answered something unexpected".into()
 }
 
 fn toast_level(level: super::Level) -> Level {

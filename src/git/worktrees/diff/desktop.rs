@@ -97,7 +97,7 @@ impl crate::Gerdr {
             path: root.clone(),
             branch: branch.clone(),
         };
-        let (review, unread) = match self.flow_review(read) {
+        let (review, unread) = match self.flow_ask(crate::flow::ask::Review { ask: read }).map_err(String::from) {
             Ok(review) => (review, false),
             Err(why) => {
                 tracing::warn!("reading the worktree's review: {why}");
@@ -187,7 +187,7 @@ impl crate::Gerdr {
             branch,
             review,
         };
-        if let Err(err) = self.flow_review(keep) {
+        if let Err(err) = self.flow_ask(crate::flow::ask::Review { ask: keep }).map_err(String::from) {
             tracing::warn!("saving the worktree's review: {err}");
             self.toast(
                 format!("Couldn't save the review: {err}"),

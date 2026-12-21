@@ -28,8 +28,13 @@ use std::{
 };
 
 use crate::{
-    flow::{Act, ClientKind, Reply, Request, client::Conn, outcome::Outcome, view::View},
-    projects::{home_setup::Ask, keeper::Kept, settings::ProjectSettings},
+    flow::{
+        Act, ClientKind, Reply, Request,
+        ask::{Asked, Failed},
+        client::Conn,
+        outcome::Outcome,
+        view::View,
+    },
     sys::ipc::Stream,
 };
 
@@ -42,36 +47,40 @@ const COMMAND_TIME: Duration = Duration::from_secs(25);
 /// How long the hello and the subscription wait.
 const HELLO_TIME: Duration = Duration::from_secs(2);
 
-/// Whether the web server may send `request` to the flow daemon. `Quit`,
-/// `Lease`, `View`, `Facts` and `RetryMachine` are a desktop's or another
-/// daemon's (ADR 0018).
+/// Whether the web server may send `request` to the flow daemon: what each
+/// kind asked says of itself (`Asked::FROM_WEB`). `Quit`, `Lease`, `View`,
+/// `Facts` and `RetryMachine` are a desktop's or another daemon's (ADR 0018).
 pub(crate) fn forwarded(request: &Request) -> bool {
-    matches!(
-        request,
+    use crate::flow::ask::{self, Asked};
+    match request {
+        // Said, not asked: the link's own, or a page's.
         Request::Hello { .. }
-            | Request::Load { .. }
-            | Request::Subscribe { .. }
-            | Request::Command { .. }
-            | Request::DiffOf { .. }
-            | Request::Chat { .. }
-            | Request::Settings { .. }
-            | Request::SetSettings { .. }
-            | Request::SaveProject { .. }
-            | Request::ForgetProject { .. }
-            | Request::RunCommands { .. }
-            | Request::LiveHooks { .. }
-            | Request::Review { .. }
-            | Request::Showing { .. }
-            | Request::RefreshGithub { .. }
-            | Request::HomeSetup {
-                ask: Ask::Look { .. }
-                    | Ask::Start { .. }
-                    | Ask::Continue { .. }
-                    | Ask::Copy { .. }
-                    | Ask::Dismiss,
-                ..
-            }
-    )
+        | Request::Subscribe { .. }
+        | Request::Showing { .. }
+        | Request::RefreshGithub { .. }
+        | Request::Command { .. } => true,
+        Request::Load { .. } => ask::Load::FROM_WEB,
+        Request::DiffOf { .. } => ask::DiffOf::FROM_WEB,
+        Request::Chat { .. } => ask::ChatOf::FROM_WEB,
+        Request::View { .. } => ask::View::FROM_WEB,
+        Request::Lease { .. } => ask::Lease::FROM_WEB,
+        Request::Settings { .. } => ask::SettingsOf::FROM_WEB,
+        Request::SetSettings { .. } => ask::SetSettings::FROM_WEB,
+        Request::HomeSetup { ask: what, .. } => {
+            ask::HomeSetup::FROM_WEB && ask::HomeSetup::from_web(what)
+        }
+        Request::HomeDraft { .. } => ask::HomeDraft::FROM_WEB,
+        Request::RunCommands { .. } => ask::RunCommands::FROM_WEB,
+        Request::RunStanding { .. } => ask::RunStanding::FROM_WEB,
+        Request::RunConsole { .. } => ask::RunConsole::FROM_WEB,
+        Request::SaveProject { .. } => ask::SaveProject::FROM_WEB,
+        Request::ForgetProject { .. } => ask::ForgetProject::FROM_WEB,
+        Request::LiveHooks { .. } => ask::LiveHooks::FROM_WEB,
+        Request::Review { .. } => ask::Review::FROM_WEB,
+        Request::Facts { .. } | Request::RetryMachine { .. } | Request::Git { .. } | Request::Quit => {
+            false
+        }
+    }
 }
 
 /// A connection to the daemon that sends only what may be forwarded.
@@ -342,13 +351,13 @@ fn connect() -> Result<Link, String> {
         .map(|p| p.id)
         .collect();
     for project in &projects {
-        let load = Request::Load {
+        let load = crate::flow::ask::Load {
             project: project.clone(),
         };
-        match conn.call(&load, LOAD_TIME)? {
-            Reply::Loaded { features, .. } => view.take_loaded(project, features),
-            Reply::Error { why } => tracing::warn!("web: reading {project}: {why}"),
-            other => tracing::warn!("web: reading {project} answered {other:?}"),
+        match crate::flow::ask::ask(load, |request| conn.call(request, LOAD_TIME)) {
+            Ok(loaded) => view.take_loaded(project, loaded.features),
+            Err(Failed::Down(why)) => return Err(why),
+            Err(failed) => tracing::warn!("web: reading {project}: {}", failed.why()),
         }
     }
     let view = Arc::new(Mutex::new(view));
@@ -520,84 +529,26 @@ pub(crate) fn command(project: &str, slug: &str, act: Act) -> Outcome {
     outcome
 }
 
-/// Feature `slug`'s diff as the flow daemon reads it now
-/// (`Request::DiffOf`): of `repo`'s `file`, its hunks too.
-pub(crate) fn diff_of(
-    project: &str,
-    slug: &str,
-    repo: Option<&str>,
-    file: Option<&str>,
-) -> Result<crate::features::stages::code_review_flow::DiffPage, String> {
-    let link = link()?;
-    let request = Request::DiffOf {
-        project: project.to_owned(),
-        slug: slug.to_owned(),
-        repo: repo.map(str::to_owned),
-        file: file.map(str::to_owned),
+/// Ask the flow daemon `asked` (ADR 0038): its answer, or why not. A
+/// daemon that didn't answer is linked again for the next.
+pub(crate) fn ask<A: Asked>(asked: A) -> Result<A::Answer, Failed> {
+    ask_within(asked, COMMAND_TIME)
+}
+
+/// `ask`, waiting `time` for the answer.
+fn ask_within<A: Asked>(asked: A, time: Duration) -> Result<A::Answer, Failed> {
+    let link = link().map_err(Failed::Down)?;
+    let conn = |request: &Request| {
+        (link.conn.lock().unwrap_or_else(PoisonError::into_inner)).call(request, time)
     };
-    let reply =
-        (link.conn.lock().unwrap_or_else(PoisonError::into_inner)).call(&request, COMMAND_TIME);
-    match reply {
-        Ok(Reply::Diff { diff }) => Ok(*diff),
-        Ok(Reply::Error { why }) => Err(why),
-        Ok(other) => Err(format!("The flow daemon answered {other:?}")),
-        Err(why) => {
+    crate::flow::ask::ask(asked, conn).map_err(|failed| match failed {
+        Failed::Down(why) => {
+            // The next request links again.
             link.lost.store(true, Ordering::Relaxed);
-            Err(format!("The flow daemon didn't answer: {why}"))
+            Failed::Down(format!("The flow daemon didn't answer: {why}"))
         }
-    }
-}
-
-/// Project `project`'s settings as the flow daemon holds them, and their
-/// stamp (`Request::Settings`).
-pub(crate) fn settings(project: &str) -> Result<(ProjectSettings, String), String> {
-    let project = project.to_owned();
-    match asked(Request::Settings { project })? {
-        Reply::Settings {
-            settings, stamp, ..
-        } => Ok((*settings, stamp)),
-        Reply::Error { why } => Err(why),
-        other => Err(format!("The flow daemon answered {other:?}")),
-    }
-}
-
-/// Make project `project`'s settings `settings`, changed from those of
-/// stamp `base` (`Request::SetSettings`).
-pub(crate) fn set_settings(
-    project: &str,
-    settings: ProjectSettings,
-    base: String,
-) -> Result<(), String> {
-    let request = Request::SetSettings {
-        project: project.to_owned(),
-        settings: Box::new(settings),
-        base: Some(base),
-    };
-    match asked(request)? {
-        Reply::SettingsSaved { .. } => Ok(()),
-        Reply::Settings { .. } => Err(crate::projects::press::CHANGED.into()),
-        Reply::Error { why } => Err(why),
-        other => Err(format!("The flow daemon answered {other:?}")),
-    }
-}
-
-fn asked(request: Request) -> Result<Reply, String> {
-    let link = link()?;
-    let reply =
-        (link.conn.lock().unwrap_or_else(PoisonError::into_inner)).call(&request, COMMAND_TIME);
-    reply.map_err(|why| {
-        link.lost.store(true, Ordering::Relaxed);
-        format!("The flow daemon didn't answer: {why}")
+        failed => failed,
     })
-}
-
-/// Save or forget a project, as `request` asks.
-pub(crate) fn keep_project(request: Request) -> Result<Kept, String> {
-    match asked(request)? {
-        Reply::Kept { kept } => Ok(kept),
-        Reply::Error { why } => Err(why),
-        other => Err(format!("The flow daemon answered {other:?}")),
-    }
 }
 
 /// How long a piece of git work may take: a push or a pull over a slow
@@ -631,59 +582,6 @@ pub(crate) fn git(work: crate::git::work::Work) -> Result<crate::git::repos::Rep
     }
 }
 
-/// Do `ask` of the review comments the flow daemon keeps (ADR 0026): the
-/// review as it is now, or why not.
-pub(crate) fn review(ask: crate::git::repos::review::Ask) -> Result<crate::git::repos::review::Review, String> {
-    let value = Outcome::of(asked(Request::Review { ask })).value()?;
-    serde_json::from_value(value).map_err(|e| e.to_string())
-}
-
-/// Do `ask` of project `project`'s run commands: what it answers.
-pub(crate) fn run_commands(
-    project: &str,
-    ask: crate::projects::run_commands::Ask,
-) -> Result<serde_json::Value, String> {
-    let project = project.to_owned();
-    Outcome::of(asked(Request::RunCommands { project, ask })).value()
-}
-
-/// How project `project`'s run commands stand, or why that isn't known.
-pub(crate) fn run_standing(
-    project: &str,
-) -> Result<crate::projects::run_commands::RunStanding, String> {
-    let value = run_commands(project, crate::projects::run_commands::Ask::Standing)?;
-    serde_json::from_value(value).map_err(|e| e.to_string())
-}
-
-/// Command `only` of project `project` with the end of its console's
-/// output, or why that isn't known.
-pub(crate) fn run_console(
-    project: &str,
-    only: String,
-) -> Result<crate::projects::run_commands::RunConsole, String> {
-    let value = run_commands(
-        project,
-        crate::projects::run_commands::Ask::Console { only },
-    )?;
-    serde_json::from_value(value).map_err(|e| e.to_string())
-}
-
-/// Ask `ask` of gerdr's live hooks: how they stand after it, or why not.
-pub(crate) fn live_hooks(
-    ask: crate::agents::integrations::live_hooks::Ask,
-) -> Result<serde_json::Value, String> {
-    Outcome::of(asked(Request::LiveHooks { ask })).value()
-}
-
-/// Ask `ask` of project `project`'s home setup: done, or why not.
-pub(crate) fn home_setup(project: &str, ask: Ask) -> Result<(), String> {
-    let request = Request::HomeSetup {
-        project: project.to_owned(),
-        ask,
-    };
-    Outcome::of(asked(request)).value().map(drop)
-}
-
 /// What an agent pane says for its chat (`chat_of`), as the flow daemon's
 /// `chat_of` and a desktop's `web_chats` put it.
 #[derive(Debug, Default, serde::Deserialize)]
@@ -704,26 +602,14 @@ pub(crate) struct PaneChat {
 }
 
 /// What agent pane `pane` of `project` says for its chat, as the flow
-/// daemon holds it, or the desktop running the project's flow
-/// (`Request::Chat`).
+/// daemon holds it, or the desktop running the project's flow: asked
+/// briefly, as a page waits for it.
 pub(crate) fn chat_of(project: &str, pane: &str) -> Result<PaneChat, String> {
-    let link = link()?;
-    let request = Request::Chat {
+    let chat = crate::flow::ask::ChatOf {
         project: project.to_owned(),
         pane: pane.to_owned(),
     };
-    let reply =
-        (link.conn.lock().unwrap_or_else(PoisonError::into_inner)).call(&request, HELLO_TIME);
-    match reply {
-        Ok(Reply::Chat { chat }) => {
-            serde_json::from_value(chat).map_err(|why| format!("The flow daemon's chat: {why}"))
-        }
-        Ok(other) => Err(format!("The flow daemon answered {other:?}")),
-        Err(why) => {
-            link.lost.store(true, Ordering::Relaxed);
-            Err(format!("The flow daemon didn't answer: {why}"))
-        }
-    }
+    Ok(ask_within(chat, HELLO_TIME)?)
 }
 
 #[cfg(test)]
@@ -782,13 +668,20 @@ mod tests {
             Request::Quit,
             Request::HomeSetup {
                 project: "p".into(),
-                ask: Ask::Standing,
+                ask: crate::projects::home_setup::Ask::Standing,
             },
-            Request::HomeSetup {
+            Request::HomeDraft {
                 project: "p".into(),
-                ask: Ask::Draft {
-                    agent: "claude".into(),
-                },
+                agent: "claude".into(),
+            },
+            Request::Lease {
+                project: "p".into(),
+                slug: "s".into(),
+                ask: crate::feature::lease::LeaseAsk::HandBack(crate::feature::lease::HandBack {
+                    machine: "m".into(),
+                    name: "m".into(),
+                    epoch: 1,
+                }),
             },
             Request::RetryMachine { name: "m".into() },
             Request::View {

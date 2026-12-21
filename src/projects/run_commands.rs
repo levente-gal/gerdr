@@ -62,12 +62,6 @@ const CONSOLE_LINES: usize = 1000;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Ask {
-    /// How they stand.
-    Standing,
-    /// How command `only` stands, with the end of its console's output.
-    Console {
-        only: String,
-    },
     /// With the start commands first when none runs yet (`hook`): a
     /// window runs those itself, so it asks without.
     Start {
@@ -448,35 +442,52 @@ fn tab_name(run: &Listed, several: bool) -> String {
     }
 }
 
+/// What the daemon answers of run commands: `done`'s value, or refused
+/// and why.
+fn answered(done: Result<Value, String>) -> Reply {
+    match done {
+        Ok(value) => Reply::Done {
+            value,
+            said: Vec::new(),
+            changed: Vec::new(),
+        },
+        Err(why) => Reply::Refused {
+            why,
+            level: Level::Warning,
+        },
+    }
+}
+
+fn to_value(answer: &impl Serialize) -> Result<Value, String> {
+    serde_json::to_value(answer).map_err(|e| e.to_string())
+}
+
 impl Daemon {
     /// Do `ask` of project `project`'s run commands, or say why not.
     pub(crate) fn run_commands(&mut self, project: &str, ask: Ask) -> Reply {
         let done = match ask {
-            Ask::Standing => (self.runs_standing(project))
-                .and_then(|s| serde_json::to_value(s).map_err(|e| e.to_string())),
-            Ask::Console { only } => (self.runs_console(project, &only))
-                .and_then(|c| serde_json::to_value(c).map_err(|e| e.to_string())),
             Ask::Closing { pane } => {
                 self.runs_closing(project, &pane);
-                Ok(Value::Null)
+                Ok(())
             }
             Ask::Moved { from, to } => {
                 self.runs_moved(project, &from, &to);
-                Ok(Value::Null)
+                Ok(())
             }
-            ask => self.runs_ask(project, ask).map(|()| Value::Null),
+            ask => self.runs_ask(project, ask),
         };
-        match done {
-            Ok(value) => Reply::Done {
-                value,
-                said: Vec::new(),
-                changed: Vec::new(),
-            },
-            Err(why) => Reply::Refused {
-                why,
-                level: Level::Warning,
-            },
-        }
+        answered(done.map(|()| Value::Null))
+    }
+
+    /// How project `project`'s run commands stand, or why that isn't known.
+    pub(crate) fn run_standing(&mut self, project: &str) -> Reply {
+        answered((self.runs_standing(project)).and_then(|s| to_value(&s)))
+    }
+
+    /// How command `only` of project `project` stands, with the end of its
+    /// console's output, or why that isn't known.
+    pub(crate) fn run_console(&mut self, project: &str, only: &str) -> Reply {
+        answered((self.runs_console(project, only)).and_then(|c| to_value(&c)))
     }
 
     /// Project `project` as last read, with its settings file as it is
@@ -683,9 +694,7 @@ impl Daemon {
             Ask::Start { only, .. } | Ask::Stop { only } => only.iter().collect(),
             Ask::Restart { only } => vec![only],
             Ask::Restarts { only } => only.iter().collect(),
-            Ask::Standing
-            | Ask::Console { .. }
-            | Ask::StopProject
+            Ask::StopProject
             | Ask::Closing { .. }
             | Ask::Moved { .. } => Vec::new(),
         };
@@ -702,8 +711,6 @@ impl Daemon {
             Ask::Restart { .. } | Ask::Restarts { .. } => "Restarting…",
             Ask::StopProject => "Stopping the project…",
             Ask::Stop { .. }
-            | Ask::Standing
-            | Ask::Console { .. }
             | Ask::Closing { .. }
             | Ask::Moved { .. } => "Stopping…",
         };
@@ -716,10 +723,7 @@ impl Daemon {
                     Ask::Restart { only } => worker.restart(&[only]),
                     Ask::Restarts { only } => worker.restart(&only),
                     Ask::StopProject => worker.stop_project(),
-                    Ask::Standing
-                    | Ask::Console { .. }
-                    | Ask::Closing { .. }
-                    | Ask::Moved { .. } => Ok(()),
+                    Ask::Closing { .. } | Ask::Moved { .. } => Ok(()),
                 };
                 worker.with(|daemon| {
                     let project = &worker.project;

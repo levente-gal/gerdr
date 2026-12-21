@@ -649,7 +649,7 @@ impl Gerdr {
         // Their review comments go with them.
         if !paths.is_empty()
             && let Err(err) =
-                self.flow_review(crate::git::repos::review::Ask::ForgetWorktrees { paths })
+                self.flow_ask(crate::flow::ask::Review { ask: crate::git::repos::review::Ask::ForgetWorktrees { paths } }).map_err(String::from)
         {
             tracing::warn!("dropping the worktrees' reviews: {err}");
             self.toast(format!("Couldn't save the review: {err}"), Level::Error);

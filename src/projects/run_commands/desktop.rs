@@ -16,7 +16,23 @@ impl Gerdr {
     pub(crate) fn runs_look(&mut self) {
         let id = (self.project.clone())
             .filter(|id| (self.projects.project(id)).is_some_and(|p| !p.workflow.run.is_empty()));
-        self.life.runs = id.and_then(|id| Some((id.clone(), self.flow_standing(&id)?)));
+        self.life.runs = id.and_then(|id| Some((id.clone(), self.flow_ask_told(crate::flow::ask::RunStanding { project: id.to_owned() })?)));
+    }
+
+    /// Ask the daemon `ask` of project `project`'s run commands: whether it
+    /// took it; the user is told why not. What a window asked it to start
+    /// or stop is told once done (`runs_came`).
+    pub(crate) fn runs_do(&mut self, project: &str, ask: Ask) -> bool {
+        let work = !matches!(ask, Ask::Closing { .. });
+        let asked = crate::flow::ask::RunCommands {
+            project: project.to_owned(),
+            ask,
+        };
+        let took = self.flow_ask_told(asked).is_some();
+        if took && work {
+            self.life.runs_asked.insert(project.to_owned());
+        }
+        took
     }
 
     /// Whether workspace `w` is the "Run" workspace the daemon's consoles
@@ -43,7 +59,7 @@ impl Gerdr {
                 super::bound_id(p, ws, record)
             })
         });
-        let all = self.flow_standing(&project)?.commands;
+        let all = self.flow_ask_told(crate::flow::ask::RunStanding { project: project.to_owned() })?.commands;
         let booked = (all.iter().find(|c| c.pane.as_deref() == Some(pane))).map(|c| c.id.clone());
         let id = booked.or(recorded)?;
         let runs = (all.iter()).any(|c| c.id == id && c.pane.as_deref() == Some(pane) && c.up());
@@ -65,7 +81,7 @@ impl Gerdr {
         let Some(project) = self.runs_project() else {
             return Vec::new();
         };
-        let all = self.flow_standing(&project).map(|s| s.commands);
+        let all = self.flow_ask_told(crate::flow::ask::RunStanding { project: project.to_owned() }).map(|s| s.commands);
         (all.into_iter().flatten()).filter_map(|c| c.pane).collect()
     }
 
@@ -81,7 +97,7 @@ impl Gerdr {
         }
         match restart {
             true => _ = self.run_restart_as(&project, vec![id], None),
-            false => _ = self.flow_runs(&project, Ask::Stop { only: Some(id) }),
+            false => _ = self.runs_do(&project, Ask::Stop { only: Some(id) }),
         }
         true
     }
@@ -91,7 +107,7 @@ impl Gerdr {
     pub(crate) fn run_console_closing(&mut self, pane: &str) {
         if let Some(project) = self.runs_project() {
             let pane = pane.to_owned();
-            self.flow_runs(&project, Ask::Closing { pane });
+            self.runs_do(&project, Ask::Closing { pane });
         }
     }
 
@@ -102,7 +118,7 @@ impl Gerdr {
             && let Some(project) = self.runs_project()
         {
             let (from, to) = (from.to_owned(), to.to_owned());
-            self.flow_runs(&project, Ask::Moved { from, to });
+            self.runs_do(&project, Ask::Moved { from, to });
         }
     }
 
@@ -183,7 +199,7 @@ impl Gerdr {
         else {
             return;
         };
-        self.flow_runs(project, Ask::Start { only, hook: false });
+        self.runs_do(project, Ask::Start { only, hook: false });
     }
 
     /// Ask the daemon to restart project `project`'s run commands `only`;
@@ -204,7 +220,7 @@ impl Gerdr {
         let Some(ProjectAct::Restart(only)) = self.carry_press(project, press, act) else {
             return false;
         };
-        self.flow_runs(project, Ask::Restarts { only });
+        self.runs_do(project, Ask::Restarts { only });
         true
     }
 
@@ -215,7 +231,7 @@ impl Gerdr {
         project: &str,
         then: impl FnOnce(&mut Gerdr) + 'static,
     ) {
-        if self.flow_runs(project, Ask::Stop { only: None }).is_none() {
+        if !self.runs_do(project, Ask::Stop { only: None }) {
             return;
         }
         let deadline = Instant::now() + PROJECT_STOP_WAIT;
@@ -224,7 +240,7 @@ impl Gerdr {
         let mut then = Some(then);
         let timer = Timer::from_duration(POLL);
         let inserted = self.loop_handle.insert_source(timer, move |_, _, gerdr| {
-            let standing = gerdr.flow_standing(&project);
+            let standing = gerdr.flow_ask_told(crate::flow::ask::RunStanding { project: project.to_owned() });
             let up = (standing.as_ref())
                 .is_some_and(|s| s.doing.is_some() || s.commands.iter().any(CommandState::up));
             if up && Instant::now() < deadline {

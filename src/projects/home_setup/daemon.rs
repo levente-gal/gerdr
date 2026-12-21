@@ -106,24 +106,32 @@ fn kept(path: &Path) -> Standing {
     ended
 }
 
+/// What the daemon answers of a home setup: `done`'s value, or refused and
+/// why.
+fn answered(done: Result<serde_json::Value, String>) -> Reply {
+    match done {
+        Ok(value) => Reply::Done {
+            value,
+            said: Vec::new(),
+            changed: Vec::new(),
+        },
+        Err(why) => Reply::Refused {
+            why,
+            level: Level::Warning,
+        },
+    }
+}
+
 impl Daemon {
     /// Do `ask` for project `project`'s home setup.
     pub(crate) fn home_setup(&mut self, project: &str, ask: Ask) -> Reply {
-        let answer = match ask {
-            Ask::Draft { agent } => self.home_draft(project, &agent).map(Into::into),
-            ask => (self.home_ask(project, ask)).map(|()| serde_json::Value::Null),
-        };
-        match answer {
-            Ok(value) => Reply::Done {
-                value,
-                said: Vec::new(),
-                changed: Vec::new(),
-            },
-            Err(why) => Reply::Refused {
-                why,
-                level: Level::Warning,
-            },
-        }
+        answered((self.home_ask(project, ask)).map(|()| serde_json::Value::Null))
+    }
+
+    /// Start the agent CLI `agent` drafting project `project`'s home files,
+    /// as `Request::HomeDraft` asks: its pane.
+    pub(crate) fn draft_home(&mut self, project: &str, agent: &str) -> Reply {
+        answered(self.home_draft(project, agent).map(Into::into))
     }
 
     /// Start the agent CLI `command` in project `project`'s home, set up, to
@@ -171,7 +179,7 @@ impl Daemon {
         }
         match ask {
             // Answered by `home_setup`.
-            Ask::Standing | Ask::Draft { .. } => {}
+            Ask::Standing => {}
             Ask::Look {
                 name,
                 folder,
@@ -1047,8 +1055,7 @@ esac
             })
             .into();
         let draft = |held: &mut Daemon, agent: &str| {
-            let agent = agent.to_owned();
-            held.home_setup("shop", Ask::Draft { agent })
+            held.draft_home("shop", agent)
         };
         let refused = |reply| matches!(reply, Reply::Refused { .. });
         assert!(refused(draft(&mut held, "codex")), "nothing is set up");

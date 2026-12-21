@@ -57,10 +57,6 @@ pub enum Ask {
     /// (`Standing::Done` with the offer, none found nor left standing).
     /// Nothing is done while the project has a standing.
     CopyOffer { home: PathBuf },
-    /// Start an agent drafting the home's `AGENTS.md` and shared file, for
-    /// the user to commit: answered at once, with its pane. `agent` is the
-    /// command of one installed. Taken once the setup is done.
-    Draft { agent: String },
     /// The user is done with it: drop its standing. Refused while at work.
     Dismiss,
 }

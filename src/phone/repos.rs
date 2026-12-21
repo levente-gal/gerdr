@@ -281,7 +281,7 @@ fn failed(failed: Failed) -> String {
 /// The run commands of repository `name` running now: started before a
 /// switch or pull, they still run what was there.
 fn running_in(id: &str, name: &str) -> Vec<Value> {
-    let Ok(standing) = flow_link::run_standing(id) else {
+    let Ok(standing) = flow_link::ask(crate::flow::ask::RunStanding { project: id.to_owned() }) else {
         return Vec::new();
     };
     (standing.commands.into_iter())

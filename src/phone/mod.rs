@@ -18,7 +18,7 @@ pub(crate) mod clone;
 pub(crate) mod control;
 pub(crate) mod devices;
 mod feature_tab;
-mod flow_link;
+pub(crate) mod flow_link;
 #[cfg(test)]
 mod golden_tab;
 mod home;
@@ -562,8 +562,9 @@ fn hooks(what: &str) -> Reply {
         "decline" => (Ask::Decline, "gerdr adds no hooks"),
         _ => return Reply::error(400, "Bad request"),
     };
-    match flow_link::live_hooks(ask) {
-        Ok(mut look) => {
+    match flow_link::ask(crate::flow::ask::LiveHooks { ask }).map_err(String::from) {
+        Ok(look) => {
+            let mut look = json!(look);
             if !done.is_empty() {
                 look["said"] = json!([{ "text": done, "level": "success" }]);
             }
@@ -1336,7 +1337,7 @@ fn code_review_refusal(project: &str, slug: &str, act: &crate::flow::Act) -> Opt
     if *stage != Stage::CodeReview {
         return None;
     }
-    match flow_link::diff_of(project, slug, None, None) {
+    match flow_link::ask(crate::flow::ask::DiffOf { project: project.to_owned(), slug: slug.to_owned(), repo: None, file: None }).map_err(String::from) {
         Ok(diff) => diff.refusal,
         Err(why) => Some(why),
     }
@@ -2185,7 +2186,7 @@ fn code_counts(
     if !at(asked) && !(asked.is_none() && at(now.ok().flatten())) {
         return None;
     }
-    let diff = flow_link::diff_of(project, slug, None, None)
+    let diff = flow_link::ask(crate::flow::ask::DiffOf { project: project.to_owned(), slug: slug.to_owned(), repo: None, file: None }).map_err(String::from)
         .inspect_err(|why| tracing::warn!("web: {project}/{slug}: Code review's figures: {why}"))
         .ok()?;
     Some(diff.counts)

@@ -11,7 +11,6 @@ use serde_json::{Value, json};
 
 use super::{Reply, flow_link, manage, refused};
 use crate::{
-    flow::Request,
     home_dir,
     projects::{
         self, Store,
@@ -72,7 +71,7 @@ pub(super) fn look(name: &str, folder: &str, repos: &str) -> Reply {
         folder,
         repos: Some(plans),
     };
-    match flow_link::home_setup(&id, ask) {
+    match flow_link::ask(crate::flow::ask::HomeSetup { project: id.clone(), ask }).map_err(String::from) {
         Ok(()) => Reply::json(&json!({ "id": id, "said": [] })),
         Err(why) => refused(why),
     }
@@ -238,18 +237,19 @@ pub(super) fn start(id: &str, edits: Edits) -> Reply {
             changed: Vec::new(),
             seen: None,
         };
-        match flow_link::keep_project(Request::SaveProject { save }) {
+        match flow_link::ask(crate::flow::ask::SaveProject { save }).map_err(String::from) {
             Ok(Kept::Saved) => {}
             Ok(Kept::Edited) => return refused("The project's file changed: look again".into()),
             Err(why) => return refused(format!("Couldn't add {}: {why}", plan.name)),
         }
     }
-    match flow_link::home_setup(
-        id,
-        Ask::Start {
+    match flow_link::ask(crate::flow::ask::HomeSetup {
+        project: id.to_owned(),
+        ask: Ask::Start {
             plan: Box::new(plan),
         },
-    ) {
+    })
+    .map_err(String::from) {
         Ok(()) => Reply::json(&json!({ "said": [] })),
         Err(why) => refused(why),
     }
@@ -277,7 +277,7 @@ pub(super) fn act(id: &str, what: &str, url: &str, ticked: &[bool]) -> Reply {
         "finish" => return finish(id),
         _ => return Reply::error(400, "Bad request"),
     };
-    match flow_link::home_setup(id, ask) {
+    match flow_link::ask(crate::flow::ask::HomeSetup { project: id.to_owned(), ask }).map_err(String::from) {
         Ok(()) => Reply::json(&json!({ "said": [] })),
         Err(why) => refused(why),
     }
@@ -317,12 +317,12 @@ fn finish(id: &str) -> Reply {
         changed: vec!["workspaces".into()],
         seen: Some(seen),
     };
-    match flow_link::keep_project(Request::SaveProject { save }) {
+    match flow_link::ask(crate::flow::ask::SaveProject { save }).map_err(String::from) {
         Ok(Kept::Saved) => {}
         Ok(Kept::Edited) => return refused("The project's file changed: try again".into()),
         Err(why) => return refused(format!("Couldn't save the project: {why}")),
     }
-    if let Err(why) = flow_link::home_setup(id, Ask::Dismiss) {
+    if let Err(why) = flow_link::ask(crate::flow::ask::HomeSetup { project: id.to_owned(), ask: Ask::Dismiss }).map_err(String::from) {
         return refused(why);
     }
     Reply::json(&json!({ "id": id, "said": [] }))

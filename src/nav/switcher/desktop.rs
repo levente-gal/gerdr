@@ -264,7 +264,7 @@ impl Gerdr {
         // What this window asked is done: a failure is told here, as the
         // daemon works on after it answered.
         if self.life.runs_asked.contains(project) {
-            let standing = self.flow_standing(project).unwrap_or_default();
+            let standing = self.flow_ask_told(crate::flow::ask::RunStanding { project: project.to_owned() }).unwrap_or_default();
             if standing.doing.is_none() {
                 self.life.runs_asked.remove(project);
                 if let Some(why) = standing.failed {
@@ -834,7 +834,7 @@ impl Gerdr {
                 start: false,
             } => {
                 let ask = crate::projects::run_commands::Ask::Stop { only: None };
-                self.flow_runs(&project, ask);
+                self.runs_do(&project, ask);
             }
         }
     }

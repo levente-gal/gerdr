@@ -39,13 +39,18 @@ impl std::fmt::Debug for Peer {
 }
 
 impl Peer {
-    /// Ask `request`, waiting up to `wait`: its reply, or why there is none.
+    /// Ask `asked`, waiting up to `wait` (ADR 0038): its answer, or why not.
     /// A link that fails is let go, and tried again (`hold`).
-    pub(crate) fn ask(
+    pub(crate) fn ask<A: crate::flow::ask::Asked>(
         &self,
-        request: &crate::flow::Request,
+        asked: A,
         wait: Duration,
-    ) -> Result<Reply, String> {
+    ) -> Result<A::Answer, crate::flow::ask::Failed> {
+        crate::flow::ask::ask(asked, |request| self.call(request, wait))
+    }
+
+    /// Send `request`, waiting up to `wait`: its reply, or why there is none.
+    fn call(&self, request: &crate::flow::Request, wait: Duration) -> Result<Reply, String> {
         let mut held = self.0.lock().map_err(|_| "its link broke".to_owned())?;
         let Some(conn) = held.as_mut() else {
             return Err("its link closed".to_owned());
@@ -261,7 +266,7 @@ fn held(peer: &Peer, stop: &AtomicBool) -> String {
             continue;
         }
         asked = Instant::now();
-        if let Err(why) = peer.ask(&hello, PING) {
+        if let Err(why) = peer.call(&hello, PING) {
             return why;
         }
     }

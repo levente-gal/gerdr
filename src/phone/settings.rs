@@ -54,7 +54,7 @@ impl Seen {
     fn read(id: &str) -> Result<Self, Reply> {
         let failed = |why: String| Reply::error(502, &why);
         let mut project = project_of(id)?;
-        let (settings, stamp) = flow_link::settings(id).map_err(failed)?;
+        let (settings, stamp) = settings_of(id).map_err(failed)?;
         settings.apply(&mut project);
         let (agents, skills, listening) = flow_link::with_view(|v| {
             let listening = rows::listening(v, id);
@@ -490,7 +490,7 @@ pub(super) fn undo_shared(undo: shared_sync::Undo) -> Answer {
     let put = settled(&undo.project).and_then(|(mut project, stamp)| {
         let text = undo.put_back(&mut project)?;
         let settings = ProjectSettings::of(&project);
-        if let Err(why) = flow_link::set_settings(&project.id, settings, stamp) {
+        if let Err(why) = set_settings(&project.id, settings, stamp) {
             // Settings not put back: neither is the file, so the two agree.
             if let Some((path, _, wrote)) = ported
                 && let Err(err) = std::fs::write(&path, wrote)
@@ -513,10 +513,28 @@ pub(super) fn undo_shared(undo: shared_sync::Undo) -> Answer {
     }
 }
 
+/// Project `id`'s settings as the flow daemon holds them, and their stamp.
+fn settings_of(id: &str) -> Result<(ProjectSettings, String), String> {
+    let project = id.to_owned();
+    let held = flow_link::ask(crate::flow::ask::SettingsOf { project })?;
+    Ok((held.settings, held.stamp))
+}
+
+/// Make project `project`'s settings `settings`, changed from those of stamp
+/// `base`: `press::CHANGED` when they changed meanwhile.
+fn set_settings(project: &str, settings: ProjectSettings, base: String) -> Result<(), String> {
+    use crate::flow::ask::{SetSettings, SettingsSet};
+    let project = project.to_owned();
+    match flow_link::ask(SetSettings { project, settings, base: Some(base) })? {
+        SettingsSet::Saved => Ok(()),
+        SettingsSet::Newer { .. } => Err(press::CHANGED.into()),
+    }
+}
+
 /// Project `id` with its settings as the flow daemon holds them, and their stamp.
 fn settled(id: &str) -> Result<(Project, String), String> {
     let mut project = project_of(id).map_err(|_| "gerdr has no such project".to_owned())?;
-    let (settings, stamp) = flow_link::settings(id)?;
+    let (settings, stamp) = settings_of(id)?;
     settings.apply(&mut project);
     Ok((project, stamp))
 }
@@ -528,7 +546,7 @@ fn set(mut project: Project, base: String, to: Setting) -> Answer {
         return Answer::default();
     }
     rows::put(&mut project, to.clone());
-    if let Err(why) = flow_link::set_settings(&project.id, ProjectSettings::of(&project), base) {
+    if let Err(why) = set_settings(&project.id, ProjectSettings::of(&project), base) {
         return Answer {
             error: Some(press::unsaved(&project.name, &why)),
             ..Answer::default()
@@ -597,7 +615,7 @@ fn port(seen: Seen, key: &str, yes: Option<&str>) -> Reply {
     let file = crate::sys::paths::tilde(&path, crate::home_dir().as_deref());
     tracing::info!("web: ported {name} to {file}");
     let base = ProjectSettings::of(&project);
-    if let Err(why) = flow_link::set_settings(&project.id, base, seen.stamp) {
+    if let Err(why) = set_settings(&project.id, base, seen.stamp) {
         // The file is written all the same.
         let why = press::unsaved(&project.name, &why);
         return refused(format!("Ported {name} to {file}, but: {why}"));
@@ -633,7 +651,7 @@ fn take(seen: Seen, key: Option<String>) -> Reply {
         return refused(errors.join("; "));
     }
     let undo = undo.done(&project);
-    if let Err(why) = flow_link::set_settings(&project.id, ProjectSettings::of(&project), seen.stamp) {
+    if let Err(why) = set_settings(&project.id, ProjectSettings::of(&project), seen.stamp) {
         return refused(press::unsaved(&project.name, &why));
     }
     let undo = hand_out(Handed::Shared(Box::new(undo)));

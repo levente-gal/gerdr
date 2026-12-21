@@ -17,7 +17,6 @@ use serde_json::{Value, json};
 
 use super::{Answer, Question, Reply, SaidLine, flow_link, manage, project_of, refused, said_reply};
 use crate::{
-    flow::Request,
     git::runner::{self, Failure, Reach},
     home_dir,
     projects::{
@@ -380,7 +379,7 @@ fn add_workspaces(id: &str, home: &Path, folders: &[PathBuf]) -> Result<(), Stri
             changed: vec!["workspaces".into()],
             seen: Some(seen),
         };
-        match flow_link::keep_project(Request::SaveProject { save })? {
+        match flow_link::ask(crate::flow::ask::SaveProject { save }).map_err(String::from)? {
             Kept::Saved => return Ok(()),
             Kept::Edited => {}
         }

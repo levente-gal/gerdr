@@ -358,21 +358,19 @@ impl AfarJob {
 
     /// Ask the writer's flow daemon, and say what came of it.
     fn ask(&self, peer: &crate::machines::flow_link::Peer, ask: lease::LeaseAsk) -> AskEnd {
-        let request = crate::flow::Request::Lease {
+        let request = crate::flow::ask::Lease {
             project: self.project.clone(),
             slug: self.slug.clone(),
             ask,
         };
-        match peer.ask(&request, lease::ASK_FOR) {
-            Ok(crate::flow::Reply::Leased { refused: None }) => AskEnd::Taken,
-            Ok(crate::flow::Reply::Leased { refused: Some(why) }) => AskEnd::Refused(why),
-            Ok(other) => {
-                AskEnd::Refused(format!("gerdr on {} answered {other:?}", self.writer_name))
-            }
-            Err(why) => {
+        match peer.ask(request, lease::ASK_FOR) {
+            Ok(None) => AskEnd::Taken,
+            Ok(Some(why)) => AskEnd::Refused(why),
+            Err(crate::flow::ask::Failed::Down(why)) => {
                 tracing::info!("asking {} of a sandbox: {why}", self.writer_name);
                 AskEnd::NoAnswer
             }
+            Err(failed) => AskEnd::Refused(format!("gerdr on {}: {}", self.writer_name, failed.why())),
         }
     }
 }

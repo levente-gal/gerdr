@@ -15,6 +15,14 @@ use crate::{
 };
 
 impl Gerdr {
+    /// Ask the flow daemon `ask` of project `project`'s home setup: whether
+    /// it took it; the user is told why not. Where it stands comes later
+    /// (`home_setup_came`).
+    fn home_ask(&mut self, project: &str, ask: Ask) -> bool {
+        let project = project.to_owned();
+        self.flow_ask_told(crate::flow::ask::HomeSetup { project, ask }).is_some()
+    }
+
     /// Open the Set up home repository form for `project`, or (`None`) for
     /// a new one called `name` as a start.
     pub(crate) fn open_home_setup(&mut self, project: Option<String>, name: &str) {
@@ -88,19 +96,21 @@ impl Gerdr {
         let Some((_, agent)) = self.life.home_draft.take_if(|(of, _)| of == id) else {
             return;
         };
-        let Some(pane) = self.flow_home_ask(id, Ask::Draft { agent }) else {
+        let draft = crate::flow::ask::HomeDraft {
+            project: id.to_owned(),
+            agent,
+        };
+        let Some(pane) = self.flow_ask_told(draft) else {
             return;
         };
-        self.flow_home_setup(id, Ask::Dismiss);
-        if let Some(pane) = pane.as_str() {
-            self.focus_agent(&AgentKey::Herdr(pane.to_owned()));
-        }
+        self.home_ask(id, Ask::Dismiss);
+        self.focus_agent(&AgentKey::Herdr(pane));
     }
 
     /// Project `id` is forgotten: so is where its home setup stands.
     pub(crate) fn drop_home_setup(&mut self, id: &str) {
         if super::daemon::path(&crate::projects::data_dir(), id).exists() {
-            self.flow_home_setup(id, Ask::Dismiss);
+            self.home_ask(id, Ask::Dismiss);
         }
     }
 
@@ -109,7 +119,7 @@ impl Gerdr {
     pub(crate) fn home_setup_works(&mut self, id: &str) -> bool {
         let path = super::daemon::path(&crate::projects::data_dir(), id);
         super::daemon::says_at_work(&path) && {
-            self.flow_home_setup(id, Ask::Standing);
+            self.home_ask(id, Ask::Standing);
             super::daemon::says_at_work(&path)
         }
     }
@@ -122,7 +132,7 @@ impl Gerdr {
             return;
         }
         let home = home.to_owned();
-        if self.flow_home_setup(project, Ask::CopyOffer { home }) {
+        if self.home_ask(project, Ask::CopyOffer { home }) {
             (self.ui.overlays.home_setup.working).insert(project.to_owned());
         }
     }
@@ -146,7 +156,7 @@ impl Gerdr {
         };
         let works = !matches!(ask, Ask::Standing | Ask::Look { .. } | Ask::Dismiss);
         let project = form.project.clone();
-        let took = self.flow_home_setup(&project, ask);
+        let took = self.home_ask(&project, ask);
         let setup = &mut self.ui.overlays.home_setup;
         if took && works {
             setup.working.insert(project);
@@ -194,7 +204,7 @@ impl Gerdr {
             form.refused();
         }
         for project in projects {
-            self.flow_home_setup(&project, Ask::Standing);
+            self.home_ask(&project, Ask::Standing);
         }
     }
 

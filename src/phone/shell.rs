@@ -685,7 +685,7 @@ pub(super) fn regions(place: &Place, tabs: &[Tab]) -> Vec<Region> {
         (Ok(spaces), Some(w), None) if place.feature.is_none() => spaces.iter().find(|s| s.id == *w),
         _ => None,
     };
-    let standing = open.map(|_| flow_link::run_standing(id));
+    let standing = open.map(|_| flow_link::ask(crate::flow::ask::RunStanding { project: id.to_owned() }).map_err(String::from));
     let commands = (standing.as_ref())
         .and_then(|s| s.as_ref().ok())
         .map(|s| s.commands.clone())
@@ -699,7 +699,7 @@ pub(super) fn regions(place: &Place, tabs: &[Tab]) -> Vec<Region> {
         (_, None) => body_none(place),
         (Some(Tab::Console(c)), Some(_)) => super::shell_console::tab(
             place,
-            flow_link::run_console(id, c.clone()),
+            flow_link::ask(crate::flow::ask::RunConsole { project: id.to_owned(), only: c.clone() }).map_err(String::from),
         ),
         (Some(Tab::Agent(pane)), Some(_)) => super::shell_agent::tab(place, pane),
         (None, Some((space, standing))) => body_run(place, space, standing),

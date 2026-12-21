@@ -340,21 +340,21 @@ fn view_round(
     let local = store::project_dir(Some(&place.root), project);
     // The flow daemon there says whether anything changed since.
     let known = rounds.live.get(project).map_or(0, |(stamp, _)| *stamp);
-    let view = crate::flow::Request::View {
+    let view = crate::flow::ask::View {
         project: project.to_owned(),
         known,
     };
-    let fresh = match place.peer.ask(&view, VIEW_WAIT) {
-        Ok(crate::flow::Reply::View {
+    let fresh = match place.peer.ask(view, VIEW_WAIT) {
+        Ok(crate::flow::ask::ViewNow {
             stamp,
             live: Some(live),
         }) => {
             rounds.live.insert(project.to_owned(), (stamp, *live));
             true
         }
-        Ok(crate::flow::Reply::View { live: None, .. }) => false,
-        Ok(other) => return Err(Trouble::Work(format!("its gerdr answered {other:?}"))),
-        Err(why) => return Err(Trouble::Link(why)),
+        Ok(crate::flow::ask::ViewNow { live: None, .. }) => false,
+        Err(crate::flow::ask::Failed::Down(why)) => return Err(Trouble::Link(why)),
+        Err(failed) => return Err(Trouble::Work(format!("its gerdr: {}", failed.why()))),
     };
     if fresh || !rounds.listed.contains_key(project) {
         let listed = place.reach.script(&view::list_script(&there), cancel)?;

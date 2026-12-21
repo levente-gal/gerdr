@@ -15,6 +15,7 @@
 //! See ADRs 0013 and 0015.
 
 mod access;
+pub(crate) mod ask;
 pub(crate) mod agent_pane;
 pub mod button;
 pub mod client;
@@ -51,7 +52,7 @@ use engine::{Alone, Audience};
 
 /// What a desktop and the daemon must both speak; a daemon of another is
 /// told to quit.
-pub const PROTOCOL: u32 = 24;
+pub const PROTOCOL: u32 = 25;
 
 /// The command line option that runs the daemon.
 pub const COMMAND: &str = "--flow";
@@ -167,6 +168,16 @@ pub enum Request {
         project: String,
         ask: crate::projects::run_commands::Ask,
     },
+    /// How project `project`'s run commands stand.
+    RunStanding {
+        project: String,
+    },
+    /// How command `only` of project `project` stands, with the end of its
+    /// console's output.
+    RunConsole {
+        project: String,
+        only: String,
+    },
     /// Project `project`'s settings (`projects::settings`), moved out of
     /// its project file first if they weren't yet. Answered `Settings`.
     Settings {
@@ -187,6 +198,13 @@ pub enum Request {
     HomeSetup {
         project: String,
         ask: crate::projects::home_setup::Ask,
+    },
+    /// Start an agent drafting the files of project `project`'s home, set
+    /// up, for the user to commit: answered at once, with its pane. `agent`
+    /// is the command of one installed. Taken once the setup is done.
+    HomeDraft {
+        project: String,
+        agent: String,
     },
     /// Save a project's file, which the daemon alone writes (ADR 0024).
     /// Answered `Kept`; every client is sent `Project` once it is saved.
@@ -2672,6 +2690,9 @@ fn connection(id: u64, stream: Stream, state: &Mutex<Daemon>, path: &Path) {
                     } => daemon.set_settings(&project, *settings, base),
                     Request::HomeSetup { project, ask } => daemon.home_setup(&project, ask),
                     Request::RunCommands { project, ask } => daemon.run_commands(&project, ask),
+                    Request::RunStanding { project } => daemon.run_standing(&project),
+                    Request::RunConsole { project, only } => daemon.run_console(&project, &only),
+                    Request::HomeDraft { project, agent } => daemon.draft_home(&project, &agent),
                     Request::LiveHooks { ask } => {
                         match crate::agents::integrations::live_hooks::answer(ask) {
                             Ok(value) => Reply::Done {
@@ -2883,6 +2904,65 @@ mod tests {
             assert!(matches!(next(), Reply::Subscribed));
             assert!(matches!(next(), Reply::Said { .. }));
             web.shutdown(std::net::Shutdown::Both).unwrap();
+        });
+        let _ = std::fs::remove_dir_all(&t);
+    }
+
+    /// Each kind asked over a connection comes to its own answer, or to why
+    /// not: never to a reply it doesn't read (ADR 0038). Those that read or
+    /// write the user's own files (projects, review, live hooks) are left
+    /// to `ask`'s own tests.
+    #[test]
+    fn every_kind_asked_comes_to_its_answer() {
+        use super::ask::{self, Failed};
+        use crate::projects::run_commands::Ask as Run;
+        let t = std::env::temp_dir().join(format!("gerdr-ask-{}", std::process::id()));
+        let (daemon, _client) = Daemon::in_test(t.clone());
+        let state = Mutex::new(daemon);
+        let (desk, there) = Stream::pair().unwrap();
+        let path = t.join("flow.sock");
+        let read = |failed: &Failed| {
+            let why = failed.why();
+            !why.contains("unexpected") && !why.starts_with("gerdr couldn't read")
+        };
+        let time = Duration::from_secs(5);
+        std::thread::scope(|scope| {
+            scope.spawn(|| connection(9, there, &state, &path));
+            let mut conn = client::Conn::for_test(desk.try_clone().unwrap());
+            let p = || "p".to_owned();
+            let loaded = conn.ask(ask::Load { project: p() }, time).unwrap();
+            assert!(loaded.features.is_empty());
+            let view = conn.ask(ask::View { project: p(), known: 0 }, time);
+            assert!(view.as_ref().is_ok_and(|v| v.live.is_some()), "{view:?}");
+            let held = conn.ask(ask::SettingsOf { project: p() }, time);
+            let stamp = held.as_ref().map(|h| h.stamp.clone()).unwrap_or_default();
+            assert!(held.is_ok() || held.as_ref().is_err_and(read), "{held:?}");
+            let set = ask::SetSettings {
+                project: p(),
+                settings: Default::default(),
+                base: Some(stamp),
+            };
+            let set = conn.ask(set, time);
+            assert!(set.is_ok() || set.as_ref().is_err_and(read), "{set:?}");
+            let standing = conn.ask(ask::RunStanding { project: p() }, time);
+            assert!(standing.is_ok() || standing.as_ref().is_err_and(read), "{standing:?}");
+            let console = conn.ask(ask::RunConsole { project: p(), only: "api".into() }, time);
+            assert!(console.as_ref().is_err_and(read), "{console:?}");
+            let closing = ask::RunCommands { project: p(), ask: Run::Closing { pane: "w1:p1".into() } };
+            assert_eq!(conn.ask(closing, time), Ok(()));
+            let home = ask::HomeSetup { project: p(), ask: crate::projects::home_setup::Ask::Standing };
+            let home = conn.ask(home, time);
+            assert!(home.is_ok() || home.as_ref().is_err_and(read), "{home:?}");
+            let draft = conn.ask(ask::HomeDraft { project: p(), agent: "codex".into() }, time);
+            assert!(matches!(draft, Err(Failed::Refused { .. })), "{draft:?}");
+            let diff = ask::DiffOf { project: p(), slug: "s".into(), repo: None, file: None };
+            let diff = conn.ask(diff, time);
+            assert!(matches!(diff, Err(Failed::NotDone(ref why)) if read(&Failed::NotDone(why.clone()))), "{diff:?}");
+            let chat = conn.ask(ask::ChatOf { project: p(), pane: "w1:p1".into() }, time);
+            assert!(chat.is_ok() || chat.as_ref().is_err_and(read), "{chat:?}");
+            desk.shutdown(std::net::Shutdown::Both).unwrap();
+            let down = conn.ask(ask::Load { project: p() }, time);
+            assert!(matches!(down, Err(Failed::Down(_))), "{down:?}");
         });
         let _ = std::fs::remove_dir_all(&t);
     }
@@ -3539,7 +3619,7 @@ mod tests {
             .run
             .insert("api".into(), vec!["make serve".into()]);
         settings::write(&root, "p", &edited).unwrap();
-        let commands = |daemon: &mut Daemon| match daemon.run_commands("p", Ask::Standing) {
+        let commands = |daemon: &mut Daemon| match daemon.run_standing("p") {
             Reply::Done { value, .. } => Ok(value["commands"][0]["command"].clone()),
             Reply::Refused { why, .. } => Err(why),
             other => panic!("{other:?}"),
