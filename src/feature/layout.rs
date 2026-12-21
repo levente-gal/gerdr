@@ -830,7 +830,16 @@ fn build(
     } else {
         Vec::new()
     };
-    let ignores = keep_out(root)?;
+    let mut ignores = keep_out(root)?;
+    // Inside the home's worktree, whose `.gitignore` at the base may not have
+    // them, as `add_repos` does: else a stage reads the home as changed.
+    if root.home.is_some() {
+        for found in chosen.iter().filter(|f| root.home.as_ref() != Some(**f)) {
+            let line = crate::projects::home_setup::add::ignore_line(&found.name);
+            ignores.extend(exclude_line(&root.path, &format!("{line}/"))?);
+        }
+        ignores.dedup();
+    }
     for repo in &repos {
         guard_worktree(repo, branch);
     }
@@ -3436,6 +3445,20 @@ mod tests {
         let created = create(&root, "x", &["api".into()]).unwrap();
         assert_eq!(created.repos[0].worktree, created.dir.join("api"));
         assert_eq!(created.repos[1].worktree, created.dir);
+    }
+
+    #[test]
+    fn a_repository_the_homes_base_doesnt_ignore_stays_out_of_its_worktree() {
+        let t = Temp::new();
+        home_with(&t, &["api"]);
+        // Its line only in the main checkout, not committed.
+        std::fs::write(t.0.join(".gitignore"), "/.claude/\n").unwrap();
+        run(&t.0, &["commit", "-qam", "no api line"]);
+        std::fs::write(t.0.join(".gitignore"), "/.claude/\n/api/\n").unwrap();
+        let root = find_root(&t.0, &[], &[], &[]).unwrap();
+        let created = create(&root, "x", &["api".into()]).unwrap();
+        assert_eq!(run(&created.dir, &["status", "--porcelain"]), "");
+        remove(&feature_of(&root, created, "x"), false).unwrap();
     }
 
     #[test]
