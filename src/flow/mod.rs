@@ -961,7 +961,7 @@ impl Daemon {
             Ok(Set::Stale(now)) => Reply::Settings {
                 project: project.to_owned(),
                 stamp: now.stamp(),
-                settings: Box::new(now),
+                settings: now,
             },
             Ok(Set::Saved(stamp)) => {
                 let changed = || Reply::Settings {
@@ -993,7 +993,7 @@ impl Daemon {
                     let stamp = settings.stamp();
                     self.state.tell(&id, || Reply::Settings {
                         project: id.clone(),
-                        settings: Box::new(settings),
+                        settings,
                         stamp,
                     });
                     told.push(id);
@@ -1500,8 +1500,8 @@ impl Daemon {
             ) => (p, s, format!("{failed}: {why}")),
             (LineFor::Told(told), Err(why)) => {
                 tracing::warn!("flow: a line to the agent in pane {pane}: {why}");
-                let failed = self.engine.told_failed(&told, crate::ai_work::Via::Pane, &why);
-                return (None, failed);
+                self.engine.told_failed(&told, crate::ai_work::Via::Pane, &why);
+                return (None, ());
             }
             (_, Err(why)) => {
                 tracing::warn!("flow: a line to the agent in pane {pane}: {why}");
