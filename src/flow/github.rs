@@ -778,6 +778,11 @@ impl super::Daemon {
     /// its reviews' pull requests are taken in (`pr_reviews_read`), and the
     /// CI that finished told once.
     pub(super) fn github_done(&mut self, round: Round) {
+        self.turn(|d| d.github_round(round));
+    }
+
+    /// The rest of `github_done`: it says at the round's project.
+    fn github_round(&mut self, round: Round) -> (Option<super::At>, ()) {
         let Round {
             project,
             mut state,
@@ -816,8 +821,7 @@ impl super::Daemon {
         for news in news {
             self.ci_done(news);
         }
-        self.said(&project);
-        self.mirror();
+        (Some(super::At::Project(project)), ())
     }
 
     /// CI that ran finished: every desktop says so in a notification, and

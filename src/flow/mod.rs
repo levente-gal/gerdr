@@ -1365,6 +1365,24 @@ fn serve(path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Where what the flow said in a turn goes (`Daemon::turn`).
+pub(super) enum At {
+    /// To the desktop running project `.0`'s flow (`Daemon::said`).
+    Project(String),
+    /// To any desktop (`Daemon::said_anywhere`).
+    Anywhere,
+}
+
+impl At {
+    /// Project `project`'s, or anywhere when it is none (empty).
+    fn of(project: String) -> Self {
+        match project.is_empty() {
+            true => At::Anywhere,
+            false => At::Project(project),
+        }
+    }
+}
+
 /// What the daemon runs: the records, and the flow.
 pub(crate) struct Daemon {
     state: State,
@@ -1558,8 +1576,7 @@ impl Daemon {
         self.live_tick();
         self.runs_tick();
         self.github_tick();
-        self.said_anywhere();
-        self.mirror();
+        self.finish(At::Anywhere);
         self.end_if_idle();
     }
 
@@ -1691,12 +1708,7 @@ impl Daemon {
                 "Couldn't read the features to add the repository to: {why}"
             ));
         }
-        self.sync();
-        let facts = self.facts(project).unwrap_or_default();
-        self.engine.set_facts(project, facts);
-        self.engine.link_new_repos(project);
-        self.said(project);
-        self.mirror();
+        self.turn_at(project, |d| d.engine.link_new_repos(project));
     }
 
     /// Project `project`'s settings, as `Request::Settings` asks.
@@ -1825,9 +1837,9 @@ impl Daemon {
         {
             return Reply::Error { why };
         }
+        // A read: what the flow says of it waits for the next turn.
         self.sync();
-        let facts = self.facts(project).unwrap_or_default();
-        self.engine.set_facts(project, facts);
+        self.with_facts(project);
         let live = self.engine.live_of(project);
         let mut hasher = std::hash::DefaultHasher::new();
         serde_json::to_string(&live)
@@ -1854,12 +1866,13 @@ impl Daemon {
         {
             return Reply::Error { why };
         }
-        self.sync();
-        let facts = self.facts(project).unwrap_or_default();
-        self.engine.set_facts(project, facts);
-        let refused = self.engine.answer_lease(project, slug, ask);
-        self.said_anywhere();
-        self.mirror();
+        let refused = self.turn(|d| {
+            d.with_facts(project);
+            let refused = d.engine.answer_lease(project, slug, ask);
+            // Asked by another machine: what comes of it is said to any
+            // desktop, not only the one running the project's flow.
+            (Some(At::Anywhere), refused)
+        });
         Reply::Leased { refused }
     }
 
@@ -1892,21 +1905,39 @@ impl Daemon {
         {
             return reply;
         }
-        self.sync();
-        let facts = self.facts(project).unwrap_or_default();
-        self.engine.set_facts(project, facts);
         let by_agent = matches!(act, Act::SandboxRun { by_agent: true, .. });
-        let value = self.engine.act(project, slug, act);
         // An agent's connection shows nothing: the user's desktop does.
         if by_agent {
-            self.said(project);
-            self.mirror();
+            let value = self.turn_at(project, |d| d.engine.act(project, slug, act));
             return Reply::Done {
                 value,
                 said: Vec::new(),
                 changed: Vec::new(),
             };
         }
+        let (value, said, changed) =
+            self.turn_answered(project, kind, |d| d.engine.act(project, slug, act));
+        Reply::Done {
+            value,
+            said,
+            changed,
+        }
+    }
+
+    /// A turn (`turn`) at project `project` for a client that asked: what
+    /// the flow said, but a save, goes back to the asker with what changed;
+    /// a web client gets only what is for its user's eyes
+    /// (`Audience::Runner`), the rest is done as if no one had asked
+    /// (`route`). What every desktop does goes to them all.
+    fn turn_answered<T>(
+        &mut self,
+        project: &str,
+        kind: ClientKind,
+        work: impl FnOnce(&mut Self) -> T,
+    ) -> (T, Vec<engine::Effect>, Vec<Held>) {
+        self.sync();
+        self.with_facts(project);
+        let value = work(self);
         let (said, changed) = self.saved();
         let (every, said): (Vec<_>, Vec<_>) =
             (said.into_iter()).partition(|e| e.audience() == Audience::EveryDesktop);
@@ -1925,11 +1956,7 @@ impl Daemon {
             }
         };
         self.mirror();
-        Reply::Done {
-            value,
-            said,
-            changed,
-        }
+        (value, said, changed)
     }
 
     /// Save what the flow said to save: the rest of what it said, and the
@@ -1976,6 +2003,47 @@ impl Daemon {
         self.engine.drop_starts();
         self.engine.view.mirror = self.engine.mirror(&self.engine.view.mirror);
         self.state.mirror(self.engine.view.mirror.clone());
+    }
+
+    /// One way into the daemon, in the order each keeps: the records made
+    /// the engine's (`sync`), then `work`, then what the flow said saved and
+    /// sent where `work` says, and the mirror sent (`finish`). `None`: the
+    /// work said nothing, and nothing is sent.
+    ///
+    /// Not turns: `tick`, which ends as one (`finish`) over every project;
+    /// `command` asked by a client (`turn_answered`); and what does no
+    /// work a client sees: `view`, Hello, RetryMachine, a project saved or
+    /// forgotten, a line not taken, and the chat.
+    pub(super) fn turn<T>(&mut self, work: impl FnOnce(&mut Self) -> (Option<At>, T)) -> T {
+        self.sync();
+        let (at, value) = work(self);
+        if let Some(at) = at {
+            self.finish(at);
+        }
+        value
+    }
+
+    /// A turn at project `project`, with what its desktop knows.
+    fn turn_at<T>(&mut self, project: &str, work: impl FnOnce(&mut Self) -> T) -> T {
+        self.turn(|d| {
+            d.with_facts(project);
+            (Some(At::Project(project.to_owned())), work(d))
+        })
+    }
+
+    /// The end of a turn: what the flow said sent to `at`, then the mirror.
+    fn finish(&mut self, at: At) {
+        match at {
+            At::Project(project) => self.said(&project),
+            At::Anywhere => self.said_anywhere(),
+        }
+        self.mirror();
+    }
+
+    /// Give the engine what project `project`'s desktop knows, or nothing.
+    fn with_facts(&mut self, project: &str) {
+        let facts = self.facts(project).unwrap_or_default();
+        self.engine.set_facts(project, facts);
     }
 
     /// Do what the flow said of no one project: a save here, the rest by
@@ -2155,8 +2223,6 @@ impl Daemon {
     /// What came of a line the daemon typed: logged with its feature, or
     /// kept as not told with its AI work, as a desktop does.
     fn line_went(&mut self, went: lines::Went) {
-        use crate::chat::LineFor;
-        use crate::features::record_change::RecordChange;
         let lines::Went::Acted {
             pane,
             act,
@@ -2177,9 +2243,21 @@ impl Daemon {
             }
             return;
         };
-        self.sync();
+        self.turn(|d| d.line_acted(pane, act, then, sent));
+    }
+
+    /// The rest of `line_went`, for a line typed: where what it said goes.
+    fn line_acted(
+        &mut self,
+        pane: String,
+        act: crate::chat::drive::Act,
+        then: crate::chat::LineFor,
+        sent: Result<crate::chat::drive::Done, String>,
+    ) -> (Option<At>, ()) {
+        use crate::chat::LineFor;
+        use crate::features::record_change::RecordChange;
         if matches!(then, LineFor::Chat) {
-            return self.chat_went(&pane, act, sent);
+            return (None, self.chat_went(&pane, act, sent));
         }
         let sent = sent.map(drop);
         let (project, slug, line) = match (then, sent) {
@@ -2201,19 +2279,18 @@ impl Daemon {
             ) => (p, s, format!("{failed}: {why}")),
             (LineFor::Told(told), Err(why)) => {
                 tracing::warn!("flow: a line to the agent in pane {pane}: {why}");
-                return self
-                    .engine
-                    .told_failed(&told, crate::ai_work::Via::Pane, &why);
+                let failed = self.engine.told_failed(&told, crate::ai_work::Via::Pane, &why);
+                return (None, failed);
             }
             (_, Err(why)) => {
-                return tracing::warn!("flow: a line to the agent in pane {pane}: {why}");
+                tracing::warn!("flow: a line to the agent in pane {pane}: {why}");
+                return (None, ());
             }
-            (_, Ok(())) => return,
+            (_, Ok(())) => return (None, ()),
         };
         self.engine
             .change_record(&project, &slug, RecordChange::Log { line });
-        self.said(&project);
-        self.mirror();
+        (Some(At::Project(project)), ())
     }
 }
 
@@ -2376,7 +2453,6 @@ fn jobs_done(
     let inserted = events.handle().insert_source(done, move |event, _, _| {
         let Event::Msg(done) = event else { return };
         let Ok(mut daemon) = taken.lock() else { return };
-        daemon.sync();
         let done = match done {
             crate::features::Done::Github(round) => return daemon.github_done(*round),
             done => done,
@@ -2387,31 +2463,29 @@ fn jobs_done(
             }
             _ => None,
         };
-        match daemon.engine.daemon_done(done) {
-            Ok(project) => {
-                match project.is_empty() {
-                    true => daemon.said_anywhere(),
-                    false => daemon.said(&project),
-                }
-                daemon.mirror();
-                // What it read, kept with what it didn't read this time.
-                if let Some((project, slug)) = probed
-                    && let Some(probe) = daemon
-                        .engine
-                        .view
-                        .features
-                        .last_probe(&project, &slug)
-                        .cloned()
-                {
-                    let reply = || Reply::Probed {
-                        project: project.clone(),
-                        slug,
-                        probe: Box::new(probe),
-                    };
-                    daemon.state.tell(&project, reply);
-                }
+        let took = daemon.turn(|d| match d.engine.daemon_done(done) {
+            Ok(project) => (Some(At::of(project)), true),
+            Err(_) => {
+                tracing::warn!("flow: a result of work the daemon doesn't take");
+                (None, false)
             }
-            Err(_) => tracing::warn!("flow: a result of work the daemon doesn't take"),
+        });
+        // What it read, kept with what it didn't read this time.
+        if took
+            && let Some((project, slug)) = probed
+            && let Some(probe) = daemon
+                .engine
+                .view
+                .features
+                .last_probe(&project, &slug)
+                .cloned()
+        {
+            let reply = || Reply::Probed {
+                project: project.clone(),
+                slug,
+                probe: Box::new(probe),
+            };
+            daemon.state.tell(&project, reply);
         }
     });
     if let Err(err) = inserted {
@@ -2425,9 +2499,7 @@ fn jobs_done(
         let Ok(mut daemon) = linked.lock() else {
             return;
         };
-        daemon.sync();
-        daemon.engine.flow_link_event(serial, event);
-        daemon.said_anywhere();
+        daemon.turn(|d| (Some(At::Anywhere), d.engine.flow_link_event(serial, event)));
     });
     if let Err(err) = inserted {
         return tracing::error!("flow: taking what links come to: {err}");
@@ -2440,20 +2512,17 @@ fn jobs_done(
         let Ok(mut daemon) = worked.lock() else {
             return;
         };
-        daemon.sync();
-        let project = match &event {
-            WorkEvent::Started { project, .. } | WorkEvent::Pulled { project, .. } => {
-                Some(project.clone())
-            }
-            WorkEvent::NotTold { told, .. } => Some(told.project.clone()),
-            _ => None,
-        };
-        daemon.engine.machine_work_event(&id, event);
-        match project {
-            Some(project) => daemon.said(&project),
-            None => daemon.said_anywhere(),
-        }
-        daemon.mirror();
+        daemon.turn(|d| {
+            let project = match &event {
+                WorkEvent::Started { project, .. } | WorkEvent::Pulled { project, .. } => {
+                    Some(project.clone())
+                }
+                WorkEvent::NotTold { told, .. } => Some(told.project.clone()),
+                _ => None,
+            };
+            d.engine.machine_work_event(&id, event);
+            (Some(project.map_or(At::Anywhere, At::Project)), ())
+        });
     });
     if let Err(err) = inserted {
         return tracing::error!("flow: taking what machines' work comes to: {err}");
@@ -3426,6 +3495,67 @@ mod tests {
         settings::write(&root, "p", &edited).unwrap();
         touch(20);
         assert!(daemon.settings_tick().is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_turn_sends_what_the_flow_said_where_its_work_says_and_then_the_mirror() {
+        let root = root();
+        let mut daemon = Daemon {
+            state: State::new(Some(root.clone()), 1),
+            engine: engine::Engine::new(Box::new(engine::Fake::default())),
+            synced: None,
+            settings_at: settings_changed(),
+            listed: None,
+            notifier: None,
+            pusher: None,
+            kept_read: BTreeSet::new(),
+            settings: Default::default(),
+            idle_since: None,
+            lines: None,
+            live: Default::default(),
+            rounds: Default::default(),
+        };
+        let (first, first_read) = Stream::pair().unwrap();
+        let (runner, runner_read) = Stream::pair().unwrap();
+        daemon.state.subscribe(1, &first, vec!["p".into(), "q".into()]);
+        daemon.state.subscribe(2, &runner, vec!["p".into()]);
+        daemon.state.subscribers[1].facts = Some(engine::PaneFacts {
+            shown: Some("p".into()),
+            ..Default::default()
+        });
+        // Work that said nothing sends nothing, not even the mirror.
+        daemon.turn(|_| (None, ()));
+        // At project p: the desktop running its flow does it; both get the
+        // mirror, as neither had it.
+        daemon.turn(|d| {
+            d.engine.show_warning("at p".into());
+            (Some(At::Project("p".into())), ())
+        });
+        // Anywhere: the first desktop does it; the mirror is unchanged.
+        daemon.turn(|d| {
+            d.engine.show_warning("anywhere".into());
+            (Some(At::Anywhere), ())
+        });
+        daemon.state.subscribers.clear();
+        drop((daemon, first, runner));
+        let heard = |read: Stream| -> Vec<String> {
+            (BufReader::new(read).lines())
+                .map(|line| match serde_json::from_str(&line.unwrap()).unwrap() {
+                    Reply::Said { effect, .. } => format!("said {effect:?}"),
+                    Reply::Mirror { .. } => "mirror".into(),
+                    other => format!("{other:?}"),
+                })
+                .collect()
+        };
+        let first = heard(first_read);
+        let runner = heard(runner_read);
+        assert_eq!(runner.len(), 2, "{runner:?}");
+        assert!(runner[0].starts_with("said") && runner[0].contains("at p"), "{runner:?}");
+        assert_eq!(runner[1], "mirror");
+        assert_eq!(first.len(), 2, "{first:?}");
+        assert_eq!(first[0], "mirror");
+        assert!(first[1].starts_with("said") && first[1].contains("anywhere"), "{first:?}");
         let _ = std::fs::remove_dir_all(&root);
     }
 
