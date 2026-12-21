@@ -6,11 +6,12 @@
 #[cfg(feature = "desktop")]
 mod desktop;
 
+use crate::flow::Done;
 use std::{path::PathBuf, sync::Arc};
 
 use crate::{
     feature::{Status, graph, store},
-    features::{Busy, Done, Job, short_folder},
+    features::{Busy, Job, short_folder},
 };
 
 /// The problems list's source for a missing graphify.

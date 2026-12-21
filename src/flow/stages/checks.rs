@@ -1,6 +1,7 @@
 //! The stage flow of `features::stages::checks`: its `Engine` half,
 //! the flow daemon's (ADR 0034).
 
+use crate::flow::Done;
 use crate::features::stages::checks::*;
 use std::{
     collections::HashMap,
@@ -15,7 +16,7 @@ use crate::{
         Feature, Status, store,
         verify::{self, Begun, CheckRun, Outcome, Scope, Turn, Waited},
     },
-    features::{Busy, Done, Job, workspace::same_dir},
+    features::{Busy, Job, workspace::same_dir},
     flow::engine::Place,
     panes::{herdr::Herdr, layout::Dir, prepare::Prep},
     projects::VenvSetting,

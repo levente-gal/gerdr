@@ -1,6 +1,7 @@
 //! The stage flow of `features::shipping::conflicts`: its `Engine` half,
 //! the flow daemon's (ADR 0034).
 
+use crate::flow::Done;
 use crate::flow::acted;
 use crate::features::shipping::conflicts::*;
 use crate::features::shipping::change::ShipChange;
@@ -12,7 +13,7 @@ use crate::{
         store,
     },
     features::{
-        Busy, Done, Job, prompts,
+        Busy, Job, prompts,
         stages::agents::{vars, write_prompt},
     },
 };

@@ -865,7 +865,7 @@ impl Engine {
     }
 
     /// Where the threads send what they came to (set up by the daemon).
-    pub(crate) fn feature_sender(&self) -> Option<calloop::channel::Sender<crate::features::Done>> {
+    pub(crate) fn feature_sender(&self) -> Option<calloop::channel::Sender<crate::flow::Done>> {
         self.jobs.done.clone()
     }
 

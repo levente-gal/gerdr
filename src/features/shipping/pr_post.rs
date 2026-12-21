@@ -18,7 +18,7 @@ use crate::{
         pr_submit::{self, BODY_FILE, Event, From, Posted},
         store,
     },
-    features::{Busy, Done, Job, stages::code_review::COMMENTS},
+    features::{Busy, Job, stages::code_review::COMMENTS},
     git::repos::review,
 };
 

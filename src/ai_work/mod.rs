@@ -52,7 +52,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
 
-use crate::{feature::Stage, features::Done};
+use crate::feature::Stage;
 
 /// The version of the lines and files written. A reader skips what is newer
 /// than it knows.
@@ -548,7 +548,14 @@ impl Live {
     /// Keep AI work under data folder `data`, the thread telling `done`
     /// what it came to. Without its thread the lines are still written,
     /// and the problem is said.
-    pub(crate) fn start(data: &Path, done: channel::Sender<Done>) -> Self {
+    pub(crate) fn start<T: From<Report> + Send + 'static>(
+        data: &Path,
+        done: channel::Sender<T>,
+    ) -> Self {
+        // Gone only when the loop is: there is no one left to tell.
+        let done: thread::Tell = Box::new(move |report| {
+            let _ = done.send(T::from(report));
+        });
         // The lines name this machine: an id first, or each machine's
         // would be `here`, and one would go over another's.
         if data == crate::projects::data_dir() {

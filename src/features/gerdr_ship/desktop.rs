@@ -1,6 +1,7 @@
 //! What a gerdr with a window adds to `gerdr_ship`.
 
 use super::*;
+use crate::features::Done;
 use crate::features::shipping::run::ShipRun;
 
 impl Gerdr {

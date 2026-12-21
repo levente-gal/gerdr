@@ -1,6 +1,7 @@
 //! The flow daemon's side of features: what changed since a save goes to
 //! their AI work, and what it does with a thread's result (`daemon_done`).
 
+use crate::flow::Done;
 use crate::features::gerdr_state::*;
 use crate::features::page_actions::snapshot;
 use crate::features::*;
@@ -188,10 +189,13 @@ impl crate::flow::engine::Engine {
 }
 
 impl crate::flow::engine::Engine {
-    /// What the flow daemon does with a thread's result: the flow's own
-    /// work (code checks, probes, code graphs, waits) is taken, and the
-    /// project it was for answered; another's comes back.
-    pub(in crate::flow) fn daemon_done(&mut self, done: Done) -> Result<String, Box<Done>> {
+    /// What the flow daemon does with a thread's result: it is taken, and
+    /// the project it was for answered. A GitHub round comes back: the
+    /// daemon takes it (`Daemon::github_round`).
+    pub(in crate::flow) fn daemon_done(
+        &mut self,
+        done: Done,
+    ) -> Result<String, Box<crate::flow::github::Round>> {
         match done {
             Done::Checked {
                 project,
@@ -648,9 +652,17 @@ impl crate::flow::engine::Engine {
                 ));
                 Ok(String::new())
             }
-            // What its thread did with what the daemon kept: no one to show it.
+            // What its thread did with what the daemon kept: no one to show
+            // it. Backfills, rescans and deletes are a desktop's asks; a
+            // catch-up may still say it rescans.
             Done::AiWork(
-                crate::ai_work::Report::Worked { .. } | crate::ai_work::Report::Indexed { .. },
+                crate::ai_work::Report::Worked { .. }
+                | crate::ai_work::Report::Indexed { .. }
+                | crate::ai_work::Report::Backfilling { .. }
+                | crate::ai_work::Report::Backfilled { .. }
+                | crate::ai_work::Report::Rescanning { .. }
+                | crate::ai_work::Report::Rescanned { .. }
+                | crate::ai_work::Report::Deleted { .. },
             ) => Ok(String::new()),
             Done::AiWork(crate::ai_work::Report::Failed { at, what, why }) => {
                 tracing::warn!("ai-work: {at}: {what}: {why}");
@@ -666,7 +678,7 @@ impl crate::flow::engine::Engine {
                 self.ci_rerun(&project, &slug, number, ran, failed);
                 Ok(project)
             }
-            other => Err(Box::new(other)),
+            Done::Github(round) => Err(round),
         }
     }
 }

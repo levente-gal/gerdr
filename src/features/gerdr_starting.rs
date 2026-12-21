@@ -7,6 +7,7 @@
 #[cfg(feature = "desktop")]
 mod desktop;
 
+use crate::flow::Done;
 use super::starting::{Act, Claimed, Starting, Step, Then, Work};
 use super::*;
 

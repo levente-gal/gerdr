@@ -12,7 +12,7 @@ use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 
-use super::Done;
+use crate::flow::Done;
 use super::starting::Starting;
 use crate::feature::{layout, store};
 

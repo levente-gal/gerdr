@@ -1,6 +1,7 @@
 //! The stage flow of `features::stages::build`: its `Engine` half,
 //! the flow daemon's (ADR 0034).
 
+use crate::flow::Done;
 use crate::features::stages::build::*;
 use crate::machines::work::Placed;
 use crate::{
@@ -12,7 +13,7 @@ use crate::{
         verify::{self, Evidence, Scope, VerifyRun},
     },
     features::{
-        Busy, Done, Job,
+        Busy, Job,
         stages::agents::{self, Watch},
     },
     flow::button::{Button, Target},

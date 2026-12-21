@@ -32,6 +32,7 @@
 #[cfg(feature = "desktop")]
 mod desktop;
 
+use crate::flow::Done;
 use crate::features::stages::sandbox_change::SandboxChange;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -53,7 +54,7 @@ use crate::{
         sandbox_run::{self, Elsewhere, Host, SandboxRun},
     },
     features::{
-        Busy, Done, Job,
+        Busy, Job,
         stages::gerdr_sandbox::{self, SandboxLine, StopFor, is_local_page},
     },
     machines::{

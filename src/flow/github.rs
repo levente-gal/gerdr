@@ -735,7 +735,7 @@ impl super::Daemon {
     }
 
     /// Read project `project`'s GitHub state off the thread: it comes back
-    /// as `Done::Github` (`github_done`).
+    /// as `Done::Github` (`github_round`).
     fn start_round(&mut self, project: String) {
         let dirs = self.dirs_of(&project);
         self.rounds.started(&project, dirs.clone());
@@ -760,7 +760,7 @@ impl super::Daemon {
                 .spawn(move || {
                     // The daemon ends only with its loop.
                     let round = read_or_keep(ask, read);
-                    let _ = tx.send(crate::features::Done::Github(Box::new(round)));
+                    let _ = tx.send(crate::flow::Done::Github(Box::new(round)));
                 })
         });
         if let Some(Err(err)) = &spawned {
@@ -776,13 +776,9 @@ impl super::Daemon {
     /// to every client showing the project if it changed (not only `at`)
     /// or a client asked for it (`Rounds::answers`);
     /// its reviews' pull requests are taken in (`pr_reviews_read`), and the
-    /// CI that finished told once.
-    pub(super) fn github_done(&mut self, round: Round) {
-        self.turn(|d| d.github_round(round));
-    }
-
-    /// The rest of `github_done`: it says at the round's project.
-    fn github_round(&mut self, round: Round) -> (Option<super::At>, ()) {
+    /// CI that finished told once. Run in a turn (`Daemon::turn`): it says
+    /// at the round's project.
+    pub(super) fn github_round(&mut self, round: Round) -> (Option<super::At>, ()) {
         let Round {
             project,
             mut state,

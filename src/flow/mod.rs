@@ -15,6 +15,7 @@
 //! See ADRs 0013 and 0015.
 
 mod access;
+pub(crate) mod done;
 pub(crate) mod acted;
 pub(crate) mod ask;
 pub(crate) mod agent_pane;
@@ -50,6 +51,7 @@ use crate::sys::ipc::{Listener, Stream};
 use engine::{Alone, Audience};
 
 pub use protocol::*;
+pub(crate) use done::Done;
 
 /// This process's binary, told apart from another build of it: its size
 /// and when it was written. The binary as it was started, even once
@@ -1659,7 +1661,7 @@ impl Daemon {
 
 /// Take the results of the flow's work off the thread, as they come.
 fn jobs_done(
-    done: calloop::channel::Channel<crate::features::Done>,
+    done: calloop::channel::Channel<crate::flow::Done>,
     (links, work): MachineEvents,
     state: &Arc<Mutex<Daemon>>,
 ) {
@@ -1672,26 +1674,18 @@ fn jobs_done(
     let inserted = events.handle().insert_source(done, move |event, _, _| {
         let Event::Msg(done) = event else { return };
         let Ok(mut daemon) = taken.lock() else { return };
-        let done = match done {
-            crate::features::Done::Github(round) => return daemon.github_done(*round),
-            done => done,
-        };
         let probed = match &done {
-            crate::features::Done::Probed { project, slug, .. } => {
+            crate::flow::Done::Probed { project, slug, .. } => {
                 Some((project.clone(), slug.clone()))
             }
             _ => None,
         };
-        let took = daemon.turn(|d| match d.engine.daemon_done(done) {
-            Ok(project) => (Some(At::of(project)), true),
-            Err(_) => {
-                tracing::warn!("flow: a result of work the daemon doesn't take");
-                (None, false)
-            }
+        daemon.turn(|d| match d.engine.daemon_done(done) {
+            Ok(project) => (Some(At::of(project)), ()),
+            Err(round) => d.github_round(*round),
         });
         // What it read, kept with what it didn't read this time.
-        if took
-            && let Some((project, slug)) = probed
+        if let Some((project, slug)) = probed
             && let Some(probe) = daemon
                 .engine
                 .view
@@ -3494,7 +3488,7 @@ mod tests {
         };
         assert!(matches!(
             came(),
-            crate::features::Done::Removed { slug, abandon: false, .. } if slug == "a"
+            crate::flow::Done::Removed { slug, abandon: false, .. } if slug == "a"
         ));
         // Asked on the web: abandoned as asked, with no desktop to close it.
         let how = crate::features::FeatureRemoval {
@@ -3506,7 +3500,7 @@ mod tests {
         daemon.said("p");
         assert!(matches!(
             came(),
-            crate::features::Done::Removed { slug, abandon: true, .. } if slug == "c"
+            crate::flow::Done::Removed { slug, abandon: true, .. } if slug == "c"
         ));
         // Unsaved work: it waits for a desktop to ask.
         assert!(matches!(

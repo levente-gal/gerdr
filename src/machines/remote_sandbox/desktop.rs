@@ -1,6 +1,7 @@
 //! What a gerdr with a window adds to `remote_sandbox`.
 
 use super::*;
+use crate::features::Done;
 use crate::{Gerdr, features::stages::gerdr_sandbox::local_port};
 
 impl Gerdr {

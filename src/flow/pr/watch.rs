@@ -1,11 +1,12 @@
 //! The stage flow of `features::pr::watch`: its `Engine` half,
 //! the flow daemon's (ADR 0034).
 
+use crate::flow::Done;
 use crate::flow::acted;
 use crate::features::pr::watch::*;
 use crate::{
     feature::{self, Status, layout, pr},
-    features::{Busy, Done, Job},
+    features::{Busy, Job},
     ui::toast::Level,
 };
 

@@ -1,6 +1,7 @@
 //! The stage flow of `features::stages::review`: its `Engine` half,
 //! the flow daemon's (ADR 0034).
 
+use crate::flow::Done;
 use crate::features::stages::review::*;
 use crate::{
     feature::{
@@ -10,7 +11,7 @@ use crate::{
         store,
     },
     features::{
-        Done, plural,
+        plural,
         stages::{
             code_check::Refusal,
             code_review::{COMMENTS, decide_first},

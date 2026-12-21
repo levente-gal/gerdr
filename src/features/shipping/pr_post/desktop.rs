@@ -2,6 +2,7 @@
 
 use crate::flow::acted;
 use super::*;
+use crate::features::Done;
 use crate::{Gerdr, ui::confirm::Then};
 
 impl Gerdr {

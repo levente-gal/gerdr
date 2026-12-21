@@ -21,6 +21,7 @@
 #[cfg(feature = "desktop")]
 mod desktop;
 
+use crate::flow::Done;
 use std::{
     path::{Path, PathBuf},
     sync::atomic::AtomicBool,
@@ -37,7 +38,7 @@ use crate::{
         store,
         verify::{self, Begun, CheckRun, Evidence, Files, VerifyRun},
     },
-    features::{Done, Job, stages::checks::not_started},
+    features::{Job, stages::checks::not_started},
     machines::work::{self, open_there, qualified, split_pane},
     panes::{desktop::shell_quote, herdr::Herdr, prepare},
     sys::{process::Signal, remote::guarded_script as guarded},

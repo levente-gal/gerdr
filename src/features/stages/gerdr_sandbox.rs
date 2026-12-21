@@ -39,7 +39,7 @@ use crate::{
         store,
     },
     features::{
-        Busy, Done, Job,
+        Busy, Job,
         stages::sandbox_model::{StartRefusal, sandbox_start_refusal},
     },
     machines::work::Placed,

@@ -170,10 +170,6 @@ impl Gerdr {
         match done {
             Done::RunReady { result } => self.run_ready(result),
             Done::ProposalsFiled { origin, went } => self.proposals_filed(origin, went),
-            // The flow daemon's: none comes here.
-            Done::HandBack { project, slug, .. } => {
-                tracing::debug!("{project}/{slug}: a hand back is the flow daemon's");
-            }
             Done::SameRepos {
                 id,
                 project,
@@ -187,10 +183,6 @@ impl Gerdr {
             } => {
                 self.unbusy(&project, &slug, Job::Sandbox);
                 self.sandbox_tools_found(&project, &slug, missing, &branches);
-            }
-            // The flow daemon's: none comes here.
-            Done::SandboxAsked { project, slug, .. } => {
-                tracing::debug!("{project}/{slug}: a stop from afar is the flow daemon's");
             }
             Done::SandboxLeftGone {
                 file,
@@ -353,11 +345,6 @@ impl Gerdr {
                 self.unbusy(&project, &slug, Job::RemoveRepos);
                 self.ask_remove_repos(project, slug, keys, to_context, result);
             }
-            Done::Probed {
-                project,
-                slug,
-                probe,
-            } => self.probe_came(project, slug, *probe),
             Done::Tail { pane, lines } => self.desktop.feature_tail_read(&pane, lines),
             Done::CheckTail { pane, lines } => {
                 if let Some(tail) = self.desktop.check_tails.get_mut(&pane) {
@@ -386,47 +373,6 @@ impl Gerdr {
                     self.mirror_own_work();
                 }
             }
-            // The flow daemon does these, with the stage flow they start.
-            Done::SetUp { .. }
-            | Done::Verified { .. }
-            | Done::ChecksBegun { .. }
-            | Done::Graphed { .. }
-            | Done::ChecksOpened { .. }
-            | Done::SetupPane { .. }
-            | Done::CheckEnded { .. }
-            | Done::CheckTurn { .. }
-            | Done::Read { .. }
-            | Done::Checked { .. }
-            | Done::ReviewScope { .. }
-            | Done::PlanReviewBaseline { .. }
-            | Done::BasesPushed { .. }
-            | Done::Created { .. }
-            | Done::IssueTaken { .. }
-            | Done::GivenBack { .. }
-            | Done::Undone { .. }
-            | Done::Shipped { .. }
-            | Done::Squashed { .. }
-            | Done::MemoryKept { .. }
-            | Done::ShippedLosses { .. }
-            | Done::Removed { .. }
-            | Done::BaseUpdated { .. }
-            | Done::CiRerun { .. }
-            | Done::BasePulled { .. }
-            | Done::ShipUndone { .. }
-            | Done::ConflictsBegun { .. }
-            | Done::ResolvingStopped { .. }
-            | Done::WorktreesRestored { .. }
-            | Done::ReposRemoved { .. }
-            | Done::Sandbox { .. }
-            | Done::SandboxStopped { .. }
-            | Done::SandboxShellThere { .. }
-            | Done::Touched { .. }
-            | Done::Github(_)
-            | Done::PrMoved { .. }
-            | Done::ReviewAdded { .. }
-            | Done::PrReview { .. }
-            | Done::ReviewPosted { .. }
-            | Done::Linked { .. } => tracing::warn!("a flow result came to a desktop"),
             Done::AiStats { scope, result } => self.ai_stats_read(scope, result),
             Done::AiWork(report) => self.ai_work_done(report),
         }

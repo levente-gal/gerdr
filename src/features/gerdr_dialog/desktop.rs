@@ -1,6 +1,7 @@
 //! What a gerdr with a window adds to `gerdr_dialog`.
 
 use super::*;
+use crate::features::Done;
 
 impl Gerdr {
     // ----------------------------------------------------------- dialog

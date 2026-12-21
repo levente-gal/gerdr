@@ -1,6 +1,7 @@
 //! The stage flow of `features::stages::plan_review`: its `Engine` half,
 //! the flow daemon's (ADR 0034).
 
+use crate::flow::Done;
 use crate::features::stages::plan_review::*;
 use crate::{
     ai_work::SendKind,
@@ -10,7 +11,7 @@ use crate::{
         store,
     },
     features::{
-        Done, plural, prompts,
+        plural, prompts,
         stages::{agents::Stamp, code_check::Refusal},
     },
     ui::toast::Level,

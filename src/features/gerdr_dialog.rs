@@ -3,6 +3,7 @@
 #[cfg(feature = "desktop")]
 mod desktop;
 
+use crate::flow::Done;
 use super::*;
 
 /// Its glue to the popup router (see `crate::overlay::Popup`).

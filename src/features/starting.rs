@@ -12,7 +12,8 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
-use super::{Done, Seed};
+use super::Seed;
+use crate::flow::Done;
 use crate::chrome::{
     ButtonStyle, CardTone, CheckLine, CheckTone, FeatureCard, NodeMark, PageButton, PageSection,
     StagePage,

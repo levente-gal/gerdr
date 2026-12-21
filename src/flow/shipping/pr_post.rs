@@ -1,6 +1,7 @@
 //! The stage flow of `features::shipping::pr_post`: its `Engine` half,
 //! the flow daemon's (ADR 0034).
 
+use crate::flow::Done;
 use crate::flow::acted;
 use crate::features::shipping::pr_post::*;
 use crate::{
@@ -9,7 +10,7 @@ use crate::{
         pr_submit::{self, BODY_FILE, Event, From},
         store,
     },
-    features::{Busy, Done, Job, stages::code_review::COMMENTS},
+    features::{Busy, Job, stages::code_review::COMMENTS},
     git::repos::review,
 };
 

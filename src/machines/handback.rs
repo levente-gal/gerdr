@@ -13,9 +13,10 @@
 #[cfg(feature = "desktop")]
 mod desktop;
 
+use crate::flow::Done;
 use crate::{
     feature::{Status, lease},
-    features::{Busy, Done, Job},
+    features::{Busy, Job},
     flow::{ask::Failed, engine::Engine},
     machines::{
         flow_link::Peer,

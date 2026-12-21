@@ -1,14 +1,12 @@
 //! The stage flow of `features::stages::code_check`: its `Engine` half,
 //! the flow daemon's (ADR 0034).
 
+use crate::flow::Done;
 use crate::features::stages::code_check::*;
 use crate::{
     ai_work::SendKind,
     feature::{self, Feature, Stage, artifacts, review_import, store},
-    features::{
-        Done,
-        stages::{agents::Stamp, plan_review},
-    },
+    features::stages::{agents::Stamp, plan_review},
 };
 use std::time::Instant;
 

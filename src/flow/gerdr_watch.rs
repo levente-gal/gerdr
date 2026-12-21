@@ -1,6 +1,7 @@
 //! The flow daemon's side of the patch watch, probes and reads of a
 //! feature's code.
 
+use crate::flow::Done;
 use crate::feature::{
     self, Feature, ShipStep, Stage, Status,
     patch::{self, Reading},

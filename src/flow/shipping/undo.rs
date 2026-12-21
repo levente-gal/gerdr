@@ -1,10 +1,11 @@
 //! The stage flow of `features::shipping::undo`: its `Engine` half,
 //! the flow daemon's (ADR 0034).
 
+use crate::flow::Done;
 use crate::flow::acted;
 use crate::{
     feature::{ShipStep, ship},
-    features::{Busy, Done, Job},
+    features::{Busy, Job},
 };
 
 impl crate::flow::engine::Engine {

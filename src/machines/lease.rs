@@ -908,12 +908,12 @@ impl Engine {
                             why,
                         };
                         // Gone only when the loop is: there is no one left to tell.
-                        let _ = done.send(crate::features::Done::AiWork(report));
+                        let _ = done.send(crate::flow::Done::AiWork(report));
                     }
                 }
             }
             if let Some(done) = &done {
-                let _ = done.send(crate::features::Done::AiWork(ended));
+                let _ = done.send(crate::flow::Done::AiWork(ended));
             }
         };
         match std::thread::Builder::new()

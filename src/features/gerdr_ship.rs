@@ -3,6 +3,7 @@
 #[cfg(feature = "desktop")]
 mod desktop;
 
+use crate::flow::Done;
 use crate::flow::acted;
 use super::*;
 

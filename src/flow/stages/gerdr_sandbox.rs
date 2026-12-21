@@ -1,6 +1,7 @@
 //! The stage flow of `features::stages::gerdr_sandbox`: its `Engine` half,
 //! the flow daemon's (ADR 0034).
 
+use crate::flow::Done;
 use crate::features::stages::gerdr_sandbox::*;
 use crate::features::stages::sandbox_change::SandboxChange;
 use std::{
@@ -18,7 +19,7 @@ use crate::{
         store,
     },
     features::{
-        Busy, Done, Job,
+        Busy, Job,
         stages::sandbox_model::{StartRefusal, sandbox_start_refusal},
     },
     machines::work::Placed,

@@ -1,6 +1,7 @@
 //! The stage flow of `features::shipping::run`: its `Engine` half,
 //! the flow daemon's (ADR 0034).
 
+use crate::flow::Done;
 use crate::flow::acted;
 use crate::features::shipping::run::*;
 use serde_json::Value;
@@ -8,7 +9,7 @@ use crate::features::shipping::change::ShipChange;
 use crate::feature::{self, AfterStep, Stage, layout, ship};
 use crate::features::ship_model::{Shipped, SquashEnd, split_ship};
 use crate::features::stages::sandbox_change::SandboxChange;
-use crate::features::{Asked, Busy, Done, FeatureRemoval, Job};
+use crate::features::{Asked, Busy, FeatureRemoval, Job};
 use crate::flow::engine::Effect;
 
 impl crate::flow::engine::Engine {

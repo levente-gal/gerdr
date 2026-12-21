@@ -24,7 +24,6 @@ use std::{
     time::{Duration, Instant, UNIX_EPOCH},
 };
 
-use calloop::channel;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -39,7 +38,6 @@ use crate::{
         Stage,
         remote::{Reach, Side},
     },
-    features::Done,
 };
 
 /// What the thread is asked to do.
@@ -495,12 +493,15 @@ enum Back {
 /// A pull in flight: feature, agent, id, run.
 type Pull = (String, String, AgentKind, Option<String>, Stage, u32);
 
+/// Where the thread tells what its work came to.
+pub(super) type Tell = Box<dyn Fn(Report) + Send>;
+
 /// The thread's state.
 struct Worker {
     root: PathBuf,
     homes: Option<Homes>,
     machine: String,
-    done: channel::Sender<Done>,
+    done: Tell,
     back: mpsc::Sender<Back>,
     /// Set at the end: pulls and backfills stop.
     stop: Arc<AtomicBool>,
@@ -527,7 +528,7 @@ struct Worker {
 pub fn run(
     root: PathBuf,
     jobs: mpsc::Receiver<Job>,
-    done: channel::Sender<Done>,
+    done: Tell,
     cancel: Arc<AtomicBool>,
 ) {
     let (back, backs) = mpsc::channel();
@@ -548,7 +549,7 @@ impl Worker {
         root: PathBuf,
         homes: Option<Homes>,
         machine: String,
-        done: channel::Sender<Done>,
+        done: Tell,
         back: mpsc::Sender<Back>,
     ) -> Self {
         Self {
@@ -762,8 +763,7 @@ impl Worker {
     }
 
     fn report(&self, report: Report) {
-        // Gone only when the loop is: there is no one left to tell.
-        let _ = self.done.send(Done::AiWork(report));
+        (self.done)(report);
     }
 
     /// `what` failed at `at` (a feature, see `at`, or a part of the
@@ -1768,8 +1768,11 @@ mod tests {
         assert_eq!(n, 2);
     }
 
-    fn worker(root: &Path) -> (Worker, channel::Channel<Done>) {
-        let (done, dones) = channel::channel();
+    fn worker(root: &Path) -> (Worker, mpsc::Receiver<Report>) {
+        let (tx, dones) = mpsc::channel();
+        let done: Tell = Box::new(move |report| {
+            let _ = tx.send(report);
+        });
         let (back, _) = mpsc::channel();
         let homes = Homes::under(&root.join("home"));
         (
@@ -1946,7 +1949,7 @@ mod tests {
         w.say("p", "s", Event::Unmarked { stage: Stage::Plan });
         assert!(matches!(
             dones.try_recv(),
-            Ok(Done::AiWork(Report::Failed { at, .. })) if at == "p/s"
+            Ok(Report::Failed { at, .. }) if at == "p/s"
         ));
         // Another feature that works leaves the failing one's problem.
         w.say("p", "t", Event::Unmarked { stage: Stage::Plan });
@@ -1955,18 +1958,14 @@ mod tests {
         w.say("p", "s", Event::Unmarked { stage: Stage::Plan });
         assert!(matches!(
             dones.try_recv(),
-            Ok(Done::AiWork(Report::Worked { at })) if at == "p/s"
+            Ok(Report::Worked { at }) if at == "p/s"
         ));
         w.say("p", "s", Event::Unmarked { stage: Stage::Plan });
         assert!(dones.try_recv().is_err(), "said once");
     }
 
-    fn reports(dones: &channel::Channel<Done>) -> Vec<Report> {
-        std::iter::from_fn(|| match dones.try_recv() {
-            Ok(Done::AiWork(report)) => Some(report),
-            _ => None,
-        })
-        .collect()
+    fn reports(dones: &mpsc::Receiver<Report>) -> Vec<Report> {
+        dones.try_iter().collect()
     }
 
     fn noted(root: &Path, slug: &str) {
@@ -2085,7 +2084,7 @@ mod tests {
     #[test]
     fn the_thread_stops_when_told() {
         let root = scratch("thread-stop");
-        let (done, _dones) = channel::channel();
+        let done: Tell = Box::new(|_| {});
         let (jobs, rx) = mpsc::channel();
         let cancel = Arc::new(AtomicBool::new(false));
         let handle = std::thread::spawn(move || run(root, rx, done, cancel));

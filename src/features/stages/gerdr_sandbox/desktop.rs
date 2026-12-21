@@ -1,6 +1,7 @@
 //! What a gerdr with a window adds to `gerdr_sandbox`.
 
 use super::*;
+use crate::features::Done;
 use crate::{Gerdr, projects::settings_panel::List, ui::menu::MenuAction};
 
 impl Gerdr {
