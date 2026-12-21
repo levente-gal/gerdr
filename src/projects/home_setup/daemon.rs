@@ -501,8 +501,6 @@ impl Worker {
 #[cfg(test)]
 mod tests {
     use std::io::{BufRead, BufReader};
-    #[cfg(unix)]
-    use std::os::unix::fs::PermissionsExt;
     use std::time::{Duration, Instant};
 
     use super::*;
@@ -582,8 +580,7 @@ esac
 "#,
             dir = tmp.0.display()
         );
-        std::fs::write(&gh, script).unwrap();
-        std::fs::set_permissions(&gh, PermissionsExt::from_mode(0o755)).unwrap();
+        crate::sys::fs::test_script(&gh, script);
         let (mut daemon, said) = Daemon::in_test(root);
         daemon.homes().gh = gh.to_string_lossy().into_owned();
         let daemon = Arc::new(Mutex::new(daemon));

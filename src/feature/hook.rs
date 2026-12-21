@@ -449,8 +449,7 @@ mod tests {
             log = log.display(),
             stop = t.0.join("stop").display()
         );
-        std::fs::write(hooks.join("pre-push"), &old).unwrap();
-        std::fs::set_permissions(hooks.join("pre-push"), PermissionsExt::from_mode(0o755)).unwrap();
+        crate::sys::fs::test_script(hooks.join("pre-push"), &old);
         assert_eq!(ensure(&wt), Guard::On);
         assert_eq!(std::fs::read_to_string(hooks.join(CHAINED)).unwrap(), old);
         // Again: left as it is.
@@ -498,16 +497,12 @@ mod tests {
         std::fs::create_dir_all(husky.join("_")).unwrap();
         std::fs::write(husky.join("_/.gitignore"), "*\n").unwrap();
         let stub = "#!/usr/bin/env sh\n. \"$(dirname \"$0\")/h\"\n";
-        std::fs::write(husky.join("_/pre-push"), stub).unwrap();
-        std::fs::write(
+        crate::sys::fs::test_script(husky.join("_/pre-push"), stub);
+        crate::sys::fs::test_script(
             husky.join("_/h"),
             "#!/usr/bin/env sh\nn=$(basename \"$0\")\ns=$(dirname \"$(dirname \"$0\")\")/$n\n\
              [ ! -f \"$s\" ] && exit 0\nsh -e \"$s\" \"$@\"\n",
-        )
-        .unwrap();
-        for f in ["_/pre-push", "_/h"] {
-            std::fs::set_permissions(husky.join(f), PermissionsExt::from_mode(0o755)).unwrap();
-        }
+        );
         let log = t.0.join("log");
         std::fs::write(
             husky.join("pre-push"),

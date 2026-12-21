@@ -37,6 +37,26 @@ impl FileId {
     }
 }
 
+/// Write `text` to `path` as a script a test then runs, executable. A
+/// child `sh` writes it, so no thread here holds it open for writing: a
+/// fork elsewhere in the tests copying that descriptor would make running
+/// it fail with "Text file busy".
+#[cfg(all(test, unix))]
+pub fn test_script(path: impl AsRef<Path>, text: impl AsRef<str>) {
+    use std::io::Write as _;
+    let mut child = std::process::Command::new("sh")
+        .args(["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh"])
+        .arg(path.as_ref())
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .expect("sh runs");
+    let mut stdin = child.stdin.take().expect("piped");
+    stdin.write_all(text.as_ref().as_bytes()).expect("script written");
+    drop(stdin);
+    let status = child.wait().expect("sh ends");
+    assert!(status.success(), "writing {}", path.as_ref().display());
+}
+
 /// Make `link` a symbolic link to `target`.
 pub fn link(target: &Path, link: &Path) -> io::Result<()> {
     imp::link(target, link)

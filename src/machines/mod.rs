@@ -1973,9 +1973,7 @@ mod tests {
         let bin = home.join("mybin");
         std::fs::create_dir_all(&bin).unwrap();
         let fake = bin.join("herdr");
-        std::fs::write(&fake, "#!/bin/sh\necho herdr 0.9.5\n").unwrap();
-        std::fs::set_permissions(&fake, std::os::unix::fs::PermissionsExt::from_mode(0o755))
-            .unwrap();
+        crate::sys::fs::test_script(&fake, "#!/bin/sh\necho herdr 0.9.5\n");
         // A login "shell" whose env says where herdr and Codex's home are,
         // past some noise.
         let shell = home.join("shell");
@@ -1983,9 +1981,7 @@ mod tests {
             "#!/bin/sh\necho hello from a profile\nexec env PATH={}:/usr/bin:/bin CODEX_HOME=/srv/codex\n",
             bin.display()
         );
-        std::fs::write(&shell, script).unwrap();
-        std::fs::set_permissions(&shell, std::os::unix::fs::PermissionsExt::from_mode(0o755))
-            .unwrap();
+        crate::sys::fs::test_script(&shell, script);
         let out = Command::new("/bin/sh")
             .args(["-c", &look_script("newid", "")])
             .env_clear()

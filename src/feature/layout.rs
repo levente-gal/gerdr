@@ -4609,14 +4609,11 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_worktree_git_failed_to_finish_leaves_no_branch() {
-        #[cfg(unix)]
-        use std::os::unix::fs::PermissionsExt;
         let t = Temp::new();
         let repo = t.repo("app", "main");
         // Git makes the branch and the worktree, then the hook fails it.
         let hook = repo.join(".git/hooks/post-checkout");
-        std::fs::write(&hook, "#!/bin/sh\nexit 1\n").unwrap();
-        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::sys::fs::test_script(&hook, "#!/bin/sh\nexit 1\n");
         let root = find_root(&repo, &[], &[], &[]).unwrap();
         assert!(create(&root, "x", &[]).is_err());
         assert!(!branch_exists(&repo, "feature/x"));

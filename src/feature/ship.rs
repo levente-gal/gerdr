@@ -2671,8 +2671,6 @@ pub fn squash(feature: &Feature, trees: &[(String, PathBuf)], msg: &str) -> Squa
 
 #[cfg(test)]
 mod tests {
-    #[cfg(unix)]
-    use std::os::unix::fs::PermissionsExt;
 
     use super::*;
     use crate::feature::UpdateWay;
@@ -2863,8 +2861,7 @@ esac
 "#,
             dir = t.0.display()
         );
-        std::fs::write(&gh, script).unwrap();
-        std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::sys::fs::test_script(&gh, script);
         let gh = gh.to_str().unwrap();
         let repo = Repo {
             name: "api".into(),
@@ -2949,8 +2946,7 @@ esac
 "#,
             dir = t.0.display()
         );
-        std::fs::write(&gh, script).unwrap();
-        std::fs::set_permissions(&gh, PermissionsExt::from_mode(0o755)).unwrap();
+        crate::sys::fs::test_script(&gh, script);
         gh.to_string_lossy().into_owned()
     }
 
@@ -3011,8 +3007,7 @@ esac
 
         // The hook that was there refuses it: its words, guarded after.
         let chained = f.repos[0].main.join(".git/hooks").join(hook::CHAINED);
-        std::fs::write(&chained, "#!/bin/sh\necho 'lint failed' >&2\nexit 1\n").unwrap();
-        std::fs::set_permissions(&chained, PermissionsExt::from_mode(0o755)).unwrap();
+        crate::sys::fs::test_script(&chained, "#!/bin/sh\necho 'lint failed' >&2\nexit 1\n");
         let (why, so_far) = open_prs(&f, &check.actions, &gh).unwrap_err();
         assert_eq!(
             why,
@@ -3455,8 +3450,7 @@ esac
         let main = f.repos[0].main.clone();
         // As a formatter in lint-staged does: the squash isn't the branch.
         let hook = main.join(".git/hooks/pre-commit");
-        std::fs::write(&hook, "#!/bin/sh\necho formatted >> x && git add x\n").unwrap();
-        std::fs::set_permissions(&hook, PermissionsExt::from_mode(0o755)).unwrap();
+        crate::sys::fs::test_script(&hook, "#!/bin/sh\necho formatted >> x && git add x\n");
         let check = planned(&f, &Modes::default());
         let done = squash(&f, &squash_trees(&f, &check.actions, None), "Hooked");
         assert!(done.failed.is_none(), "{:?}", done.failed);
@@ -3488,8 +3482,7 @@ esac
         mark_all(&mut f);
         let main = f.repos[0].main.clone();
         let hook = main.join(".git/hooks/pre-commit");
-        std::fs::write(&hook, "#!/bin/sh\necho formatted >> x && git add x\n").unwrap();
-        std::fs::set_permissions(&hook, PermissionsExt::from_mode(0o755)).unwrap();
+        crate::sys::fs::test_script(&hook, "#!/bin/sh\necho formatted >> x && git add x\n");
         let check = planned(&f, &Modes::default());
         let done = squash(&f, &squash_trees(&f, &check.actions, None), "Hooked");
         assert!(done.failed.is_none(), "{:?}", done.failed);
@@ -3527,8 +3520,7 @@ esac
         // Spacing and a trailing comma, as prettier wraps a line.
         let hook = api.join(".git/hooks/pre-commit");
         let script = "#!/bin/sh\nprintf 'a\\n  b,\\n' > x && git add x\n";
-        std::fs::write(&hook, script).unwrap();
-        std::fs::set_permissions(&hook, PermissionsExt::from_mode(0o755)).unwrap();
+        crate::sys::fs::test_script(&hook, script);
         let trees: Vec<(String, PathBuf)> = (f.repos.iter())
             .map(|r| (r.key(), r.main.clone()))
             .collect();
@@ -3568,8 +3560,7 @@ esac
         mark_all(&mut f);
         let main = f.repos[0].main.clone();
         let hook = main.join(".git/hooks/pre-commit");
-        std::fs::write(&hook, "#!/bin/sh\necho formatted >> x && git add x\n").unwrap();
-        std::fs::set_permissions(&hook, PermissionsExt::from_mode(0o755)).unwrap();
+        crate::sys::fs::test_script(&hook, "#!/bin/sh\necho formatted >> x && git add x\n");
         let check = planned(&f, &Modes::default());
         let done = squash(&f, &squash_trees(&f, &check.actions, None), "m");
         assert!(done.failed.is_none(), "{:?}", done.failed);

@@ -2481,8 +2481,6 @@ mod hook_tests {
 pub(crate) mod tests {
     use super::*;
     use crate::git::diff::LineKind;
-    #[cfg(unix)]
-    use std::os::unix::fs::PermissionsExt;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     #[test]
@@ -2628,8 +2626,8 @@ pub(crate) mod tests {
         /// An executable script `name` under the root, with `body`.
         fn script(&self, name: &str, body: &str) -> PathBuf {
             let path = self.root.join(name);
-            write(&self.root, name, &format!("#!/bin/sh\n{body}\n"));
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            crate::sys::fs::test_script(&path, format!("#!/bin/sh\n{body}\n"));
             path
         }
     }
