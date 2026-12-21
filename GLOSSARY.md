@@ -106,6 +106,8 @@ _Avoid_: bootstrap, init, scaffold.
 
 **Flow daemon**: `gerdr --flow`, one per user: the one writer of features' `feature.json` and of projects' files (ADR 0024). A gerdr loads features from it, changes them only by commands, and hears every change. It also runs the flow: its engine watches the stage agents and starts them, on a gerdr's commands and on its own. It links to other machines' flow daemons, and ends after 10 minutes with nothing to do. See ADRs 0013, 0014, 0015 and 0016.
 
+**Turn**: one way into the flow daemon (a client's command, a lease, a line typed, the results of work), done in one order: the records made the engine's, the work, what the flow said saved and sent where the work says, then the mirror (`Daemon::turn`). The tick ends as a turn does.
+
 **Flow view**: what a client holds of the flow: the records, the mirror and the flow settings, as the flow daemon sends them (`flow::View`). A client reads it and changes it only by commands; the daemon's engine holds one too and keeps it current. The view takes what the daemon sends itself (`View::take_record`, `take_gone`, `take_mirror`): one version rule for every client. See ADR 0016.
 _Avoid_: cache, snapshot, client engine.
 
@@ -124,7 +126,7 @@ _Avoid_: flow server, state server.
 **Shared project file**: `.gerdr/project.toml` in a project's home folder, in git: its name, workspaces and tabs, start and stop commands, tickets, repositories (`[[repo]]`) and portable workflow keys. A base, not the project: a teammate's project starts from it, what the team changes in it later is taken where the user didn't change it too, and what the user changes stays in their own project file until Port to shared. See ADR 0008.
 _Avoid_: team project, project config.
 
-**Project settings**: a project's `workflow`, start and stop commands and ticket repositories, in `projects/<id>.settings.json`. Only the flow daemon writes them; clients change them by asking it. See ADR 0021.
+**Project settings**: a project's `workflow`, start and stop commands and ticket repositories, in `projects/<id>.settings.json`. Only the flow daemon writes them; clients change them by asking it. Its keeper (`projects::settings::Held`) changes them only on the stamp the asker last had, takes the file edited by hand, and says once when it is broken and again once it is mended. See ADR 0021.
 _Avoid_: project config, workflow settings.
 
 **Shared sync**: setting the shown project against its shared project file: taking what only the team changed, marking what the user changed (Port to shared) or both did (Take shared). Its items are the workspaces in the home folder but for sides, features' and the Cursor app, plus the commands, tickets and portable workflow keys. One module, `projects::shared_sync::SharedSync`; the shell runs the effects it returns.
