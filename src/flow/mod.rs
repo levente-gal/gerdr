@@ -1319,8 +1319,7 @@ fn serve(path: &Path) -> std::io::Result<()> {
         notifier: None,
         pusher: None,
         kept_read: BTreeSet::new(),
-        settings_files: Default::default(),
-        settings_broken: BTreeSet::new(),
+        settings: Default::default(),
         idle_since: None,
         lines: None,
         live: Default::default(),
@@ -1382,11 +1381,8 @@ pub(crate) struct Daemon {
     pusher: Option<crate::phone::web_push::Pusher>,
     /// The projects whose kept sandboxes were read (`lease::KEPT`).
     kept_read: BTreeSet<String>,
-    /// When each project's settings file was changed, as last read: one
-    /// edited by hand is told like one the daemon wrote (`settings_tick`).
-    settings_files: std::collections::HashMap<String, Option<std::time::SystemTime>>,
-    /// The projects whose settings file didn't read at the last look.
-    settings_broken: BTreeSet<String>,
+    /// Every project's settings file, held (`settings_tick`).
+    settings: crate::projects::settings::Held,
     /// Since when it has had nothing to do (`idle`).
     idle_since: Option<std::time::Instant>,
     /// What it types to agents while no desktop runs their flow.
@@ -1705,7 +1701,7 @@ impl Daemon {
 
     /// Project `project`'s settings, as `Request::Settings` asks.
     fn settings(&mut self, project: &str) -> Reply {
-        match crate::projects::settings::held(&self.data_root(), project) {
+        match self.settings.get(&self.data_root(), project) {
             Ok(settings) => Reply::Settings {
                 project: project.to_owned(),
                 stamp: settings.stamp(),
@@ -1716,114 +1712,60 @@ impl Daemon {
     }
 
     /// Make project `project`'s settings `settings`, as
-    /// `Request::SetSettings` asks.
+    /// `Request::SetSettings` asks, and tell the clients.
     pub(crate) fn set_settings(
         &mut self,
         project: &str,
         settings: crate::projects::settings::ProjectSettings,
         base: Option<String>,
     ) -> Reply {
-        use crate::projects::settings;
+        use crate::projects::settings::Set;
         let root = self.data_root();
-        let now = match settings::held(&root, project) {
-            Ok(now) => now,
-            Err(why) => return Reply::Error { why },
-        };
-        if now == settings {
-            return Reply::SettingsSaved { stamp: now.stamp() };
-        }
-        if base.is_some_and(|base| base != now.stamp()) {
-            return Reply::Settings {
+        let told = settings.clone();
+        match (self.settings).set(&root, project, settings, base, &mut self.engine.projects) {
+            Err(why) => Reply::Error { why },
+            Ok(Set::Same(stamp)) => Reply::SettingsSaved { stamp },
+            Ok(Set::Stale(now)) => Reply::Settings {
                 project: project.to_owned(),
                 stamp: now.stamp(),
                 settings: Box::new(now),
-            };
+            },
+            Ok(Set::Saved(stamp)) => {
+                let changed = || Reply::Settings {
+                    project: project.to_owned(),
+                    settings: Box::new(told),
+                    stamp: stamp.clone(),
+                };
+                self.state.tell(project, changed);
+                Reply::SettingsSaved { stamp }
+            }
         }
-        if let Err(why) = settings::write(&root, project, &settings) {
-            return Reply::Error { why };
-        }
-        let stamp = settings.stamp();
-        // The flow runs by them at once, not at its next read of the projects.
-        if let Some(held) = self.engine.projects.project_mut(project) {
-            settings.clone().apply(held);
-        }
-        let changed = || Reply::Settings {
-            project: project.to_owned(),
-            settings: Box::new(settings),
-            stamp: stamp.clone(),
-        };
-        self.state.tell(project, changed);
-        Reply::SettingsSaved { stamp }
     }
 
     /// Take the settings files edited by hand since the last look, and tell
     /// the clients, as `set_settings` does: a window and a web page run
     /// what the file says, and ask before what they weren't trusted with.
-    /// Returns the projects told.
+    /// Returns the projects told of a change.
     fn settings_tick(&mut self) -> Vec<String> {
-        use crate::projects::settings::{self, ProjectSettings};
+        use crate::projects::settings::Heard;
         let root = self.data_root();
-        let ids: Vec<String> = (self.engine.projects.projects.iter())
-            .map(|p| p.id.clone())
-            .collect();
         let mut told = Vec::new();
-        for id in ids {
-            let at = std::fs::metadata(settings::path(&root, &id))
-                .and_then(|m| m.modified())
-                .ok();
-            // The first look only notes when, and whether it reads: there
-            // is nothing to compare.
-            match self.settings_files.insert(id.clone(), at) {
-                Some(before) if before != at => {}
-                Some(_) => continue,
-                None => {
-                    if settings::read(&root, &id).is_err() {
-                        self.settings_broken.insert(id);
-                    }
-                    continue;
+        for heard in self.settings.tick(&root, &mut self.engine.projects) {
+            match heard {
+                Heard::Unread { id, why } => self.state.tell(&id, || Reply::SettingsUnread {
+                    project: id.clone(),
+                    why,
+                }),
+                Heard::Changed { id, settings } => {
+                    let stamp = settings.stamp();
+                    self.state.tell(&id, || Reply::Settings {
+                        project: id.clone(),
+                        settings: Box::new(settings),
+                        stamp,
+                    });
+                    told.push(id);
                 }
             }
-            let now = match settings::read(&root, &id) {
-                Ok(Some(now)) => now,
-                Ok(None) => continue,
-                // Half written, or broken by hand: what it held stays.
-                Err(why) => {
-                    // The store's next read says it too: one says it.
-                    if crate::projects::first_unreadable(&settings::path(&root, &id), Some(&why)) {
-                        tracing::warn!("reading project {id}'s settings: {why}");
-                    }
-                    if self.settings_broken.insert(id.clone()) {
-                        self.state.tell(&id, || Reply::SettingsUnread {
-                            project: id.clone(),
-                            why,
-                        });
-                    }
-                    continue;
-                }
-            };
-            // Mended back to what it held: told all the same, so the
-            // clients clear the problem they show.
-            let mended = self.settings_broken.remove(&id);
-            let held = self.engine.projects.project_mut(&id);
-            // The daemon's own write: told already.
-            if !mended
-                && held
-                    .as_deref()
-                    .is_some_and(|p| ProjectSettings::of(p) == now)
-            {
-                continue;
-            }
-            if let Some(held) = held {
-                now.clone().apply(held);
-            }
-            tracing::info!("flow: project {id}'s settings were edited, told");
-            let stamp = now.stamp();
-            self.state.tell(&id, || Reply::Settings {
-                project: id.clone(),
-                settings: Box::new(now),
-                stamp,
-            });
-            told.push(id);
         }
         told
     }
@@ -2821,8 +2763,7 @@ impl Daemon {
             notifier: None,
             pusher: None,
             kept_read: BTreeSet::new(),
-            settings_files: Default::default(),
-            settings_broken: BTreeSet::new(),
+            settings: Default::default(),
             idle_since: None,
             lines: None,
             live: Default::default(),
@@ -3044,8 +2985,7 @@ mod tests {
             notifier: None,
             pusher: None,
             kept_read: BTreeSet::new(),
-            settings_files: Default::default(),
-            settings_broken: BTreeSet::new(),
+            settings: Default::default(),
             idle_since: None,
             lines: None,
             live: Default::default(),
@@ -3099,8 +3039,7 @@ mod tests {
             notifier: None,
             pusher: None,
             kept_read: BTreeSet::new(),
-            settings_files: Default::default(),
-            settings_broken: BTreeSet::new(),
+            settings: Default::default(),
             idle_since: None,
             lines: None,
             live: Default::default(),
@@ -3151,8 +3090,7 @@ mod tests {
             notifier: None,
             pusher: None,
             kept_read: BTreeSet::new(),
-            settings_files: Default::default(),
-            settings_broken: BTreeSet::new(),
+            settings: Default::default(),
             idle_since: None,
             lines: None,
             live: Default::default(),
@@ -3414,64 +3352,6 @@ mod tests {
     }
 
     #[test]
-    fn settings_are_saved_on_the_stamp_held_and_one_made_on_others_is_refused() {
-        use crate::projects::settings::{self, ProjectSettings};
-        let root = root();
-        std::fs::create_dir_all(root.join("projects")).unwrap();
-        let project = serde_json::json!({
-            "id": "p", "name": "p", "session": "p", "created": 0, "last_used": 0,
-            "before_start": "make up",
-        });
-        std::fs::write(root.join("projects/p.json"), project.to_string()).unwrap();
-        let mut daemon = Daemon {
-            state: State::new(Some(root.clone()), 1),
-            engine: engine::Engine::new(Box::new(engine::Fake::default())),
-            synced: None,
-            settings_at: settings_changed(),
-            listed: None,
-            notifier: None,
-            pusher: None,
-            kept_read: BTreeSet::new(),
-            settings_files: Default::default(),
-            settings_broken: BTreeSet::new(),
-            idle_since: None,
-            lines: None,
-            live: Default::default(),
-            rounds: Default::default(),
-        };
-        // Asked first: moved out of the project file.
-        let Reply::Settings {
-            settings: was,
-            stamp: base,
-            ..
-        } = daemon.settings("p")
-        else {
-            panic!("settings not answered");
-        };
-        assert_eq!(was.before_start, "make up");
-        let mut mine = (*was).clone();
-        mine.workflow.allow_same_reviewer = true;
-        let Reply::SettingsSaved { stamp } =
-            daemon.set_settings("p", mine.clone(), Some(base.clone()))
-        else {
-            panic!("a change on the stamp held refused");
-        };
-        assert_eq!(stamp, mine.stamp());
-        assert_eq!(settings::read(&root, "p").unwrap(), Some(mine.clone()));
-        // Another client's change, made on what it had before: refused.
-        let theirs = ProjectSettings {
-            after_stop: "make down".into(),
-            ..(*was).clone()
-        };
-        let Reply::Settings { settings: now, .. } = daemon.set_settings("p", theirs, Some(base))
-        else {
-            panic!("a change on another stamp taken");
-        };
-        assert_eq!(*now, mine);
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
     fn settings_edited_by_hand_are_taken_on_the_next_tick() {
         use crate::projects::settings::{self, ProjectSettings};
         let root = root();
@@ -3485,8 +3365,7 @@ mod tests {
             notifier: None,
             pusher: None,
             kept_read: BTreeSet::new(),
-            settings_files: Default::default(),
-            settings_broken: BTreeSet::new(),
+            settings: Default::default(),
             idle_since: None,
             lines: None,
             live: Default::default(),
@@ -3551,42 +3430,6 @@ mod tests {
     }
 
     #[test]
-    fn a_settings_file_broken_at_the_first_look_is_told_once_mended() {
-        use crate::projects::settings::{self, ProjectSettings};
-        let root = root();
-        std::fs::create_dir_all(root.join("projects")).unwrap();
-        let mut daemon = Daemon {
-            state: State::new(Some(root.clone()), 1),
-            engine: engine::Engine::new(Box::new(engine::Fake::default())),
-            synced: None,
-            settings_at: settings_changed(),
-            listed: None,
-            notifier: None,
-            pusher: None,
-            kept_read: BTreeSet::new(),
-            settings_files: Default::default(),
-            settings_broken: BTreeSet::new(),
-            idle_since: None,
-            lines: None,
-            live: Default::default(),
-            rounds: Default::default(),
-        };
-        let project = crate::projects::Project::new("p".into(), "p".into());
-        daemon.engine.projects.projects.push(project.clone());
-        std::fs::write(settings::path(&root, "p"), "{ \"after_stop\": ").unwrap();
-        assert!(daemon.settings_tick().is_empty());
-        // Mended to just what it held.
-        settings::write(&root, "p", &ProjectSettings::of(&project)).unwrap();
-        let later = std::time::SystemTime::now() + Duration::from_secs(5);
-        let file = std::fs::File::options()
-            .append(true)
-            .open(settings::path(&root, "p"));
-        file.unwrap().set_modified(later).unwrap();
-        assert_eq!(daemon.settings_tick(), ["p"]);
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
     fn commands_run_as_the_settings_file_says_now_and_not_while_it_is_broken() {
         use crate::projects::{
             run_commands::Ask,
@@ -3603,8 +3446,7 @@ mod tests {
             notifier: None,
             pusher: None,
             kept_read: BTreeSet::new(),
-            settings_files: Default::default(),
-            settings_broken: BTreeSet::new(),
+            settings: Default::default(),
             idle_since: None,
             lines: None,
             live: Default::default(),
@@ -3659,8 +3501,7 @@ mod tests {
             notifier: None,
             pusher: None,
             kept_read: BTreeSet::new(),
-            settings_files: Default::default(),
-            settings_broken: BTreeSet::new(),
+            settings: Default::default(),
             idle_since: None,
             lines: None,
             live: Default::default(),
@@ -3692,8 +3533,7 @@ mod tests {
             notifier: None,
             pusher: None,
             kept_read: BTreeSet::new(),
-            settings_files: Default::default(),
-            settings_broken: BTreeSet::new(),
+            settings: Default::default(),
             idle_since: None,
             lines: None,
             live: Default::default(),
@@ -3790,8 +3630,7 @@ mod tests {
             notifier: None,
             pusher: None,
             kept_read: BTreeSet::new(),
-            settings_files: Default::default(),
-            settings_broken: BTreeSet::new(),
+            settings: Default::default(),
             idle_since: None,
             lines: None,
             live: Default::default(),
@@ -3823,8 +3662,7 @@ mod tests {
             notifier: None,
             pusher: None,
             kept_read: BTreeSet::new(),
-            settings_files: Default::default(),
-            settings_broken: BTreeSet::new(),
+            settings: Default::default(),
             idle_since: None,
             lines: None,
             live: Default::default(),
@@ -3902,8 +3740,7 @@ mod tests {
             notifier: None,
             pusher: None,
             kept_read: BTreeSet::new(),
-            settings_files: Default::default(),
-            settings_broken: BTreeSet::new(),
+            settings: Default::default(),
             idle_since: None,
             lines: None,
             live: Default::default(),
@@ -4030,8 +3867,7 @@ mod tests {
             notifier: None,
             pusher: None,
             kept_read: BTreeSet::new(),
-            settings_files: Default::default(),
-            settings_broken: BTreeSet::new(),
+            settings: Default::default(),
             idle_since: None,
             lines: None,
             live: Default::default(),
@@ -4106,8 +3942,7 @@ mod tests {
             notifier: None,
             pusher: None,
             kept_read: BTreeSet::new(),
-            settings_files: Default::default(),
-            settings_broken: BTreeSet::new(),
+            settings: Default::default(),
             idle_since: None,
             lines: None,
             live: Default::default(),
@@ -4219,8 +4054,7 @@ mod tests {
             notifier: None,
             pusher: None,
             kept_read: BTreeSet::new(),
-            settings_files: Default::default(),
-            settings_broken: BTreeSet::new(),
+            settings: Default::default(),
             idle_since: None,
             lines: None,
             live: Default::default(),
@@ -4273,8 +4107,7 @@ mod tests {
             notifier: None,
             pusher: None,
             kept_read: BTreeSet::new(),
-            settings_files: Default::default(),
-            settings_broken: BTreeSet::new(),
+            settings: Default::default(),
             idle_since: None,
             lines: None,
             live: Default::default(),
@@ -4345,8 +4178,7 @@ mod tests {
             notifier: None,
             pusher: None,
             kept_read: BTreeSet::new(),
-            settings_files: Default::default(),
-            settings_broken: BTreeSet::new(),
+            settings: Default::default(),
             idle_since: None,
             lines: None,
             live: Default::default(),
