@@ -28,6 +28,9 @@ pub(super) struct PanelState<'a> {
     /// gerdr reads what that agent wrote (`agents::Watch::reads`):
     /// it waits on gerdr, not on the user.
     pub(super) agent_read: bool,
+    /// Why gerdr didn't take the file its current stage's agent wrote
+    /// (`agents::WatchView::refused`).
+    pub(super) refused: Option<String>,
     /// What each of its own agents with a tab does, by `OwnRun::n`.
     pub(super) own_status: Vec<(u32, Option<AgentStatus>)>,
     /// What each research agent with a tab does, by `ResearchRun::id`.
@@ -326,6 +329,8 @@ pub(super) struct LineState<'a> {
     /// Whose turn it is with its current stage's agent, while its tab is
     /// there (see `Gerdr::agent_standing_of`).
     pub(super) agent: Option<chrome::Standing>,
+    /// Why gerdr didn't take its current stage's file, as `PanelState`'s.
+    pub(super) refused: Option<String>,
 }
 
 impl<'a> From<&PanelState<'a>> for LineState<'a> {
@@ -340,6 +345,7 @@ impl<'a> From<&PanelState<'a>> for LineState<'a> {
             code_counts: state.code_counts,
             machine: state.machine_line.clone(),
             agent: state.agent_standing,
+            refused: state.refused.clone(),
         }
     }
 }
@@ -502,6 +508,10 @@ pub(super) fn current_line(feature: &Feature, stage: Stage, state: &LineState, n
     let run = feature.runs.get(&stage);
     let agent = || match run {
         Some(run) if run.waits_to_send() => "waiting to send".to_owned(),
+        // Its turn, but nothing to approve: why, as the history says it.
+        Some(run) if run.live() && run.ready().is_none() && state.refused.is_some() => {
+            format!("not taken: {}", state.refused.as_deref().unwrap_or_default())
+        }
         // Whose turn it is, as the agent's card says it.
         Some(run) if run.live() => match state.agent {
             Some(

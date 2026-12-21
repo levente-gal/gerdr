@@ -2100,6 +2100,7 @@ fn a_card_says_where_its_agent_runs() {
             code_counts: None,
             machine,
             agent: None,
+            refused: None,
         };
         card_line(&f, Some(Stage::Plan), &state, 2_000)
     };
@@ -4186,4 +4187,43 @@ fn a_full_agent_s_ask_has_its_keys_on_the_page() {
     assert_eq!(mark, NodeMark::Waiting);
     let (_, line, tone) = card_status(&f, &state, CardHold::default(), None, 0);
     assert_eq!(tone, chrome::CardTone::Waits, "{line}");
+}
+
+/// A file gerdr didn't take leaves the user's turn: the card, the file and
+/// the feature's line say why, not only "your turn" (desktop and web).
+#[test]
+fn a_file_not_taken_says_why_on_its_page_and_card() {
+    use crate::features::page_state::ClientPage;
+    use crate::flow::view::View;
+    let mut f = feature("b", vec![repo("api", true)], 1);
+    f.runs.insert(Stage::Plan, agent_run(Some("p1"), None));
+    let mut web = View::default();
+    web.features.all.insert("acme".into(), vec![f]);
+    web.mirror.panes.insert(
+        "acme".into(),
+        crate::features::Panes {
+            agents: [("p1".to_owned(), AgentStatus::Idle)].into(),
+            here: ["p1".to_owned()].into(),
+        },
+    );
+    let why = "the agent changed the code in api (src/x.rs)";
+    web.mirror.agents.push((
+        ("acme".into(), "b".into(), Stage::Plan),
+        crate::features::stages::agents::WatchView {
+            refused: Some(why.into()),
+            ..Default::default()
+        },
+    ));
+    let projects = crate::projects::Store::default();
+    let page = web.web_page(&projects, "acme", "b", None, ClientPage::default()).unwrap();
+    let file = (page.sections.iter())
+        .find_map(|s| match &s.section {
+            PageSection::File { state, .. } => Some(state.clone()),
+            _ => None,
+        })
+        .expect("plan.md's card");
+    assert_eq!(file, CheckLine { text: format!("not taken: {why}"), tone: CheckTone::Blocker });
+    let card = web.web_card(&projects, "acme", "b").unwrap();
+    assert_eq!(card.line, format!("Plan \u{b7} not taken: {why}"));
+    assert_eq!(card.tone, chrome::CardTone::Waits);
 }

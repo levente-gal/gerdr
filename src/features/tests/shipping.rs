@@ -1315,7 +1315,7 @@ fn a_plan_ready_asks_for_its_review() {
     let run = f.runs.get_mut(&Stage::Plan).unwrap();
     (run.phase, run.sent_back) = (crate::feature::run::Phase::default(), 2);
     assert_eq!(
-        file_line(&f, Stage::Plan, wrote_all()),
+        file_line(&f, Stage::Plan, wrote_all(), None),
         line("sent back \u{d7}2, being written again", CheckTone::Note)
     );
 }
@@ -1334,7 +1334,7 @@ fn an_approved_brief_reopens_until_the_plan_is_written() {
         ]
     );
     assert_eq!(
-        file_line(&f, Stage::Discover, approved),
+        file_line(&f, Stage::Discover, approved, None),
         line("approved", CheckTone::Ready)
     );
     // The plan is written: nothing changes the brief any more.
@@ -1347,7 +1347,7 @@ fn an_approved_brief_reopens_until_the_plan_is_written() {
         ]
     );
     assert_eq!(
-        file_line(&f, Stage::Discover, locked),
+        file_line(&f, Stage::Discover, locked, None),
         line("approved \u{b7} locked", CheckTone::Ready)
     );
     let state = PanelState {
@@ -1571,23 +1571,23 @@ fn a_restarted_agent_leaves_the_file_shown_as_written() {
     assert_eq!(got, Some(PanelOutcome::FindingRefused(DOC_UNREAD)));
     // Nothing there yet: it is being written, as before.
     assert_eq!(
-        file_line(&f, Stage::Discover, RowCtx::default()),
+        file_line(&f, Stage::Discover, RowCtx::default(), None),
         line("being written", CheckTone::Note)
     );
     // That agent's tab closed: nothing is changing the file.
     f.runs.get_mut(&Stage::Discover).unwrap().pane = None;
     assert_eq!(
-        file_line(&f, Stage::Discover, wrote_all()),
+        file_line(&f, Stage::Discover, wrote_all(), None),
         line("written", CheckTone::Note)
     );
     // Never had an agent, the file put there by hand.
     f.runs.remove(&Stage::Discover);
     assert_eq!(
-        file_line(&f, Stage::Discover, wrote_all()),
+        file_line(&f, Stage::Discover, wrote_all(), None),
         line("written", CheckTone::Note)
     );
     assert_eq!(
-        file_line(&f, Stage::Discover, RowCtx::default()),
+        file_line(&f, Stage::Discover, RowCtx::default(), None),
         line("not written yet", CheckTone::Note)
     );
 }

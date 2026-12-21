@@ -52,6 +52,11 @@ pub struct Reading {
     /// code doesn't hold it (`odd_base`): that branch and its commit. A base
     /// picked by mistake, found before an agent builds on it.
     pub odd_base: BTreeMap<String, (String, String)>,
+    /// Per repository of `dirty` or `stray` by `Repo::key`, the paths of its
+    /// uncommitted changes besides memory files, the first few: what a
+    /// refusal names for the user to undo.
+    #[serde(default)]
+    pub code_paths: BTreeMap<String, Vec<String>>,
 }
 
 /// Read `feature`'s worktrees: its patch-id, and what isn't committed. An
@@ -69,8 +74,11 @@ pub fn read(feature: &Feature) -> Result<Reading, String> {
     for repo in feature.repos_by_key() {
         let name = &repo.key();
         if !repo.touched {
-            if repo.worktree.is_dir() && changed(repo)?.is_some() {
+            if repo.worktree.is_dir()
+                && let Some((_, paths)) = changed(repo)?
+            {
                 reading.stray.push(name.clone());
+                reading.code_paths.insert(name.clone(), paths);
             }
             continue;
         }
@@ -90,11 +98,12 @@ pub fn read(feature: &Feature) -> Result<Reading, String> {
         let head = runner::run(&repo.worktree, &["rev-parse", "HEAD"], Reach::Read)
             .map_err(|err| format!("{name}: couldn't read its HEAD: {err}"))?;
         reading.heads.insert(name.clone(), head.trim().to_owned());
-        if let Some(memory) = changed(repo)? {
+        if let Some((memory, paths)) = changed(repo)? {
             reading.dirty.push(name.clone());
             if memory {
                 reading.memory_only.push(name.clone());
             }
+            reading.code_paths.insert(name.clone(), paths);
         }
     }
     let hash = runner::run_bytes(
@@ -289,15 +298,31 @@ impl Reading {
 }
 
 /// Whether `repo`'s worktree has uncommitted changes, untracked files
-/// included: none for none, else whether they are all to memory files.
-fn changed(repo: &Repo) -> Result<Option<bool>, String> {
+/// included: none for none, else whether they are all to memory files, and
+/// the first few paths that aren't.
+fn changed(repo: &Repo) -> Result<Option<(bool, Vec<String>)>, String> {
     runner::run(
         &repo.worktree,
         &["status", "--porcelain", "--untracked-files=all"],
         Reach::Read,
     )
-    .map(|out| only_memory(&out))
+    .map(|out| only_memory(&out).map(|memory| (memory, code_paths(&out))))
     .map_err(|err| format!("{}: couldn't tell what it has: {err}", repo.key()))
+}
+
+/// How many changed paths a refusal names.
+const NAMED: usize = 3;
+
+/// The first `NAMED` paths `git status --porcelain` output `status` changes
+/// besides memory files, as git writes them.
+fn code_paths(status: &str) -> Vec<String> {
+    (status.lines())
+        .filter(|line| line.len() > 3)
+        .map(|line| line[3..].trim_matches('"'))
+        .filter(|path| !path.split(" -> ").all(memory_file))
+        .take(NAMED)
+        .map(str::to_owned)
+        .collect()
 }
 
 /// What `git status --porcelain` output `status` says: none for no
@@ -337,6 +362,8 @@ mod tests {
         );
         assert_eq!(only_memory("?? src/ordering/GLOSSARY.md\n"), Some(true));
         assert_eq!(only_memory(" M GLOSSARY.md\n M src/main.rs\n"), Some(false));
+        let status = " M GLOSSARY.md\n M src/main.rs\n?? optics/\n?? a\n?? b\n";
+        assert_eq!(code_paths(status), ["src/main.rs", "optics/", "a"]);
         // A rename counts both of its paths.
         assert_eq!(
             only_memory("R  src/a.rs -> docs/adr/0002-a.md\n"),

@@ -68,7 +68,7 @@ fn lead(
     if stage != Stage::PlanReview || mark == StageMark::Later || !state.ctx.wrote(stage) {
         return Vec::new();
     }
-    let mut out = vec![file_card(feature, stage, state.ctx, actions)];
+    let mut out = vec![file_card(feature, stage, state.ctx, state.refused.as_deref(), actions)];
     // The final plan's text goes here, not last as other pages' files do.
     out.extend(doc_of(state.probe, stage).map(|mut doc| {
         if let PageSection::Doc { here, .. } = &mut doc {

@@ -181,8 +181,10 @@ impl crate::flow::view::View {
         let run = current.and_then(|stage| Some((stage, feature.runs.get(&stage)?)));
         let agent_status = run.and_then(|(_, run)| self.stage_run_state(project, run).0);
         let mut agent_read = false;
+        let mut refused = None;
         let agent = run.map(|(stage, run)| {
             let watch = self.watch_view(&(project.clone(), slug.clone(), stage));
+            refused = watch.as_ref().and_then(|w| w.refused.clone());
             let run = stage_agents::as_read(feature, stage, run);
             agent_read = stage_agents::gerdr_reads(watch.as_ref(), &run);
             stage_agents::agent_line(&run, stage, agent_status, watch.as_ref(), now)
@@ -214,6 +216,7 @@ impl crate::flow::view::View {
             agent_status,
             agent_standing: self.agent_standing_of(feature),
             agent_read,
+            refused,
             own_status: (feature.own_agents.iter())
                 .filter_map(|a| Some((a.n, herdr_state(&a.pane)?.0)))
                 .collect(),
@@ -327,6 +330,9 @@ impl crate::flow::view::View {
             manual_gate: manual,
             code_counts,
             agent: self.agent_standing_of(f),
+            refused: (f.current())
+                .and_then(|stage| self.watch_view(&(f.project.clone(), f.slug.clone(), stage)))
+                .and_then(|w| w.refused),
         };
         let gate = crate::features::stages::agents::gate_of(f, |_| manual).is_some();
         let busy = mine().next().is_some();

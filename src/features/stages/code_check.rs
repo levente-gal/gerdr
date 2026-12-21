@@ -191,7 +191,13 @@ pub(crate) fn judge(feature: &Feature, read: &Read) -> Result<(), Refusal> {
             if changed.is_empty() {
                 return Ok(());
             }
-            let repos = changed.join(", ");
+            let repos = (changed.iter())
+                .map(|repo| match reading.code_paths.get(repo) {
+                    Some(paths) if !paths.is_empty() => format!("{repo} ({})", paths.join(", ")),
+                    _ => repo.clone(),
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
             Err(Refusal::new(
                 format!("the agent changed the code in {repos}"),
                 format!(

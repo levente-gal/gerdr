@@ -74,11 +74,11 @@ fn enter_sends_the_prompt_of_an_agent_waiting_for_it() {
     );
     // Nothing is being written while it waits.
     assert_eq!(
-        file_line(&f, Stage::Plan, RowCtx::default()),
+        file_line(&f, Stage::Plan, RowCtx::default(), None),
         line("not written yet", CheckTone::Note)
     );
     assert_eq!(
-        file_line(&f, Stage::Plan, wrote_all()),
+        file_line(&f, Stage::Plan, wrote_all(), None),
         line("written", CheckTone::Note)
     );
     // It sits on the agent's card, with what else acts on the agent.

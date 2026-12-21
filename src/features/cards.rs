@@ -454,8 +454,11 @@ pub(super) fn file_card(
     feature: &Feature,
     stage: Stage,
     ctx: RowCtx,
+    refused: Option<&str>,
     actions: &[(PageButton, PanelOutcome)],
 ) -> PageSection {
+    // The refusal is of the stage the feature is at.
+    let refused = refused.filter(|_| feature.current() == Some(stage));
     let own = [
         PanelOutcome::OpenDoc(stage),
         PanelOutcome::ApproveDoc(stage),
@@ -465,7 +468,7 @@ pub(super) fn file_card(
         name: crate::feature::artifacts::name(stage)
             .unwrap_or("file")
             .to_owned(),
-        state: file_line(feature, stage, ctx),
+        state: file_line(feature, stage, ctx, refused),
         buttons: (actions.iter().enumerate())
             .filter(|(_, (_, o))| own.contains(o))
             .map(|(i, _)| i)
@@ -598,7 +601,12 @@ pub(super) fn last_round_card(
 /// How Discover's or Plan's file stands in `feature`, as `ctx` found it.
 /// A restarted agent leaves the last run's file be until it writes its
 /// own, so the card doesn't say it is gone.
-pub(super) fn file_line(feature: &Feature, stage: Stage, ctx: RowCtx) -> CheckLine {
+pub(super) fn file_line(
+    feature: &Feature,
+    stage: Stage,
+    ctx: RowCtx,
+    refused: Option<&str>,
+) -> CheckLine {
     if feature.is_done(stage) {
         let text = match ctx.locked_by(feature, stage) {
             Some(_) => "approved \u{b7} locked",
@@ -625,6 +633,10 @@ pub(super) fn file_line(feature: &Feature, stage: Stage, ctx: RowCtx) -> CheckLi
                 format!("sent back \u{d7}{n}, being written again"),
                 CheckTone::Note,
             )
+        }
+        // Its agent's turn to undo what kept it from review.
+        Some(run) if run.live() && let Some(why) = refused => {
+            line(format!("not taken: {why}"), CheckTone::Blocker)
         }
         Some(run) if written && run.live() => line(
             "written \u{b7} the agent may still change it",
