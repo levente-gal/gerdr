@@ -1,5 +1,6 @@
 //! What a gerdr with a window adds to `after`.
 
+use crate::flow::acted;
 use super::*;
 use crate::{Gerdr, Tab, projects::TabRecord};
 
@@ -45,8 +46,8 @@ impl Gerdr {
         tabs: Vec<serde_json::Value>,
         heads: Vec<feature::KeptHead>,
     ) {
-        let change = ShipChange::AfterRan { step, tabs, heads };
-        let _: bool = self.ship_change(project, slug, change);
+        let change = acted::ShipAfterRan { step, tabs, heads };
+        let _: bool = self.flow_act(project, slug, change);
     }
 
     /// Say `text`, a success of shipping feature `slug`: with a Reopen
@@ -115,7 +116,7 @@ impl Gerdr {
         let Some(title) = self.feature(project, slug).map(|f| f.title.clone()) else {
             return;
         };
-        if !self.ship_change::<bool>(project, slug, ShipChange::AfterUndid { step }) {
+        if !self.flow_act(project, slug, acted::ShipAfterUndid { step }) {
             return;
         }
         let tabs = step == AfterStep::CloseTabs;

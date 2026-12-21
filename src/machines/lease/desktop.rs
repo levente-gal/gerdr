@@ -32,7 +32,7 @@ impl Gerdr {
     ) {
         let key = (project.to_owned(), slug.to_owned());
         let answer: Option<TakeAnswer> =
-            self.flow_act(project, slug, crate::flow::Act::Take { forced });
+            self.flow_act(project, slug, crate::flow::acted::Take { forced });
         match answer {
             Some(TakeAnswer::Started) => {
                 self.desktop.take_presses.insert(key, press);

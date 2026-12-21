@@ -1,8 +1,8 @@
 //! The stage flow of `features::shipping::ci`: its `Engine` half,
 //! the flow daemon's (ADR 0034).
 
+use crate::flow::acted;
 use crate::features::shipping::ci::*;
-use crate::features::shipping::change::ShipChange;
 use crate::feature::{
     Stage,
     pr::{self},
@@ -45,10 +45,10 @@ impl crate::flow::engine::Engine {
             ));
         }
         // Refused before it opens, so a refusal changes nothing.
-        let change = ShipChange::OpenForFix {
+        let change = acted::ShipOpenForFix {
             log: "CI failed on GitHub: Ship to do again once fixed".into(),
         };
-        if !self.shipped_change::<bool>(project, slug, change) {
+        if !self.changed(project, slug, change) {
             return;
         }
         let text = failures_text(&title, &failing);

@@ -1,11 +1,12 @@
 //! The stage flow of `features::pr::review`: its `Engine` half,
 //! the flow daemon's (ADR 0034).
 
+use crate::flow::acted;
 use crate::features::pr::review::*;
 use std::path::PathBuf;
 use crate::{
     feature::{self, Feature, Status, layout, pr, store},
-    features::{Busy, Done, Job, pr::change::PrChange},
+    features::{Busy, Done, Job},
 };
 
 impl crate::flow::engine::Engine {
@@ -27,10 +28,10 @@ impl crate::flow::engine::Engine {
     /// Title review `slug` `title`, logged and saved; a desktop's workspace
     /// follows, unless the user named it.
     fn retitle_review(&mut self, project: &str, slug: &str, title: &str) {
-        let change = PrChange::Title {
+        let change = acted::PrTitle {
             title: title.to_owned(),
         };
-        let old: String = self.pr_changed(project, slug, change);
+        let old: String = self.changed(project, slug, change);
         self.review_retitled(slug, &old, title);
     }
 
@@ -181,8 +182,8 @@ impl crate::flow::engine::Engine {
             }
         };
         let pulls = all.iter().map(|d| d.pull.clone()).collect();
-        let change = PrChange::Added { made, repos, pulls };
-        let (old, title): (String, String) = self.pr_changed(project, slug, change);
+        let change = acted::PrAdded { made, repos, pulls };
+        let (old, title): (String, String) = self.changed(project, slug, change);
         self.review_retitled(slug, &old, &title);
         // Not kept: the daemon's refusal said why.
         if title.is_empty() {

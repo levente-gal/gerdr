@@ -1,7 +1,7 @@
 //! The stage flow of `features::shipping::undo`: its `Engine` half,
 //! the flow daemon's (ADR 0034).
 
-use crate::features::shipping::change::ShipChange;
+use crate::flow::acted;
 use crate::{
     feature::{ShipStep, ship},
     features::{Busy, Done, Job},
@@ -55,11 +55,11 @@ impl crate::flow::engine::Engine {
         let Some(title) = self.feature(project, slug).map(|f| f.title.clone()) else {
             return;
         };
-        let change = ShipChange::Undone {
+        let change = acted::ShipUndone {
             undone,
             failed: failed.clone(),
         };
-        let said: Vec<String> = self.shipped_change(project, slug, change);
+        let said: Vec<String> = self.changed(project, slug, change);
         self.probe_feature(project, slug);
         match failed {
             Some(why) => {

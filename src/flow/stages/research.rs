@@ -1,6 +1,7 @@
 //! The stage flow of `features::stages::research`: its `Engine` half,
 //! the flow daemon's (ADR 0034).
 
+use crate::flow::acted;
 use crate::features::stages::research::*;
 use crate::features::stages::research_change::ResearchChange;
 use crate::flow::watching::Watches;
@@ -20,16 +21,6 @@ use crate::{
 use std::time::Instant;
 
 impl crate::flow::engine::Engine {
-    /// Research's `change` to feature `slug`: its answer, as `T`.
-    fn research_changed<T: serde::de::DeserializeOwned + Default>(
-        &mut self,
-        project: &str,
-        slug: &str,
-        change: ResearchChange,
-    ) -> T {
-        serde_json::from_value(self.change_research(project, slug, change)).unwrap_or_default()
-    }
-
     /// Look at the research of every open feature of `project` at Discover,
     /// written here: start what was newly asked, as room allows, and take
     /// in what was answered or stopped.
@@ -79,7 +70,7 @@ impl crate::flow::engine::Engine {
             }
         };
         let asks = artifacts::research_asks(&text);
-        self.research_changed::<bool>(project, slug, ResearchChange::Asked { asks });
+        self.changed(project, slug, acted::ResearchAsked { asks });
     }
 
     /// Research `id` of feature `slug` is answered: close its tab (`pane`,
@@ -95,7 +86,7 @@ impl crate::flow::engine::Engine {
             self.close_herdr_pane(pane);
         }
         // Taken in already, by another desktop.
-        if !self.research_changed::<bool>(project, slug, ResearchChange::Answered { id }) {
+        if !self.changed(project, slug, acted::ResearchAnswered { id }) {
             return;
         }
         let path = artifacts::research_path(&store::dir(None, project, slug), id);
@@ -119,7 +110,7 @@ impl crate::flow::engine::Engine {
         id: u32,
         why: String,
     ) {
-        self.research_changed::<()>(project, slug, ResearchChange::Stopped { id, why });
+        self.change_research(project, slug, ResearchChange::Stopped { id, why });
     }
 
     /// Start the agent of research `id` of feature `slug`, in a new tab of
@@ -159,13 +150,13 @@ impl crate::flow::engine::Engine {
                 return self.research_stopped(project, slug, id, why);
             }
         };
-        let started = ResearchChange::Started {
+        let started = acted::ResearchStarted {
             id,
             agent,
             pane: pane.clone(),
         };
         // Started meanwhile from another desktop: this tab is one too many.
-        if !self.research_changed::<bool>(project, slug, started) {
+        if !self.changed(project, slug, started) {
             tracing::info!("closing {label} of {project}/{slug}: it runs already");
             self.close_herdr_pane(&pane);
         }
@@ -209,7 +200,7 @@ impl crate::flow::engine::Engine {
         id: u32,
     ) -> Option<String> {
         let refused: Option<String> =
-            self.research_changed(project, slug, ResearchChange::Rerun { id });
+            self.changed(project, slug, acted::ResearchRerun { id });
         if refused.is_some() {
             return refused;
         }

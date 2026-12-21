@@ -129,7 +129,7 @@ impl Gerdr {
             let change = crate::features::record_change::RecordChange::CheckCardOff {
                 pane: pane_id.to_owned(),
             };
-            self.record_change::<()>(&project, &slug, change);
+            self.flow_do(&project, &slug, crate::flow::Act::Record { change });
         }
     }
 

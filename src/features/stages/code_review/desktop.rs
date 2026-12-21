@@ -505,8 +505,8 @@ impl Gerdr {
         files: Vec<viewed::ManyFile>,
         one: bool,
     ) -> Option<usize> {
-        let act = crate::flow::Act::Viewed { files, one };
-        let left = self.flow_act::<Option<usize>>(project, slug, act)?;
+        let act = crate::flow::acted::Viewed { files, one };
+        let left = self.flow_act(project, slug, act)?;
         let viewed = self.feature(project, slug).map(|f| f.viewed.clone());
         if let Some(fe) = self.wd_mut().and_then(|wd| wd.feature_mut())
             && let Some(viewed) = viewed
@@ -781,10 +781,10 @@ impl Gerdr {
         let what = "review comments";
         let started = match unplanned {
             true => self.comment_fixes_unplanned(&project, &slug, &path, &text, again),
-            false => self.flow_act::<bool>(
+            false => self.flow_act(
                 &project,
                 &slug,
-                crate::flow::Act::SendToBuild {
+                crate::flow::acted::SendToBuild {
                     asked: Stage::CodeReview,
                     what: (what).into(),
                     text,
@@ -795,10 +795,10 @@ impl Gerdr {
         if !started {
             return;
         }
-        let kept = self.flow_act::<Option<std::path::PathBuf>>(
+        let kept = self.flow_act(
             &project,
             &slug,
-            crate::flow::Act::KeepComments,
+            crate::flow::acted::KeepComments {},
         );
         let opened = kept.is_some();
         if let Some(copy) = kept {
@@ -818,7 +818,7 @@ impl Gerdr {
         self.close_feature_diff(false);
         // Not sent: its plan waits on the page, with what was said of why.
         if !unplanned
-            || self.flow_act::<bool>(&project, &slug, crate::flow::Act::MakeUnplannedFixes)
+            || self.flow_act(&project, &slug, crate::flow::acted::MakeUnplannedFixes {})
         {
             self.show_build_agent(&project, &slug);
         }
@@ -847,20 +847,20 @@ impl Gerdr {
         );
         plan.push_str(&review::plan_items(&review::load_file(path), label));
         let what = "review comments";
-        (self.flow_act::<Option<std::path::PathBuf>>(
+        (self.flow_act(
             project,
             slug,
-            crate::flow::Act::FixInput {
+            crate::flow::acted::FixInput {
                 what: (what).into(),
                 text: text.into(),
                 again,
             },
         ))
         .is_some_and(|input| {
-            self.flow_act::<bool>(
+            self.flow_act(
                 project,
                 slug,
-                crate::flow::Act::StartUnplannedFixRound {
+                crate::flow::acted::StartUnplannedFixRound {
                     asked: Stage::CodeReview,
                     what: (what).into(),
                     input,
@@ -928,7 +928,7 @@ impl Gerdr {
         else {
             return;
         };
-        self.send_comment_changes(&project, &slug, |change| crate::flow::Act::CodeComment {
+        self.send_comment_changes(&project, &slug, |change| crate::flow::acted::CodeComment {
             change,
         });
         self.code_review_counted();
@@ -942,7 +942,7 @@ impl Gerdr {
         slug: &str,
         change: DocCommentChange,
     ) -> bool {
-        let act = crate::flow::Act::CodeComment { change };
+        let act = crate::flow::acted::CodeComment { change };
         self.comment_act(project, slug, act).is_ok()
     }
 

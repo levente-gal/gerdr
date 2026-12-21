@@ -33,6 +33,11 @@ pub(crate) fn answer<A: Acted>(answer: A::Answer) -> Value {
     })
 }
 
+/// `A`'s answer, as it came on the wire (`outcome::read_answer`).
+pub(crate) fn read<A: Acted>(value: Value) -> Result<A::Answer, serde_json::Error> {
+    super::outcome::read_answer(value)
+}
+
 /// What an act's answer is, for what a press reads of it
 /// (`features::stopped`, `features::why_not`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -163,6 +168,9 @@ acted! {
     CodeComment { change: crate::features::stages::doc_review::DocCommentChange } => Option<String>;
     /// Why not, if not.
     CodeReviewFixes { unplanned: bool } => Option<String>;
+    /// The words held for its compact, taken back.
+    ChatTakeBack { pane: String } => Option<String>
+        = |a| Act::Chat { pane: a.pane, op: super::ChatOp::TakeBack };
     /// A stage agent's `sandbox-run`: what came of it, as it tells the agent.
     AgentSandboxRun { run: crate::features::stages::gerdr_sandbox::SandboxAct }
         => Option<Result<crate::features::stages::gerdr_sandbox::Asked, String>>
@@ -265,6 +273,8 @@ acted! {
     /// Whether it was undone.
     ShipAfterUndid { step: AfterStep } => bool
         = |a| Act::Ship { change: Box::new(ShipC::AfterUndid { step: a.step }) };
+    /// Whether it was abandoned, and its folders back, if it came back.
+    ShipRestored {} => Option<(bool, Vec<PathBuf>)> = |a| Act::Ship { change: Box::new(ShipC::Restored) };
 
     /// Whether they were added: the criterion failed.
     ManualAddShots { id: String, shots: Vec<String> } => bool
@@ -352,6 +362,7 @@ impl Act {
     /// catch-all: a new one says what it answers before it compiles.
     pub(crate) fn answers(&self) -> Answers {
         use crate::features::stages::sandbox_change::SandboxChange as SandboxC;
+        use super::ChatOp;
         use Answers::{Done, Nothing, Other, WhyNot};
         match self {
             Act::Approve { .. }
@@ -375,7 +386,11 @@ impl Act {
             | Act::StartFromIssue { .. }
             | Act::DropContext { .. }
             | Act::StartReview { .. }
-            | Act::SandboxRun { by_agent: true, .. } => Other,
+            | Act::SandboxRun { by_agent: true, .. }
+            | Act::Chat {
+                op: ChatOp::TakeBack,
+                ..
+            } => Other,
             Act::StopResearch { .. }
             | Act::DocComment { .. }
             | Act::CodeComment { .. }
@@ -426,7 +441,10 @@ impl Act {
             | Act::StagePick { .. }
             | Act::CommentFixRound
             | Act::SentBackComments { .. }
-            | Act::Chat { .. }
+            | Act::Chat {
+                op: ChatOp::Drive(_) | ChatOp::Answer { .. } | ChatOp::CompactSend { .. },
+                ..
+            }
             | Act::Starting { .. }
             | Act::RetroFeature
             | Act::RetroCreated { .. }

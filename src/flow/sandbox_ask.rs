@@ -5,7 +5,7 @@
 
 use std::time::{Duration, Instant};
 
-use super::{Act, Reply, Request, client::Conn};
+use super::{Reply, Request, acted, client::Conn};
 use crate::{
     feature::Feature,
     features::stages::gerdr_sandbox::{Asked, SandboxAct, StopFor},
@@ -52,10 +52,10 @@ pub fn run(args: &[String]) -> i32 {
     let answer = match ask.call(&request(project, slug, act), ASK_TIME) {
         Ok(reply) => super::outcome::Outcome::of(Ok(reply))
             .value()
-            .and_then(|value| {
-                serde_json::from_value::<Result<Asked, String>>(value).unwrap_or_else(|err| {
-                    Err(format!("gerdr answered what this one doesn't read: {err}"))
-                })
+            .and_then(|value| match acted::read::<acted::AgentSandboxRun>(value) {
+                Ok(Some(asked)) => asked,
+                Ok(None) => Err("gerdr answered nothing".to_owned()),
+                Err(err) => Err(format!("gerdr answered what this one doesn't read: {err}")),
             }),
         Err(_) => Err(NOT_RUNNING.to_owned()),
     };
@@ -86,10 +86,7 @@ fn request(project: &str, slug: &str, run: SandboxAct) -> Request {
     Request::Command {
         project: project.to_owned(),
         slug: slug.to_owned(),
-        act: Act::SandboxRun {
-            run,
-            by_agent: true,
-        },
+        act: acted::AgentSandboxRun { run }.into(),
     }
 }
 
@@ -188,7 +185,7 @@ mod tests {
 
     #[test]
     fn a_desktops_ask_has_no_agent_field() {
-        let act = Act::SandboxRun {
+        let act = super::super::Act::SandboxRun {
             run: SandboxAct::Start,
             by_agent: false,
         };

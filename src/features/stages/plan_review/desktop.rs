@@ -1,5 +1,6 @@
 //! What a gerdr with a window adds to `plan_review`.
 
+use crate::flow::acted;
 use super::*;
 use crate::{
     Gerdr,
@@ -8,17 +9,6 @@ use crate::{
 };
 
 impl Gerdr {
-    /// Have the flow make `change` to feature `slug`'s suggestions: what it
-    /// answers, its default when it didn't (why is said).
-    fn plan_change<T: serde::de::DeserializeOwned + Default>(
-        &mut self,
-        project: &str,
-        slug: &str,
-        change: PlanChange,
-    ) -> T {
-        self.flow_act(project, slug, crate::flow::Act::PlanReview { change })
-    }
-
     /// Suggestion `id` of feature `slug`, as it is now.
     pub(crate) fn suggestion_of(&self, project: &str, slug: &str, id: &str) -> Option<&Suggestion> {
         self.feature(project, slug)?
@@ -50,10 +40,10 @@ impl Gerdr {
             Decision::Reject(why) => format!("{done}: {}", why.trim()),
             _ => done.clone(),
         };
-        let decided = self.plan_change::<bool>(
+        let decided = self.flow_act(
             project,
             slug,
-            PlanChange::Decide {
+            acted::PlanDecide {
                 id: id.to_owned(),
                 decision,
                 logged,
@@ -138,7 +128,7 @@ impl Gerdr {
     /// opens them again.
     pub(crate) fn accept_all_suggestions(&mut self, project: &str, slug: &str) {
         let accepted =
-            self.plan_change::<Option<Vec<String>>>(project, slug, PlanChange::AcceptAll);
+            self.flow_act(project, slug, acted::PlanAcceptAll {});
         let Some((review, accepted)) = (self.feature(project, slug))
             .and_then(|f| f.plan_review.as_ref())
             .zip(accepted)
@@ -162,7 +152,7 @@ impl Gerdr {
     /// accepted.
     pub(crate) fn reopen_suggestions(&mut self, project: &str, slug: &str, ids: &[String]) {
         let ids = ids.to_vec();
-        let n = self.plan_change::<Option<usize>>(project, slug, PlanChange::ReopenAll { ids });
+        let n = self.flow_act(project, slug, acted::PlanReopenAll { ids });
         if let Some(n) = n {
             self.show_success(format!("{} open again", plural(n, "suggestion")));
         }
@@ -191,7 +181,7 @@ impl Gerdr {
             return false;
         }
         let (id, note) = (id.to_owned(), note.to_owned());
-        self.plan_change::<bool>(project, slug, PlanChange::Note { id, note })
+        self.flow_act(project, slug, acted::PlanNote { id, note })
     }
 
     /// Keep what the user wrote on suggestion `id`'s card, and accept it
@@ -262,7 +252,7 @@ impl Gerdr {
     /// when it can't be. Whether it was added.
     pub(crate) fn add_suggestion(&mut self, project: &str, slug: &str, text: &str) -> bool {
         let text = text.to_owned();
-        let added = self.plan_change::<Option<String>>(project, slug, PlanChange::Add { text });
+        let added = self.flow_act(project, slug, acted::PlanAdd { text });
         let done = added.is_some();
         if let Some(added) = added {
             // It lands at the top of the page's list.
@@ -284,8 +274,8 @@ impl Gerdr {
         text: &str,
     ) -> bool {
         let (id_, text) = (id.to_owned(), text.to_owned());
-        let change = PlanChange::EditChange { id: id_, text };
-        let done = self.plan_change::<bool>(project, slug, change);
+        let change = acted::PlanEditChange { id: id_, text };
+        let done = self.flow_act(project, slug, change);
         let Some(review) = (self.feature(project, slug))
             .and_then(|f| f.plan_review.as_ref())
             .filter(|_| done)
@@ -315,7 +305,7 @@ impl Gerdr {
         text: &str,
     ) -> bool {
         let (id_, text) = (id.to_owned(), text.to_owned());
-        let done = self.plan_change::<bool>(project, slug, PlanChange::EditOwn { id: id_, text });
+        let done = self.flow_act(project, slug, acted::PlanEditOwn { id: id_, text });
         if done {
             self.show_success(format!("Suggestion {id} edited"));
         }
@@ -327,10 +317,10 @@ impl Gerdr {
     fn delete_own_suggestion_said(&mut self, project: &str, slug: &str, id: &str) {
         let selected = self.selected_review_card();
         let id_ = id.to_owned();
-        let gone = self.plan_change::<Option<(usize, Suggestion)>>(
+        let gone = self.flow_act(
             project,
             slug,
-            PlanChange::DeleteOwn { id: id_ },
+            acted::PlanDeleteOwn { id: id_ },
         );
         let Some((at, suggestion)) = gone else {
             return;
@@ -366,7 +356,7 @@ impl Gerdr {
         }
         let selected = self.selected_review_card();
         let suggestion = Box::new(suggestion);
-        let done = self.plan_change::<bool>(project, slug, PlanChange::Restore { at, suggestion });
+        let done = self.flow_act(project, slug, acted::PlanRestore { at, suggestion });
         if done {
             self.reselect_review_card(selected);
         }

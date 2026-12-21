@@ -9,7 +9,6 @@
 #[cfg(feature = "desktop")]
 mod desktop;
 
-use crate::features::shipping::change::ShipChange;
 use std::path::Path;
 
 use crate::git::runner::{self, Reach};

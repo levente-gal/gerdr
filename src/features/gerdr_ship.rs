@@ -3,8 +3,8 @@
 #[cfg(feature = "desktop")]
 mod desktop;
 
+use crate::flow::acted;
 use super::*;
-use crate::features::shipping::change::ShipChange;
 
 impl crate::flow::engine::Engine {
     /// Take repositories `keys` out of feature `slug` off the thread, as
@@ -81,11 +81,11 @@ impl crate::flow::engine::Engine {
             .collect();
         let auto = feature.auto_title();
         let title = feature.title.clone();
-        let change = ShipChange::ReposRemoved {
+        let change = acted::ShipReposRemoved {
             to_context,
             results,
         };
-        let removed = self.shipped_change::<Option<Removed>>(project, slug, change);
+        let removed = self.changed(project, slug, change);
         let Some(Removed {
             gone,
             failed,
@@ -138,9 +138,8 @@ impl crate::flow::engine::Engine {
         if auto.is_some_and(|a| a == f.title)
             && let Some(new) = new.filter(|n| *n != f.title)
         {
-            let change = crate::features::pr::change::PrChange::Title { title: new.clone() };
-            let old: String =
-                serde_json::from_value(self.change_pr(project, slug, change)).unwrap_or_default();
+            let change = acted::PrTitle { title: new.clone() };
+            let old = self.changed(project, slug, change);
             self.out.push(crate::flow::engine::Effect::ReviewRetitled {
                 slug: slug.to_owned(),
                 old,

@@ -1,8 +1,8 @@
 //! The stage flow of `features::shipping::pr_post`: its `Engine` half,
 //! the flow daemon's (ADR 0034).
 
+use crate::flow::acted;
 use crate::features::shipping::pr_post::*;
-use crate::features::shipping::change::ShipChange;
 use crate::{
     feature::{
         Feature, Status, manual,
@@ -178,12 +178,12 @@ impl crate::flow::engine::Engine {
             .collect();
         let manual = done.from.iter().any(|from| matches!(from, From::Manual(_)));
         let url = done.posted.url.clone();
-        let change = ShipChange::Posted {
+        let change = acted::ShipPosted {
             findings,
             manual,
             posted: done.posted,
         };
-        let Some(text) = self.shipped_change::<Option<String>>(project, slug, change) else {
+        let Some(text) = self.changed(project, slug, change) else {
             return;
         };
         self.out.push(crate::flow::engine::Effect::ReviewPosted {

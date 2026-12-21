@@ -1,5 +1,6 @@
 //! What a gerdr with a window adds to `manual_test`.
 
+use crate::flow::acted;
 use super::*;
 use crate::{Gerdr, chrome::TabArea, keys::ModifiersState};
 use xkeysym::Keysym;
@@ -406,8 +407,8 @@ impl Gerdr {
         }
         let patch = self.comment_patch(project, slug)?;
         let text = text.trim().to_owned();
-        let change = ManualChange::AddComment { text, patch };
-        let id = self.manual_change::<Option<String>>(project, slug, change)?;
+        let change = acted::ManualAddComment { text, patch };
+        let id = self.flow_act(project, slug, change)?;
         self.comments_changed(project, slug);
         // It lands at the end of the sheet, selected, and shows on the strip.
         self.show_comment(project, slug, &id);
@@ -440,12 +441,12 @@ impl Gerdr {
         let Some(patch) = self.comment_patch(project, slug) else {
             return false;
         };
-        let change = ManualChange::EditComment {
+        let change = acted::ManualEditComment {
             id: id.to_owned(),
             text: text.trim().to_owned(),
             patch,
         };
-        let Some(was) = self.manual_change::<Option<String>>(project, slug, change) else {
+        let Some(was) = self.flow_act(project, slug, change) else {
             return true;
         };
         // It stays open or folded, and read, as it was.
@@ -471,8 +472,8 @@ impl Gerdr {
         if !self.comments_open_to(project, slug) {
             return;
         }
-        let change = ManualChange::DeleteComment { id: id.to_owned() };
-        let Some(removed) = self.manual_change::<Option<manual::Removed>>(project, slug, change)
+        let change = acted::ManualDeleteComment { id: id.to_owned() };
+        let Some(removed) = self.flow_act(project, slug, change)
         else {
             return self.show_warning(format!("There's no issue {id}"));
         };
@@ -501,7 +502,7 @@ impl Gerdr {
         }
         let id = removed.comment.id.clone();
         let removed = Box::new(removed);
-        if !self.manual_change::<bool>(project, slug, ManualChange::RestoreComment { removed }) {
+        if !self.flow_act(project, slug, acted::ManualRestoreComment { removed }) {
             return self.show_warning(format!("Issue {id} is there already"));
         }
         self.comments_changed(project, slug);
@@ -526,17 +527,6 @@ impl Gerdr {
     fn comments_changed(&mut self, project: &str, slug: &str) {
         self.view.load_criteria(project, slug);
         self.sync_feature_page();
-    }
-
-    /// Have the flow make `change` to feature `slug`'s manual test: what it
-    /// answers.
-    pub(crate) fn manual_change<T: serde::de::DeserializeOwned + Default>(
-        &mut self,
-        project: &str,
-        slug: &str,
-        change: ManualChange,
-    ) -> T {
-        self.flow_act(project, slug, crate::flow::Act::Manual { change })
     }
 
     /// Start writing criterion `i`'s note, from `note`, on its card.

@@ -146,11 +146,11 @@ impl Gerdr {
             return self.take_feature(project, slug, None);
         }
         let (id_, name_) = (id.to_owned(), name.to_owned());
-        let act = crate::flow::Act::DeleteShot {
+        let act = crate::flow::acted::DeleteShot {
             id: id_,
             name: name_,
         };
-        if !self.flow_act::<bool>(project, slug, act) {
+        if !self.flow_act(project, slug, act) {
             return;
         }
         let path = shot_path(project, slug, name);

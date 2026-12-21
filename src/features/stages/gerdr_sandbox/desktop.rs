@@ -188,7 +188,8 @@ impl Gerdr {
         let picks = (picks.iter())
             .map(|(line, on)| (line.repo.clone(), line.words.clone(), *on))
             .collect();
-        let _: bool = self.sandbox_change(project, slug, SandboxChange::Picked { picks });
+        let change = Box::new(SandboxChange::Picked { picks });
+        self.flow_do(project, slug, crate::flow::Act::Sandbox { change });
         self.sandbox_act(project, slug, SandboxAct::Start);
     }
 

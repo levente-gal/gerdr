@@ -239,8 +239,8 @@ impl Gerdr {
             main: found.main,
             project: source.project,
         };
-        let act = crate::flow::Act::AddContext { repo };
-        if !self.flow_act::<bool>(project, slug, act) {
+        let act = crate::flow::acted::AddContext { repo };
+        if !self.flow_act(project, slug, act) {
             return;
         }
         self.ui
@@ -262,10 +262,10 @@ impl Gerdr {
             return;
         }
         let named = self.repo_name(project, slug, key);
-        let act = crate::flow::Act::DropContext {
+        let act = crate::flow::acted::DropContext {
             key: key.to_owned(),
         };
-        let Some(repo) = self.flow_act::<Option<feature::ContextRepo>>(project, slug, act) else {
+        let Some(repo) = self.flow_act(project, slug, act) else {
             return;
         };
         let title = self
@@ -296,7 +296,7 @@ impl Gerdr {
         repo: feature::ContextRepo,
     ) {
         let key = repo.key();
-        if !self.flow_act::<bool>(project, slug, crate::flow::Act::RestoreContext { repo }) {
+        if !self.flow_act(project, slug, crate::flow::acted::RestoreContext { repo }) {
             return;
         }
         self.ui
@@ -555,14 +555,14 @@ impl Gerdr {
             } => {
                 let project = dialog.project;
                 let root = Box::new(root);
-                let act = crate::flow::Act::StartReview {
+                let act = crate::flow::acted::StartReview {
                     root,
                     links,
                     picks,
                     title,
                     reviewer,
                 };
-                self.flow_do(&project, "", act);
+                self.flow_do(&project, "", act.into());
                 return;
             }
         };
@@ -571,7 +571,7 @@ impl Gerdr {
             Some(seed) => starting::Then::Seeded(seed),
             None => starting::Then::Plain,
         };
-        let act = crate::flow::Act::MakeFeature {
+        let act = crate::flow::acted::MakeFeature {
             title,
             then,
             focus: true,
@@ -582,7 +582,7 @@ impl Gerdr {
             }),
             was: dialog.starting,
         };
-        self.flow_act::<Option<String>>(&project, "", act);
+        self.flow_act(&project, "", act);
     }
 
     /// A left click while the new feature dialog is open.

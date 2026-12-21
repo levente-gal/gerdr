@@ -49,6 +49,16 @@ impl Outcome {
         }
     }
 
+    /// What was done, else why not.
+    pub(crate) fn done(self) -> Result<Done, super::ask::Failed> {
+        use super::ask::Failed;
+        match self {
+            Self::Done(done) => Ok(done),
+            Self::Refused { why, level } => Err(Failed::Refused { why, level }),
+            Self::NotDone(why) => Err(Failed::NotDone(why)),
+        }
+    }
+
     /// What it answers, else why not.
     pub(crate) fn value(self) -> Result<Value, String> {
         match self {

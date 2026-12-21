@@ -721,29 +721,30 @@ impl Gerdr {
         self.toast_with(text, toast_level(level), None);
     }
 
-    /// Have the flow do `act` to feature `slug` of `project`: what it
-    /// answers. What the flow says of it is done here, as the flow's own.
-    /// Refused, the daemon not answering, or its answer not a `T`, the user
-    /// is told why, and the answer is `T`'s default.
-    pub(crate) fn flow_act<T: serde::de::DeserializeOwned + Default>(
+    /// Have the flow do `acted` to feature `slug` of `project`: what it
+    /// answers (ADR 0039). What the flow says of it is done here, as the
+    /// flow's own. Refused, the daemon not answering, or its answer not an
+    /// `A::Answer`, the user is told why, and the answer is its default.
+    pub(crate) fn flow_act<A: crate::flow::acted::Acted>(
         &mut self,
         project: &str,
         slug: &str,
-        act: Act,
-    ) -> T {
-        self.flow_try(project, slug, act).unwrap_or_default()
+        acted: A,
+    ) -> A::Answer {
+        self.flow_try(project, slug, acted).unwrap_or_default()
     }
 
     /// `flow_act`, but what kept it from being done comes back: refused,
     /// or not done at all (the daemon down, failing or confused, or an
-    /// answer that isn't a `T`: null reads as `T`'s default). The user is
-    /// told why either way.
-    pub(crate) fn flow_try<T: serde::de::DeserializeOwned + Default>(
+    /// answer that isn't an `A::Answer`: null reads as its default). The
+    /// user is told why either way.
+    pub(crate) fn flow_try<A: crate::flow::acted::Acted>(
         &mut self,
         project: &str,
         slug: &str,
-        act: Act,
-    ) -> Result<T, Unsent> {
+        acted: A,
+    ) -> Result<A::Answer, Unsent> {
+        let act: Act = acted.into();
         let asked = format!("{act:?}");
         let (value, said) = self.flow_answer(project, slug, act)?;
         self.desktop.said.extend(said);

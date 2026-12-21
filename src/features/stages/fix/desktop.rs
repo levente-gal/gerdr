@@ -40,11 +40,11 @@ impl Gerdr {
     /// (`ask_fixes_agent`): a fresh one or the one that planned them
     /// (`fresh`), and they go as `go` says without asking again.
     pub(crate) fn fixes_agent_picked(&mut self, project: &str, slug: &str, go: Go, fresh: bool) {
-        let act = crate::flow::Act::FixesGo {
+        let act = crate::flow::acted::FixesGo {
             go,
             fresh: Some(fresh),
         };
-        if !self.flow_act::<bool>(project, slug, act) {
+        if !self.flow_act(project, slug, act) {
             return;
         }
         // As Make fixes does (`make_fixes_now`): the plan is done with.

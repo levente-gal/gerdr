@@ -1,6 +1,7 @@
 //! The stage flow of `features::shipping::conflicts`: its `Engine` half,
 //! the flow daemon's (ADR 0034).
 
+use crate::flow::acted;
 use crate::features::shipping::conflicts::*;
 use crate::features::shipping::change::ShipChange;
 use crate::{
@@ -284,8 +285,8 @@ impl crate::flow::engine::Engine {
                 return self.show_error(why);
             }
         };
-        let change = ShipChange::ResolvingStopped { committed };
-        let stopped = self.shipped_change::<bool>(project, slug, change);
+        let change = acted::ShipResolvingStopped { committed };
+        let stopped = self.changed(project, slug, change);
         self.probe_feature(project, slug);
         // Some committed already: the read that follows takes them back to
         // Verify, and says so.

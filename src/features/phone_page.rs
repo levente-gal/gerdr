@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 
 use super::{outcome_facts::Phone, *};
 use crate::features::stages::agents::PickKind;
+use crate::flow::acted;
 use crate::{
     features::stages::doc_review::DocFile, features::stages::manual_test::Outcome as Manual,
     features::stages::review_cards::ItemAct,
@@ -695,6 +696,16 @@ pub(crate) fn begun(project: &str, slug: &str) -> Value {
     json!({ "slug": slug, "project": project, "starting": true })
 }
 
+/// The command a web client's form for a new feature comes to
+/// (`View::phone_make`): each answers the new feature's slug.
+#[derive(Debug)]
+pub(crate) enum WebBegin {
+    /// Start it from an issue.
+    Issue(acted::StartFromIssue),
+    /// Make it as the form says.
+    New(acted::MakeFeature),
+}
+
 /// A new feature as a web client's form asks for it (`View::phone_make`).
 #[derive(Debug, Default, serde::Deserialize)]
 pub(crate) struct WebNew {
@@ -762,7 +773,7 @@ impl crate::flow::view::View {
         store: &crate::projects::Store,
         project: &str,
         ask: WebNew,
-    ) -> Result<crate::flow::Act, String> {
+    ) -> Result<WebBegin, String> {
         let title = ask.title.split_whitespace().collect::<Vec<_>>().join(" ");
         if title.is_empty() && ask.issue.is_none() {
             return Err("Give it a title".into());
@@ -818,13 +829,13 @@ impl crate::flow::view::View {
         };
         if let Some(issue) = ask.issue {
             let home = crate::projects::home::of(p);
-            return Ok(crate::flow::Act::StartFromIssue {
+            return Ok(WebBegin::Issue(acted::StartFromIssue {
                 from: home.map(|h| crate::projects::home::team_dir(&h)),
                 issue: Box::new(issue),
                 web: Some(Box::new(starting::WebIssue { work, agent })),
-            });
+            }));
         }
-        Ok(crate::flow::Act::MakeFeature {
+        Ok(WebBegin::New(acted::MakeFeature {
             title,
             then: starting::Then::Phone {
                 idea: ask.idea,
@@ -834,7 +845,7 @@ impl crate::flow::view::View {
             focus: false,
             work: Box::new(work),
             was: None,
-        })
+        }))
     }
 
     /// The page of `stage` (by its place in `Stage::ALL`; none: the one the
@@ -1631,7 +1642,6 @@ mod tests {
 
     #[test]
     fn a_web_start_takes_its_bases_linked_projects_and_issue() {
-        use crate::flow::Act;
         let project = |id: &str| {
             let workspace = json!({ "label": "w", "kind": "project", "dir": format!("/w/{id}") });
             serde_json::from_value::<crate::projects::Project>(json!({
@@ -1654,9 +1664,9 @@ mod tests {
             ask(json!({ "title": " Dark  mode ", "repos": ["api"], "bases": { "api": "dev", "web": " " },
                 "links": { "q": ["lib"], "p": [] }, "idea": "for night" })),
         );
-        let Ok(Act::MakeFeature {
+        let Ok(WebBegin::New(acted::MakeFeature {
             title, then, work, ..
-        }) = made
+        })) = made
         else {
             panic!("{made:?}");
         };
@@ -1698,11 +1708,11 @@ mod tests {
             "p",
             ask(json!({ "issue": issue, "repos": ["api"] })),
         );
-        let Ok(Act::StartFromIssue {
+        let Ok(WebBegin::Issue(acted::StartFromIssue {
             issue,
             web: Some(web),
             ..
-        }) = made
+        })) = made
         else {
             panic!("{made:?}");
         };

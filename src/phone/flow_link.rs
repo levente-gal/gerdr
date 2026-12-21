@@ -529,6 +529,19 @@ pub(crate) fn command(project: &str, slug: &str, act: Act) -> Outcome {
     outcome
 }
 
+/// Have the flow do `acted` to feature `slug` of `project` (`command`):
+/// what it answers (ADR 0039), or why not.
+pub(crate) fn act<A: crate::flow::acted::Acted>(
+    project: &str,
+    slug: &str,
+    acted: A,
+) -> Result<A::Answer, Failed> {
+    let done = command(project, slug, acted.into()).done()?;
+    crate::flow::outcome::read_answer(done.value).map_err(|err| {
+        Failed::NotDone(format!("gerdr couldn't read what the flow daemon answered: {err}"))
+    })
+}
+
 /// Ask the flow daemon `asked` (ADR 0038): its answer, or why not. A
 /// daemon that didn't answer is linked again for the next.
 pub(crate) fn ask<A: Asked>(asked: A) -> Result<A::Answer, Failed> {

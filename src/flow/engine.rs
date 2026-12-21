@@ -1328,8 +1328,7 @@ impl Engine {
             Act::Ship { change } => return self.change_ship(p, s, *change),
             Act::ShipRun { run } => self.ship_run(p, s, *run),
             Act::FinishReview => {
-                use crate::features::pr::change::PrChange;
-                let finished: Option<String> = self.pr_changed(p, s, PrChange::Finish);
+                let finished: Option<String> = self.changed(p, s, acted::PrFinish {});
                 if let Some(text) = finished {
                     let run = crate::features::shipping::run::ShipRun::Finished { text };
                     self.ship_run(p, s, run);
@@ -1424,6 +1423,27 @@ impl Engine {
             }
         }
         Value::Null
+    }
+
+    /// Do `acted` to feature `slug` of `project`, as the daemon itself:
+    /// what it answers. A record's change is made as it is, not as a
+    /// client's command (`act` reruns research rather than mark it).
+    pub(crate) fn changed<A: super::acted::Acted>(
+        &mut self,
+        project: &str,
+        slug: &str,
+        acted: A,
+    ) -> A::Answer {
+        let value = match acted.into() {
+            Act::Pr { change } => self.change_pr(project, slug, *change),
+            Act::Ship { change } => self.change_ship(project, slug, *change),
+            Act::Research { change } => self.change_research(project, slug, change),
+            act => self.act(project, slug, act),
+        };
+        super::outcome::read_answer(value).unwrap_or_else(|err| {
+            tracing::error!("flow: {project}/{slug}: an answer doesn't read: {err}");
+            Default::default()
+        })
     }
 
     /// Ask the session of every project of `projects` what runs there,

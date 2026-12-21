@@ -1,5 +1,6 @@
 //! What a gerdr with a window adds to `gerdr_panel`.
 
+use crate::flow::acted;
 use super::*;
 
 impl Gerdr {
@@ -714,8 +715,8 @@ impl Gerdr {
             let name = self.machine_name(writer);
             return self.show_warning(format!("{}'s agent isn't running on {name}", stage.label()));
         }
-        let change = crate::features::record_change::RecordChange::StagePaneGone { stage };
-        let resumes: bool = self.record_change(project, slug, change);
+        let change = acted::RecordStagePaneGone { stage };
+        let resumes: bool = self.flow_act(project, slug, change);
         // Build is locked by the stage that asked for the fix plan, and what
         // comes of its chat is the round's to say.
         let round = stage == Stage::Build

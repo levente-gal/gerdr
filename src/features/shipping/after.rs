@@ -8,7 +8,6 @@
 #[cfg(feature = "desktop")]
 mod desktop;
 
-use crate::features::shipping::change::ShipChange;
 use crate::{
     feature::{self, AfterDone, AfterStep},
     ui::menu::MenuAction,

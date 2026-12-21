@@ -1,5 +1,6 @@
 //! What a gerdr with a window adds to `criteria_strip`.
 
+use crate::flow::acted;
 use super::*;
 use crate::{
     Gerdr,
@@ -599,11 +600,11 @@ impl Gerdr {
         };
         self.apply_manual_test_on(&target.project, &target.slug, Outcome::Fail(i, note));
         if !draft.shots.is_empty() {
-            let change = crate::features::stages::manual_test::ManualChange::AddShots {
+            let change = acted::ManualAddShots {
                 id: draft.criterion.id.clone(),
                 shots: draft.shots.clone(),
             };
-            let added = self.manual_change::<bool>(&target.project, &target.slug, change);
+            let added = self.flow_act(&target.project, &target.slug, change);
             if !added {
                 tracing::warn!(
                     "screenshots of {} in {}/{} kept on no failure",
@@ -702,12 +703,12 @@ impl Gerdr {
             Some(draft) if draft.criterion == wait.criterion => draft.shots.push(name),
             // Its note was saved meanwhile: it goes with the failure.
             _ => {
-                let change = crate::features::stages::manual_test::ManualChange::AddShots {
+                let change = acted::ManualAddShots {
                     id: id.clone(),
                     shots: vec![name],
                 };
                 let (project, slug) = (project.clone(), slug.clone());
-                if !self.manual_change::<bool>(&project, &slug, change) {
+                if !self.flow_act(&project, &slug, change) {
                     return self.show_warning(format!(
                         "The screenshot of {id} is saved, but {id} isn't failed to keep it"
                     ));
@@ -864,7 +865,7 @@ impl Gerdr {
             place: pick.place,
             shot: shot.as_ref().ok().cloned(),
         };
-        self.manual_change::<()>(project, slug, change);
+        self.flow_do(project, slug, crate::flow::Act::Manual { change });
         self.sync_feature_page();
         if let Err(why) = shot {
             self.show_error(why);

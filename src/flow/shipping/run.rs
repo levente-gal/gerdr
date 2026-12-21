@@ -1,6 +1,7 @@
 //! The stage flow of `features::shipping::run`: its `Engine` half,
 //! the flow daemon's (ADR 0034).
 
+use crate::flow::acted;
 use crate::features::shipping::run::*;
 use serde_json::Value;
 use crate::features::shipping::change::ShipChange;
@@ -41,17 +42,6 @@ impl crate::flow::engine::Engine {
                 self.probe_feature(project, slug);
             }
         }
-    }
-
-    /// The answer of Ship's record `change`, as `T`.
-    // Called from outside flow: features::gerdr_ship.
-    pub(crate) fn shipped_change<T: serde::de::DeserializeOwned + Default>(
-        &mut self,
-        project: &str,
-        slug: &str,
-        change: ShipChange,
-    ) -> T {
-        serde_json::from_value(self.change_ship(project, slug, change)).unwrap_or_default()
     }
 
     /// Keep `why` as why shipping feature `slug` stopped, or clear it.
@@ -133,14 +123,14 @@ impl crate::flow::engine::Engine {
             return;
         };
         let squashing = !squash.is_empty();
-        let change = ShipChange::Shipped {
+        let change = acted::ShipShipped {
             patch,
             squashing,
             pushed,
             ran,
             result,
         };
-        let Some(shipped) = self.shipped_change::<Option<Shipped>>(project, slug, change) else {
+        let Some(shipped) = self.changed(project, slug, change) else {
             return;
         };
         if ok && squashing {
@@ -228,8 +218,8 @@ impl crate::flow::engine::Engine {
         (squash, message): (Vec<ship::Action>, String),
         done: ship::Squashed,
     ) {
-        let change = ShipChange::Squashed { squash, done };
-        let end = self.shipped_change::<Option<SquashEnd>>(project, slug, change);
+        let change = acted::ShipSquashed { squash, done };
+        let end = self.changed(project, slug, change);
         let Some(SquashEnd { hooked, failed }) = end else {
             return;
         };
@@ -254,8 +244,8 @@ impl crate::flow::engine::Engine {
     /// Finish feature `slug` at Ship (`unshipped`: with nothing shipped,
     /// its branch and worktrees stay), every step ticked having run.
     fn finish_ship(&mut self, project: &str, slug: &str, unshipped: bool) {
-        let change = ShipChange::Finish { unshipped };
-        let Some(text) = self.shipped_change::<Option<String>>(project, slug, change) else {
+        let change = acted::ShipFinish { unshipped };
+        let Some(text) = self.changed(project, slug, change) else {
             return;
         };
         self.cursor_to_current(project, slug);

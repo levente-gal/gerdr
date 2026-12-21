@@ -1,7 +1,7 @@
 //! The stage flow of `features::shipping::after`: its `Engine` half,
 //! the flow daemon's (ADR 0034).
 
-use crate::features::shipping::change::ShipChange;
+use crate::flow::acted;
 use crate::{
     feature::{AfterStep, layout},
     features::{Busy, Done, Job},
@@ -51,10 +51,10 @@ impl crate::flow::engine::Engine {
                 "Couldn't restore the worktrees of \u{201c}{title}\u{201d}: {why}"
             ));
         }
-        let restored = self.shipped_change::<Option<(bool, Vec<std::path::PathBuf>)>>(
+        let restored = self.changed(
             project,
             slug,
-            ShipChange::Restored,
+            acted::ShipRestored {},
         );
         let Some((abandoned, dirs)) = restored else {
             return;

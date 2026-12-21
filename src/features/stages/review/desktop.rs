@@ -1,5 +1,6 @@
 //! What a gerdr with a window adds to `review`.
 
+use crate::flow::acted;
 use super::*;
 use crate::{
     Gerdr,
@@ -23,17 +24,6 @@ impl Gerdr {
         self.press_planned(project, slug, &PanelOutcome::FixAllFindings, "");
     }
 
-    /// Have the flow make `change` to feature `slug`'s AI review: what it
-    /// answers, its default when it didn't (why is said).
-    fn review_change<T: serde::de::DeserializeOwned + Default>(
-        &mut self,
-        project: &str,
-        slug: &str,
-        change: ReviewChange,
-    ) -> T {
-        self.flow_act(project, slug, crate::flow::Act::Review { change })
-    }
-
     /// Set the user's comment on finding `id`; empty deletes it. Whether it
     /// was set: why not is said.
     pub(crate) fn note_finding(&mut self, project: &str, slug: &str, id: &str, text: &str) -> bool {
@@ -46,7 +36,7 @@ impl Gerdr {
             return true;
         }
         let (id, note) = (id.to_owned(), text.to_owned());
-        self.review_change::<bool>(project, slug, ReviewChange::Note { id, note })
+        self.flow_act(project, slug, acted::ReviewNote { id, note })
     }
 
     /// Delete the user's comment on finding `id`: the toast can bring it back
@@ -75,7 +65,7 @@ impl Gerdr {
         let selected = self.selected_review_card();
         let finding = Box::new(finding);
         let done =
-            self.review_change::<bool>(project, slug, ReviewChange::RestoreOwn { at, finding });
+            self.flow_act(project, slug, acted::ReviewRestoreOwn { at, finding });
         if done {
             self.feature_findings_changed(project, slug);
             self.reselect_review_card(selected);
@@ -232,7 +222,7 @@ impl Gerdr {
     /// Reword finding `id`'s fix.
     pub(crate) fn edit_finding(&mut self, project: &str, slug: &str, id: &str, fix: &str) {
         let (id_, fix) = (id.to_owned(), fix.to_owned());
-        let done = self.review_change::<bool>(project, slug, ReviewChange::Edit { id: id_, fix });
+        let done = self.flow_act(project, slug, acted::ReviewEdit { id: id_, fix });
         if !done {
             return;
         }
@@ -249,7 +239,7 @@ impl Gerdr {
     pub(crate) fn edit_own_finding(&mut self, project: &str, slug: &str, id: &str, text: &str) {
         let (id_, text) = (id.to_owned(), text.to_owned());
         let done =
-            self.review_change::<bool>(project, slug, ReviewChange::EditOwn { id: id_, text });
+            self.flow_act(project, slug, acted::ReviewEditOwn { id: id_, text });
         if done {
             self.show_success(format!("Comment {id} edited"));
         }
@@ -264,7 +254,7 @@ impl Gerdr {
             return self.add_general_comment(project, slug, text);
         }
         let text = text.to_owned();
-        let added = self.review_change::<Option<String>>(project, slug, ReviewChange::Add { text });
+        let added = self.flow_act(project, slug, acted::ReviewAdd { text });
         if let Some(added) = added {
             if let Some(fe) = (self.wd_mut().and_then(|wd| wd.feature_mut()))
                 .filter(|fe| fe.project == project && fe.slug == slug)

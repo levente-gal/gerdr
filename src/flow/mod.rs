@@ -2346,7 +2346,7 @@ impl Daemon {
             }
             ChatOp::TakeBack => {
                 return match self.live.heard().take_back(&key) {
-                    Some(words) => done(words.into()),
+                    Some(words) => done(acted::answer::<acted::ChatTakeBack>(Some(words))),
                     None => refused("No reply waits for the compact".into(), Level::Warning),
                 };
             }
@@ -3180,15 +3180,18 @@ mod tests {
             daemon.state.feature_version("p", "a"),
             Some(changed[0].version)
         );
-        // An answer comes back, and what the flow says goes to the sender.
-        let act = Act::Approve {
+        // An answer comes back, read as its act says (ADR 0039), and what
+        // the flow says goes to the sender.
+        let act = acted::Approve {
             stage: Stage::Discover,
         };
-        let Reply::Done { value, said, .. } = daemon.command("p", "a", act, ClientKind::Desktop)
+        let Reply::Done { value, said, .. } =
+            daemon.command("p", "a", act.into(), ClientKind::Desktop)
         else {
             panic!();
         };
         assert_eq!(value, serde_json::json!(false));
+        assert!(!acted::read::<acted::Approve>(value).unwrap());
         assert!(matches!(said[..], [engine::Effect::Say { .. }]), "{said:?}");
         // What a desktop is asked crosses the wire.
         let ask = engine::AskUser {

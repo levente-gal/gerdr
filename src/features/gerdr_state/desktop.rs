@@ -1,5 +1,6 @@
 //! What a gerdr with a window adds to `gerdr_state`.
 
+use crate::flow::acted;
 use super::*;
 
 impl Gerdr {
@@ -76,11 +77,11 @@ impl Gerdr {
         undoing: bool,
     ) {
         let branch = to.0.clone();
-        let change = crate::features::record_change::RecordChange::SetBase {
+        let change = acted::RecordSetBase {
             repo: key.to_owned(),
             to,
         };
-        let Some(old) = self.record_change::<Option<(String, String)>>(project, slug, change)
+        let Some(old) = self.flow_act(project, slug, change)
         else {
             return self.show_warning(format!("{key} isn't in that feature any more"));
         };

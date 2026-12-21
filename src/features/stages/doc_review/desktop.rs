@@ -262,7 +262,7 @@ impl Gerdr {
         }
         let file = doc.file;
         self.send_comment_changes(&doc.project, &doc.slug, |change| {
-            crate::flow::Act::DocComment { file, change }
+            crate::flow::acted::DocComment { file, change }
         });
     }
 
@@ -271,11 +271,11 @@ impl Gerdr {
     /// A change refused keeps its words in the tab, as a comment still to
     /// send; one never done (the daemon down) keeps all the tab's comments,
     /// to send at the next save.
-    pub(crate) fn send_comment_changes(
+    pub(crate) fn send_comment_changes<A: crate::flow::acted::Acted<Answer = Option<String>>>(
         &mut self,
         project: &str,
         slug: &str,
-        act: impl Fn(DocCommentChange) -> crate::flow::Act,
+        act: impl Fn(DocCommentChange) -> A,
     ) {
         let Some(wd) = self.wd_mut() else {
             return;
@@ -301,9 +301,9 @@ impl Gerdr {
         &mut self,
         project: &str,
         slug: &str,
-        act: crate::flow::Act,
+        act: impl crate::flow::acted::Acted<Answer = Option<String>>,
     ) -> Result<(), Unsent> {
-        let Some(why) = self.flow_try::<Option<String>>(project, slug, act)? else {
+        let Some(why) = self.flow_try(project, slug, act)? else {
             return Ok(());
         };
         match why == COMMENT_CHANGED {
@@ -509,7 +509,7 @@ impl Gerdr {
     pub(crate) fn doc_done(&mut self, project: &str, slug: &str, file: DocFile) {
         let dir = store::dir(None, project, slug);
         if is_feature_file(slug, file) {
-            let act = crate::flow::Act::DocComment {
+            let act = crate::flow::acted::DocComment {
                 file,
                 change: DocCommentChange::Clear,
             };

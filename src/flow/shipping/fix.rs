@@ -1,9 +1,9 @@
 //! The stage flow of `features::shipping::fix`: its `Engine` half,
 //! the flow daemon's (ADR 0034).
 
+use crate::flow::acted;
 use crate::features::shipping::fix::*;
 use crate::feature::{self, Stage};
-use crate::features::shipping::change::ShipChange;
 
 impl crate::flow::engine::Engine {
     /// Have an agent fix why shipping feature `slug` stopped: plan first
@@ -76,10 +76,10 @@ impl crate::flow::engine::Engine {
         };
         let title = feature.title.clone();
         // Refused before it opens, so a refusal changes nothing.
-        let change = ShipChange::OpenForFix {
+        let change = acted::ShipOpenForFix {
             log: "A hook refused shipping: Ship to do again once fixed".into(),
         };
-        if !self.shipped_change::<bool>(project, slug, change) {
+        if !self.changed(project, slug, change) {
             return;
         }
         let text = hook_text(&title, why, log);

@@ -315,7 +315,7 @@ impl crate::flow::engine::Engine {
                 let dirs: Vec<std::path::PathBuf> = (f.folders().into_iter())
                     .map(|(_, dir)| dir.to_path_buf())
                     .collect();
-                json!((abandoned, dirs))
+                answer::<acted::ShipRestored>(Some((abandoned, dirs)))
             }
         };
         self.save_feature(project, slug);

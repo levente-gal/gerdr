@@ -2,9 +2,6 @@
 //! (`flow::Act::Sandbox`): the desktop starts and stops it and says what
 //! came of it; the daemon keeps it.
 
-#[cfg(feature = "desktop")]
-mod desktop;
-
 use crate::feature::sandbox_run::SandboxRun;
 use crate::features::stages::gerdr_sandbox::StopFor;
 

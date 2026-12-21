@@ -1,5 +1,6 @@
 //! What a gerdr with a window adds to `pr_post`.
 
+use crate::flow::acted;
 use super::*;
 use crate::{Gerdr, ui::confirm::Then};
 
@@ -122,9 +123,9 @@ impl Gerdr {
         head_repos: Option<Vec<(String, String)>>,
     ) {
         let on = head_repos.is_some();
-        let change = ShipChange::FixHere { head_repos };
+        let change = acted::ShipFixHere { head_repos };
         let Some((text, back, goes_on)) =
-            self.ship_change::<Option<(String, bool, bool)>>(project, slug, change)
+            self.flow_act(project, slug, change)
         else {
             return;
         };
@@ -147,7 +148,7 @@ impl Gerdr {
                 .feature(project, slug)
                 .is_some_and(|f| f.setup.is_none())
         {
-            self.flow_act::<bool>(project, slug, crate::flow::Act::StartSetup { only: None });
+            self.flow_act(project, slug, crate::flow::acted::StartSetup { only: None });
         }
         self.probe_feature(project, slug);
     }

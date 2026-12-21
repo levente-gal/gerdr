@@ -1,9 +1,6 @@
 //! Small changes a desktop makes to a feature's record, made by the flow
 //! daemon (`flow::Act::Record`): the daemon is the one writer of records.
 
-#[cfg(feature = "desktop")]
-mod desktop;
-
 use std::collections::BTreeMap;
 
 use serde_json::Value;

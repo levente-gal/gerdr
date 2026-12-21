@@ -1,10 +1,11 @@
 //! The stage flow of `features::pr::watch`: its `Engine` half,
 //! the flow daemon's (ADR 0034).
 
+use crate::flow::acted;
 use crate::features::pr::watch::*;
 use crate::{
     feature::{self, Status, layout, pr},
-    features::{Busy, Done, Job, pr::change::PrChange},
+    features::{Busy, Done, Job},
     ui::toast::Level,
 };
 
@@ -83,16 +84,6 @@ impl crate::flow::engine::Engine {
 }
 
 impl crate::flow::engine::Engine {
-    /// Ship's or a review's record `change`: its answer, as `T`.
-    pub(in crate::flow) fn pr_changed<T: serde::de::DeserializeOwned + Default>(
-        &mut self,
-        project: &str,
-        slug: &str,
-        change: PrChange,
-    ) -> T {
-        serde_json::from_value(self.change_pr(project, slug, change)).unwrap_or_default()
-    }
-
     /// Keep what reading project `project`'s pull requests under review
     /// found. What changed is saved and told once; what couldn't be read is
     /// a problem of the project until it can, as it is read again in a
@@ -112,8 +103,8 @@ impl crate::flow::engine::Engine {
                     continue;
                 }
             };
-            let change = PrChange::Read { key, read };
-            let told: Option<(String, bool)> = self.pr_changed(&project, &slug, change);
+            let change = acted::PrRead { key, read };
+            let told: Option<(String, bool)> = self.changed(&project, &slug, change);
             let Some((text, moved)) = told else { continue };
             use crate::flow::button::{Button, Target};
             let button = match moved {
@@ -220,7 +211,7 @@ impl crate::flow::engine::Engine {
         if done.is_empty() {
             return;
         }
-        let done: Vec<String> = self.pr_changed(project, slug, PrChange::HeadMoved { moved: done });
+        let done: Vec<String> = self.changed(project, slug, acted::PrHeadMoved { moved: done });
         if done.is_empty() {
             return;
         }

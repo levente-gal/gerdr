@@ -1,5 +1,6 @@
 //! What a gerdr with a window adds to `own_checks`.
 
+use crate::flow::acted;
 use super::*;
 use crate::{
     Gerdr,
@@ -42,12 +43,12 @@ impl Gerdr {
                 return false;
             }
         };
-        let change = RecordChange::Checks {
+        let change = acted::RecordChecks {
             checks,
             skip: before.skip.clone(),
         };
         // Not written: the flow said why.
-        if !self.record_change::<bool>(project, slug, change) {
+        if !self.flow_act(project, slug, change) {
             return false;
         }
         let said = "This feature's checks saved; they apply from the next run";
@@ -69,12 +70,12 @@ impl Gerdr {
         if self.feature(&was.project, &was.slug).is_none() {
             return self.show_error("That feature is gone".into());
         }
-        let change = RecordChange::Checks {
+        let change = acted::RecordChecks {
             checks: was.checks,
             skip: was.skip,
         };
         // Not written: the flow said why.
-        if self.record_change::<bool>(&was.project, &was.slug, change) {
+        if self.flow_act(&was.project, &was.slug, change) {
             self.show_success("This feature's checks put back".into());
         }
     }

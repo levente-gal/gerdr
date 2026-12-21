@@ -54,7 +54,7 @@ use std::{
 use resvg::{tiny_skia, usvg};
 use serde_json::{Value, json};
 
-use crate::flow::outcome::Outcome;
+use crate::flow::{acted, ask::Failed};
 use crate::{
     agents::integrations::{self, ModelSwitch},
     ai_work::panel::chat_and_screen,
@@ -1494,20 +1494,22 @@ fn create(project: &str, args: Value) -> Reply {
         None => ask.title.split_whitespace().collect::<Vec<_>>().join(" "),
     };
     let made = flow_link::with_view(|view| view.phone_make(&store, project, ask));
-    let act = match made {
+    let begin = match made {
         Err(why) => return Reply::error(502, &why),
         Ok(Err(why)) => return Reply::json(&json!({ "error": why })),
-        Ok(Ok(act)) => act,
+        Ok(Ok(begin)) => begin,
     };
-    match flow_link::command(project, "", act) {
-        Outcome::Done(done) => match done.value.as_str() {
-            Some(slug) => Reply::json(&crate::features::begun(project, slug)),
-            None => {
-                Reply::json(&json!({ "error": format!("\u{201c}{title}\u{201d} wasn't begun") }))
-            }
-        },
-        Outcome::Refused { why, .. } => Reply::json(&json!({ "error": why })),
-        Outcome::NotDone(why) => Reply::error(502, &why),
+    let slug = match begin {
+        crate::features::WebBegin::Issue(a) => flow_link::act(project, "", a).map(Some),
+        crate::features::WebBegin::New(a) => flow_link::act(project, "", a),
+    };
+    match slug {
+        Ok(Some(slug)) => Reply::json(&crate::features::begun(project, &slug)),
+        Ok(None) => {
+            Reply::json(&json!({ "error": format!("\u{201c}{title}\u{201d} wasn't begun") }))
+        }
+        Err(Failed::Refused { why, .. }) => Reply::json(&json!({ "error": why })),
+        Err(failed) => Reply::error(502, failed.why()),
     }
 }
 
@@ -1645,14 +1647,17 @@ fn agent_chat(project: &str, slug: &str, pane: &str, op: ChatOp, failed: &str) -
         Ok((project, _)) => project,
         Err(reply) => return reply,
     };
-    let act = crate::flow::Act::Chat {
-        pane: pane.to_owned(),
-        op,
+    let pane = pane.to_owned();
+    // Only a take-back answers: its words.
+    let text = match op {
+        ChatOp::TakeBack => flow_link::act(&project.id, "", acted::ChatTakeBack { pane }),
+        op => (flow_link::command(&project.id, "", crate::flow::Act::Chat { pane, op }).done())
+            .map(|_| None),
     };
-    match flow_link::command(&project.id, "", act) {
-        Outcome::Done(done) => Reply::json(&json!({ "said": [], "text": done.value })),
-        Outcome::Refused { why, .. } => Reply::error(409, &format!("{failed}: {why}")),
-        Outcome::NotDone(why) => Reply::error(502, &format!("{failed}: {why}")),
+    match text {
+        Ok(text) => Reply::json(&json!({ "said": [], "text": text })),
+        Err(Failed::Refused { why, .. }) => Reply::error(409, &format!("{failed}: {why}")),
+        Err(failed_) => Reply::error(502, &format!("{failed}: {}", failed_.why())),
     }
 }
 
@@ -1877,20 +1882,20 @@ fn review(project: &str, args: Value) -> Reply {
         return Reply::json(&json!({ "error": why }));
     }
     let reviewer = ask.reviewer.filter(|r| !r.trim().is_empty());
-    let act = crate::flow::Act::StartReview {
+    let act = crate::flow::acted::StartReview {
         root: Box::new(root),
         links: Vec::new(),
         picks,
         title: ask.title.trim().to_owned(),
         reviewer,
     };
-    match flow_link::command(&p.id, "", act) {
-        Outcome::Done(done) => {
+    match flow_link::act(&p.id, "", act) {
+        Ok(slug) => {
             let said = [SaidLine::new("Starting the review", "success")];
-            Reply::json(&json!({ "slug": done.value, "said": said }))
+            Reply::json(&json!({ "slug": slug, "said": said }))
         }
-        Outcome::Refused { why, .. } => Reply::json(&json!({ "error": why })),
-        Outcome::NotDone(why) => Reply::error(502, &why),
+        Err(Failed::Refused { why, .. }) => Reply::json(&json!({ "error": why })),
+        Err(failed) => Reply::error(502, failed.why()),
     }
 }
 

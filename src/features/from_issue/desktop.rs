@@ -36,12 +36,12 @@ impl Gerdr {
         }
         self.close_inbox();
         // Its page shows at once, reading it.
-        let act = crate::flow::Act::StartFromIssue {
+        let act = crate::flow::acted::StartFromIssue {
             from,
             issue: Box::new(issue),
             web: None,
         };
-        self.flow_do(&project, "", act);
+        self.flow_do(&project, "", act.into());
     }
 
     /// The issue of feature `slug`'s start was read (`Effect::IssueRead`):
@@ -90,10 +90,10 @@ impl Gerdr {
                 tracing::warn!("writing {}: {err}", path.display());
                 return self.show_error(format!("Couldn't give it its brief: {err}"));
             }
-            self.flow_act::<bool>(
+            self.flow_act(
                 &project,
                 &slug,
-                crate::flow::Act::Approve {
+                crate::flow::acted::Approve {
                     stage: Stage::Discover,
                 },
             );

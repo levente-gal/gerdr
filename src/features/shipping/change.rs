@@ -2,9 +2,6 @@
 //! (`flow::Act::Ship`): the desktop runs the git work and says what came
 //! of it; the daemon keeps it.
 
-#[cfg(feature = "desktop")]
-mod desktop;
-
 use crate::feature::{
     AfterStep, BaseUpdate, KeptHead, Pr, Resolving, Route, ShipStep, pr_submit::Posted, ship,
 };
