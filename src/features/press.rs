@@ -118,24 +118,18 @@ pub(crate) trait Sees {
     fn running(&self) -> Vec<String>;
 }
 
-/// Why `act` wasn't done, for a command that answers it (its value a
-/// string); none for any other.
+/// Why `act` wasn't done, for a command that answers it
+/// (`Answers::WhyNot`); none for any other.
 pub(crate) fn why_not<'a>(act: &crate::flow::Act, value: &'a serde_json::Value) -> Option<&'a str> {
-    use crate::flow::Act;
-    let answers = matches!(
-        act,
-        Act::Research { .. }
-            | Act::StopResearch { .. }
-            | Act::DocComment { .. }
-            | Act::CodeComment { .. }
-            | Act::CodeReviewFixes { .. }
-    );
-    answers.then(|| value.as_str()).flatten()
+    (act.answers() == crate::flow::acted::Answers::WhyNot)
+        .then(|| value.as_str())
+        .flatten()
 }
 
 /// Whether what came of `act` stops the commands of a press after it, on
-/// every client: not done (`false`), why not (`why_not`), or a warning or
-/// an error said of it.
+/// every client: not done (`false`, of a command answering whether it was:
+/// `Answers::Done`), why not (`why_not`), or a warning or an error said
+/// of it.
 pub(crate) fn stopped(
     act: &crate::flow::Act,
     value: &serde_json::Value,
@@ -144,7 +138,9 @@ pub(crate) fn stopped(
     use crate::ui::toast::Level;
     let warned = (said.iter().filter_map(|e| e.words()))
         .any(|w| matches!(w.level, Level::Warning | Level::Error));
-    *value == serde_json::Value::Bool(false) || why_not(act, value).is_some() || warned
+    let undone = act.answers() == crate::flow::acted::Answers::Done
+        && *value == serde_json::Value::Bool(false);
+    undone || why_not(act, value).is_some() || warned
 }
 
 /// What a browser sees of feature `slug`: its agents as the flow daemon

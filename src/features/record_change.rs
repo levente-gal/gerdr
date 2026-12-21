@@ -6,7 +6,9 @@ mod desktop;
 
 use std::collections::BTreeMap;
 
-use serde_json::{Value, json};
+use serde_json::Value;
+
+use crate::flow::acted::{self, answer};
 
 use crate::feature::{self, Stage};
 
@@ -63,10 +65,10 @@ impl crate::flow::engine::Engine {
             }
             RecordChange::StagePaneGone { stage } => {
                 let Some(run) = f.runs.get_mut(&stage) else {
-                    return json!(false);
+                    return answer::<acted::RecordStagePaneGone>(false);
                 };
                 run.pane = None;
-                json!(run.resumes())
+                answer::<acted::RecordStagePaneGone>(run.resumes())
             }
             RecordChange::Touched { repo, touched } => {
                 match f.repos.iter_mut().find(|r| r.key() == repo) {
@@ -80,15 +82,15 @@ impl crate::flow::engine::Engine {
                 let Some(r) = f.repos.iter_mut().find(|r| r.key() == repo) else {
                     return Value::Null;
                 };
-                json!((
+                answer::<acted::RecordSetBase>(Some((
                     std::mem::replace(&mut r.base, to.0),
                     std::mem::replace(&mut r.base_commit, to.1),
-                ))
+                )))
             }
             RecordChange::Checks { checks, skip } => {
                 f.checks = checks;
                 f.skip_checks = skip;
-                json!(true)
+                answer::<acted::RecordChecks>(true)
             }
         };
         self.save_feature(project, slug);

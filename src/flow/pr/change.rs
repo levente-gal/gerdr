@@ -2,7 +2,8 @@
 //! the flow daemon's (ADR 0034).
 
 use crate::features::pr::change::*;
-use serde_json::{Value, json};
+use crate::flow::acted::{self, answer};
+use serde_json::Value;
 use crate::feature::{self, Feature, Status, pr};
 
 impl crate::flow::engine::Engine {
@@ -73,7 +74,7 @@ impl crate::flow::engine::Engine {
                     (None, None) => (format!("#{number} is as reviewed again"), None),
                 };
                 f.log(now, what);
-                json!(tell.map(|text| (text, moved)))
+                answer::<acted::PrRead>(tell.map(|text| (text, moved)))
             }
             PrChange::HeadMoved { moved } => {
                 let mut done = Vec::new();
@@ -95,11 +96,11 @@ impl crate::flow::engine::Engine {
                 }
                 // Nothing moved: nothing to save.
                 if done.is_empty() {
-                    return json!(done);
+                    return answer::<acted::PrHeadMoved>(done);
                 }
                 // GitHub's head: its author's and its CI's again, not ours to verify.
                 f.head_moved(now);
-                json!(done)
+                answer::<acted::PrHeadMoved>(done)
             }
             PrChange::Finish => {
                 if f.pull().is_none() || f.status != Status::Open {
@@ -117,9 +118,9 @@ impl crate::flow::engine::Engine {
                 }
                 f.status = Status::Done;
                 f.log(now, format!("Finished: {how}"));
-                json!(format!("\u{201c}{}\u{201d} finished", f.title))
+                answer::<acted::PrFinish>(Some(format!("\u{201c}{}\u{201d} finished", f.title)))
             }
-            PrChange::Title { title } => json!(retitle(f, &title)),
+            PrChange::Title { title } => answer::<acted::PrTitle>(retitle(f, &title)),
             PrChange::Added { made, repos, pulls } => {
                 let auto = f.auto_title();
                 let mut joined = repos;
@@ -145,7 +146,7 @@ impl crate::flow::engine::Engine {
                 {
                     retitle(f, &new);
                 }
-                json!((before, f.title.clone()))
+                answer::<acted::PrAdded>((before, f.title.clone()))
             }
         };
         self.save_feature(project, slug);

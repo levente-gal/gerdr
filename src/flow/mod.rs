@@ -15,6 +15,7 @@
 //! See ADRs 0013 and 0015.
 
 mod access;
+pub(crate) mod acted;
 pub(crate) mod ask;
 pub(crate) mod agent_pane;
 pub mod button;

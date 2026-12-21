@@ -389,7 +389,7 @@ impl crate::flow::engine::Engine {
         slug: &str,
         change: PlanChange,
     ) -> serde_json::Value {
-        use serde_json::json;
+        use crate::flow::acted::{self, answer};
         let changed = (|| {
             let f = (self.feature_mut(project, slug)).ok_or("That feature is gone")?;
             decidable(f).map(|_| ())?;
@@ -401,14 +401,14 @@ impl crate::flow::engine::Engine {
                     logged,
                 } => {
                     plan_review::decide(review, &id, decision)?;
-                    (logged, json!(true))
+                    (logged, answer::<acted::PlanDecide>(true))
                 }
                 PlanChange::AcceptAll => {
                     let accepted = plan_review::accept_all(review);
                     match (accepted.len(), review.waiting_answer()) {
                         (0, 0) => return Err("No suggestion left to decide".to_owned()),
                         (0, waiting) => return Err(waiting_text(waiting)),
-                        (n, _) => (format!("Accepted all open: {n}"), json!(accepted)),
+                        (n, _) => (format!("Accepted all open: {n}"), answer::<acted::PlanAcceptAll>(Some(accepted))),
                     }
                 }
                 PlanChange::ReopenAll { ids } => {
@@ -423,34 +423,34 @@ impl crate::flow::engine::Engine {
                     if n == 0 {
                         return Err("Nothing to undo: they were decided again since".to_owned());
                     }
-                    (format!("Accept all open undone: {n}"), json!(n))
+                    (format!("Accept all open undone: {n}"), answer::<acted::PlanReopenAll>(Some(n)))
                 }
                 PlanChange::Note { id, note } => {
                     let what = plan_review::set_note(review, &id, &note)?;
-                    (format!("Suggestion {id}: {what}"), json!(true))
+                    (format!("Suggestion {id}: {what}"), answer::<acted::PlanNote>(true))
                 }
                 PlanChange::Add { text } => {
                     let added = plan_review::add_own(review, &text)?;
-                    (format!("You added suggestion {added}"), json!(added))
+                    (format!("You added suggestion {added}"), answer::<acted::PlanAdd>(Some(added)))
                 }
                 PlanChange::EditChange { id, text } => {
                     let what = plan_review::edit_change(review, &id, &text)?;
-                    (format!("Suggestion {id}: {what}"), json!(true))
+                    (format!("Suggestion {id}: {what}"), answer::<acted::PlanEditChange>(true))
                 }
                 PlanChange::EditOwn { id, text } => {
                     let what = plan_review::edit_own(review, &id, &text)?;
-                    (format!("Your suggestion {id}: {what}"), json!(true))
+                    (format!("Your suggestion {id}: {what}"), answer::<acted::PlanEditOwn>(true))
                 }
                 PlanChange::DeleteOwn { id } => {
                     let gone = plan_review::delete_own(review, &id)?;
-                    (format!("You deleted suggestion {id}"), json!(gone))
+                    (format!("You deleted suggestion {id}"), answer::<acted::PlanDeleteOwn>(Some(gone)))
                 }
                 PlanChange::Restore { at, suggestion } => {
                     let id = suggestion.id.clone();
                     if !plan_review::restore(review, at, *suggestion) {
                         return Err(format!("Can't put {id} back: its id is taken"));
                     }
-                    (format!("You brought back suggestion {id}"), json!(true))
+                    (format!("You brought back suggestion {id}"), answer::<acted::PlanRestore>(true))
                 }
             };
             f.log(feature::now(), what);

@@ -2,6 +2,7 @@
 //! the flow daemon's (ADR 0034).
 
 use crate::features::shipping::change::*;
+use crate::flow::acted::{self, answer};
 use serde_json::{Value, json};
 use crate::feature::{
     self, AfterDone, AfterStep, Stage, Status, SummaryRun, manual, review_import::FindingState,
@@ -46,7 +47,7 @@ impl crate::flow::engine::Engine {
         };
         if let Some(why) = refusal {
             self.show_warning(why);
-            return json!(false);
+            return answer::<acted::ShipOpenForFix>(false);
         }
         // A repository's plan starts as the Ship check reads it.
         if let ShipChange::Route { repo, .. } | ShipChange::Step { repo, .. } = &change {
@@ -71,9 +72,10 @@ impl crate::flow::engine::Engine {
                 results,
             } => {
                 let removed = f.repos_removed(now, to_context, results);
-                let out = json!(removed);
+                let none = removed.gone.is_empty();
+                let out = answer::<acted::ShipReposRemoved>(Some(removed));
                 // None gone, nothing changed.
-                if removed.gone.is_empty() {
+                if none {
                     return out;
                 }
                 out
@@ -87,16 +89,16 @@ impl crate::flow::engine::Engine {
                 if let Some(check) = &check {
                     f.settle_ship_plan(check);
                 }
-                json!(f.finish_ship(now, unshipped))
+                answer::<acted::ShipFinish>(f.finish_ship(now, unshipped))
             }
-            ShipChange::Squashed { squash, done } => json!(f.squashed(now, &squash, done)),
+            ShipChange::Squashed { squash, done } => answer::<acted::ShipSquashed>(Some(f.squashed(now, &squash, done))),
             ShipChange::Shipped {
                 patch,
                 squashing,
                 pushed,
                 ran,
                 result,
-            } => json!(f.shipped(now, patch.as_deref(), squashing, pushed, ran, result)),
+            } => answer::<acted::ShipShipped>(Some(f.shipped(now, patch.as_deref(), squashing, pushed, ran, result))),
             ShipChange::Route { .. } | ShipChange::Step { .. } => unreachable!("planned above"),
             ShipChange::After { after } => match f.tick_ship_after(after, check.as_ref()) {
                 Ok(()) => json!(true),
@@ -139,7 +141,7 @@ impl crate::flow::engine::Engine {
                 if f.status == Status::Done && !f.shipped_any() && f.dir.exists() {
                     f.untick(Stage::Ship, now);
                 }
-                json!(said)
+                answer::<acted::ShipUndone>(said)
             }
             ShipChange::Resolving { resolving, what } => {
                 f.shipping.resolving = Some(resolving);
@@ -155,12 +157,12 @@ impl crate::flow::engine::Engine {
                             "Conflicts stopped; the merge in {committed} was committed already"
                         ),
                     );
-                    json!(false)
+                    answer::<acted::ShipResolvingStopped>(false)
                 } else {
                     if let Some(r) = f.shipping.resolving.take() {
                         f.log(now, format!("Conflicts in {}: stopped", r.names()));
                     }
-                    json!(true)
+                    answer::<acted::ShipResolvingStopped>(true)
                 }
             }
             ShipChange::BaseUpdated { results } => {
@@ -184,11 +186,11 @@ impl crate::flow::engine::Engine {
             }
             ShipChange::OpenForFix { log } => {
                 if f.status != Status::Done {
-                    return json!(true);
+                    return answer::<acted::ShipOpenForFix>(true);
                 }
                 f.untick(Stage::Ship, now);
                 f.log(now, log);
-                json!(true)
+                answer::<acted::ShipOpenForFix>(true)
             }
             ShipChange::Problem { why } => {
                 if f.shipping.problem.as_ref().map(|p| &p.why) == why.as_ref() {
@@ -199,7 +201,7 @@ impl crate::flow::engine::Engine {
                     why,
                     on_github: false,
                 });
-                json!(true)
+                answer::<acted::ShipProblem>(true)
             }
             ShipChange::Posted {
                 findings,
@@ -229,7 +231,7 @@ impl crate::flow::engine::Engine {
                 }
                 f.log(now, text.clone());
                 f.shipping.reviews.push(posted);
-                json!(text)
+                answer::<acted::ShipPosted>(Some(text))
             }
             ShipChange::FixHere { head_repos } => {
                 let on = head_repos.is_some();
@@ -270,7 +272,7 @@ impl crate::flow::engine::Engine {
                     text.push_str(", and AI review is open again for its findings to fix");
                 }
                 f.log(now, text.clone());
-                json!((text, back, goes_on))
+                answer::<acted::ShipFixHere>(Some((text, back, goes_on)))
             }
             ShipChange::AfterRan { step, tabs, heads } => {
                 f.after_ran(AfterDone {
@@ -280,7 +282,7 @@ impl crate::flow::engine::Engine {
                     heads,
                     undone: None,
                 });
-                json!(true)
+                answer::<acted::ShipAfterRan>(true)
             }
             ShipChange::AfterUndid { step } => {
                 f.after_undid(step, now);
@@ -291,7 +293,7 @@ impl crate::flow::engine::Engine {
                         false => "workspace reopened",
                     },
                 );
-                json!(true)
+                answer::<acted::ShipAfterUndid>(true)
             }
             ShipChange::Restored => {
                 if f.after_done(AfterStep::Remove).is_none() {

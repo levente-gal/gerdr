@@ -539,6 +539,7 @@ impl crate::flow::engine::Engine {
         slug: &str,
         change: ReviewChange,
     ) -> serde_json::Value {
+        use crate::flow::acted::{self, answer};
         use serde_json::json;
         let changed = (|| {
             let f = (self.feature_mut(project, slug)).ok_or("That feature is gone")?;
@@ -571,7 +572,7 @@ impl crate::flow::engine::Engine {
                 }
                 ReviewChange::Note { id, note } => {
                     let what = review_import::set_note(review, &id, &note)?;
-                    (format!("Finding {id}: {what}"), json!(true))
+                    (format!("Finding {id}: {what}"), answer::<acted::ReviewNote>(true))
                 }
                 ReviewChange::DeleteOwn { id } => {
                     let gone = review_import::delete_own(review, &id)?;
@@ -580,19 +581,19 @@ impl crate::flow::engine::Engine {
                 ReviewChange::RestoreOwn { at, finding } => {
                     let id = finding.id.clone();
                     review_import::restore_own(review, at, *finding);
-                    (format!("You brought back comment {id}"), json!(true))
+                    (format!("You brought back comment {id}"), answer::<acted::ReviewRestoreOwn>(true))
                 }
                 ReviewChange::Edit { id, fix } => {
                     let what = review_import::edit(review, &id, &fix)?;
-                    (format!("Finding {id}: {what}"), json!(true))
+                    (format!("Finding {id}: {what}"), answer::<acted::ReviewEdit>(true))
                 }
                 ReviewChange::EditOwn { id, text } => {
                     let what = review_import::edit_own(review, &id, &text)?;
-                    (format!("Your comment {id}: {what}"), json!(true))
+                    (format!("Your comment {id}: {what}"), answer::<acted::ReviewEditOwn>(true))
                 }
                 ReviewChange::Add { text } => {
                     let added = review_import::add(review, &text)?;
-                    (format!("You added comment {added}"), json!(added))
+                    (format!("You added comment {added}"), answer::<acted::ReviewAdd>(Some(added)))
                 }
             };
             f.log(feature::now(), what);

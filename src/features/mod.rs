@@ -110,7 +110,7 @@ mod pr_page_tests;
 mod press;
 pub(crate) mod probed;
 pub(crate) mod project_run;
-mod removal_model;
+pub(crate) mod removal_model;
 pub(crate) mod retro;
 mod review_page;
 pub(crate) mod rows;

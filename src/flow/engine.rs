@@ -1234,14 +1234,15 @@ impl Engine {
 
     /// Do `act` to feature `slug` of `project`: what it answers.
     pub(crate) fn act(&mut self, project: &str, slug: &str, act: Act) -> serde_json::Value {
-        use serde_json::{Value, json};
+        use super::acted::{self, answer};
+        use serde_json::Value;
         let (p, s) = (project, slug);
         match act {
             Act::Start { stage, fresh } => self.start_stage_agent_now(p, s, stage, fresh),
             Act::Resume { stage } => self.resume_stage_agent(p, s, stage),
             Act::Send { stage } => self.send_stage_prompt(p, s, stage),
             Act::Continue { stage } => self.continue_stage_agent(p, s, stage),
-            Act::Approve { stage } => return json!(self.approve_stage(p, s, stage)),
+            Act::Approve { stage } => return answer::<acted::Approve>(self.approve_stage(p, s, stage)),
             Act::SendBack { stage, comments } => self.send_back_stage(p, s, stage, comments),
             Act::FreshFixes { fresh, picked } => {
                 if picked {
@@ -1255,38 +1256,38 @@ impl Engine {
                 what,
                 input,
                 plan,
-            } => return json!(self.start_unplanned_fix_round(p, s, asked, &what, input, &plan)),
-            Act::MakeUnplannedFixes => return json!(self.make_unplanned_fixes(p, s)),
+            } => return answer::<acted::StartUnplannedFixRound>(self.start_unplanned_fix_round(p, s, asked, &what, input, &plan)),
+            Act::MakeUnplannedFixes => return answer::<acted::MakeUnplannedFixes>(self.make_unplanned_fixes(p, s)),
             Act::FixRoundGivesBack { back } => self.fix_round_gives_back(p, s, back),
             Act::FixRoundAsked { asked } => self.fix_round_asked(p, s, asked),
             Act::FixInput { what, text, again } => {
-                return json!(self.fix_input(p, s, &what, &text, again));
+                return answer::<acted::FixInput>(self.fix_input(p, s, &what, &text, again));
             }
             Act::SendToBuild {
                 asked,
                 what,
                 text,
                 again,
-            } => return json!(self.send_to_build(p, s, asked, &what, text, again)),
+            } => return answer::<acted::SendToBuild>(self.send_to_build(p, s, asked, &what, text, again)),
             Act::FindingsGo { unplanned } => self.findings_go(p, s, unplanned),
             Act::OfferFixes { text } => self.offer_fixes(p, s, text),
             Act::AfterDecision { done, undo } => self.after_decision(p, s, done, undo.map(|b| *b)),
             Act::VerifyFixesGo { unplanned } => self.verify_fixes_go(p, s, unplanned),
             Act::PlanVerifyFixes => self.plan_verify_fixes(p, s),
             Act::MakeVerifyFixes => self.make_verify_fixes(p, s),
-            Act::MakeFixes => return json!(self.make_fixes(p, s)),
+            Act::MakeFixes => return answer::<acted::MakeFixes>(self.make_fixes(p, s)),
             Act::FixPlanSendBack { comments } => self.fix_plan_send_back(p, s, comments),
-            Act::FixesGo { go, fresh } => return json!(self.fixes_go(p, s, go, fresh)),
+            Act::FixesGo { go, fresh } => return answer::<acted::FixesGo>(self.fixes_go(p, s, go, fresh)),
             Act::DropFixPlan => self.drop_fix_plan(p, s),
             Act::AskFixPlan => self.ask_fix_plan(p, s),
-            Act::KeepComments => return json!(self.keep_comments(p, s)),
+            Act::KeepComments => return answer::<acted::KeepComments>(self.keep_comments(p, s)),
             Act::WriteFinalPlan => self.write_final_plan(p, s),
             Act::WriteSummary => self.write_ship_summary(p, s, true),
             Act::ChangeDecisions => self.change_decisions_now(p, s),
             Act::SkipPlanReview => self.skip_plan_review_now(p, s),
             Act::AskReviewer => self.ask_reviewer(p, s),
             Act::CloseParkedReviewer => self.close_parked_reviewer(p, s),
-            Act::StartSetup { only } => return json!(self.start_setup_of(p, s, only)),
+            Act::StartSetup { only } => return answer::<acted::StartSetup>(self.start_setup_of(p, s, only)),
             Act::SetUpAgain => self.set_up_again(p, s),
             Act::RunVerify => self.run_verify(p, s),
             Act::Recheck => self.recheck(p, s),
@@ -1298,9 +1299,9 @@ impl Engine {
             Act::StartRetro { sent } => self.start_retro(p, s, sent),
             Act::CloseRetroAgent => self.close_retro_agent(p, s),
             Act::ReadAndTick { stage } => self.read_and_tick(p, s, stage),
-            Act::NextPlace { stage } => return json!(self.next_place(p, s, stage)),
+            Act::NextPlace { stage } => return answer::<acted::NextPlace>(self.next_place(p, s, stage)),
             Act::StopOnMachine { stage } => self.stop_on_machine(p, s, stage),
-            Act::Take { forced } => return json!(self.take(p, s, forced)),
+            Act::Take { forced } => return answer::<acted::Take>(Some(self.take(p, s, forced))),
             Act::StopTake => self.stop_take(p, s),
             Act::HandBack => self.hand_back(p, s),
             Act::SandboxAfar { what } => self.stop_from_afar(p, s, what),
@@ -1309,7 +1310,7 @@ impl Engine {
             Act::PlanReview { change } => return self.change_plan_review(p, s, change),
             Act::Review { change } => return self.change_review(p, s, change),
             Act::Reopen { stage } => self.reopen_stage_now(p, s, stage),
-            Act::StartOver { stage } => return json!(self.start_over_now(p, s, stage)),
+            Act::StartOver { stage } => return answer::<acted::StartOver>(self.start_over_now(p, s, stage)),
             Act::PickAgent { stage, name } => self.pick_stage_agent(p, s, stage, name),
             Act::StagePick {
                 stage,
@@ -1317,9 +1318,9 @@ impl Engine {
                 kind,
                 value,
             } => self.set_stage_pick(p, s, stage, &agent, kind, value),
-            Act::Viewed { files, one } => return json!(self.set_viewed(p, s, &files, one)),
+            Act::Viewed { files, one } => return answer::<acted::Viewed>(self.set_viewed(p, s, &files, one)),
             Act::CommentFixRound => self.comment_fix_round(p, s),
-            Act::DeleteShot { id, name } => return json!(self.delete_shot(p, s, &id, &name)),
+            Act::DeleteShot { id, name } => return answer::<acted::DeleteShot>(self.delete_shot(p, s, &id, &name)),
             Act::SentBackComments { stage, sent } => self.sent_back_comments(p, s, stage, sent),
             Act::Manual { change } => return self.change_manual(p, s, change),
             Act::ManualPassed => self.manual_passed(p, s),
@@ -1350,7 +1351,7 @@ impl Engine {
                 reviewer,
             } => {
                 let slug = self.start_review_of(p.to_owned(), *root, links, picks, title, reviewer);
-                return json!(slug);
+                return answer::<acted::StartReview>(slug);
             }
             Act::AddPulls {
                 root,
@@ -1364,7 +1365,7 @@ impl Engine {
             Act::SandboxRun {
                 run,
                 by_agent: true,
-            } => return json!(self.agent_sandbox(p, s, run)),
+            } => return answer::<acted::AgentSandboxRun>(Some(self.agent_sandbox(p, s, run))),
             Act::SandboxRun { run, .. } => {
                 use crate::features::stages::gerdr_sandbox::SandboxAct;
                 match run {
@@ -1377,20 +1378,20 @@ impl Engine {
             Act::Sandbox { change } => return self.change_sandbox(p, s, *change),
             Act::Research {
                 change: crate::features::stages::research_change::ResearchChange::Rerun { id },
-            } => return json!(self.rerun_research(p, s, id)),
+            } => return answer::<acted::ResearchRerun>(self.rerun_research(p, s, id)),
             Act::Research { change } => return self.change_research(p, s, change),
-            Act::StopResearch { id } => return json!(self.stop_research(p, s, id)),
+            Act::StopResearch { id } => return answer::<acted::StopResearch>(self.stop_research(p, s, id)),
             Act::DocComment { file, change } => {
-                return json!(self.change_doc_comments(p, s, file, change));
+                return answer::<acted::DocComment>(self.change_doc_comments(p, s, file, change));
             }
-            Act::CodeComment { change } => return json!(self.change_code_comments(p, s, change)),
+            Act::CodeComment { change } => return answer::<acted::CodeComment>(self.change_code_comments(p, s, change)),
             Act::CodeReviewFixes { unplanned } => {
-                return json!(self.code_review_fixes(p, s, unplanned));
+                return answer::<acted::CodeReviewFixes>(self.code_review_fixes(p, s, unplanned));
             }
             Act::Record { change } => return self.change_record(p, s, change),
             Act::Pr { change } => return self.change_pr(p, s, *change),
             Act::OwnAgent { command, task } => {
-                return json!(self.start_own_agent(p, s, &command, task.map(|t| *t)));
+                return answer::<acted::OwnAgent>(self.start_own_agent(p, s, &command, task.map(|t| *t)));
             }
             Act::MakeFeature {
                 title,
@@ -1398,15 +1399,15 @@ impl Engine {
                 focus,
                 work,
                 was,
-            } => return json!(self.make_feature(p, &title, (then, focus), *work, was.as_deref())),
+            } => return answer::<acted::MakeFeature>(self.make_feature(p, &title, (then, focus), *work, was.as_deref())),
             Act::StartFromIssue { from, issue, web } => {
-                return json!(self.start_from_issue(p.to_owned(), from, *issue, web));
+                return answer::<acted::StartFromIssue>(self.start_from_issue(p.to_owned(), from, *issue, web));
             }
             Act::Starting { act } => self.starting_act(p, s, act),
             Act::RetroFeature => self.retro_feature(p, s),
-            Act::AddContext { repo } => return json!(self.add_context_repo(p, s, repo)),
-            Act::DropContext { key } => return json!(self.drop_context_repo(p, s, &key)),
-            Act::RestoreContext { repo } => return json!(self.restore_context_repo(p, s, repo)),
+            Act::AddContext { repo } => return answer::<acted::AddContext>(self.add_context_repo(p, s, repo)),
+            Act::DropContext { key } => return answer::<acted::DropContext>(self.drop_context_repo(p, s, &key)),
+            Act::RestoreContext { repo } => return answer::<acted::RestoreContext>(self.restore_context_repo(p, s, repo)),
             Act::RetroCreated { from, title } => {
                 self.retro_created(from, p.to_owned(), title, s.to_owned())
             }

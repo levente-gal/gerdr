@@ -142,6 +142,7 @@ impl crate::flow::engine::Engine {
         slug: &str,
         change: ManualChange,
     ) -> serde_json::Value {
+        use crate::flow::acted::{self, answer};
         use serde_json::{Value, json};
         let mut change = change;
         // Sent with none (a web client reads no code): the code as last read.
@@ -217,9 +218,9 @@ impl crate::flow::engine::Engine {
             ManualChange::AddShots { shots, .. } => {
                 let c = criterion.as_ref().expect("looked up above");
                 if !manual::add_shots(test, c, &shots) {
-                    return json!(false);
+                    return answer::<acted::ManualAddShots>(false);
                 }
-                (json!(true), false)
+                (answer::<acted::ManualAddShots>(true), false)
             }
             ManualChange::Place { id, place, shot } => {
                 if !manual::set_place(test, &id, place) {
@@ -243,23 +244,23 @@ impl crate::flow::engine::Engine {
                 (Value::Null, false)
             }
             ManualChange::AddComment { text, patch } => {
-                (json!(manual::add_comment(test, &text, &patch, now)), true)
+                (answer::<acted::ManualAddComment>(Some(manual::add_comment(test, &text, &patch, now))), true)
             }
             ManualChange::EditComment { id, text, patch } => {
                 match manual::edit_comment(test, &id, &text, &patch, now) {
-                    Some(was) => (json!(was), true),
+                    Some(was) => (answer::<acted::ManualEditComment>(Some(was)), true),
                     None => return Value::Null,
                 }
             }
             ManualChange::DeleteComment { id } => match manual::delete_comment(test, &id) {
-                Some(removed) => (json!(removed), true),
+                Some(removed) => (answer::<acted::ManualDeleteComment>(Some(removed)), true),
                 None => return Value::Null,
             },
             ManualChange::RestoreComment { removed } => {
                 if !manual::restore_comment(test, *removed) {
-                    return json!(false);
+                    return answer::<acted::ManualRestoreComment>(false);
                 }
-                (json!(true), true)
+                (answer::<acted::ManualRestoreComment>(true), true)
             }
         };
         self.save_feature(project, slug);

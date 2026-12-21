@@ -3,7 +3,8 @@
 
 use crate::feature::{self, agents::ResearchRun};
 use crate::features::stages::research_change::*;
-use serde_json::{Value, json};
+use crate::flow::acted::{self, answer};
+use serde_json::Value;
 
 impl crate::flow::engine::Engine {
     /// Make research's `change` to feature `slug`, and save it if it
@@ -22,30 +23,30 @@ impl crate::flow::engine::Engine {
             ResearchChange::Asked { asks } => {
                 let new = crate::features::stages::research::new_runs(f, &asks);
                 if new.is_empty() {
-                    return json!(false);
+                    return answer::<acted::ResearchAsked>(false);
                 }
                 f.research.extend(new);
-                json!(true)
+                answer::<acted::ResearchAsked>(true)
             }
             ResearchChange::Started { id, agent, pane } => {
                 let Some(run) = f.research.iter_mut().find(|r| r.id == id && r.waits()) else {
-                    return json!(false);
+                    return answer::<acted::ResearchStarted>(false);
                 };
                 run.agent = agent.clone();
                 run.pane = Some(pane);
                 run.started = Some(now);
                 f.log(now, format!("Research R{id} started: {agent}"));
-                json!(true)
+                answer::<acted::ResearchStarted>(true)
             }
             ResearchChange::Answered { id } => {
                 let Some(run) = f.research.iter_mut().find(|r| r.id == id && r.running()) else {
-                    return json!(false);
+                    return answer::<acted::ResearchAnswered>(false);
                 };
                 run.done = Some(now);
                 run.pane = None;
                 let what = format!("Research R{id} answered: {}", run.question);
                 f.log(now, what);
-                json!(true)
+                answer::<acted::ResearchAnswered>(true)
             }
             ResearchChange::Stopped { id, why } => {
                 let Some(run) = f.research.iter_mut().find(|r| r.id == id) else {
@@ -59,10 +60,10 @@ impl crate::flow::engine::Engine {
             }
             ResearchChange::Rerun { id } => {
                 let Some(run) = f.research.iter_mut().find(|r| r.id == id) else {
-                    return json!(format!("No research R{id}"));
+                    return answer::<acted::ResearchRerun>(Some(format!("No research R{id}")));
                 };
                 if run.running() {
-                    return json!(format!("Research R{id} is running already"));
+                    return answer::<acted::ResearchRerun>(Some(format!("Research R{id} is running already")));
                 }
                 *run = ResearchRun {
                     id,
