@@ -176,13 +176,20 @@ pub(crate) fn group_ask_words(
         1 => "the last group".to_owned(),
         n => format!("{n} groups left"),
     };
-    let body = format!(
-        "{agent} is at {}, within {}% of the {} limit. Next: {}, {groups}.",
-        short(ask.context.used),
-        limits.ask_within,
-        short(limits.fresh_above),
-        round.group_said(ask.group),
-    );
+    let why = match ask.keep {
+        true => format!(
+            "{agent} is only at {}, under the {} set to keep it.",
+            short(ask.context.used),
+            short(limits.keep_below),
+        ),
+        false => format!(
+            "{agent} is at {}, within {}% of the {} limit.",
+            short(ask.context.used),
+            limits.ask_within,
+            short(limits.fresh_above),
+        ),
+    };
+    let body = format!("{why} Next: {}, {groups}.", round.group_said(ask.group));
     (title, body)
 }
 

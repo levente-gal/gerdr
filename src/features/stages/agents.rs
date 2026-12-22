@@ -561,7 +561,7 @@ pub(crate) fn gate_of(
     }
     // A round open holds what its stage waited for.
     if let Some(round) = &f.fix_round {
-        if let Some(ask) = round.asking {
+        if let Some(ask) = round.asking.filter(|a| !a.keep) {
             let kind = GateKind::FixAgentFull {
                 group: u32::try_from(ask.group + 1).unwrap_or(u32::MAX),
                 groups: u32::try_from(round.group_count()).unwrap_or(u32::MAX),

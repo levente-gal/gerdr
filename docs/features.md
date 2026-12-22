@@ -297,11 +297,17 @@ through one loop, a **fix round**:
    after it.
 
 **Make fixes** skips the plan when the fixes hold none of your own words,
-and on Manual test always. A round goes to Build's agent (**Same agent**)
-or a **Fresh agent** (Ctrl+Shift+B). `[fixes]` in `config.toml` sets when,
-in tokens of the Build agent's context: past `fresh_above` (150000 by
-default) the page suggests a fresh agent; under `same_below` (50000)
-sending to a fresh one asks first. Build's page lists the rounds, folded,
+and on Manual test always. A round's fix groups each get a fresh agent
+(**Agent per group**, the default) or all go to Build's agent (**One
+agent**) (Ctrl+Shift+B, changeable between groups). `[fixes]` in
+`config.toml` sets when gerdr asks, in tokens of the Build agent's context:
+per group, under `keep_below` (80000) it asks whether to keep the agent
+for the next group; with one agent, past `fresh_above` (150000, less
+`ask_within` percent) it asks whether to start a fresh one; under
+`same_below` (50000) sending a round to a fresh one asks first. An ask
+unanswered for `ask_wait` seconds (120; 0 never asks) goes on as the
+switch says, counting down on its dialog and the round's card; Esc or
+Later holds it until you answer. Build's page lists the rounds, folded,
 with what each one fixed.
 
 ## Manual test

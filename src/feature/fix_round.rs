@@ -240,8 +240,10 @@ pub struct FixGroup {
     pub items: Vec<usize>,
 }
 
-/// The agent making a round's fixes was full once a group was done: who
-/// makes group `group` (from 0) is the user's to say.
+/// Once a group was done, who makes group `group` (from 0) is the user's
+/// to say: with one agent for the fixes, that agent being full; with a
+/// fresh one per group (`keep`), the agent there being small enough to
+/// keep. Unanswered, it goes on as the fix switch says once `due`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GroupAsk {
     pub group: usize,
@@ -249,6 +251,47 @@ pub struct GroupAsk {
     pub context: Context,
     /// Unix seconds it was asked.
     pub at: u64,
+    /// Whether it asks to keep the agent there, under `[fixes] keep_below`
+    /// with a fresh agent per group: else to start a fresh one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub keep: bool,
+    /// The user put it off (Esc): it waits for them, never going on alone.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub held: bool,
+}
+
+impl GroupAsk {
+    /// Unix seconds from which it goes on unanswered: none when held, or
+    /// with `[fixes] ask_wait` 0.
+    pub fn due(&self, limits: FixesSettings) -> Option<u64> {
+        (!self.held && limits.ask_wait > 0).then(|| self.at.saturating_add(limits.ask_wait))
+    }
+
+    /// What its countdown says at unix seconds `now`, `fresh` the fix
+    /// switch: "a fresh agent in 1:42", or "waits for you" when held.
+    pub fn countdown(&self, fresh: bool, limits: FixesSettings, now: u64) -> String {
+        match self.due(limits) {
+            None => "waits for you".to_owned(),
+            Some(due) => format!(
+                "{} in {}",
+                fallback_said(fresh),
+                clock(due.saturating_sub(now))
+            ),
+        }
+    }
+}
+
+/// Who makes the next fixes unanswered, as the fix switch says (`fresh`).
+pub fn fallback_said(fresh: bool) -> &'static str {
+    match fresh {
+        true => "a fresh agent",
+        false => "this agent",
+    }
+}
+
+/// `secs` as a countdown says it: "1:42".
+pub fn clock(secs: u64) -> String {
+    format!("{}:{:02}", secs / 60, secs % 60)
 }
 
 /// What a fix group cost the agent making it, read as `Feature::contexts_read`
@@ -273,6 +316,10 @@ pub struct GroupTokens {
     /// cost can't be told.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub compacted: bool,
+    /// Whether it went to its agent with the ask of who makes it left
+    /// unanswered (`GroupAsk::due`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unanswered: bool,
 }
 
 impl GroupTokens {
@@ -289,6 +336,9 @@ impl GroupTokens {
         let mut line = format!(" \u{b7} run {}", self.run);
         if self.fresh {
             line.push_str(" (fresh)");
+        }
+        if self.unanswered {
+            line.push_str(" (no answer)");
         }
         if let Some(c) = self.context {
             line.push_str(&format!(
@@ -393,6 +443,13 @@ impl FixRound {
         true
     }
 
+    /// Whether it asks who makes its next group with the feature waiting
+    /// on it (sidebar, inbox): one agent full. The ask to keep a small
+    /// agent with a fresh one per group goes on alone, quietly.
+    pub fn asks_loud(&self) -> bool {
+        self.asking.is_some_and(|a| !a.keep)
+    }
+
     /// How the round stands, as a stage's card and rail say it: lowercase.
     pub fn line(&self) -> String {
         let total = self.items.len();
@@ -406,6 +463,9 @@ impl FixRound {
             (FixPhase::Ready, _) => "fix plan ready".into(),
             (FixPhase::Fixing, true) => {
                 format!("fixes stopped \u{b7} {} of {total} made", self.done)
+            }
+            (FixPhase::Fixing, false) if self.asking.is_some_and(|a| a.keep) => {
+                format!("keep agent? \u{b7} {} of {total} made", self.done)
             }
             (FixPhase::Fixing, false) if self.asking.is_some() => {
                 format!("agent full \u{b7} {} of {total} made", self.done)
@@ -527,8 +587,9 @@ impl FixRound {
     }
 
     /// A line per fix group, for its card: "Group 2 · api/prices (F1, F3)
-    /// · run 10 (fresh) · 131k · 47k tokens"; none with one group.
-    pub fn group_lines(&self) -> Vec<String> {
+    /// · run 10 (fresh) · 131k · 47k tokens"; none with one group. The
+    /// group asked of says so, and `wait`, its countdown.
+    pub fn group_lines(&self, wait: Option<&str>) -> Vec<String> {
         if self.group_count() < 2 {
             return Vec::new();
         }
@@ -538,8 +599,13 @@ impl FixRound {
                 if let Some(t) = self.trail.groups.iter().rev().find(|t| t.group == g) {
                     line.push_str(&t.tail());
                 }
-                if self.asking.is_some_and(|a| a.group == g) {
-                    line.push_str(" \u{b7} waits: its agent is full");
+                match self.asking.filter(|a| a.group == g) {
+                    Some(a) if a.keep => line.push_str(" \u{b7} asks: keep its agent?"),
+                    Some(_) => line.push_str(" \u{b7} waits: its agent is full"),
+                    None => {}
+                }
+                if let Some(wait) = wait.filter(|_| self.asking.is_some_and(|a| a.group == g)) {
+                    line.push_str(&format!(" \u{b7} {wait}"));
                 }
                 line
             })
@@ -1321,6 +1387,7 @@ mod tests {
             fresh_above: 10,
             same_below: 5,
             ask_within: 0,
+            ..FixesSettings::default()
         };
         assert_eq!(
             agent_hint(false, Some(&at(10)), set),
@@ -1353,6 +1420,32 @@ mod tests {
         assert!(again.contains("- [x] Build it") && again.contains("- [x] Other"));
         // Its boxes stand as they are, so nothing is added.
         assert_eq!(with_items(&again, 2, &items), again);
+    }
+
+    #[test]
+    fn a_group_ask_counts_down_to_what_the_switch_says_unless_held() {
+        let mut ask = GroupAsk {
+            group: 0,
+            context: Context {
+                used: 1,
+                window: None,
+            },
+            at: 100,
+            keep: true,
+            held: false,
+        };
+        let limits = FixesSettings::default();
+        assert_eq!(ask.due(limits), Some(220));
+        assert_eq!(ask.countdown(true, limits, 118), "a fresh agent in 1:42");
+        assert_eq!(ask.countdown(false, limits, 300), "this agent in 0:00");
+        let never = FixesSettings {
+            ask_wait: 0,
+            ..limits
+        };
+        assert_eq!(ask.due(never), None);
+        ask.held = true;
+        assert_eq!(ask.due(limits), None);
+        assert_eq!(ask.countdown(true, limits, 118), "waits for you");
     }
 
     #[test]
@@ -1451,7 +1544,7 @@ mod tests {
         // From before groups: one of every fix.
         assert_eq!(round.group_count(), 1);
         assert_eq!(round.group_items(0), ["F1 a", "F2 b", "F3 c"]);
-        assert!(round.group_lines().is_empty());
+        assert!(round.group_lines(None).is_empty());
         assert!(!round.more_groups());
         round.groups = vec![
             FixGroup {
@@ -1497,6 +1590,7 @@ mod tests {
                 window: None,
             }),
             compacted: false,
+            unanswered: false,
         });
         round.asking = Some(GroupAsk {
             group: 1,
@@ -1505,9 +1599,11 @@ mod tests {
                 window: None,
             },
             at: 5,
+            keep: false,
+            held: false,
         });
         assert_eq!(
-            round.group_lines(),
+            round.group_lines(None),
             [
                 "Group 1 \u{b7} api (F1, F3) \u{b7} run 10 (fresh) \u{b7} 47k \u{b7} 47k tokens",
                 "Group 2 \u{b7} F2 b \u{b7} waits: its agent is full",

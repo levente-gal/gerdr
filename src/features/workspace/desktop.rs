@@ -25,9 +25,16 @@ impl Gerdr {
     /// Pop up the ask for who makes the next fix group of the feature
     /// whose workspace is the active one, once per entry to it: an ask
     /// waits there (`FixRound::asking`). Other workspaces never get it;
-    /// the sidebar and inbox say it waits. Esc leaves it on the round's card.
+    /// the sidebar and inbox say a full agent's waits. It counts down to
+    /// what the flow daemon does unanswered, as the fix switch says now,
+    /// and goes once its ask did. Esc leaves it on the round's card, held.
     pub(crate) fn fix_group_ask_here(&mut self) {
-        use crate::{features::stages::fix::Go, ui::confirm::Then};
+        use crate::{
+            feature::fix_round::fallback_said,
+            features::stages::fix::Go,
+            ui::confirm::{Countdown, Then},
+        };
+        self.fix_group_ask_follows();
         let w = self.active_workspace;
         let shown = self.desktop.fix_group_shown.as_ref();
         if shown.is_some_and(|s| s.0 != w) {
@@ -44,8 +51,7 @@ impl Gerdr {
         {
             return;
         }
-        let (title, body) =
-            crate::features::stages::fix::group_ask_words(f, round, &ask, self.view.fixes);
+        let words = crate::features::stages::fix::group_ask_words(f, round, &ask, self.view.fixes);
         let then = |fresh| Then::FixesGo {
             project: key.1.clone(),
             slug: key.2.clone(),
@@ -53,14 +59,62 @@ impl Gerdr {
             fresh,
         };
         let (keep, fresh) = (then(false), then(true));
+        let countdown = ask.due(self.view.fixes).map(|due| Countdown {
+            due,
+            what: super::capitalized(fallback_said(f.fresh_fixes)),
+            press: None,
+        });
+        let hold = Then::Acts {
+            project: key.1.clone(),
+            slug: key.2.clone(),
+            acts: vec![crate::flow::Act::HoldFixGroup],
+            loses: false,
+            after: Vec::new(),
+        };
         self.desktop.fix_group_shown = Some(key);
-        self.ask_or(
-            title,
-            body,
-            Some(("Keep this agent", keep)),
-            "Fresh agent",
-            fresh,
-        );
+        let other = Some(("Keep this agent", keep));
+        match countdown {
+            Some(countdown) => {
+                self.ask_timed(words, other, "Fresh agent", fresh, countdown, Some(hold));
+            }
+            None => self.ask_or(words.0, words.1, other, "Fresh agent", fresh),
+        }
+    }
+
+    /// The fix group ask open in the confirm dialog follows its record: it
+    /// goes once the ask did (answered elsewhere, or gone on unanswered),
+    /// and its countdown says what the fix switch now does unanswered.
+    fn fix_group_ask_follows(&mut self) {
+        use crate::{
+            feature::fix_round::fallback_said, features::stages::fix::Go, ui::confirm::Then,
+        };
+        let Some((_, project, slug, at)) = self.desktop.fix_group_shown.clone() else {
+            return;
+        };
+        let ours = (self.ui.overlays.confirm.as_ref()).is_some_and(|d| {
+            matches!(&d.then, Then::FixesGo { project: p, slug: s, go: Go::Next, .. } if *p == project && *s == slug)
+        });
+        if !ours {
+            return;
+        }
+        let f = self.feature(&project, &slug);
+        let ask = f
+            .and_then(|f| f.fix_round.as_ref()?.asking)
+            .filter(|a| a.at == at);
+        let fresh = f.is_some_and(|f| f.fresh_fixes);
+        match ask {
+            None => {
+                self.ui.overlays.confirm = None;
+                self.refresh_pointer_focus();
+            }
+            Some(_) => {
+                let countdown =
+                    (self.ui.overlays.confirm.as_mut()).and_then(|d| d.countdown.as_mut());
+                if let Some(c) = countdown {
+                    c.what = super::capitalized(fallback_said(fresh));
+                }
+            }
+        }
     }
 
     /// The feature whose workspace workspace `w` is, if any.

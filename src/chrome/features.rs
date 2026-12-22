@@ -1577,7 +1577,7 @@ const AGENT_MODEL_MAX: i32 = 220;
 /// Build's milestone choice: its segments' words.
 const MODE_SEGMENTS: [&str; 2] = ["One agent", "Agent per milestone"];
 /// The fix pages' agent choice: the Build agent open, or a fresh one.
-const FIX_MODE_SEGMENTS: [&str; 2] = ["Same agent", "Fresh agent"];
+const FIX_MODE_SEGMENTS: [&str; 2] = ["One agent", "Agent per group"];
 
 /// The agent choice's segments: a fix page's (`fixes`), else Build's.
 fn mode_segments(fixes: bool) -> [&'static str; 2] {

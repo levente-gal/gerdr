@@ -584,6 +584,17 @@ pub struct AskUser {
     pub other: Option<(String, super::button::Button)>,
     pub go: String,
     pub then: super::button::Button,
+    /// Unanswered that long, the client presses a button for the user.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fallback: Option<Fallback>,
+}
+
+/// What an ask does unanswered (`AskUser::fallback`): after `secs`, it
+/// presses `other` (`other`), else `go`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Fallback {
+    pub secs: u64,
+    pub other: bool,
 }
 
 /// What a desktop knows of the panes, for the flow it runs: told at the end
@@ -1279,6 +1290,7 @@ impl Engine {
             Act::FixPlanSendBack { comments } => self.fix_plan_send_back(p, s, comments),
             Act::FixesGo { go, fresh } => return answer::<acted::FixesGo>(self.fixes_go(p, s, go, fresh)),
             Act::DropFixPlan => self.drop_fix_plan(p, s),
+            Act::HoldFixGroup => self.hold_fix_group(p, s),
             Act::AskFixPlan => self.ask_fix_plan(p, s),
             Act::KeepComments => return answer::<acted::KeepComments>(self.keep_comments(p, s)),
             Act::WriteFinalPlan => self.write_final_plan(p, s),
@@ -2857,6 +2869,7 @@ mod tests {
                     other: None,
                     go: "g".into(),
                     then: super::super::button::Button::PauseAgents,
+                    fallback: None,
                 })),
                 "eyes",
                 "dropped",

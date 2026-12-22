@@ -520,6 +520,7 @@ fn decide(
             go: crate::features::stages::fix::Go::Next,
             fresh: Some(*fresh),
         }],
+        PanelOutcome::HoldFixGroup => vec![Act::HoldFixGroup],
         PanelOutcome::MakeFixes => match view.fixes_refusal(project, slug) {
             Some(why) => return Press::Refused(why),
             None => vec![Act::MakeFixes],

@@ -1573,7 +1573,12 @@ fn fix_card(
         fixes,
         running,
         changed,
-        groups: round.group_lines(),
+        groups: round.group_lines(
+            (round.asking)
+                .filter(|_| is_open)
+                .map(|a| a.countdown(feature.fresh_fixes, state.fixes, now))
+                .as_deref(),
+        ),
         open: true,
         nested: false,
         buttons,

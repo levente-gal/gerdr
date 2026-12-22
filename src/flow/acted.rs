@@ -412,6 +412,7 @@ impl Act {
             | Act::MakeVerifyFixes
             | Act::FixPlanSendBack { .. }
             | Act::DropFixPlan
+            | Act::HoldFixGroup
             | Act::AskFixPlan
             | Act::WriteFinalPlan
             | Act::WriteSummary

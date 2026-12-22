@@ -76,7 +76,7 @@ pub(super) fn page(project: &str, slug: &str, open: Option<&str>, back: &str, to
         }
         @if fixes {
             div.small.quiet { "Fixes go to" }
-            div.buttons.picks { (pick(false, "Same agent")) (pick(true, "Fresh agent")) }
+            div.buttons.picks { (pick(false, "One agent")) (pick(true, "Agent per group")) }
         }
         @if !d.general.is_empty() || !d.general_findings.is_empty() {
             h3 { "General comments" }

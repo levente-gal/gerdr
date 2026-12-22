@@ -107,6 +107,11 @@ pub(crate) struct WebAsk {
     pub(crate) body: String,
     /// The answers, the first the one to go.
     pub(crate) buttons: Vec<PhoneButton>,
+    /// Unanswered, who goes on and at what unix seconds: "A fresh agent".
+    pub(crate) wait: Option<(u64, String)>,
+    /// What closing it (Later, Escape) presses too: the ask waits for the
+    /// user then, never going on alone.
+    pub(crate) hold: Option<PhoneButton>,
 }
 
 /// A section of a stage's page as a browser draws it: the desktop's, with
@@ -980,7 +985,7 @@ impl crate::flow::view::View {
             // Build's choice is two segments to press on the desktop.
             if let chrome::PageSection::MilestoneMode { fresh, fixes } = section {
                 let picks = match fixes {
-                    true => [("Same agent", false), ("Fresh agent", true)],
+                    true => [("One agent", false), ("Agent per group", true)],
                     false => [("One agent", false), ("Fresh each milestone", true)],
                 };
                 for (label, to) in picks {
@@ -1161,8 +1166,8 @@ impl crate::flow::view::View {
         })
     }
 
-    /// The ask for who makes the next fix group of `feature`'s round, while
-    /// its agent is full (`FixRound::asking`) and the feature is written here.
+    /// The ask for who makes the next fix group of `feature`'s round
+    /// (`FixRound::asking`), while the feature is written here.
     fn group_ask(&self, feature: &crate::feature::Feature) -> Option<WebAsk> {
         use crate::features::page_actions::{FRESH_AGENT, KEEP_AGENT};
         let round = feature.fix_round.as_ref()?;
@@ -1180,6 +1185,11 @@ impl crate::flow::view::View {
                 PhoneButton::new(FRESH_AGENT, PanelOutcome::FixGroup { fresh: true }, true),
                 PhoneButton::new(KEEP_AGENT, PanelOutcome::FixGroup { fresh: false }, false),
             ],
+            wait: ask.due(self.fixes).map(|due| {
+                let what = crate::feature::fix_round::fallback_said(feature.fresh_fixes);
+                (due, what.to_owned())
+            }),
+            hold: (!ask.held).then(|| PhoneButton::new("Later", PanelOutcome::HoldFixGroup, false)),
         })
     }
 
@@ -1244,7 +1254,13 @@ impl crate::flow::view::View {
         };
         // Off with a reason, it presses all the same: gerdr says why.
         let pressable = |b: &&PhoneButton| !b.off || b.why.is_some();
-        match page.all().filter(pressable).find(|b| b.id() == id) {
+        if let Some(b) = page.all().filter(pressable).find(|b| b.id() == id) {
+            return Ok((b.outcome.clone(), b.asks, page.shown));
+        }
+        // The ask its page opens with, wherever it is opened.
+        let ask = (self.feature(project, slug)).and_then(|f| self.group_ask(f));
+        let asked = ask.iter().flat_map(|a| a.buttons.iter().chain(&a.hold));
+        match asked.into_iter().find(|b| b.id() == id) {
             Some(b) => Ok((b.outcome.clone(), b.asks, page.shown)),
             None => Err("That button isn't on its page any more".into()),
         }

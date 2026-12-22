@@ -31,19 +31,38 @@ export function say(lines, bad) {
   said.innerHTML = lines.map((l) => `<p class="said ${esc(level(l))}" role="status">${esc(l.text)}${button(l.button)}</p>`).join("");
 }
 
+// What goes on unanswered, counted down each second in every
+// `[data-due]` (unix seconds) line: "A fresh agent in 1:42, unanswered".
+function countdowns() {
+  const now = Date.now() / 1000;
+  document.querySelectorAll("[data-due]").forEach((p) => {
+    const left = Math.max(0, Math.ceil(Number(p.dataset.due) - now));
+    const what = p.dataset.what.charAt(0).toUpperCase() + p.dataset.what.slice(1);
+    p.textContent = `${what} in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}, unanswered`;
+  });
+}
+setInterval(countdowns, 1000);
+
 // A question in the page's #ask: its answer, true or "other" (or the text
-// written, with `field`), null on Cancel or Escape.
-export function sheet({ title, body, go, loses, other, field, label, keep, hint, value = "" }) {
+// written, with `field`), null on Cancel or Escape. With `wait` ({secs,
+// other}), unanswered that long it answers itself, as the desktop's does.
+export function sheet({ title, body, go, loses, other, field, label, keep, hint, value = "", wait }) {
   const ask = document.getElementById("ask");
+  const due = wait && wait.secs > 0 && (!wait.other || other) ? Date.now() / 1000 + wait.secs : null;
+  const what = due && (wait.other ? other : go);
   ask.innerHTML = `<form class="ask" role="dialog" aria-modal="true" aria-labelledby="ask-title">
     <h2 id="ask-title">${esc(title)}</h2>${body ? `<p class="ask-body">${esc(body)}</p>` : ""}
+    ${due ? `<p class="ask-wait" data-due="${due}" data-what="${esc(what)}"></p>` : ""}
     ${field ? `<label for="sheet-text">${esc(label || title)}</label><textarea id="sheet-text" rows="${keep ? 6 : 2}">${esc(value)}</textarea>${hint ? `<p class="quiet small">${esc(hint)}</p>` : ""}` : ""}
     <div class="buttons"><button type="button" value="">Cancel</button>${other ? `<button type="button" value="other">${esc(other)}</button>` : ""}<button class="go${loses ? " loses" : ""}" value="ok">${esc(go)}</button></div></form>`;
   const form = ask.querySelector("form");
   const box = form.querySelector("textarea");
   (box || form.querySelector(".go")).focus();
+  countdowns();
   return new Promise((done) => {
-    const end = (v) => { ask.replaceChildren(); done(v); };
+    let timer;
+    const end = (v) => { clearTimeout(timer); ask.replaceChildren(); done(v); };
+    if (due) timer = setTimeout(() => end(wait.other ? "other" : true), wait.secs * 1000);
     form.addEventListener("submit", (e) => {
       e.preventDefault();
       if (!box) return end(true);
@@ -76,7 +95,7 @@ async function ask(what, body) {
   }
   while (answer.asks) {
     const a = answer.asks;
-    const picked = await sheet({ title: a.title, body: a.body, go: a.go || "Go", loses: a.loses, other: a.other });
+    const picked = await sheet({ title: a.title, body: a.body, go: a.go || "Go", loses: a.loses, other: a.other, wait: a.wait });
     if (!picked) return false;
     answer = await post(what, { ...body, ...a.with, confirm: true, other: picked === "other" });
   }

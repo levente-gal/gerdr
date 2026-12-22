@@ -933,9 +933,10 @@ pub struct Feature {
     /// from what that gives.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub stage_agents: BTreeMap<Stage, String>,
-    /// Whether each fix round starts a fresh Build agent; off, fixes go to
-    /// the Build agent already open, as the fix pages' toggle picks.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    /// Whether each fix round, and each fix group of it, gets a fresh Build
+    /// agent (per-group agents, the default); off, one agent makes them:
+    /// the Build agent already open. As the fix pages' switch picks.
+    #[serde(default = "per_group_agents")]
     pub fresh_fixes: bool,
     /// The model picked on a stage's page, by the agent it is for (its
     /// picker name): none starts the agent on its own default. Each agent
@@ -1095,6 +1096,12 @@ pub struct Feature {
 }
 
 /// What serde needs to leave out a number that says nothing.
+/// A feature saved with no fix switch makes its fixes with a fresh agent
+/// per group, as a new one does.
+fn per_group_agents() -> bool {
+    true
+}
+
 fn is_zero<T: Default + PartialEq>(n: &T) -> bool {
     *n == T::default()
 }

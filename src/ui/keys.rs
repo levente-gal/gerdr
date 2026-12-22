@@ -756,6 +756,8 @@ mod tests {
             other: None,
             selected: 0,
             hover: None,
+            countdown: None,
+            cancel: None,
         }
     }
 

@@ -178,11 +178,20 @@ fn feature_ask(ask: &crate::features::phone_page::WebAsk) -> Markup {
         div #feature-ask data-signals:askshut__ifmissing="''"
             data-show=(format!("$askshut !== '{}'", ask.key)) {
             div.ask role="dialog" aria-modal="true" aria-labelledby="feature-ask-title"
-                data-on:keydown__window=(format!("evt.key === 'Escape' && ({shut})")) {
+                data-on:keydown__window=(format!("evt.key === 'Escape' && (document.querySelector('#feature-ask [data-hold]')?.click(), {shut})")) {
                 h2 #feature-ask-title { (ask.title) }
                 p.ask-body { (ask.body) }
+                // Counted down by feature.js: what goes on unanswered.
+                @if let Some((due, what)) = &ask.wait {
+                    p.ask-wait data-due=(due) data-what=(what) {}
+                }
                 div.buttons {
-                    button type="button" data-on:click=(shut) { "Later" }
+                    @match &ask.hold {
+                        // Put off, it waits for the user (Escape too).
+                        Some(h) => button type="button" data-press=(h.id()) data-hold
+                            data-on:click=(shut) { "Later" },
+                        None => button type="button" data-on:click=(shut) { "Later" },
+                    }
                     @for b in ask.buttons.iter().rev() { (button(b, "")) }
                 }
             }

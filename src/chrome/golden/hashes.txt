@@ -762,10 +762,10 @@ tab_fixed_code_860 dark 1 0x96c1a000a9580582
 tab_fixed_code_860 dark 2 0x631a461719cbb08b
 tab_fixed_code_860 light 1 0xb20b56e16e477a5c
 tab_fixed_code_860 light 2 0x3a70f98684b28af7
-tab_fixing_1180 dark 1 0xd1c2c72b85ec6b0b
-tab_fixing_1180 dark 2 0xa36370d0ef8819e3
-tab_fixing_1180 light 1 0x31b734ab470c5274
-tab_fixing_1180 light 2 0xe531b766344c961e
+tab_fixing_1180 dark 1 0x6b19a5c93b219abf
+tab_fixing_1180 dark 2 0xa19d5f31d210de09
+tab_fixing_1180 light 1 0xecb98e14b85e3532
+tab_fixing_1180 light 2 0x584a0ac9640e0509
 tab_held_860 dark 1 0x33125a45cb2f8fed
 tab_held_860 dark 2 0xf4fca3d0b23abb71
 tab_held_860 light 1 0x170a6d1308a38de8

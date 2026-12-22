@@ -362,9 +362,11 @@ impl FeaturePanel {
                 (true, 0) => "One agent keeps its chat through all milestones",
                 (true, _) => "A fresh agent builds each milestone, reading the build log and plan",
                 (false, 0) => {
-                    "The next fixes go to the Build agent open, its chat kept; a fresh one if its tab is closed or another agent is picked"
+                    "One agent makes every fix group: the Build agent open, its chat kept; a fresh one if its tab is closed or another agent is picked"
                 }
-                (false, _) => "Each fix round starts a fresh Build agent",
+                (false, _) => {
+                    "A fresh Build agent makes each fix group; asked first when the one there is small enough to keep"
+                }
             }
             .to_owned(),
             FeatureTabHit::ShipRoute(_, segment) => match segment {

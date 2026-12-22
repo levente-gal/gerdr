@@ -693,12 +693,22 @@ impl crate::flow::engine::Engine {
 
 impl crate::flow::engine::Engine {
     /// Every fix of the group the agent of `feature`'s `round` made is
-    /// ticked, `left` still open in others: the next group goes to it, or,
-    /// with its context full (`fix_round::full`), the user is asked who
-    /// makes it. Its context is the one read once it rested: until that
-    /// probe (`probe`, or one running) is back, it waits.
+    /// ticked, `left` still open in others: the next group goes as the fix
+    /// switch says (`Feature::fresh_fixes`), to a fresh agent or to the one
+    /// there. The user is asked first when the other may be better: one
+    /// agent full (`fix_round::full`), or a fresh one per group with the
+    /// agent there under `[fixes] keep_below`. Its context is the one read
+    /// once it rested: until that probe (`probe`, or one running) is back,
+    /// it waits. An ask unanswered past `GroupAsk::due` goes on as the
+    /// switch says then.
     fn group_done(&mut self, feature: &Feature, round: &FixRound, left: &[String], probe: bool) {
-        if round.asking.is_some() {
+        if let Some(ask) = round.asking {
+            if ask
+                .due(self.view.fixes)
+                .is_some_and(|due| feature::now() >= due)
+            {
+                self.group_unanswered(feature, ask);
+            }
             return;
         }
         let key = (feature.project.clone(), feature.slug.clone());
@@ -711,18 +721,25 @@ impl crate::flow::engine::Engine {
         let context = (self.last_probe(&feature.project, &feature.slug))
             .and_then(|p| p.context_of(feature, Stage::Build))
             .copied();
-        match context.filter(|c| fix_round::full(c, self.view.fixes)) {
+        let limits = self.view.fixes;
+        let fresh = feature.fresh_fixes;
+        let ask = context.filter(|c| match fresh {
+            true => c.used < limits.keep_below,
+            false => fix_round::full(c, limits),
+        });
+        match ask.filter(|_| limits.ask_wait > 0) {
             None => {
-                self.send_group(feature, next, false);
+                self.send_group(feature, next, fresh);
             }
             Some(context) => self.ask_group_agent(feature, round, next, context),
         }
     }
 
-    /// The agent of `feature`'s `round` is full with group `next` to make:
-    /// the feature waits for the user to say who makes it. Its workspace
-    /// asks, its sidebar row and the inbox say it waits, and the user is
-    /// told once.
+    /// Who makes group `next` of `feature`'s `round`, its agent at
+    /// `context`, is asked: the feature waits for the user's answer, or
+    /// `GroupAsk::due`. Its workspace asks; with one agent full, its sidebar
+    /// row and the inbox say it waits too, and the user is told once. The
+    /// ask to keep a small agent, going on fresh unanswered, is quiet.
     fn ask_group_agent(
         &mut self,
         feature: &Feature,
@@ -737,6 +754,8 @@ impl crate::flow::engine::Engine {
             group: next,
             context,
             at: now,
+            keep: feature.fresh_fixes,
+            held: false,
         };
         let (title, body) = group_ask_words(feature, round, &ask, self.view.fixes);
         let Some(f) = self.feature_mut(project, slug) else {
@@ -747,7 +766,58 @@ impl crate::flow::engine::Engine {
             round.asking = Some(ask);
         }
         self.save_feature(project, slug);
-        self.notify_feature(project, slug, pane, &format!("{title}: {body}"));
+        if !ask.keep {
+            self.notify_feature(project, slug, pane, &format!("{title}: {body}"));
+        }
+    }
+
+    /// The ask of who makes group `ask.group` of `feature`'s round went
+    /// unanswered: the group goes as the fix switch says now.
+    fn group_unanswered(&mut self, feature: &Feature, ask: GroupAsk) {
+        let fresh = feature.fresh_fixes;
+        let wait = fix_round::clock(self.view.fixes.ask_wait);
+        let who = match fresh {
+            true => "a fresh agent makes it",
+            false => "the agent there makes it",
+        };
+        let line = format!("Fix group {}: no answer in {wait}, {who}", ask.group + 1);
+        if let Some(f) = self.feature_mut(&feature.project, &feature.slug) {
+            f.log(feature::now(), line);
+        }
+        let (project, slug) = (feature.project.as_str(), feature.slug.as_str());
+        if !self.send_group(feature, ask.group, fresh) {
+            // It said why: tried once, the ask waits for the user.
+            self.hold_fix_group(project, slug);
+            return;
+        }
+        let last = (self.feature_mut(project, slug))
+            .and_then(|f| f.fix_round.as_mut())
+            .and_then(|r| r.trail.groups.last_mut());
+        if let Some(last) = last {
+            last.unanswered = true;
+            self.save_feature(project, slug);
+        }
+    }
+
+    /// The user put off the ask of who makes feature `slug`'s next fix
+    /// group: it waits for them.
+    pub(in crate::flow) fn hold_fix_group(&mut self, project: &str, slug: &str) {
+        let Some(f) = self.feature_mut(project, slug) else {
+            return;
+        };
+        let Some(ask) = f.fix_round.as_mut().and_then(|r| r.asking.as_mut()) else {
+            return;
+        };
+        if ask.held {
+            return;
+        }
+        ask.held = true;
+        let group = ask.group + 1;
+        f.log(
+            feature::now(),
+            format!("Fix group {group}: the ask waits for the user"),
+        );
+        self.save_feature(project, slug);
     }
 
     /// Send fix group `g` of `feature`'s round to its Build agent, or to a
@@ -1200,7 +1270,18 @@ impl crate::flow::engine::Engine {
                 ));
                 return false;
             }
-            return self.send_group(&feature, ask.group, fresh == Some(true));
+            let fresh = fresh == Some(true);
+            let who = match fresh {
+                true => "the user picked a fresh agent",
+                false => "the user kept the agent there",
+            };
+            if let Some(f) = self.feature_mut(project, slug) {
+                f.log(
+                    feature::now(),
+                    format!("Fix group {}: {who}", ask.group + 1),
+                );
+            }
+            return self.send_group(&feature, ask.group, fresh);
         }
         let last = feature.fix_round.is_none()
             && feature.status == Status::Open
@@ -1450,6 +1531,9 @@ impl crate::flow::engine::Engine {
         let Some(AgentHint::Full(c)) = fix_round::agent_hint(false, context, limits) else {
             return false;
         };
+        if limits.ask_wait == 0 {
+            return false;
+        }
         let short = crate::ai_work::context::short;
         let then = |fresh| {
             let act = crate::flow::Act::FixesGo {
@@ -1474,6 +1558,11 @@ impl crate::flow::engine::Engine {
             other: Some(("Keep this agent".to_owned(), then(false))),
             go: "Fresh agent".to_owned(),
             then: then(true),
+            // Unanswered, as the fix switch says.
+            fallback: Some(crate::flow::engine::Fallback {
+                secs: limits.ask_wait,
+                other: !feature.fresh_fixes,
+            }),
         };
         self.out
             .push(crate::flow::engine::Effect::Ask(Box::new(ask)));
@@ -1496,6 +1585,9 @@ impl crate::flow::engine::Engine {
         let Some(hint) = fix_round::agent_hint(feature.fresh_fixes, context, limits) else {
             return false;
         };
+        if limits.ask_wait == 0 {
+            return false;
+        }
         let short = crate::ai_work::context::short;
         let (title, body, other, go) = match hint {
             AgentHint::Full(c) => (
@@ -1533,6 +1625,11 @@ impl crate::flow::engine::Engine {
             other: Some((other.to_owned(), keep)),
             go: go.to_owned(),
             then: switch,
+            // Unanswered, the pick stays.
+            fallback: Some(crate::flow::engine::Fallback {
+                secs: limits.ask_wait,
+                other: true,
+            }),
         };
         self.out
             .push(crate::flow::engine::Effect::Ask(Box::new(ask)));
@@ -1903,7 +2000,9 @@ mod tests {
             features::stages::agents::{GateKind, gate_of},
             flow::engine::Effect,
         };
-        let f = grouped();
+        let mut f = grouped();
+        // One agent makes the fixes.
+        f.fresh_fixes = false;
         let round = f.fix_round.clone().unwrap();
         let left: Vec<String> = vec!["F2 b".into(), "F3 c".into()];
         let mut engine = engine_at(&f, Some(140_000));
@@ -1951,5 +2050,95 @@ mod tests {
         // Next with nothing asked is refused.
         let mut idle = engine_at(&f, Some(140_000));
         assert!(!idle.fixes_go("acme", "a", Go::Next, Some(true)));
+    }
+
+    #[test]
+    #[cfg(feature = "desktop")]
+    fn a_fresh_agent_per_group_asks_only_to_keep_a_small_one_and_goes_on_unanswered() {
+        use crate::features::stages::agents::gate_of;
+        let f = grouped();
+        assert!(f.fresh_fixes);
+        let round = f.fix_round.clone().unwrap();
+        let left: Vec<String> = vec!["F2 b".into(), "F3 c".into()];
+        let asked = |engine: &crate::flow::engine::Engine| {
+            (engine.feature("acme", "a")).and_then(|f| f.fix_round.as_ref()?.asking)
+        };
+        // Full, it goes to a fresh agent with no ask.
+        let mut engine = engine_at(&f, Some(140_000));
+        engine.group_done(&f, &round, &left, false);
+        assert_eq!(asked(&engine), None);
+        // Small, keeping it is asked, quietly: no notice, no gate.
+        let mut engine = engine_at(&f, Some(60_000));
+        engine.group_done(&f, &round, &left, false);
+        let ask = asked(&engine).expect("asked to keep the agent");
+        assert!(ask.keep && !ask.held);
+        assert!(
+            !(engine.out.iter()).any(|e| matches!(e, crate::flow::engine::Effect::Notify { .. }))
+        );
+        let waiting = engine.feature("acme", "a").cloned().unwrap();
+        assert_eq!(gate_of(&waiting, |_| None), None);
+        // Not due yet: it waits.
+        let round = waiting.fix_round.clone().unwrap();
+        engine.group_done(&waiting, &round, &left, false);
+        assert_eq!(asked(&engine), Some(ask));
+        // Unanswered past ask_wait, it goes on as the switch says.
+        let mut late = waiting.clone();
+        late.fix_round.as_mut().unwrap().asking.as_mut().unwrap().at = 0;
+        let round = late.fix_round.clone().unwrap();
+        engine.group_done(&late, &round, &left, false);
+        let history = &engine.feature("acme", "a").unwrap().history;
+        assert!(
+            (history.iter())
+                .any(|e| e.what == "Fix group 2: no answer in 2:00, a fresh agent makes it"),
+            "{history:?}"
+        );
+        // Sent, the ask is gone; not sent (no plan here), it waits held, not
+        // tried again each tick.
+        assert!(asked(&engine).is_none_or(|a| a.held));
+        // Held, it never goes on alone.
+        let mut held = late.clone();
+        held.fix_round
+            .as_mut()
+            .unwrap()
+            .asking
+            .as_mut()
+            .unwrap()
+            .held = true;
+        let mut engine = engine_at(&held, Some(60_000));
+        let round = held.fix_round.clone().unwrap();
+        engine.group_done(&held, &round, &left, false);
+        assert!(asked(&engine).is_some_and(|a| a.held));
+        // With ask_wait 0, nothing is asked.
+        let mut engine = engine_at(&f, Some(60_000));
+        engine.view.fixes.ask_wait = 0;
+        let round = f.fix_round.clone().unwrap();
+        engine.group_done(&f, &round, &left, false);
+        assert_eq!(asked(&engine), None);
+    }
+
+    #[test]
+    #[cfg(feature = "desktop")]
+    fn a_held_group_ask_waits_for_the_user() {
+        let mut f = grouped();
+        f.fix_round.as_mut().unwrap().asking = Some(GroupAsk {
+            group: 1,
+            context: crate::ai_work::context::Context {
+                used: 60_000,
+                window: None,
+            },
+            at: 5,
+            keep: true,
+            held: false,
+        });
+        let mut engine = engine_at(&f, Some(60_000));
+        engine.hold_fix_group("acme", "a");
+        let f = engine.feature("acme", "a").unwrap();
+        let ask = f.fix_round.as_ref().and_then(|r| r.asking).unwrap();
+        assert!(ask.held && ask.due(engine.view.fixes).is_none());
+        assert!(
+            f.history
+                .iter()
+                .any(|e| e.what == "Fix group 2: the ask waits for the user")
+        );
     }
 }

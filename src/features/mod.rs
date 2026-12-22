@@ -1229,6 +1229,9 @@ pub enum PanelOutcome {
     FixGroup {
         fresh: bool,
     },
+    /// The ask of who makes the next fix group is put off: it waits for
+    /// the user, never going on alone.
+    HoldFixGroup,
     /// The fixes of the last round, over, go once more, unticked
     /// (`Gerdr::resend_fixes`).
     ResendFixes,

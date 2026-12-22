@@ -272,7 +272,7 @@ impl crate::flow::engine::Engine {
             // Ctrl+Shift+B on its page turns it off.
             fresh_milestones: true,
             milestone_tokens: Vec::new(),
-            fresh_fixes: false,
+            fresh_fixes: true,
             setup: None,
             checks: Default::default(),
             skip_checks: Default::default(),

@@ -700,10 +700,27 @@ impl Gerdr {
                         other,
                         go,
                         then,
+                        fallback,
                     } = *ask;
                     let Some(then) = ask_then(then) else { continue };
                     let other = other.and_then(|(label, b)| Some((leak(label), ask_then(b)?)));
-                    self.ask_or(title, body, other, leak(go), then)
+                    let fallback = fallback.filter(|f| f.secs > 0 && (!f.other || other.is_some()));
+                    match fallback {
+                        None => self.ask_or(title, body, other, leak(go), then),
+                        Some(f) => {
+                            use crate::ui::confirm::{Countdown, Outcome};
+                            let (what, press) = match f.other {
+                                true => (other.as_ref().map_or("", |o| o.0), Outcome::Other),
+                                false => (leak(go.clone()), Outcome::Go),
+                            };
+                            let countdown = Countdown {
+                                due: crate::feature::now() + f.secs,
+                                what: what.to_owned(),
+                                press: Some(press),
+                            };
+                            self.ask_timed((title, body), other, leak(go), then, countdown, None);
+                        }
+                    }
                 }
                 super::super::engine::Effect::CommentsBack {
                     project, slug, own, ..

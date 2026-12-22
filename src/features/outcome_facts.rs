@@ -181,6 +181,7 @@ impl PanelOutcome {
             O::ResendFixes => phone("send the fixes again", PRESS),
             O::FixGroup { fresh: true } => phone("fresh agent", PRESS),
             O::FixGroup { fresh: false } => phone("keep this agent", PRESS),
+            O::HoldFixGroup => phone("later", PRESS),
             O::OpenRoundPlan(_) => desk("open the round's plan"),
             O::RoundDiff(_) => desk("show what the fixes changed"),
             O::FoldFixRound(_) => desk(""),

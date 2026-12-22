@@ -4151,6 +4151,8 @@ fn a_full_agent_s_ask_has_its_keys_on_the_page() {
             window: None,
         },
         at: 1_300,
+        keep: false,
+        held: false,
     });
     f.fix_round = Some(round);
     let slugs = vec![f.slug.clone()];

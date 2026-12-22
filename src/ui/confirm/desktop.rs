@@ -3,6 +3,7 @@
 use super::*;
 use crate::Gerdr;
 use crate::features::shipping::run::ShipRun;
+use calloop::timer::{TimeoutAction, Timer};
 
 impl Gerdr {
     /// The card of agent `key`, if one shows.
@@ -370,9 +371,54 @@ impl Gerdr {
             other,
             selected: CANCEL,
             hover: None,
+            countdown: None,
+            cancel: None,
         });
         // It takes the pointer from the client under it.
         self.refresh_pointer_focus();
+    }
+
+    /// `ask_or`, going on unanswered as `countdown` says, its line counting
+    /// down under the body each second; Cancel also doing `cancel`.
+    pub(crate) fn ask_timed(
+        &mut self,
+        ask: (String, String),
+        other: Option<(&'static str, Then)>,
+        go: impl Into<String>,
+        then: Then,
+        countdown: Countdown,
+        cancel: Option<Then>,
+    ) {
+        self.ask_or(ask.0, ask.1, other, go, then);
+        let Some(dialog) = self.ui.overlays.confirm.as_mut() else {
+            return;
+        };
+        let due = countdown.due;
+        dialog.countdown = Some(countdown);
+        dialog.cancel = cancel;
+        let every = std::time::Duration::from_secs(1);
+        // Until the dialog is gone or another's: its line moves each second.
+        let tick = move |_, _: &mut (), state: &mut Gerdr| {
+            let Some(c) = (state.ui.overlays.confirm.as_ref()).and_then(|d| d.countdown.as_ref())
+            else {
+                return TimeoutAction::Drop;
+            };
+            if c.due != due {
+                return TimeoutAction::Drop;
+            }
+            if crate::feature::now() < due {
+                return TimeoutAction::ToDuration(every);
+            }
+            match c.press {
+                Some(outcome) => state.apply_confirm(outcome),
+                // Its ask goes on elsewhere: the dialog closes with it.
+                None => return TimeoutAction::ToDuration(every),
+            }
+            TimeoutAction::Drop
+        };
+        if let Err(err) = (self.loop_handle).insert_source(Timer::from_duration(every), tick) {
+            tracing::warn!("timing the confirm dialog: {err}");
+        }
     }
 
     /// Close the agent of `card` without asking: a terminal agent, or a
@@ -404,7 +450,10 @@ impl Gerdr {
             (Outcome::Go, _) => dialog.then,
             (Outcome::Other, Some((_, then))) => then,
             (Outcome::Other, None) => return,
-            (Outcome::Cancel, _) => return,
+            (Outcome::Cancel, _) => match dialog.cancel {
+                Some(then) => then,
+                None => return,
+            },
         };
         match then {
             Then::Acts {

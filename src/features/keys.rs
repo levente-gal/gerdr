@@ -1537,7 +1537,7 @@ pub(super) fn chain<'a>() -> &'a [Link<'a>] {
                 ),
                 row!(
                     "Ctrl+Shift+B",
-                    "Build: one agent, or a fresh agent per milestone; fixes: the Build agent open, or a fresh one",
+                    "Build: one agent, or a fresh agent per milestone; fixes: one agent, or a fresh one per fix group",
                     |t| {
                         let f = t.feature;
                         match milestone_switch(f, t.stage) {
@@ -2443,8 +2443,8 @@ fn page_hints(f: &Footer, choices: AgentChoices) -> Vec<(String, String)> {
                 outs(|o| matches!(o, O::FreshMilestones(_))),
             ));
             let fixes = match feature.fresh_fixes {
-                true => "fixes to same agent",
-                false => "fixes to fresh agent",
+                true => "one fix agent",
+                false => "agent per fix group",
             };
             h.extend(f.says("Ctrl+Shift+B", fixes, |k| {
                 choices.fix_mode && matches!(k, TabKey::Out(O::FreshFixes(_)))

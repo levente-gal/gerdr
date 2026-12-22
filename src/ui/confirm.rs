@@ -260,6 +260,29 @@ pub struct ConfirmDialog {
     pub selected: usize,
     /// The button under the pointer.
     pub hover: Option<usize>,
+    /// What it does unanswered, and when, said under its body.
+    pub countdown: Option<Countdown>,
+    /// What Cancel (Esc) does besides closing it.
+    pub cancel: Option<Then>,
+}
+
+/// An ask that goes on unanswered (`ConfirmDialog::countdown`): at unix
+/// seconds `due`, `what` happens, by `press` here, or elsewhere (the flow
+/// daemon's, the dialog going with its ask) with none.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Countdown {
+    pub due: u64,
+    /// "A fresh agent": who goes on.
+    pub what: String,
+    pub press: Option<Outcome>,
+}
+
+impl Countdown {
+    /// Its line at unix seconds `now`: "A fresh agent in 1:42, unanswered".
+    pub fn line(&self, now: u64) -> String {
+        let left = crate::feature::fix_round::clock(self.due.saturating_sub(now));
+        format!("{} in {left}, unanswered", self.what)
+    }
 }
 
 impl Then {
@@ -337,9 +360,13 @@ pub enum Outcome {
 impl ConfirmDialog {
     /// What the chrome draws of the dialog.
     pub fn view(&self) -> ConfirmView {
+        let body = match &self.countdown {
+            Some(c) => format!("{}\n{}", self.body, c.line(crate::feature::now())),
+            None => self.body.clone(),
+        };
         ConfirmView {
             title: self.title.clone(),
-            body: self.body.clone(),
+            body,
             go: self.go.clone(),
             other: self.other.as_ref().map(|(label, _)| *label),
             selected: self.selected,
@@ -581,6 +608,8 @@ mod tests {
             other: None,
             selected: CANCEL,
             hover: None,
+            countdown: None,
+            cancel: None,
         }
     }
 

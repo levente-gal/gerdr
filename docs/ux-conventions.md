@@ -474,9 +474,13 @@ is a hand over every control that takes a press and nowhere else
   A fix round has one name everywhere, "Fix round N", N counting the feature's
   rounds: its card, its plan's tab, its buttons ("Send fix round N again"),
   the activity and the rows it changed. Its card's meta line says which stage
-  asked it and that the Build agent makes it. The Build agent open writes its
-  plan and makes its fixes ("Same agent", the default), or each round starts
-  a fresh one of the pick ("Fresh agent", so no chat grows over the rounds);
+  asked it and that the Build agent makes it. Each round and each fix group
+  of it gets a fresh agent of the pick ("Agent per group", the default, so
+  no chat grows over the rounds), or the Build agent open writes its plan
+  and makes every group ("One agent"); between groups gerdr asks only when
+  the other may be better (under `[fixes] keep_below`, or One agent full),
+  and an ask unanswered for `ask_wait` (2:00) goes on as the switch says,
+  counting down; Esc holds it for the user;
   the fixes' agent card says "next fixes: this agent" or "next fixes: a fresh
   …". An open Claude Code, Codex or Cursor agent's card also says how full
   its context is, as its transcript (Cursor's chat database) last told

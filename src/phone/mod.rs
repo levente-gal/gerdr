@@ -935,6 +935,9 @@ struct Question {
     /// Its button loses work (`press::Press::Ask`).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     loses: bool,
+    /// Unanswered, the button its page presses and when (`AskUser::fallback`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    wait: Option<crate::flow::engine::Fallback>,
     /// Sent back with the yes, as the page got it.
     #[serde(skip_serializing_if = "Option::is_none")]
     with: Option<Value>,
@@ -1108,7 +1111,7 @@ fn run_acts(project: &str, slug: &str, acts: Vec<crate::flow::Act>, confirm: Opt
                     match confirm {
                         None => {
                             let other = ask.other.as_ref().map(|(label, _)| label.clone());
-                            out.asks = Some(Question { title: ask.title, body: ask.body, go: ask.go, other, ..Question::default() });
+                            out.asks = Some(Question { title: ask.title, body: ask.body, go: ask.go, other, wait: ask.fallback, ..Question::default() });
                         }
                         Some(other) => {
                             let then = match (other, ask.other) {

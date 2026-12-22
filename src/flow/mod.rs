@@ -2427,6 +2427,10 @@ mod tests {
                 fresh: true,
                 again: FixStart::Verify { unplanned: false },
             },
+            fallback: Some(engine::Fallback {
+                secs: 120,
+                other: true,
+            }),
         };
         let said = vec![
             engine::Effect::Ask(Box::new(ask)),
@@ -2446,7 +2450,7 @@ mod tests {
             panic!("{}", json(&done));
         };
         assert!(
-            matches!(&said[..], [engine::Effect::Ask(a), engine::Effect::DropToasts(_), engine::Effect::Focus(_)] if a.go == "Fresh agent")
+            matches!(&said[..], [engine::Effect::Ask(a), engine::Effect::DropToasts(_), engine::Effect::Focus(_)] if a.go == "Fresh agent" && a.fallback.is_some_and(|f| f.other))
         );
         // No such feature: refused.
         let act = Act::FreshFixes {

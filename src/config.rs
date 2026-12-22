@@ -100,8 +100,16 @@
 //! # How near, in percent, the Build agent's context may come to
 //! # fresh_above before a fix round between fix groups asks for a fresh
 //! # agent: 10 asks from 135000 with fresh_above 150000. 0 to 90. By
-//! # default 10.
+//! # default 10. Only with One agent for the fixes.
 //! ask_within = 10
+//! # Tokens under which, with a fresh agent per fix group, a fix round
+//! # between groups asks whether the agent there makes the next one. By
+//! # default 80000.
+//! keep_below = 60000
+//! # Seconds a fix round's ask of which agent makes its fixes waits for an
+//! # answer before it goes on as the fix switch says. 0 never asks. By
+//! # default 120.
+//! ask_wait = 300
 //!
 //! [chat]
 //! # Tokens in an agent's context from which its chat's Send compacts the
@@ -259,6 +267,8 @@ struct FixesConfig {
     fresh_above: Option<u64>,
     same_below: Option<u64>,
     ask_within: Option<u64>,
+    keep_below: Option<u64>,
+    ask_wait: Option<u64>,
 }
 
 /// Which agent the context of the Build agent suggests for fix rounds,
@@ -272,6 +282,13 @@ pub struct FixesSettings {
     /// Percent under `fresh_above` from which the agent counts as full
     /// (`feature::fix_round::full`).
     pub ask_within: u64,
+    /// Tokens under which, with a fresh agent per fix group, the agent
+    /// there may be kept for the next group: the user is asked.
+    pub keep_below: u64,
+    /// Seconds an ask of which agent makes the fixes waits before it goes
+    /// on as `Feature::fresh_fixes` says (`fix_round::GroupAsk::due`): 0
+    /// never asks.
+    pub ask_wait: u64,
 }
 
 impl Default for FixesSettings {
@@ -280,6 +297,8 @@ impl Default for FixesSettings {
             fresh_above: 150_000,
             same_below: 50_000,
             ask_within: 10,
+            keep_below: 80_000,
+            ask_wait: 120,
         }
     }
 }
@@ -301,6 +320,8 @@ pub fn fixes_from_text(text: &str, problems: &mut Vec<String>) -> FixesSettings 
         fresh_above: table.fresh_above.unwrap_or(default.fresh_above),
         same_below: table.same_below.unwrap_or(default.same_below),
         ask_within: ask_within.unwrap_or(default.ask_within),
+        keep_below: table.keep_below.unwrap_or(default.keep_below),
+        ask_wait: table.ask_wait.unwrap_or(default.ask_wait),
     }
 }
 
@@ -1422,8 +1443,16 @@ const TEMPLATE: &str = "\
 # # How near, in percent, the Build agent's context may come to
 # # fresh_above before a fix round between fix groups asks for a fresh
 # # agent: 10 asks from 135000 with fresh_above 150000. 0 to 90. By
-# # default 10.
+# # default 10. Only with One agent for the fixes.
 # ask_within = 10
+# # Tokens under which, with a fresh agent per fix group, a fix round
+# # between groups asks whether the agent there makes the next one. By
+# # default 80000.
+# keep_below = 60000
+# # Seconds a fix round's ask of which agent makes its fixes waits for an
+# # answer before it goes on as the fix switch says. 0 never asks. By
+# # default 120.
+# ask_wait = 300
 #
 # [chat]
 # # Tokens in an agent's context from which its chat's Send compacts the

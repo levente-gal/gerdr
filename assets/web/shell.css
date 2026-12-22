@@ -343,6 +343,7 @@ html.resizing, html.resizing * { cursor: col-resize !important; user-select: non
 }
 #ask h2, #feature-ask h2 { font-size: var(--fs-label); font-weight: 400; margin: 0 0 10px; }
 .ask-body { white-space: pre-wrap; color: var(--quiet); }
+.ask-wait { color: var(--quiet); font-size: 0.9em; }
 #ask .buttons, #feature-ask .buttons { justify-content: flex-end; margin: var(--dialog-pad) 0 0; }
 #ask .ask.wide { width: min(60rem, 92vw); max-height: 85vh; overflow: auto; }
 #ask .offers { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; }
