@@ -156,25 +156,13 @@ fn install(worktree: &Path) -> Result<(), String> {
                 .map_err(|err| format!("couldn't move {} aside: {err}", shown(&path)))?;
         }
     }
-    write_hook(&hooks, &path)
+    write_hook(&path)
 }
 
-/// Write `HOOK` to `path` in `hooks`, executable, all at once.
-fn write_hook(hooks: &Path, path: &Path) -> Result<(), String> {
-    // Its own name per write, so two threads writing at once can't mix.
-    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let tmp = hooks.join(format!(".pre-push.gerdr-{}-{n}", std::process::id()));
-    let write = || -> std::io::Result<()> {
-        std::fs::write(&tmp, HOOK)?;
-        crate::sys::fs::make_executable(&tmp)?;
-        std::fs::rename(&tmp, path)
-    };
-    write().map_err(|err| {
-        // Only the half-written copy: the error below says what failed.
-        let _ = std::fs::remove_file(&tmp);
-        format!("couldn't write {}: {err}", shown(path))
-    })
+/// Write `HOOK` to `path`, executable, all at once.
+fn write_hook(path: &Path) -> Result<(), String> {
+    crate::sys::fs::write_program(path, HOOK.as_bytes())
+        .map_err(|err| format!("couldn't write {}: {err}", shown(path)))
 }
 
 /// The version of gerdr's hook `text` is, or `None` when it isn't gerdr's.

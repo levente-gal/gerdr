@@ -649,12 +649,13 @@ impl Host {
 
     /// `write`, and make the file a program.
     fn write_script(&self, path: &Path, text: &str) -> Result<(), String> {
-        self.write(path, text)?;
         let shown = path.display();
         let Self::There(reach) = self else {
-            return fs_seam::make_executable(path)
-                .map_err(|e| format!("couldn't make {shown} a program: {e}"));
+            self.make_dir(path.parent().unwrap_or(path))?;
+            return fs_seam::write_program(path, text.as_bytes())
+                .map_err(|e| format!("couldn't write {shown}: {e}"));
         };
+        self.write(path, text)?;
         let script = format!("chmod 755 {}\n", shell_quote(&path.to_string_lossy()));
         Self::said(reach, &script, &NEVER)
             .map(drop)

@@ -37,24 +37,32 @@ impl FileId {
     }
 }
 
-/// Write `text` to `path` as a script a test then runs, executable. A
-/// child `sh` writes it, so no thread here holds it open for writing: a
-/// fork elsewhere in the tests copying that descriptor would make running
-/// it fail with "Text file busy".
-#[cfg(all(test, unix))]
+/// Write `bytes` to `path` as a program, executable, whole or not at all:
+/// to a file beside it, then renamed over it. On Unix a child `sh` writes
+/// it, so no thread of gerdr holds it open for writing: a fork elsewhere
+/// copying that descriptor would make running it fail with "Text file busy".
+pub fn write_program(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let parent = path.parent().unwrap_or(Path::new("."));
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = parent.join(format!(".{name}.{}-{n}.tmp", std::process::id()));
+    let written = imp::write_program(&tmp, bytes).and_then(|()| replace(&tmp, path));
+    if written.is_err() {
+        // What is left of it is of no use; the error said is the write's.
+        let _ = std::fs::remove_file(&tmp);
+    }
+    written
+}
+
+/// `write_program` for a test's script, its folders made.
+#[cfg(test)]
 pub fn test_script(path: impl AsRef<Path>, text: impl AsRef<str>) {
-    use std::io::Write as _;
-    let mut child = std::process::Command::new("sh")
-        .args(["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh"])
-        .arg(path.as_ref())
-        .stdin(std::process::Stdio::piped())
-        .spawn()
-        .expect("sh runs");
-    let mut stdin = child.stdin.take().expect("piped");
-    stdin.write_all(text.as_ref().as_bytes()).expect("script written");
-    drop(stdin);
-    let status = child.wait().expect("sh ends");
-    assert!(status.success(), "writing {}", path.as_ref().display());
+    let path = path.as_ref();
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).expect("script folder made");
+    }
+    write_program(path, text.as_ref().as_bytes()).expect("script written");
 }
 
 /// Make `link` a symbolic link to `target`.

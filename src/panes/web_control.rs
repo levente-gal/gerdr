@@ -470,8 +470,11 @@ pub fn install(profile: &Path, socket: &Path) -> std::io::Result<PathBuf> {
         desktop_files::shell_quote(exe),
         desktop_files::shell_quote(&socket.to_string_lossy())
     );
-    write_if_changed(&host, script.as_bytes())?;
-    crate::sys::fs::make_executable(&host)?;
+    if std::fs::read(&host).ok().as_deref() != Some(script.as_bytes()) {
+        crate::sys::fs::write_program(&host, script.as_bytes())?;
+    } else {
+        crate::sys::fs::make_executable(&host)?;
+    }
 
     let hosts = profile.join("NativeMessagingHosts");
     std::fs::create_dir_all(&hosts)?;

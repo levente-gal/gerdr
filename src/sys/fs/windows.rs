@@ -51,6 +51,11 @@ pub(crate) fn make_executable(_path: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// No "Text file busy" here: a plain write.
+pub(crate) fn write_program(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    std::fs::write(path, bytes)
+}
+
 /// The user's own folders are private to them already.
 pub(crate) fn make_private(_path: &Path) -> io::Result<()> {
     Ok(())
