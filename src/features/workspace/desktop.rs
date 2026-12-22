@@ -107,6 +107,13 @@ impl Gerdr {
                 self.ui.overlays.confirm = None;
                 self.refresh_pointer_focus();
             }
+            // Held elsewhere (the web's Later): it waits for the user here too.
+            Some(a) if a.held => {
+                if let Some(d) = self.ui.overlays.confirm.as_mut() {
+                    d.countdown = None;
+                    d.cancel = None;
+                }
+            }
             Some(_) => {
                 let countdown =
                     (self.ui.overlays.confirm.as_mut()).and_then(|d| d.countdown.as_mut());
