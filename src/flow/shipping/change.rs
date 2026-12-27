@@ -32,23 +32,6 @@ impl crate::flow::engine::Engine {
             }
             _ => Vec::new(),
         };
-        let refusal = match &change {
-            ShipChange::OpenForFix { .. } => {
-                let Some(f) = self.feature(project, slug) else {
-                    return Value::Null;
-                };
-                let mut open = f.clone();
-                open.untick(Stage::Ship, feature::now());
-                (f.status == Status::Done)
-                    .then(|| self.fix_round_refusal(&open))
-                    .flatten()
-            }
-            _ => None,
-        };
-        if let Some(why) = refusal {
-            self.show_warning(why);
-            return answer::<acted::ShipOpenForFix>(false);
-        }
         // A repository's plan starts as the Ship check reads it.
         if let ShipChange::Route { repo, .. } | ShipChange::Step { repo, .. } = &change {
             let Some(plan) = self.ship_repo_plan(project, slug, repo) else {
@@ -183,14 +166,6 @@ impl crate::flow::engine::Engine {
                     n,
                 });
                 json!(true)
-            }
-            ShipChange::OpenForFix { log } => {
-                if f.status != Status::Done {
-                    return answer::<acted::ShipOpenForFix>(true);
-                }
-                f.untick(Stage::Ship, now);
-                f.log(now, log);
-                answer::<acted::ShipOpenForFix>(true)
             }
             ShipChange::Problem { why } => {
                 if f.shipping.problem.as_ref().map(|p| &p.why) == why.as_ref() {

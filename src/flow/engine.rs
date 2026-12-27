@@ -2402,53 +2402,6 @@ mod tests {
     }
 
     #[test]
-    fn ship_opens_a_shipped_feature_for_a_fix_once_and_logs_why() {
-        use crate::features::shipping::change::ShipChange;
-        use serde_json::json;
-        let root = root("ship-open");
-        let (mut engine, _) = engine(&root);
-        let mut f = Feature {
-            project: "p".into(),
-            slug: "a".into(),
-            status: crate::feature::Status::Done,
-            ..Default::default()
-        };
-        let mark = crate::feature::Mark {
-            at: 1,
-            by: "you".into(),
-            note: String::new(),
-            patch: None,
-        };
-        f.marks.insert(crate::feature::Stage::Ship, mark);
-        engine.view.features.all.insert("p".into(), vec![f]);
-        let open = |e: &mut Engine| {
-            let log = "CI failed".to_owned();
-            e.act(
-                "p",
-                "a",
-                Act::Ship {
-                    change: Box::new(ShipChange::OpenForFix { log }),
-                },
-            )
-        };
-        assert_eq!(open(&mut engine), json!(true));
-        let f = engine.feature("p", "a").unwrap();
-        assert_ne!(f.status, crate::feature::Status::Done);
-        assert_eq!(
-            f.history.iter().filter(|e| e.what == "CI failed").count(),
-            1
-        );
-        // Open already: nothing more to log.
-        assert_eq!(open(&mut engine), json!(true));
-        let f = engine.feature("p", "a").unwrap();
-        assert_eq!(
-            f.history.iter().filter(|e| e.what == "CI failed").count(),
-            1
-        );
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
     fn a_base_set_answers_the_one_before() {
         use crate::features::record_change::RecordChange;
         use serde_json::json;

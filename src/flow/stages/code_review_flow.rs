@@ -6,9 +6,11 @@ use crate::features::stages::code_review_flow::*;
 use crate::features::stages::doc_review::DocCommentChange;
 use crate::{
     feature::{Stage, store},
-    git::repos::review::{self, Review},
+    git::repos::review,
 };
 use std::path::{Path, PathBuf};
+
+use super::fix_request::{FixRequest, Takes};
 
 impl crate::flow::engine::Engine {
     /// Change feature `slug`'s Code review comments (see `DocCommentChange`):
@@ -33,7 +35,7 @@ impl crate::flow::engine::Engine {
 
     /// Every desktop's open review of feature `slug` takes its Code review
     /// comments in again.
-    fn code_comments_changed(&mut self, project: &str, slug: &str) {
+    pub(super) fn code_comments_changed(&mut self, project: &str, slug: &str) {
         self.out.push(crate::flow::engine::Effect::CodeComments {
             project: project.to_owned(),
             slug: slug.to_owned(),
@@ -81,53 +83,29 @@ impl crate::flow::engine::Engine {
         // shortcut: no comment is marked outdated (a desktop checks each
         // against the diff it shows); read the diff here if that bites.
         let text = review::numbered_markdown(&own, &order, label, |_| false);
+        let plan = unplanned.then(|| {
+            let mut plan = crate::feature::fix_round::header(
+                &f.title,
+                "Code review's comments, sent to fix with no plan asked for: each is the user's, as written. Read the code each is about before you change it.",
+            );
+            plan.push_str(&review::plan_items(&own, |root| {
+                repo(root).map(|r| names.label(r))
+            }));
+            plan
+        });
         let again = Some(FixStart::CodeReview {
             text: text.clone(),
             unplanned,
         });
-        let what = "review comments";
-        let started = match unplanned {
-            true => {
-                let mut plan = crate::feature::fix_round::header(
-                    &f.title,
-                    "Code review's comments, sent to fix with no plan asked for: each is the user's, as written. Read the code each is about before you change it.",
-                );
-                plan.push_str(&review::plan_items(&own, |root| {
-                    repo(root).map(|r| names.label(r))
-                }));
-                self.fix_input(project, slug, what, &text, again)
-                    .is_some_and(|input| {
-                        self.start_unplanned_fix_round(
-                            project,
-                            slug,
-                            Stage::CodeReview,
-                            what,
-                            input,
-                            &plan,
-                        )
-                    })
-            }
-            false => self.send_to_build(project, slug, Stage::CodeReview, what, text, again),
+        let request = FixRequest {
+            asked: Stage::CodeReview,
+            what: "review comments".into(),
+            text,
+            plan,
+            takes: Takes::Comments,
+            again,
         };
-        if !started {
-            return None;
-        }
-        if let Some(copy) = self.keep_comments(project, slug) {
-            let ids = (0..review::load_file(&copy).comments.len())
-                .map(review::comment_id)
-                .collect();
-            let back = crate::feature::fix_round::GiveBack::Comments { copy, ids };
-            self.fix_round_gives_back(project, slug, back);
-            self.comment_fix_round(project, slug);
-        }
-        if let Err(err) = review::save_file(&path, &Review::default()) {
-            tracing::warn!("deleting {}: {err}", path.display());
-            self.show_warning(format!("Couldn't delete the sent comments: {err}"));
-        }
-        self.code_comments_changed(project, slug);
-        if !unplanned || self.make_unplanned_fixes(project, slug) {
-            self.show_build_agent(project, slug);
-        }
+        self.start_fixes(project, slug, request);
         None
     }
 }

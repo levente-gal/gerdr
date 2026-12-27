@@ -61,9 +61,6 @@ pub enum ShipChange {
     },
     /// Agent `agent` in `pane` writes summary number `n`.
     SummaryAsked { agent: String, pane: String, n: u32 },
-    /// Open a shipped feature at Ship again for a fix, logging `log`:
-    /// answers whether it may go to Build.
-    OpenForFix { log: String },
     /// Why shipping stopped, or none.
     Problem { why: Option<String> },
     /// A review went to GitHub: the findings `findings` and, `manual`, the

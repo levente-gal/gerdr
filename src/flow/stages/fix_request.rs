@@ -1,5 +1,325 @@
-//! How each stage starts a fix round, tried through the commands a client
-//! sends.
+//! A fix request: what a stage asks to have fixed, and what the round takes
+//! from it. Every stage starts its fix rounds with one call, `start_fixes`,
+//! and the order of its steps is known here only (ADR 0041).
+
+use crate::{
+    feature::{
+        self, Feature, Stage, Status,
+        fix_round::{self, CommentFix, FixPhase, FixRound, GiveBack, VerifyFix},
+        manual,
+        review_import::{self, FindingState},
+        store,
+    },
+    features::stages::{code_review::COMMENTS, fix::FixStart},
+    git::repos::review::{self, Review},
+};
+use std::path::{Path, PathBuf};
+
+/// What a stage asks to have fixed.
+pub(in crate::flow) struct FixRequest {
+    /// The stage asking.
+    pub asked: Stage,
+    /// Its name, for the log, the toasts and the prompts: "2 findings".
+    pub what: String,
+    /// What to fix, as Markdown for the agent.
+    pub text: String,
+    /// The plan gerdr wrote of it, made at once; none: the agent writes one
+    /// for the user to review.
+    pub plan: Option<String>,
+    pub takes: Takes,
+    /// How the user started it, to start it so again once they picked which
+    /// agent takes it; none: they aren't asked.
+    pub again: Option<FixStart>,
+}
+
+/// What a round takes from the stage asking, once it starts. What dropping
+/// it gives back is `GiveBack`.
+pub(in crate::flow) enum Takes {
+    /// Verify's `failures`: they stay on its run, and go on record with the
+    /// round.
+    Failures(Vec<String>),
+    /// AI review's findings to fix, marked sent, and the user's comments in
+    /// its diff if there are any (`comments`).
+    Findings { comments: bool },
+    /// Code review's comments.
+    Comments,
+    /// Manual test's failures and issues not sent yet, marked sent.
+    Manual,
+    /// Nothing. A shipped feature opens again at Ship, its log saying why.
+    Ship(&'static str),
+}
+
+impl Takes {
+    fn comments(&self) -> bool {
+        matches!(self, Takes::Comments | Takes::Findings { comments: true })
+    }
+}
+
+/// Open `f`'s next round at `phase`, asked by stage `asked` for `what`, in
+/// file `input`.
+pub(super) fn open_round(
+    f: &mut Feature,
+    asked: Stage,
+    what: &str,
+    input: PathBuf,
+    phase: FixPhase,
+) {
+    let (n, now) = (f.fix_rounds + 1, feature::now());
+    f.fix_rounds = n;
+    f.fix_asked.insert(n, asked);
+    f.last_fix_round = None;
+    // Asked from Manual test, its fixes leave the feature there: the user
+    // goes on trying it as they land.
+    if f.current() == Some(Stage::ManualTest) {
+        f.carry = Some(n);
+    }
+    f.fix_round = Some(FixRound {
+        n,
+        what: what.to_owned(),
+        input,
+        stage: f.current().unwrap_or(Stage::Build),
+        phase,
+        sent_back: 0,
+        asked: now,
+        ready: (phase == FixPhase::Ready).then_some(now),
+        stalled: None,
+        give_back: GiveBack::Nothing,
+        items: Vec::new(),
+        done: 0,
+        groups: Vec::new(),
+        group: 0,
+        asking: None,
+        ended: None,
+        trail: fix_round::Trail {
+            run: match asked {
+                Stage::AiReview => f.review.as_ref().map(|r| r.n),
+                Stage::Verify => f.verify.as_ref().map(|r| r.n),
+                _ => None,
+            },
+            ..Default::default()
+        },
+    });
+    f.log(now, format!("Fix round {n} started: {what}"));
+}
+
+/// Take from `f` what its round just opened was asked to fix, and note on
+/// the round what that was and what it gives back. `copy`: the user's
+/// comments, as kept.
+fn take(f: &mut Feature, takes: Takes, copy: Option<PathBuf>, criteria: &[manual::Criterion]) {
+    let n = f.fix_rounds;
+    let (asked, back) = match takes {
+        Takes::Failures(failures) => {
+            let run = f.verify.clone().unwrap_or_default();
+            // Its agent is known once it is told.
+            let mut fix = VerifyFix::new(n, &run, String::new());
+            // Asked while the checks run: what failed so far.
+            if fix.failures.is_empty() {
+                fix.failures = failures;
+            }
+            f.verify_fixes.push(fix);
+            (Vec::new(), GiveBack::Nothing)
+        }
+        Takes::Findings { .. } => {
+            let mut ids = Vec::new();
+            for finding in f.review.iter_mut().flat_map(|r| &mut r.findings) {
+                if finding.state == FindingState::Fix {
+                    finding.state = FindingState::Sent;
+                    finding.made = false;
+                    finding.kept = false;
+                    ids.push(finding.id.clone());
+                }
+            }
+            let asked = review_import::asked(f.review.as_ref(), &ids);
+            (
+                asked,
+                GiveBack::Findings {
+                    ids,
+                    comments: copy,
+                },
+            )
+        }
+        Takes::Comments => {
+            f.comment_fixes.push(CommentFix {
+                round: n,
+                made: Vec::new(),
+            });
+            let back = copy.map_or(GiveBack::Nothing, |copy| GiveBack::Comments {
+                ids: (0..review::load_file(&copy).comments.len())
+                    .map(review::comment_id)
+                    .collect(),
+                copy,
+            });
+            (Vec::new(), back)
+        }
+        Takes::Manual => {
+            let asked = manual::asked(f.manual.as_ref(), criteria);
+            let checks = manual::mark_sent(&mut f.manual, criteria);
+            (asked, GiveBack::Manual { checks })
+        }
+        Takes::Ship(_) => (Vec::new(), GiveBack::Nothing),
+    };
+    if let Some(round) = f.fix_round.as_mut() {
+        round.trail.asked = asked;
+        round.give_back = back;
+    }
+}
+
+impl crate::flow::engine::Engine {
+    /// Start a fix round on feature `slug` for `request`. Whether it
+    /// started. Refused, it says why, and nothing changed; nor did it while
+    /// the user is asked which agent takes it, whose answer starts it again.
+    ///
+    /// What can fail comes first. Then the round opens with what it took and
+    /// gives back, in one change of the record, and only then is its agent
+    /// told.
+    pub(in crate::flow) fn start_fixes(
+        &mut self,
+        project: &str,
+        slug: &str,
+        request: FixRequest,
+    ) -> bool {
+        // Worked on apart: the record changes once nothing can refuse.
+        let Some(mut f) = self.feature(project, slug).cloned() else {
+            return false;
+        };
+        let FixRequest {
+            asked,
+            what,
+            text,
+            plan,
+            takes,
+            again,
+        } = request;
+        if let Takes::Ship(log) = &takes
+            && f.status == Status::Done
+        {
+            let now = feature::now();
+            f.untick(Stage::Ship, now);
+            f.log(now, *log);
+        }
+        if let Some(why) = self.fixes_refusal(&f, &what) {
+            self.show_warning(why);
+            return false;
+        }
+        if let Some(again) = again
+            && self.ask_fix_agent(&f, again)
+        {
+            return false;
+        }
+        let data = store::dir(None, project, slug);
+        let copy = match takes.comments() {
+            true => match keep_comments(&data, f.fix_rounds + 1) {
+                Ok(copy) => Some(copy),
+                Err(err) => {
+                    tracing::warn!("keeping the comments of {project}/{slug}: {err}");
+                    self.show_error(format!(
+                        "Fixes not started: couldn't keep a copy of the comments ({err})"
+                    ));
+                    return false;
+                }
+            },
+            false => None,
+        };
+        let Some(input) = self.write_fix_input(&f, &what, &text) else {
+            return false;
+        };
+        if !self.keep_last_plan(&f) {
+            return false;
+        }
+        if let Some(plan) = &plan {
+            let path = fix_round::path(&data);
+            if let Err(err) = crate::projects::write_atomic(&path, plan.as_bytes()) {
+                tracing::warn!("writing {}: {err}", path.display());
+                self.show_error(format!("Couldn't write {}: {err}", fix_round::FILE));
+                return false;
+            }
+        }
+        let phase = match plan {
+            Some(_) => FixPhase::Ready,
+            None => FixPhase::Planning,
+        };
+        open_round(&mut f, asked, &what, input, phase);
+        if let (Some(plan), Some(round)) = (&plan, f.fix_round.as_mut()) {
+            round.items = fix_round::items(plan, &[]);
+            round.trail.unplanned = true;
+        }
+        let criteria = match takes {
+            Takes::Manual => {
+                self.view.load_criteria(project, slug);
+                self.view.features.criteria(project, slug).to_vec()
+            }
+            _ => Vec::new(),
+        };
+        let (comments, findings) = (takes.comments(), matches!(takes, Takes::Findings { .. }));
+        take(&mut f, takes, copy, &criteria);
+        let n = f.fix_rounds;
+        let Some(held) = self.feature_mut(project, slug) else {
+            return false;
+        };
+        *held = f;
+        self.save_feature(project, slug);
+        self.forget_fix_watch(project, slug);
+        if comments {
+            self.sent_comments_go(project, slug, &data);
+        }
+        if findings {
+            self.findings_sent(project, slug, comments);
+        }
+        tracing::info!("feature {project}/{slug}: {what} sent to Build, fix round {n}");
+        // Not sent: its plan waits on the page, with what was said of why.
+        let told = match plan {
+            Some(_) => self.make_unplanned_fixes(project, slug),
+            None => {
+                self.ask_fix_plan(project, slug);
+                true
+            }
+        };
+        if let Some(f) = self.feature_mut(project, slug)
+            && let Some(fix) = f.verify_fixes.iter_mut().find(|fix| fix.round == n)
+        {
+            fix.agent = (f.runs.get(&Stage::Build)).map_or_else(String::new, |r| r.agent.clone());
+            self.save_feature(project, slug);
+        }
+        if told {
+            self.show_build_agent(project, slug);
+        }
+        true
+    }
+
+    /// Why no fix round of `what` can start on `f` now. None: one can.
+    pub(super) fn fixes_refusal(&self, f: &Feature, what: &str) -> Option<String> {
+        if f.status != Status::Open || !f.is_done(Stage::Build) {
+            return Some(format!(
+                "\u{201c}{}\u{201d} isn't built yet; nothing to send {what} to",
+                f.title
+            ));
+        }
+        self.fix_round_refusal(f)
+    }
+
+    /// Delete the comments sent of feature `slug`, kept for its round
+    /// already: they don't wait to be sent once more.
+    fn sent_comments_go(&mut self, project: &str, slug: &str, data: &Path) {
+        let path = data.join(COMMENTS);
+        if let Err(err) = review::save_file(&path, &Review::default()) {
+            tracing::warn!("deleting {}: {err}", path.display());
+            self.show_error(format!("Couldn't delete the sent comments: {err}"));
+        }
+        self.code_comments_changed(project, slug);
+        self.probe_feature(project, slug);
+    }
+}
+
+/// Keep a copy of the comments in feature folder `data` for round `n` to
+/// give back: where.
+fn keep_comments(data: &Path, n: u32) -> std::io::Result<PathBuf> {
+    let copy = fix_round::comments_copy(data, n);
+    if let Some(dir) = copy.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::copy(data.join(COMMENTS), &copy)?;
+    Ok(copy)
+}
 
 #[cfg(test)]
 mod tests {
@@ -330,10 +650,78 @@ mod tests {
             t.act(start.act());
             assert_eq!(t.f().status, Status::Open, "{start:?}");
             assert_eq!(t.f().current(), Some(Stage::Ship));
+            let logged =
+                |e: &&crate::feature::Event| e.what.ends_with("Ship to do again once fixed");
+            assert_eq!(t.f().history.iter().filter(logged).count(), 1);
             assert_eq!(t.f().fix_round.as_ref().map(|r| r.stage), Some(Stage::Ship));
             // Dropped, it stays open there.
             t.act(Act::DropFixPlan);
             assert_eq!(t.f().current(), Some(Stage::Ship));
+        }
+    }
+
+    #[test]
+    fn comments_that_cant_be_kept_stay_and_no_round_starts() {
+        for (stage, start, _) in kinds() {
+            if !matches!(stage, Stage::AiReview | Stage::CodeReview) {
+                continue;
+            }
+            let mut t = at(stage);
+            t.comment();
+            // Nothing can be copied over a folder.
+            let copy = fix_round::comments_copy(&store::dir(None, P, S), 1);
+            std::fs::create_dir_all(copy).unwrap();
+            let (before, source) = (t.f().clone(), t.source());
+            t.act(start.act());
+            assert!(
+                t.said()[0].starts_with("Fixes not started: couldn't keep a copy"),
+                "{:?}",
+                t.said()
+            );
+            assert_eq!(*t.f(), before, "{start:?}");
+            assert_eq!(t.source(), source, "{start:?}");
+            assert_eq!(t.told(), 0);
+        }
+    }
+
+    #[test]
+    fn a_round_has_what_it_took_before_its_agent_is_told() {
+        let mut t = at(Stage::CodeReview);
+        t.comment();
+        t.act(Act::CodeReviewFixes { unplanned: false });
+        let at = |is: fn(&Effect) -> bool| t.engine.out.iter().position(is).unwrap();
+        assert!(
+            at(|e| matches!(e, Effect::CodeComments { .. }))
+                < at(|e| matches!(e, Effect::Drive { .. }))
+        );
+    }
+
+    #[test]
+    #[cfg(feature = "desktop")]
+    fn asked_which_agent_takes_it_nothing_changed_yet() {
+        for (stage, start, _) in kinds() {
+            let mut t = at(stage);
+            t.comment();
+            if stage == Stage::Ship {
+                t.engine.feature_mut(P, S).unwrap().tick(8, "you", None);
+                assert_eq!(t.f().status, Status::Done);
+            }
+            let mut probe = crate::features::tests::probe(None);
+            let full = crate::ai_work::context::Context {
+                used: 190_000,
+                window: Some(200_000),
+            };
+            probe.contexts.insert(Stage::Build, (4, full));
+            (t.engine.view.features).took_probe(&(P.to_owned(), S.to_owned()), probe);
+            let (before, source) = (t.f().clone(), t.source());
+            t.act(start.act());
+            assert!(
+                t.engine.out.iter().any(|e| matches!(e, Effect::Ask(_))),
+                "{start:?}"
+            );
+            // Esc says nothing to the flow: a shipped feature stays closed.
+            assert_eq!(*t.f(), before, "{start:?}");
+            assert_eq!(t.source(), source, "{start:?}");
         }
     }
 }

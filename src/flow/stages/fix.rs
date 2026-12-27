@@ -8,7 +8,7 @@ use crate::{
         self, Feature, Stage, Status,
         fix_round::{
             self, AgentHint, Asked, Compact, FixPhase, FixRound, Fixes, GiveBack, GroupAsk,
-            GroupTokens, Plan, VerifyFix,
+            GroupTokens, Plan,
         },
         store,
         watch::Work,
@@ -30,6 +30,8 @@ use std::{
     path::{Path, PathBuf},
     time::Instant,
 };
+
+use super::fix_request::{FixRequest, Takes};
 
 impl crate::flow::engine::Engine {
     /// The watch of feature `slug`'s Build agent, given `work` by its fix
@@ -56,7 +58,7 @@ impl crate::flow::engine::Engine {
 
     /// Move `feature`'s last plan out of the way of a new round. A failure
     /// says so.
-    fn keep_last_plan(&mut self, feature: &Feature) -> bool {
+    pub(super) fn keep_last_plan(&mut self, feature: &Feature) -> bool {
         let (project, slug) = (feature.project.as_str(), feature.slug.as_str());
         let data = store::dir(None, project, slug);
         match archive_plan(&data, feature.fix_rounds) {
@@ -263,46 +265,10 @@ impl crate::flow::engine::Engine {
         phase: FixPhase,
     ) -> bool {
         let (project, slug) = (feature.project.as_str(), feature.slug.as_str());
-        let n = feature.fix_rounds + 1;
-        let now = feature::now();
         let Some(f) = self.feature_mut(project, slug) else {
             return false;
         };
-        f.fix_rounds = n;
-        f.fix_asked.insert(n, asked);
-        f.last_fix_round = None;
-        // Asked from Manual test, its fixes leave the feature there: the user
-        // goes on trying it as they land.
-        if feature.current() == Some(Stage::ManualTest) {
-            f.carry = Some(n);
-        }
-        f.fix_round = Some(FixRound {
-            n,
-            what: what.to_owned(),
-            input,
-            stage: feature.current().unwrap_or(Stage::Build),
-            phase,
-            sent_back: 0,
-            asked: now,
-            ready: (phase == FixPhase::Ready).then_some(now),
-            stalled: None,
-            give_back: GiveBack::Nothing,
-            items: Vec::new(),
-            done: 0,
-            groups: Vec::new(),
-            group: 0,
-            asking: None,
-            ended: None,
-            trail: feature::fix_round::Trail {
-                run: match asked {
-                    Stage::AiReview => feature.review.as_ref().map(|r| r.n),
-                    Stage::Verify => feature.verify.as_ref().map(|r| r.n),
-                    _ => None,
-                },
-                ..Default::default()
-            },
-        });
-        f.log(now, format!("Fix round {n} started: {what}"));
+        super::fix_request::open_round(f, asked, what, input, phase);
         self.save_feature(project, slug);
         self.forget_fix_watch(project, slug);
         true
@@ -1838,7 +1804,6 @@ impl crate::flow::engine::Engine {
             return;
         };
         let title = feature.title.clone();
-        let run = feature.verify.clone().unwrap_or_default();
         let data = store::dir(None, project, slug);
         let evidence = data.join(feature::verify::EVIDENCE);
         let text = format!(
@@ -1850,33 +1815,16 @@ impl crate::flow::engine::Engine {
                 .join("\n"),
             evidence.display()
         );
-        let what = "Verify failures";
-        let started = match unplanned {
-            true => {
-                let plan = feature::verify::fixes_plan(&failures, &title, &evidence);
-                (self.fix_input(project, slug, what, &text, again)).is_some_and(|input| {
-                    self.start_unplanned_fix_round(project, slug, Stage::Verify, what, input, &plan)
-                })
-            }
-            false => self.send_to_build(project, slug, Stage::Verify, what, text, again),
+        let plan = unplanned.then(|| feature::verify::fixes_plan(&failures, &title, &evidence));
+        let request = FixRequest {
+            asked: Stage::Verify,
+            what: "Verify failures".into(),
+            text,
+            plan,
+            takes: Takes::Failures(failures),
+            again,
         };
-        if !started {
-            return;
-        }
-        if let Some(f) = self.feature_mut(project, slug) {
-            let agent = (f.runs.get(&Stage::Build)).map_or_else(String::new, |r| r.agent.clone());
-            let mut fix = VerifyFix::new(f.fix_rounds, &run, agent);
-            // Asked while the checks run: what failed so far.
-            if fix.failures.is_empty() {
-                fix.failures = failures;
-            }
-            f.verify_fixes.push(fix);
-            self.save_feature(project, slug);
-        }
-        // Not sent: its plan waits on the page, with what was said of why.
-        if !unplanned || self.make_unplanned_fixes(project, slug) {
-            self.show_build_agent(project, slug);
-        }
+        self.start_fixes(project, slug, request);
     }
 }
 

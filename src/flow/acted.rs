@@ -246,9 +246,6 @@ acted! {
     /// Whether it stopped.
     ShipResolvingStopped { committed: Vec<String> } => bool
         = |a| Act::Ship { change: Box::new(ShipC::ResolvingStopped { committed: a.committed }) };
-    /// Whether it was opened.
-    ShipOpenForFix { log: String } => bool
-        = |a| Act::Ship { change: Box::new(ShipC::OpenForFix { log: a.log }) };
     /// Whether it was kept.
     ShipProblem { why: Option<String> } => bool
         = |a| Act::Ship { change: Box::new(ShipC::Problem { why: a.why }) };
@@ -488,7 +485,6 @@ impl Act {
                 | ShipC::ResolvingStopped { .. }
                 | ShipC::BaseUpdated { .. }
                 | ShipC::SummaryAsked { .. }
-                | ShipC::OpenForFix { .. }
                 | ShipC::Problem { .. }
                 | ShipC::AfterRan { .. }
                 | ShipC::AfterUndid { .. } => Done,
@@ -508,7 +504,7 @@ impl Act {
                 ManualC::AddComment { .. }
                 | ManualC::EditComment { .. }
                 | ManualC::DeleteComment { .. } => Other,
-                ManualC::Mark { .. } | ManualC::Place { .. } | ManualC::Sent { .. } => Nothing,
+                ManualC::Mark { .. } | ManualC::Place { .. } => Nothing,
             },
             Act::Sandbox { change } => match **change {
                 SandboxC::Picked { .. }
