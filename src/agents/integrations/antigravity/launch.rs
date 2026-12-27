@@ -23,14 +23,16 @@ pub(super) fn add_dirs(mut line: String, dirs: &[PathBuf]) -> String {
 /// Makes an empty chat in the folder it runs in, with program `$2`, and
 /// writes its id to file `$1` and out. Only its ACP server makes one
 /// without a turn of the model. That stops once its input ends, so the
-/// input stays open until the id is there, 15 s at most.
+/// input stays open until the id is there, 15 s at most. An error (signed
+/// out) is an empty line, which ends the wait: `--resume ""` then starts a
+/// chat of its own, or its sign-in.
 const NEW_CHAT: &str = concat!(
     r#"rm -f "$1"; { printf "%s\n" "#,
     r#""{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":1,\"clientCapabilities\":{}}}" "#,
     r#""{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"session/new\",\"params\":{\"cwd\":\"$PWD\",\"mcpServers\":[]}}"; "#,
     r#"n=0; while [ ! -s "$1" ] && [ $n -lt 150 ]; do sleep 0.1; n=$((n+1)); done; } | "#,
     r#""$2" acp | "#,
-    r#"sed -n "/\"sessionId\"/{s/.*\"sessionId\":\"\([^\"]*\)\".*/\1/p;q;}" | tee "$1""#,
+    r#"sed -n "/\"sessionId\"/{s/.*\"sessionId\":\"\([^\"]*\)\".*/\1/p;q;};/\"error\"/{s/.*//p;q;}" | tee "$1""#,
 );
 
 /// What makes it start a chat made first, its id kept in `id_file`
@@ -53,17 +55,20 @@ pub(super) fn last_model(raw: &[u8]) -> Option<String> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_new_chats_id_is_kept_and_told() {
+    /// What `new_chat` gives, with an `agy acp` that answers `answer`, and
+    /// what it leaves in the id file.
+    fn made(name: &str, answer: &str) -> (String, String) {
         use std::os::unix::fs::PermissionsExt;
-        let dir = crate::ai_work::write::tests::scratch("agy-new-chat");
+        let dir = crate::ai_work::write::tests::scratch(name);
         std::fs::create_dir_all(&dir).unwrap();
         // Answers as `agy acp` does, then runs until its input ends.
         let agy = dir.join("agy");
-        let script = "#!/bin/sh\nread -r a; read -r b\n\
-            echo '{\"id\":1,\"result\":{}}'\n\
-            echo '{\"id\":2,\"result\":{\"sessionId\":\"c-1\",\"models\":{}}}'\n\
-            cat >/dev/null\n";
+        let script = format!(
+            "#!/bin/sh\nread -r a; read -r b\n\
+            echo '{{\"id\":1,\"result\":{{}}}}'\n\
+            echo '{answer}'\n\
+            cat >/dev/null\n"
+        );
         std::fs::write(&agy, script).unwrap();
         std::fs::set_permissions(&agy, std::fs::Permissions::from_mode(0o755)).unwrap();
         let id_file = dir.join("plan 1.session");
@@ -76,9 +81,27 @@ mod tests {
             .args(["-c", &format!("printf '%s|' {words}")])
             .output()
             .unwrap();
-        assert_eq!(String::from_utf8_lossy(&out.stdout), "--resume|c-1|");
-        assert_eq!(std::fs::read_to_string(&id_file).unwrap(), "c-1\n");
+        let kept = std::fs::read_to_string(&id_file).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
+        (String::from_utf8_lossy(&out.stdout).into_owned(), kept)
+    }
+
+    #[test]
+    fn a_new_chats_id_is_kept_and_told() {
+        let answer = r#"{"id":2,"result":{"sessionId":"c-1","models":{}}}"#;
+        let (words, kept) = made("agy-new-chat", answer);
+        assert_eq!(words, "--resume|c-1|");
+        assert_eq!(kept, "c-1\n");
+    }
+
+    #[test]
+    fn a_chat_it_cant_make_ends_the_wait() {
+        let since = std::time::Instant::now();
+        let answer = r#"{"id":2,"error":{"code":-32000,"message":"Authentication required"}}"#;
+        let (words, kept) = made("agy-no-chat", answer);
+        assert_eq!(words, "--resume||");
+        assert_eq!(kept, "\n");
+        assert!(since.elapsed().as_secs() < 10);
     }
 
     #[test]
