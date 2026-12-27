@@ -58,6 +58,8 @@ pub struct FixesSent {
     pub group: usize,
     /// Whether a fresh agent started on them.
     pub fresh: bool,
+    /// The last round's, every one to be made again: those ticked until now.
+    pub anew: Option<Vec<String>>,
 }
 
 /// What a round kept in place of `State` before record version 7, read once
@@ -165,20 +167,21 @@ impl FixRound {
     }
 
     /// The same for a round that is over: open again, its diff goes on.
-    /// `anew`: every fix is to be made again, else it goes on where it was.
-    /// Sent anew it gives nothing back if dropped, as it took nothing.
+    /// Sent anew it gives nothing back if dropped, as it took nothing, and
+    /// its groups count from the start.
     pub fn fixes_sent_again(
         &mut self,
         now: u64,
         run: Option<&StageRun>,
         heads: Option<&BTreeMap<String, String>>,
-        sent: FixesSent,
-        anew: bool,
+        mut sent: FixesSent,
     ) {
         self.ended = None;
         self.trail.to.clear();
-        if anew {
+        if let Some(ticked) = sent.anew.take() {
             self.give_back = GiveBack::Nothing;
+            self.trail.ticked = ticked;
+            self.trail.groups.clear();
         }
         self.fixes_go(now, run, heads, sent);
     }
@@ -540,8 +543,19 @@ mod tests {
         );
         // Over, it is open again once sent again.
         round.over(60);
-        round.fixes_sent_again(70, None, None, sent(), true);
+        round.fixes_sent_again(70, None, None, sent());
         assert_eq!((round.ended, round.trail.went), (None, Some(30)));
+        assert_eq!(round.trail.groups.len(), 4, "it went on where it was");
+        round.over(80);
+        let anew = FixesSent {
+            anew: Some(vec!["F1".into()]),
+            ..sent()
+        };
+        round.fixes_sent_again(90, None, None, anew);
+        assert_eq!(
+            (round.trail.groups.len(), &round.trail.ticked[..]),
+            (1, &["F1".to_owned()][..])
+        );
         assert_eq!(round.phase(), FixPhase::Fixing);
     }
 

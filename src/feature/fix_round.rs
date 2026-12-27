@@ -223,6 +223,10 @@ pub struct Trail {
     /// What each fix group sent cost its agent, in the order they went.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub groups: Vec<GroupTokens>,
+    /// Its fixes ticked when it was last sent again, which unticks them:
+    /// dropped, they are ticked as they were.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ticked: Vec<String>,
 }
 
 /// A fix group: the fixes of a round its agent is given at once, the next
@@ -1057,6 +1061,28 @@ pub fn untick(log: &str, n: u32) -> String {
     format!("{}\n", out.join("\n"))
 }
 
+/// Build log `log` with round `n`'s fixes in `items` ticked.
+pub fn tick(log: &str, n: u32, items: &[String]) -> String {
+    let own = format!("## {}", heading(n));
+    let mut inside = false;
+    let out: Vec<String> = (log.lines())
+        .map(|line| {
+            if line.starts_with("# ") || line.starts_with("## ") {
+                inside = line.trim() == own;
+            }
+            let rest =
+                (artifacts::list_item(line.trim_start())).and_then(|l| l.strip_prefix("[ ]"));
+            match rest.map(str::trim) {
+                Some(rest) if inside && items.iter().any(|i| is_item(rest, i)) => {
+                    line.replacen("[ ]", "[x]", 1)
+                }
+                _ => line.to_owned(),
+            }
+        })
+        .collect();
+    format!("{}\n", out.join("\n"))
+}
+
 /// Build log `log` without the unticked boxes its agent added under
 /// `## Milestones` past the plan's `planned`: the round's own section has
 /// the fixes, and those would hold Build up as milestones never to be built.
@@ -1462,6 +1488,8 @@ mod tests {
         let items = ["`a.rs:3`", "Second", "Third"].map(str::to_owned);
         assert_eq!(left(log, 2, &items), ["Third"]);
         let again = untick(log, 2);
+        // Those of a round dropped again are ticked as they were.
+        assert_eq!(tick(&again, 2, &items[..2]), log.replace("[X]", "[x]"));
         assert_eq!(left(&again, 2, &items), items);
         // What the agent wrote stays, and other sections are as they were.
         assert!(again.contains("- [ ] `a.rs:3` committed 1a2b"));

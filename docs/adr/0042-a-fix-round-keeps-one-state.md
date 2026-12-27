@@ -36,5 +36,6 @@ The compact phases are gone.
 ## Consequences
 
 - The feature record goes to version 7. `Feature::migrate` works each round's state out once from its old fields. A round found asking and stopped is asking again. One found compacting is stalled or stopped, and the user asks for it again. Stopped rounds count from when their fixes went. Older gerdrs can't read version 7 records: every install updates together.
+- A round sent again starts its groups' numbers anew and unticks its fixes. It remembers which were ticked, and dropping it ticks them again, on the page of the stage that asked too.
 - What a round leaves behind (`Trail`), with its token and commit readings, is still written where it is read.
 - Recorded ai_work events keep their old shape. They are history.

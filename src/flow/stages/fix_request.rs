@@ -324,7 +324,7 @@ mod tests {
             stages::{
                 agents::{Pick, stage_pick},
                 code_review::COMMENTS,
-                fix::{FixStart, Go},
+                fix::{FixStart, Go, build_log},
             },
         },
         flow::{
@@ -760,7 +760,6 @@ mod tests {
     }
 
     /// Its agent at rest or gone, the second group's fix left.
-    #[cfg(feature = "desktop")]
     fn rests(presence: Presence) -> FixesSeen {
         let long = std::time::Duration::from_secs(3_600);
         FixesSeen {
@@ -835,5 +834,96 @@ mod tests {
         let (_, since, kind) = gate_of(t.f(), |_| None).unwrap();
         assert_eq!(kind, GateKind::FixesStopped);
         assert!(since > 400, "{since}");
+    }
+
+    /// Code review's round 1 made at once by the agent in `p1`, and over.
+    fn over() -> Flow {
+        let mut t = at(Stage::CodeReview);
+        t.comment();
+        t.act(FixStart::CodeReview { unplanned: true }.act(Some(false)));
+        assert!(t.f().fix_round.is_some(), "{:?}", t.said());
+        let log = build_log(&store::dir(None, P, S));
+        let ticked = std::fs::read_to_string(&log).unwrap().replace("[ ]", "[x]");
+        std::fs::write(&log, ticked).unwrap();
+        t.engine.fixes_seen(P, S, with_left(&[]));
+        assert_eq!(t.f().last_fix_round.as_ref().map(|r| r.n), Some(1));
+        t
+    }
+
+    fn with_left(left: &[String]) -> FixesSeen {
+        FixesSeen {
+            left: left.to_vec(),
+            ..rests(Presence::Here)
+        }
+    }
+
+    fn send_again(t: &mut Flow, fresh: bool) {
+        let (go, fresh) = (Go::Again, Some(fresh));
+        t.act(Act::FixesGo { go, fresh });
+        assert!(t.f().fix_round.is_some(), "{:?}", t.said());
+    }
+
+    #[test]
+    fn a_round_sent_again_and_dropped_stays_on_code_reviews_page() {
+        let mut t = over();
+        let fixed = t.f().comment_fixes.clone();
+        assert_eq!(fixed[0].made, ["C1"]);
+        let log = || std::fs::read_to_string(build_log(&store::dir(None, P, S))).unwrap();
+        let ticked = log();
+        send_again(&mut t, false);
+        assert!(log().contains("- [ ]"), "{}", log());
+        // Its agent won't: nothing ticked, it stops.
+        let left = t.f().fix_round.as_ref().unwrap().items.clone();
+        let blocked = FixesSeen {
+            blocked: Some("no key".into()),
+            ..with_left(&left)
+        };
+        t.engine.fixes_seen(P, S, blocked);
+        assert!(t.f().comment_fixes[0].made.is_empty());
+        t.act(Act::DropFixPlan);
+        assert_eq!(t.f().comment_fixes, fixed);
+        assert_eq!(log(), ticked);
+        // Its comments didn't come back: they are fixed.
+        assert_eq!(t.comments(), 0);
+    }
+
+    #[test]
+    fn a_round_sent_again_counts_its_groups_from_the_start() {
+        let mut t = over();
+        send_again(&mut t, false);
+        assert_eq!(t.f().fix_round.as_ref().unwrap().trail.groups.len(), 1);
+    }
+
+    #[test]
+    fn a_fresh_agent_is_told_whether_a_plan_was_approved() {
+        let prompt = |t: &Flow| {
+            let dir = store::dir(None, P, S).join("prompts");
+            let mut files: Vec<_> = (std::fs::read_dir(dir).unwrap().flatten())
+                .map(|e| e.path())
+                .filter(|p| {
+                    p.file_name()
+                        .unwrap()
+                        .to_string_lossy()
+                        .starts_with("build")
+                })
+                .collect();
+            files.sort();
+            std::fs::read_to_string(files.last().unwrap_or_else(|| panic!("{:?}", t.said())))
+                .unwrap()
+        };
+        let approved = "fixes of the approved plan";
+        let mut t = over();
+        send_again(&mut t, true);
+        let text = prompt(&t);
+        assert!(
+            !text.contains(approved) && text.contains("these review comments fixed"),
+            "{text}"
+        );
+        let mut t = over();
+        let round = t.engine.feature_mut(P, S).unwrap();
+        round.last_fix_round.as_mut().unwrap().trail.unplanned = false;
+        send_again(&mut t, true);
+        let text = prompt(&t);
+        assert!(text.contains(approved), "{text}");
     }
 }

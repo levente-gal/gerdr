@@ -1490,8 +1490,7 @@ impl Feature {
 
     /// The fixes of its open round, or of its last one with none open, went
     /// to its Build agent at `now`, the code as last read (`heads`, by
-    /// `Repo::key`) if known. `anew`: a last round's are all to be made
-    /// again. Whether they could go.
+    /// `Repo::key`) if known. Whether they could go.
     ///
     /// A last round opens again on the stage the feature is at now if that
     /// comes after the one that asked. A later one keeps the round, as its
@@ -1502,7 +1501,6 @@ impl Feature {
         now: u64,
         heads: Option<&BTreeMap<String, String>>,
         sent: fix_round::FixesSent,
-        anew: bool,
     ) -> bool {
         let current = self.current();
         let run = self.runs.get(&Stage::Build);
@@ -1513,7 +1511,7 @@ impl Feature {
             return false;
         };
         round.stage = current.map_or(round.stage, |at| at.max(round.stage));
-        round.fixes_sent_again(now, run, heads, sent, anew);
+        round.fixes_sent_again(now, run, heads, sent);
         if current == Some(Stage::ManualTest) {
             self.carry = Some(round.n);
         }
@@ -1595,7 +1593,8 @@ impl Feature {
 
     /// Its code reads `heads` (by `Repo::key`) at unix seconds `at`: the
     /// rounds' diffs take where they start, for one whose fixes went with no
-    /// reading at hand (before any commit of theirs), and where they end, for those over since. Whether any changed.
+    /// reading at hand (before any commit of theirs), and where they end, for
+    /// those over since. Whether any changed.
     pub fn rounds_read(&mut self, heads: &BTreeMap<String, String>, at: u64) -> bool {
         let mut changed = false;
         if let Some(round) = self.fix_round.as_mut()
@@ -2275,13 +2274,13 @@ pub(crate) mod tests {
         let heads = |h: &str| BTreeMap::from([("api".to_owned(), h.to_owned())]);
         // No reading at hand: the next one gives where they start.
         let sent = fix_round::FixesSent::default;
-        assert!(f.fixes_sent(100, None, sent(), false));
+        assert!(f.fixes_sent(100, None, sent()));
         assert!(f.fix_round.as_ref().unwrap().trail.from.is_empty());
         assert!(!f.rounds_read(&heads("a0"), 99));
         assert!(f.rounds_read(&heads("a1"), 101));
         // Sent again, it keeps where it started.
         f.fix_round.as_mut().unwrap().stop("it stopped".into(), 140);
-        assert!(f.fixes_sent(150, Some(&heads("a9")), sent(), false));
+        assert!(f.fixes_sent(150, Some(&heads("a9")), sent()));
         let trail = &f.fix_round.as_ref().unwrap().trail;
         assert_eq!((trail.went, trail.from.clone()), (Some(100), heads("a1")));
         // Over, the next reading gives where they end.
@@ -2294,7 +2293,7 @@ pub(crate) mod tests {
         assert_eq!(f.rounds_of(Stage::ManualTest).len(), 1);
         assert!(f.rounds_of(Stage::CodeReview).is_empty());
         // Reopened, it goes on to HEAD again.
-        assert!(f.fixes_sent(300, None, sent(), false));
+        assert!(f.fixes_sent(300, None, sent()));
         assert!(f.fix_round.as_ref().unwrap().trail.to.is_empty());
     }
 
@@ -2331,7 +2330,7 @@ pub(crate) mod tests {
             fix_round::FixRound::new(1, "1 finding", "/d/a.md".into(), stage, 1)
                 .at(fix_round::FixPhase::Fixing)
         };
-        let again = |f: &mut Feature| f.fixes_sent(9, None, Default::default(), false);
+        let again = |f: &mut Feature| f.fixes_sent(9, None, Default::default());
         let mut f = feature("a", 1);
         let at = f.current().unwrap();
         f.last_fix_round = Some(round(Stage::Discover));

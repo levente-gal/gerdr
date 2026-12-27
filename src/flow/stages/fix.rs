@@ -122,9 +122,11 @@ impl crate::flow::engine::Engine {
         }
     }
 
-    /// Take dropped round `n`'s fixes not made from the build log: Build's
-    /// page would list them as still to do for good.
-    fn drop_unticked(&mut self, project: &str, slug: &str, n: u32) {
+    /// Take dropped `round`'s fixes not made from the build log: Build's
+    /// page would list them as still to do for good. One sent again made
+    /// those ticked before: they are ticked as they were, and so are what
+    /// they fixed on the page of the stage that asked.
+    fn drop_unticked(&mut self, project: &str, slug: &str, round: &FixRound) {
         let path = build_log(&store::dir(None, project, slug));
         let log = match std::fs::read_to_string(&path) {
             Ok(log) => log,
@@ -136,7 +138,16 @@ impl crate::flow::engine::Engine {
                 return;
             }
         };
-        let tidy = fix_round::without_unticked(&log, n);
+        let ticked = &round.trail.ticked;
+        let tidy = fix_round::tick(&log, round.n, ticked);
+        let tidy = fix_round::without_unticked(&tidy, round.n);
+        if !ticked.is_empty() {
+            let left = fix_round::left(&tidy, round.n, &round.items);
+            let kept = fix_round::kept(&tidy, round.n, &round.items);
+            if self.fixes_marked(project, slug, round, &left, &kept) {
+                self.save_feature(project, slug);
+            }
+        }
         if tidy != log
             && let Err(err) = crate::projects::write_atomic(&path, tidy.as_bytes())
         {
@@ -317,7 +328,11 @@ impl crate::flow::engine::Engine {
                 if let Some(fix) = f.verify_fixes.iter_mut().find(|fix| fix.round == n) {
                     fix.dropped = true;
                 }
-                f.comment_fixes.retain(|fix| fix.round != n);
+                // Sent again it gives none back: they were fixed, and its card
+                // stays.
+                if round.give_back != GiveBack::Nothing {
+                    f.comment_fixes.retain(|fix| fix.round != n);
+                }
             }
             false => {
                 f.log(now, format!("Fix round {n} over"));
@@ -334,7 +349,7 @@ impl crate::flow::engine::Engine {
         self.forget_fix_watch(project, slug);
         self.fix_plan_done(project, slug, round.stage == Stage::CodeReview);
         if back {
-            self.drop_unticked(project, slug, n);
+            self.drop_unticked(project, slug, &round);
             self.give_back(project, slug, round.give_back);
         }
     }
@@ -447,6 +462,35 @@ impl crate::flow::engine::Engine {
         self.save_feature(project, slug);
     }
 
+    /// Mark what `round` of feature `slug` was asked to fix as made, but what
+    /// fixes `left` are for; `kept`: those that changed nothing. Whether any
+    /// mark changed.
+    fn fixes_marked(
+        &mut self,
+        project: &str,
+        slug: &str,
+        round: &FixRound,
+        left: &[String],
+        kept: &[String],
+    ) -> bool {
+        // AI review's page says which of its findings are made by now.
+        let made = (self.feature_mut(project, slug))
+            .and_then(|f| f.review.as_mut())
+            .is_some_and(|review| fix_round::mark_made(review, round, left, kept));
+        if made {
+            self.feature_findings_changed(project, slug);
+        }
+        // So does Code review's of its comments.
+        let noted = (self.feature_mut(project, slug))
+            .and_then(|f| f.comment_fixes.iter_mut().find(|fix| fix.round == round.n))
+            .is_some_and(|fix| fix_round::mark_comments_made(fix, round, left));
+        // And Manual test's of its failures.
+        let tried = (self.feature_mut(project, slug))
+            .and_then(|f| f.manual.as_mut())
+            .is_some_and(|test| fix_round::mark_criteria_made(test, round, left));
+        made || noted || tried
+    }
+
     /// What the agent making the fixes of feature `slug`'s round came to
     /// (`fixes`): it goes on until every one is ticked in the build log,
     /// whatever it stops for on the way, and the round ends then. One that
@@ -470,22 +514,8 @@ impl crate::flow::engine::Engine {
             self.probe_feature(project, slug);
         }
         let done = u32::try_from(round.items.len() - left.len()).unwrap_or(u32::MAX);
-        // AI review's page says which of its findings are made by now.
-        let made = (self.feature_mut(project, slug))
-            .and_then(|f| f.review.as_mut())
-            .is_some_and(|review| fix_round::mark_made(review, round, &left, &kept));
-        if made {
-            self.feature_findings_changed(project, slug);
-        }
-        // So does Code review's of its comments.
-        let noted = (self.feature_mut(project, slug))
-            .and_then(|f| f.comment_fixes.iter_mut().find(|fix| fix.round == round.n))
-            .is_some_and(|fix| fix_round::mark_comments_made(fix, round, &left));
-        // And Manual test's of its failures.
-        let tried = (self.feature_mut(project, slug))
-            .and_then(|f| f.manual.as_mut())
-            .is_some_and(|test| fix_round::mark_criteria_made(test, round, &left));
-        if done != round.done || made || noted || tried {
+        let marked = self.fixes_marked(project, slug, round, &left, &kept);
+        if done != round.done || marked {
             if let Some(round) =
                 (self.feature_mut(project, slug)).and_then(|f| f.fix_round.as_mut())
             {
@@ -720,7 +750,7 @@ impl crate::flow::engine::Engine {
             let extra = [
                 ("fixes", plan),
                 ("fixes.path", shown),
-                ("fixes.what", "fixes of the approved plan".to_owned()),
+                ("fixes.what", plan_said(round)),
                 ("fixes.section", section),
                 ("fixes.group", group.clone()),
                 ("fixes.left", open),
@@ -945,10 +975,11 @@ impl crate::flow::engine::Engine {
         // What it must tick goes in the build log first: the round isn't
         // over until it does, whatever the agent makes of the plan.
         let round = (feature.fix_round.as_ref()).or(feature.last_fix_round.as_ref());
-        let Some(n) = round.map(|r| r.n) else {
+        let Some(round) = round else {
             return false;
         };
-        let ids = round.map(FixRound::ids).unwrap_or_default();
+        let n = round.n;
+        let ids = round.ids();
         let items = fix_round::items(&plan, &ids);
         if let Err(why) = write_items(&data, n, &items) {
             tracing::warn!("listing the fixes of {project}/{slug}: {why}");
@@ -956,18 +987,19 @@ impl crate::flow::engine::Engine {
             return false;
         }
         // One group at a time: the first with fixes not ticked yet.
-        let mut grouped = round.cloned().expect("a round, its number read");
+        let mut grouped = round.clone();
         grouped.groups = fix_round::groups(&plan, &items);
         grouped.items = items.clone();
         let log = std::fs::read_to_string(build_log(&data)).unwrap_or_default();
         let left = fix_round::left(&log, n, &items);
         grouped.group = grouped.first_open_group(&left).unwrap_or(0);
+        let ticked = (items.iter().filter(|i| !left.contains(i)).cloned()).collect();
         let section = fix_round::heading(n);
         let names = self.projects.names(&feature);
         let mut values = vars(&feature, &names, &data, Stage::Build);
         values.insert("fix_plan.path".into(), shown.clone());
         values.insert("fixes.section".into(), section.clone());
-        if round.is_some_and(|r| r.trail.unplanned) {
+        if round.trail.unplanned {
             values.insert("fixes.unplanned".into(), "yes".into());
         }
         let mut group_values = Vec::new();
@@ -998,7 +1030,7 @@ impl crate::flow::engine::Engine {
             let mut extra = vec![
                 ("fixes", plan),
                 ("fixes.path", shown),
-                ("fixes.what", "fixes of the approved plan".to_owned()),
+                ("fixes.what", plan_said(round)),
                 ("fixes.section", section),
             ];
             extra.extend(group_values);
@@ -1017,8 +1049,9 @@ impl crate::flow::engine::Engine {
             groups: grouped.groups.clone(),
             group: grouped.group,
             fresh: to == FRESH_BUILD_AGENT,
+            anew: anew.then_some(ticked),
         };
-        f.fixes_sent(now, heads.as_ref(), sent, anew);
+        f.fixes_sent(now, heads.as_ref(), sent);
         claim_build(f);
         if let Some(run) = f.runs.get_mut(&Stage::Build).filter(|r| r.stop().is_some()) {
             run.go_on();
@@ -1624,6 +1657,15 @@ impl crate::flow::engine::Engine {
             picked,
         };
         self.start_fixes(project, slug, request);
+    }
+}
+
+/// What a fresh agent is told it makes of `round`: the plan the user
+/// approved, or, with none, what was sent.
+fn plan_said(round: &FixRound) -> String {
+    match round.trail.unplanned {
+        true => round.what.clone(),
+        false => "fixes of the approved plan".to_owned(),
     }
 }
 
