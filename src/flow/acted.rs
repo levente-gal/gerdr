@@ -413,6 +413,7 @@ impl Act {
             | Act::FixPlanSendBack { .. }
             | Act::DropFixPlan
             | Act::HoldFixGroup
+            | Act::Unanswered { .. }
             | Act::AskFixPlan
             | Act::WriteFinalPlan
             | Act::WriteSummary

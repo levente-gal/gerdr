@@ -410,7 +410,14 @@ impl Gerdr {
                 return TimeoutAction::ToDuration(every);
             }
             match c.press {
-                Some(outcome) => state.apply_confirm(outcome),
+                Some(outcome) => {
+                    let late = (state.ui.overlays.confirm.as_mut())
+                        .and_then(|d| d.countdown.as_mut()?.late.take());
+                    if let Some(late) = late {
+                        state.apply_then(late);
+                    }
+                    state.apply_confirm(outcome);
+                }
                 // Its ask goes on elsewhere: the dialog closes with it.
                 None => return TimeoutAction::ToDuration(every),
             }
@@ -455,6 +462,11 @@ impl Gerdr {
                 None => return,
             },
         };
+        self.apply_then(then);
+    }
+
+    /// Do `then`, a confirm dialog's answer.
+    fn apply_then(&mut self, then: Then) {
         match then {
             Then::Acts {
                 project,
@@ -597,6 +609,11 @@ impl Gerdr {
                 go,
                 fresh,
             } => self.fixes_agent_picked(&project, &slug, go, fresh),
+            Then::Unanswered {
+                project,
+                slug,
+                said,
+            } => self.flow_do(&project, &slug, crate::flow::Act::Unanswered { said }),
             Then::AllowChatPlan { pane_id, item_id } => {
                 self.allow_chat_plan_now(&pane_id, &item_id)
             }

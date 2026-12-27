@@ -12,7 +12,7 @@ use crate::features::stages::fix::{FixStart, Go};
 
 /// What a desktop and the daemon must both speak; a daemon of another is
 /// told to quit.
-pub const PROTOCOL: u32 = 26;
+pub const PROTOCOL: u32 = 27;
 
 /// The command line option that runs the daemon.
 pub const COMMAND: &str = "--flow";
@@ -317,6 +317,11 @@ pub enum Act {
     /// Put off the ask of who makes the round's next fix group (Esc): it
     /// waits for the user, never going on alone.
     HoldFixGroup,
+    /// An ask went unanswered for its wait (`Fallback::said`): its log
+    /// line, before the client presses the button for the user.
+    Unanswered {
+        said: String,
+    },
     AskFixPlan,
     /// Answers the file the comments were kept in, if any.
     KeepComments,

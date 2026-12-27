@@ -2430,6 +2430,7 @@ mod tests {
             fallback: Some(engine::Fallback {
                 secs: 120,
                 other: true,
+                said: Some("No answer".into()),
             }),
         };
         let said = vec![
@@ -2450,7 +2451,7 @@ mod tests {
             panic!("{}", json(&done));
         };
         assert!(
-            matches!(&said[..], [engine::Effect::Ask(a), engine::Effect::DropToasts(_), engine::Effect::Focus(_)] if a.go == "Fresh agent" && a.fallback.is_some_and(|f| f.other))
+            matches!(&said[..], [engine::Effect::Ask(a), engine::Effect::DropToasts(_), engine::Effect::Focus(_)] if a.go == "Fresh agent" && a.fallback.as_ref().is_some_and(|f| f.other && f.said.as_deref() == Some("No answer")))
         );
         // No such feature: refused.
         let act = Act::FreshFixes {

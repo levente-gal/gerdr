@@ -1086,7 +1086,25 @@ pub(crate) fn encode(text: &str) -> String {
 /// false, nor warning): what it said, the question it asks (`confirm`:
 /// answered by its button, Go or `other`, as the phone asked the user
 /// first), or why not.
-fn run_acts(project: &str, slug: &str, acts: Vec<crate::flow::Act>, confirm: Option<bool>) -> Answer {
+/// The page's answer to an ask: its other button (`other`), pressed by the
+/// page once its wait ran out (`late`, `AskUser::fallback`).
+#[derive(Clone, Copy)]
+struct Picked {
+    other: bool,
+    late: bool,
+}
+
+impl Picked {
+    /// As the page sent it (`args`), if it answered an ask (`confirm`).
+    fn of(args: &Value) -> Option<Picked> {
+        (args["confirm"].as_bool() == Some(true)).then(|| Picked {
+            other: args["other"].as_bool() == Some(true),
+            late: args["late"].as_bool() == Some(true),
+        })
+    }
+}
+
+fn run_acts(project: &str, slug: &str, acts: Vec<crate::flow::Act>, confirm: Option<Picked>) -> Answer {
     use crate::flow::{engine::Effect, outcome::Outcome};
     let mut out = Answer::default();
     for act in acts {
@@ -1113,8 +1131,16 @@ fn run_acts(project: &str, slug: &str, acts: Vec<crate::flow::Act>, confirm: Opt
                             let other = ask.other.as_ref().map(|(label, _)| label.clone());
                             out.asks = Some(Question { title: ask.title, body: ask.body, go: ask.go, other, wait: ask.fallback, ..Question::default() });
                         }
-                        Some(other) => {
-                            let then = match (other, ask.other) {
+                        Some(picked) => {
+                            let said = ask.fallback.and_then(|f| f.said).filter(|_| picked.late);
+                            if let Some(said) = said {
+                                let act = crate::flow::Act::Unanswered { said };
+                                // Only the log line is lost: the press below still goes.
+                                if let Outcome::NotDone(why) = flow_link::command(project, slug, act) {
+                                    tracing::warn!("logging an unanswered ask of {slug}: {why}");
+                                }
+                            }
+                            let then = match (picked.other, ask.other) {
                                 (true, Some((_, b))) => b,
                                 _ => ask.then,
                             };
@@ -1199,7 +1225,6 @@ fn press(project: &str, slug: &str, args: &Value) -> Reply {
     let id = args["id"].as_str().unwrap_or_default();
     let stage = args["stage"].as_u64().and_then(|n| usize::try_from(n).ok());
     let confirm = args["confirm"].as_bool().unwrap_or(false);
-    let other = args["other"].as_bool().unwrap_or(false);
     let text = args["text"].as_str().unwrap_or_default().trim();
     let store = projects::Store::load().0;
     // What the desktop says after it is read from how things stood before.
@@ -1322,7 +1347,7 @@ fn press(project: &str, slug: &str, args: &Value) -> Reply {
             {
                 return Reply::json(&json!({ "error": why }));
             }
-            let mut went = run_acts(project, slug, acts, confirm.then_some(other));
+            let mut went = run_acts(project, slug, acts, Picked::of(args));
             said_after(project, slug, &store, &before, pick, &mut went);
             said_reply(went)
         }
@@ -1396,13 +1421,7 @@ fn code_review(project: &str, slug: &str, args: &Value) -> Reply {
             Ok(Ok(act)) => vec![act],
         },
     };
-    let confirm = args["confirm"].as_bool() == Some(true);
-    said_reply(run_acts(
-        project,
-        slug,
-        acts,
-        confirm.then_some(args["other"].as_bool() == Some(true)),
-    ))
+    said_reply(run_acts(project, slug, acts, Picked::of(args)))
 }
 
 /// Approve feature `slug`'s file `name` waiting for review, from its page:

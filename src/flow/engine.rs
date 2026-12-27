@@ -590,11 +590,14 @@ pub struct AskUser {
 }
 
 /// What an ask does unanswered (`AskUser::fallback`): after `secs`, it
-/// presses `other` (`other`), else `go`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+/// presses `other` (`other`), else `go`, telling the flow `said` first
+/// (`Act::Unanswered`): the line the feature's log gets.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Fallback {
     pub secs: u64,
     pub other: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub said: Option<String>,
 }
 
 /// What a desktop knows of the panes, for the flow it runs: told at the end
@@ -1291,6 +1294,7 @@ impl Engine {
             Act::FixesGo { go, fresh } => return answer::<acted::FixesGo>(self.fixes_go(p, s, go, fresh)),
             Act::DropFixPlan => self.drop_fix_plan(p, s),
             Act::HoldFixGroup => self.hold_fix_group(p, s),
+            Act::Unanswered { said } => self.unanswered(p, s, said),
             Act::AskFixPlan => self.ask_fix_plan(p, s),
             Act::KeepComments => return answer::<acted::KeepComments>(self.keep_comments(p, s)),
             Act::WriteFinalPlan => self.write_final_plan(p, s),

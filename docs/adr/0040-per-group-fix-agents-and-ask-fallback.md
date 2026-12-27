@@ -12,9 +12,9 @@ Fix groups (2026-12-18) split a fix round into groups and gave each to the Build
 - Between groups gerdr asks only when the other choice may be better: per group, when the agent there used less than `[fixes] keep_below` (80000); one agent, when it is full (`ask_within` of `fresh_above`). With no context read, it goes as the switch says.
 - Every ask of which agent makes the fixes goes on as the switch says once unanswered for `[fixes] ask_wait` seconds (120; 0 never asks). Its dialog and the round's card count down to it. Esc, or Later on the web, holds it (`Act::HoldFixGroup`): it then waits for the user.
 - The group ask is the flow daemon's: `GroupAsk { at, keep, held }` is saved with the round, and the round's watch sends the group once `GroupAsk::due` has passed and the agent rests, with or without a window. A fallback that fails to send holds the ask.
-- The ask at a round's start is a plain dialog answering a press (`Effect::Ask`), so its fallback (`AskUser::fallback`) is timed by the client showing it: the user is there, having just pressed.
+- The ask at a round's start is a plain dialog answering a press (`Effect::Ask`), so its fallback (`AskUser::fallback`) is timed by the client showing it: the user is there, having just pressed. Run out, the client tells the flow the fallback's line first (`Fallback::said`, `Act::Unanswered`), so the log says no one answered.
 - The keep ask is quiet: no gate, sidebar mark, inbox item or notification, as going on fresh is safe. The full ask keeps the gate (`GateKind::FixAgentFull`).
-- `PROTOCOL` 26.
+- `PROTOCOL` 26; 27 with `Act::Unanswered`.
 
 ## Why
 

@@ -1339,6 +1339,16 @@ pub fn full(context: &Context, limits: FixesSettings) -> bool {
     context.used >= limits.fresh_above.saturating_mul(100 - within) / 100
 }
 
+/// How `context`, full (`full`), stands to `[fixes] fresh_above`: "past
+/// the 150k set", or "within 10% of the 150k set" short of it.
+pub fn full_said(context: &Context, limits: FixesSettings) -> String {
+    let set = crate::ai_work::context::short(limits.fresh_above);
+    match context.used >= limits.fresh_above {
+        true => format!("past the {set} set"),
+        false => format!("within {}% of the {set} set", limits.ask_within.min(100)),
+    }
+}
+
 /// The hint for the next round's pick: `fresh` the feature's `fresh_fixes`,
 /// `context` the open Build agent's, none when there is none or it couldn't
 /// be read.
@@ -1379,6 +1389,8 @@ mod tests {
             Some(AgentHint::Small(at(49_999)))
         );
         assert_eq!(agent_hint(true, Some(&at(50_000)), limits), None);
+        assert_eq!(full_said(&at(145_000), limits), "within 10% of the 150k set");
+        assert_eq!(full_said(&at(150_000), limits), "past the 150k set");
         // No agent open, or none read: nothing to say.
         assert_eq!(agent_hint(false, None, limits), None);
         assert_eq!(agent_hint(true, None, limits), None);

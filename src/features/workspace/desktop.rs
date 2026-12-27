@@ -63,6 +63,7 @@ impl Gerdr {
             due,
             what: super::capitalized(fallback_said(f.fresh_fixes)),
             press: None,
+            late: None,
         });
         let hold = Then::Acts {
             project: key.1.clone(),

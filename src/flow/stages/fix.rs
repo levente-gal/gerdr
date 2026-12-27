@@ -799,6 +799,17 @@ impl crate::flow::engine::Engine {
         }
     }
 
+    /// An ask of feature `slug` went unanswered (`Fallback::said`): its
+    /// line goes in the log; the button its client presses next does the
+    /// rest.
+    pub(in crate::flow) fn unanswered(&mut self, project: &str, slug: &str, said: String) {
+        let Some(f) = self.feature_mut(project, slug) else {
+            return;
+        };
+        f.log(feature::now(), said);
+        self.save_feature(project, slug);
+    }
+
     /// The user put off the ask of who makes feature `slug`'s next fix
     /// group: it waits for them.
     pub(in crate::flow) fn hold_fix_group(&mut self, project: &str, slug: &str) {
@@ -1534,7 +1545,6 @@ impl crate::flow::engine::Engine {
         if limits.ask_wait == 0 {
             return false;
         }
-        let short = crate::ai_work::context::short;
         let then = |fresh| {
             let act = crate::flow::Act::FixesGo {
                 go,
@@ -1551,9 +1561,9 @@ impl crate::flow::engine::Engine {
                 feature.title
             ),
             body: format!(
-                "The Build agent is at {}, past the {} set for fixes: a fresh one starts clean with the plan",
+                "The Build agent is at {}, {} for fixes: a fresh one starts clean with the plan",
                 c.said(),
-                short(limits.fresh_above)
+                fix_round::full_said(&c, limits)
             ),
             other: Some(("Keep this agent".to_owned(), then(false))),
             go: "Fresh agent".to_owned(),
@@ -1562,6 +1572,7 @@ impl crate::flow::engine::Engine {
             fallback: Some(crate::flow::engine::Fallback {
                 secs: limits.ask_wait,
                 other: !feature.fresh_fixes,
+                said: Some(unanswered_said(limits.ask_wait, feature.fresh_fixes)),
             }),
         };
         self.out
@@ -1593,9 +1604,9 @@ impl crate::flow::engine::Engine {
             AgentHint::Full(c) => (
                 "fix with a fresh agent?",
                 format!(
-                    "The Build agent is at {}, past the {} set for fixes: a fresh one starts clean",
+                    "The Build agent is at {}, {} for fixes: a fresh one starts clean",
                     c.said(),
-                    short(limits.fresh_above)
+                    fix_round::full_said(&c, limits)
                 ),
                 "Keep this agent",
                 "Fresh agent",
@@ -1629,6 +1640,7 @@ impl crate::flow::engine::Engine {
             fallback: Some(crate::flow::engine::Fallback {
                 secs: limits.ask_wait,
                 other: true,
+                said: Some(unanswered_said(limits.ask_wait, feature.fresh_fixes)),
             }),
         };
         self.out
@@ -1868,6 +1880,17 @@ impl crate::flow::engine::Engine {
     }
 }
 
+
+/// The log line of a fix agent ask unanswered for `secs`, the fix switch at
+/// `fresh`: "No answer in 2:00 to who makes the fixes: a fresh agent does".
+fn unanswered_said(secs: u64, fresh: bool) -> String {
+    let who = match fresh {
+        true => "a fresh agent does",
+        false => "the Build agent there does",
+    };
+    let wait = fix_round::clock(secs);
+    format!("No answer in {wait} to who makes the fixes: {who}")
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2140,5 +2163,21 @@ mod tests {
                 .iter()
                 .any(|e| e.what == "Fix group 2: the ask waits for the user")
         );
+    }
+
+    #[test]
+    #[cfg(feature = "desktop")]
+    fn an_unanswered_ask_says_so_in_the_log() {
+        let said = unanswered_said(120, true);
+        assert_eq!(said, "No answer in 2:00 to who makes the fixes: a fresh agent does");
+        assert_eq!(
+            unanswered_said(60, false),
+            "No answer in 1:00 to who makes the fixes: the Build agent there does"
+        );
+        let f = grouped();
+        let mut engine = engine_at(&f, Some(60_000));
+        engine.unanswered("acme", "a", said.clone());
+        let f = engine.feature("acme", "a").unwrap();
+        assert!(f.history.iter().any(|e| e.what == said));
     }
 }

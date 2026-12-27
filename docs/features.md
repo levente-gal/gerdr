@@ -306,8 +306,9 @@ for the next group; with one agent, past `fresh_above` (150000, less
 `ask_within` percent) it asks whether to start a fresh one; under
 `same_below` (50000) sending a round to a fresh one asks first. An ask
 unanswered for `ask_wait` seconds (120; 0 never asks) goes on as the
-switch says, counting down on its dialog and the round's card; Esc or
-Later holds it until you answer. Build's page lists the rounds, folded,
+switch says, counting down on its dialog and the round's card, and the
+activity log says no one answered; Esc or Later holds it until you
+answer. Build's page lists the rounds, folded,
 with what each one fixed.
 
 ## Manual test

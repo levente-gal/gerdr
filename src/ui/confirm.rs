@@ -213,6 +213,13 @@ pub enum Then {
         fresh: bool,
         again: crate::features::stages::fix::FixStart,
     },
+    /// Tell the flow an ask of this feature went unanswered: its log line
+    /// (`Act::Unanswered`).
+    Unanswered {
+        project: String,
+        slug: String,
+        said: String,
+    },
     /// Send this feature's fixes as `go` says, to a fresh Build agent or to
     /// the one that planned them (`fresh`) (see `Gerdr::fixes_agent_picked`).
     FixesGo {
@@ -275,6 +282,8 @@ pub struct Countdown {
     /// "A fresh agent": who goes on.
     pub what: String,
     pub press: Option<Outcome>,
+    /// Done first when it presses (`Then::Unanswered`): the ask's log line.
+    pub late: Option<Then>,
 }
 
 impl Countdown {
@@ -313,6 +322,7 @@ impl Then {
                 | Then::MakeFixes { .. }
                 | Then::FixAgent { .. }
                 | Then::FixesGo { .. }
+                | Then::Unanswered { .. }
                 | Then::AllowChatPlan { .. }
                 | Then::PullBase { .. }
         )

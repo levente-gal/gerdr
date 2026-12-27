@@ -702,6 +702,13 @@ impl Gerdr {
                         then,
                         fallback,
                     } = *ask;
+                    let feature = match &then {
+                        super::super::button::Button::Act { project, slug, .. }
+                        | super::super::button::Button::FixAgent { project, slug, .. } => {
+                            Some((project.clone(), slug.clone()))
+                        }
+                        _ => None,
+                    };
                     let Some(then) = ask_then(then) else { continue };
                     let other = other.and_then(|(label, b)| Some((leak(label), ask_then(b)?)));
                     let fallback = fallback.filter(|f| f.secs > 0 && (!f.other || other.is_some()));
@@ -709,6 +716,9 @@ impl Gerdr {
                         None => self.ask_or(title, body, other, leak(go), then),
                         Some(f) => {
                             use crate::ui::confirm::{Countdown, Outcome};
+                            let late = feature.zip(f.said).map(|((project, slug), said)| {
+                                crate::ui::confirm::Then::Unanswered { project, slug, said }
+                            });
                             let (what, press) = match f.other {
                                 true => (other.as_ref().map_or("", |o| o.0), Outcome::Other),
                                 false => (leak(go.clone()), Outcome::Go),
@@ -717,6 +727,7 @@ impl Gerdr {
                                 due: crate::feature::now() + f.secs,
                                 what: what.to_owned(),
                                 press: Some(press),
+                                late,
                             };
                             self.ask_timed((title, body), other, leak(go), then, countdown, None);
                         }

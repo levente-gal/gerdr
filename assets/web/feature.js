@@ -45,7 +45,8 @@ setInterval(countdowns, 1000);
 
 // A question in the page's #ask: its answer, true or "other" (or the text
 // written, with `field`), null on Cancel or Escape. With `wait` ({secs,
-// other}), unanswered that long it answers itself, as the desktop's does.
+// other}), unanswered that long it answers itself, as the desktop's does:
+// "late" or "late-other".
 export function sheet({ title, body, go, loses, other, field, label, keep, hint, value = "", wait }) {
   const ask = document.getElementById("ask");
   const due = wait && wait.secs > 0 && (!wait.other || other) ? Date.now() / 1000 + wait.secs : null;
@@ -62,7 +63,7 @@ export function sheet({ title, body, go, loses, other, field, label, keep, hint,
   return new Promise((done) => {
     let timer;
     const end = (v) => { clearTimeout(timer); ask.replaceChildren(); done(v); };
-    if (due) timer = setTimeout(() => end(wait.other ? "other" : true), wait.secs * 1000);
+    if (due) timer = setTimeout(() => end(wait.other ? "late-other" : "late"), wait.secs * 1000);
     form.addEventListener("submit", (e) => {
       e.preventDefault();
       if (!box) return end(true);
@@ -97,7 +98,7 @@ async function ask(what, body) {
     const a = answer.asks;
     const picked = await sheet({ title: a.title, body: a.body, go: a.go || "Go", loses: a.loses, other: a.other, wait: a.wait });
     if (!picked) return false;
-    answer = await post(what, { ...body, ...a.with, confirm: true, other: picked === "other" });
+    answer = await post(what, { ...body, ...a.with, confirm: true, other: picked === "other" || picked === "late-other", late: String(picked).startsWith("late") });
   }
   if (answer.error) { say([{ text: answer.error }], true); return false; }
   const said = answer.said || [];
