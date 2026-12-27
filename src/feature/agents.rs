@@ -27,7 +27,7 @@
 //! `create-chat`, so the command itself writes the id beside the prompt
 //! (`session_file`), without gerdr waiting on a tool to start a tab. Both
 //! go back to it with `--resume <id>`, from the same folder (checked on
-//! 2026-11-04). Codex can't be told an id, so its tab stays a new agent.
+//! 2026-11-04), and so does Antigravity, whose ACP server makes the chat. Codex can't be told an id, so its tab stays a new agent.
 //!
 //! A read-only stage (Plan) is told so in its prompt; its plan mode would
 //! stop it writing `plan.md`. gerdr checks the code didn't change instead
@@ -190,14 +190,14 @@ pub fn effort_defaults() -> EffortDefaults {
 }
 
 /// The command `line` told `text` as it starts: it is its first message, with
-/// no waiting for the CLI to be ready. A CLI gerdr knows gets `--` before it,
-/// so `--add-dir` can't take it for a folder; another gets it as its last
-/// argument and nothing else.
+/// no waiting for the CLI to be ready. A CLI gerdr knows gets its
+/// `Integration::prompt_flag` before it; another gets it as its last argument
+/// and nothing else.
 pub fn with_prompt(line: &str, text: &str) -> String {
     let text = crate::panes::desktop::shell_quote(text);
-    match by_command(line).adds_dirs() {
-        true => format!("{line} -- {text}"),
-        false => format!("{line} {text}"),
+    match by_command(line).prompt_flag() {
+        Some(flag) => format!("{line} {flag} {text}"),
+        None => format!("{line} {text}"),
     }
 }
 
@@ -254,15 +254,15 @@ pub fn rerun_argv<'a>(argv: &[&'a str]) -> Vec<&'a str> {
         None => argv,
     };
     let same = || argv.to_vec();
-    if !argv.first().is_some_and(|a| by_command(a).resumes()) {
+    let Some(agent) = (argv.first().map(|a| by_command(a))).filter(|a| a.resumes()) else {
         return same();
-    }
+    };
     let Some(flag) = (argv.iter()).position(|w| matches!(*w, "--session-id" | "--resume")) else {
         return same();
     };
     let end = argv[flag..]
         .iter()
-        .position(|w| *w == "--")
+        .position(|w| Some(*w) == agent.prompt_flag())
         .map_or(argv.len(), |i| flag + i);
     let mut out = argv[..end].to_vec();
     out[flag] = "--resume";
@@ -815,6 +815,29 @@ mod tests {
     }
 
     #[test]
+    fn antigravity_starts_on_a_chat_made_first_in_a_folder_it_trusts() {
+        let dirs = [PathBuf::from("/d/my feature")];
+        let trust = r#"--settings "{\"trustedWorkspaces\":[\"$PWD\"]}" --add-dir '/d/my feature'"#;
+        let base = with_effort(
+            &with_model("agy", Some("gemini-helium")),
+            Some("gemini-helium"),
+            Some("low"),
+        );
+        let line = command_line(&base, Path::new("/p.md"), &dirs);
+        let start = format!("agy --model gemini-helium --effort low {trust} --resume \"$(sh -c '");
+        assert!(line.starts_with(&start), "{line}");
+        assert!(line.ends_with("' sh /p.session agy)\""), "{line}");
+        assert_eq!(with_prompt("agy", "Do it"), "agy -i 'Do it'");
+        assert_eq!(
+            resume_line("agy", "c-1", &dirs),
+            format!("agy {trust} --resume c-1")
+        );
+        // Run again it goes back to the chat, its prompt not sent twice.
+        let argv = ["/b/agy", "--effort", "low", "--resume", "c-1", "-i", "Do it"];
+        assert_eq!(rerun_argv(&argv), argv[..5]);
+    }
+
+    #[test]
     fn running_a_chat_again_goes_back_to_it_without_its_prompt() {
         assert_eq!(
             rerun_argv(&[
@@ -997,7 +1020,7 @@ mod tests {
              --add-dir '/d/my feature' --add-dir /e"
         );
         assert_eq!(allowed_into(&own, &dirs).matches("CLAUDE_MD=").count(), 1);
-        for base in ["opencode", "aider --yes", "agy"] {
+        for base in ["opencode", "aider --yes"] {
             assert_eq!(allowed_into(base, &dirs), base);
         }
         assert_eq!(allowed_into(" claude ", &[]), "claude");

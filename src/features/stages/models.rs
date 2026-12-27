@@ -8,6 +8,8 @@
 #[cfg(feature = "desktop")]
 mod desktop;
 
+use std::collections::HashMap;
+
 use calloop::channel;
 
 use crate::agents::integrations;
@@ -34,28 +36,40 @@ pub enum Reading {
 /// What a read gave, and whose models it read.
 type Read = (&'static str, Result<Vec<Offer>, String>);
 
-/// The models a CLI listed, as last read.
+/// The models one agent's CLI listed, as last read.
 #[derive(Default)]
-pub struct ListedModels {
+pub struct Listed {
     pub offers: Vec<Offer>,
     pub reading: Reading,
+}
+
+/// The models the agents' CLIs listed, by the agent's label.
+#[derive(Default)]
+pub struct ListedModels {
+    by_agent: HashMap<&'static str, Listed>,
     /// Where a read sends what it gave, and whose models it read; `None`
     /// until set up.
     tx: Option<channel::Sender<Read>>,
 }
 
 impl ListedModels {
+    /// What the agent labelled `agent` listed; none before its first read.
+    pub fn of(&self, agent: &str) -> Option<&Listed> {
+        self.by_agent.get(agent)
+    }
+
     /// Read the models the CLI `base` runs lists, off the event loop, unless
-    /// a read is under way.
+    /// one of its models is under way.
     pub(crate) fn read(&mut self, base: &str) {
         let Some(tx) = self.tx.clone() else {
             return;
         };
-        if self.reading == Reading::Busy {
+        let agent = integrations::by_command(base);
+        let listed = self.by_agent.entry(agent.label()).or_default();
+        if listed.reading == Reading::Busy {
             return;
         }
-        self.reading = Reading::Busy;
-        let agent = integrations::by_command(base);
+        listed.reading = Reading::Busy;
         let base = base.to_owned();
         std::thread::spawn(move || {
             let read = agent.list_models(&base);
@@ -73,10 +87,14 @@ mod tests {
     fn listed_models_read_once_set_up_and_one_at_a_time() {
         let mut models = ListedModels::default();
         models.read("cursor-agent");
-        assert_eq!(models.reading, Reading::Idle, "not set up: no read");
+        assert!(models.of("Cursor").is_none(), "not set up: no read");
         let (tx, rx) = channel::channel();
         models.tx = Some(tx);
-        models.reading = Reading::Busy;
+        let busy = Listed {
+            reading: Reading::Busy,
+            ..Listed::default()
+        };
+        models.by_agent.insert("Cursor", busy);
         models.read("cursor-agent");
         drop(models);
         assert!(rx.recv().is_err(), "a read under way: no second one");

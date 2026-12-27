@@ -24,9 +24,9 @@ impl Gerdr {
         self.desktop.listed_models.read(base);
     }
 
-    fn listed_models_read(&mut self, agent: &str, read: Result<Vec<Offer>, String>) {
+    fn listed_models_read(&mut self, agent: &'static str, read: Result<Vec<Offer>, String>) {
         let waiting = self.model_picker_open();
-        let models = &mut self.desktop.listed_models;
+        let models = self.desktop.listed_models.by_agent.entry(agent).or_default();
         match read {
             Ok(offers) => {
                 models.offers = offers;

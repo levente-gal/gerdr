@@ -107,32 +107,32 @@ its `command` (`cursor-acp`), and no `adds_roots` or `asks_trust`.
 | Starting it | Claude | Codex | OpenCode | Cursor | Grok | pi | agy |
 |---|---|---|---|---|---|---|---|
 | `command`: its program and `[agents]` key | `claude` | `codex` | `opencode` | `cursor-agent` | `grok` | `pi` | `agy` |
-| `adds_dirs`: `--add-dir`, told its first message | ✓ | ✓ | — | ✓ | ✓ | — | — |
+| `adds_dirs`: `--add-dir`, told its first message | ✓ | ✓ | — | ✓ | ✓ | — | ✓ |
 | `adds_roots`: each repository a folder of its own | — | — | — | ✓ | — | — | — |
 | `asks_trust`: started with `--trust` | — | — | — | ✓ | ✓ | — | — |
-| `takes_model`: started on `--model` | ✓ | — | — | ✓ | ✓ | — | — |
-| `picks_model`: a stage's model is picked | ✓ | — | — | ✓ | ✓ | — | — |
+| `takes_model`: started on `--model` | ✓ | — | — | ✓ | ✓ | — | ✓ |
+| `picks_model`: a stage's model is picked | ✓ | — | — | ✓ | ✓ | — | ✓ |
 | `takes_effort`: started on an effort | ✓ | ✓ | ✓ | — | ✓ | ✓ | ✓ |
-| `models_read`: its CLI lists its models | — | — | — | ✓ | ✓ | — | — |
-| `resumes`: its chat is gone back to | ✓ | — | — | ✓ | ✓ | — | — |
-| `retells_model`: told its model again then | — | — | — | ✓ | ✓ | — | — |
-| `runs_stages`: offered for a feature's stages | ✓ | — | — | ✓ | ✓ | — | — |
+| `models_read`: its CLI lists its models | — | — | — | ✓ | ✓ | — | ✓ |
+| `resumes`: its chat is gone back to | ✓ | — | — | ✓ | ✓ | — | ✓ |
+| `retells_model`: told its model again then | — | — | — | ✓ | ✓ | — | ✓ |
+| `runs_stages`: offered for a feature's stages | ✓ | — | — | ✓ | ✓ | — | ✓ |
 <!-- launch:end -->
 
 | Feature | Claude | Codex | OpenCode | Cursor | Grok | pi | agy |
 |---|---|---|---|---|---|---|---|
 | Offered by the launcher once installed | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Can run Discover (told what to do as it starts) | ✓ | ✓ | — | ✓ | ✓ | — | — |
-| Allowed into a feature's folders | `--settings` folders | `--add-dir` | docs link | `--add-dir`, plus each repository | docs link (it refuses `--add-dir`) | docs link | docs link |
-| How its chat's id is kept | `--session-id` of a new uuid | — | — | `create-chat` | `--session-id` of a new uuid | — | — |
-| Stage card names the model its chat ran on | ✓ (transcript) | — | — | ✓ (`store.db`) | ✓ (`session.sqlite`) | — | — |
-| Stage model picker offers | the aliases (Fable, Opus, Sonnet, Haiku) | — | — | `cursor-agent --list-models` | `grok models` | — | — |
+| Can run Discover (told what to do as it starts) | ✓ | ✓ | — | ✓ | ✓ | — | ✓ |
+| Allowed into a feature's folders | `--settings` folders | `--add-dir` | docs link | `--add-dir`, plus each repository | docs link (it refuses `--add-dir`) | docs link | `--add-dir`, trusted by `--settings` |
+| How its chat's id is kept | `--session-id` of a new uuid | — | — | `create-chat` | `--session-id` of a new uuid | — | an empty chat made by `agy acp` |
+| Stage card names the model its chat ran on | ✓ (transcript) | — | — | ✓ (`store.db`) | ✓ (`session.sqlite`) | — | ✓ (transcript) |
+| Stage model picker offers | the aliases (Fable, Opus, Sonnet, Haiku) | — | — | `cursor-agent --list-models` | `grok models` | — | `agy models`, each without its level |
 | A rerun leaves out its launcher's words | — | — | — | ✓ (node's flags and script) | — | — | — |
 | Known by another name | — | — | `opencode.exe` | `agent`, by where it leads | — | — | — |
 
 The agents gerdr has no integration of (Copilot, Amp, Qwen Code, Kimi,
-Kiro, Cline, Mastra, Droid, Aider, Goose, Crush) start as OpenCode, pi and
-agy do: their first message as the last argument, and no flag.
+Kiro, Cline, Mastra, Droid, Aider, Goose, Crush) start as OpenCode and pi
+do: their first message as the last argument, and no flag.
 
 ## Where each row is decided
 
@@ -164,7 +164,7 @@ agent's folder, and `common/` the code they share.
 | Modes | `modes`, `mode_shown` | `<agent>/screen.rs` | `src/chat/mode.rs` |
 | Context | `has_context`, `context_in`, `context` | `<agent>/stats.rs` | `src/ai_work/context.rs` |
 | Launcher | `command`, `label`, `replaced` | `<agent>/mod.rs` | `src/agents/cli.rs` (`known`) |
-| Command line of a stage | `adds_dirs`, `add_dirs`, `adds_roots`, `asks_trust`, `takes_model`, `takes_effort`, `efforts`, `effort_args`, `new_chat` | `claude/launch.rs`, `cursor/launch.rs` | `src/feature/agents.rs` (`command_line`, `allowed_into`), `common/launch.rs` |
+| Command line of a stage | `adds_dirs`, `add_dirs`, `adds_roots`, `asks_trust`, `takes_model`, `takes_effort`, `efforts`, `effort_args`, `new_chat`, `prompt_flag` | `claude/launch.rs`, `cursor/launch.rs`, `antigravity/launch.rs` | `src/feature/agents.rs` (`command_line`, `allowed_into`), `common/launch.rs` |
 | Going back to a chat | `resumes`, `retells_model`, `takes_effort`, `launcher_script` | `cursor/launch.rs` | `src/feature/agents.rs` (`resume_base`, `rerun_argv`) |
 | Stage chips and Discover | `runs_stages`, `picks_model`, `adds_dirs` | | `src/features/stages/agents.rs` |
 | Stage model and effort pickers | `offers`, `models_read`, `list_models`, `model_hint`, `reading_hint`, `run_model`, `takes_effort`, `efforts` | `claude/launch.rs`, `cursor/launch.rs` | `src/nav/switcher.rs`, `src/features/stages/models.rs` |
