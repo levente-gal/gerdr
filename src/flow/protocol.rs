@@ -246,12 +246,8 @@ pub enum Act {
         stage: Stage,
         comments: String,
     },
-    /// `picked`: the user just picked it for the round starting next,
-    /// which isn't asked once more.
     FreshFixes {
         fresh: bool,
-        #[serde(default)]
-        picked: bool,
     },
     FreshMilestones {
         fresh: bool,
@@ -284,8 +280,14 @@ pub enum Act {
         text: String,
         again: Option<FixStart>,
     },
+    /// Send AI review's findings to fix: planned first, or made at once
+    /// (`unplanned`).
     FindingsGo {
         unplanned: bool,
+        /// The agent the user picked for it when asked, a fresh one or the
+        /// one there: none, they are asked if its context says so.
+        #[serde(default)]
+        fresh: Option<bool>,
     },
     OfferFixes {
         text: String,
@@ -297,8 +299,13 @@ pub enum Act {
         #[serde(default)]
         undo: Option<Box<button::Button>>,
     },
+    /// The same for Verify's failures.
     VerifyFixesGo {
         unplanned: bool,
+        /// The agent the user picked for it when asked, a fresh one or the
+        /// one there: none, they are asked if its context says so.
+        #[serde(default)]
+        fresh: Option<bool>,
     },
     PlanVerifyFixes,
     MakeVerifyFixes,
@@ -573,6 +580,10 @@ pub enum Act {
     /// sent they are deleted. Answers why not, if not.
     CodeReviewFixes {
         unplanned: bool,
+        /// The agent the user picked for it when asked, a fresh one or the
+        /// one there: none, they are asked if its context says so.
+        #[serde(default)]
+        fresh: Option<bool>,
     },
     /// Stop research `id`'s agent: its tab closes, and the watch takes it
     /// as stopped. Answers why not, if not.
@@ -594,6 +605,10 @@ pub enum Act {
     /// first, or made at once (`unplanned`).
     ManualFixesGo {
         unplanned: bool,
+        /// The agent the user picked for it when asked, a fresh one or the
+        /// one there: none, they are asked if its context says so.
+        #[serde(default)]
+        fresh: Option<bool>,
     },
     /// A change the user makes to the feature's plan review suggestions.
     PlanReview {

@@ -34,7 +34,13 @@ impl crate::flow::engine::Engine {
     /// Build agent as a fix round asked by Ship: to plan first when
     /// `planning`, else to fix at once. A shipped feature opens again at
     /// Ship for it.
-    pub(in crate::flow) fn fix_ship_ci(&mut self, project: &str, slug: &str, planning: bool) {
+    pub(in crate::flow) fn fix_ship_ci(
+        &mut self,
+        project: &str,
+        slug: &str,
+        planning: bool,
+        fresh: Option<bool>,
+    ) {
         let Some(feature) = self.feature(project, slug).cloned() else {
             return;
         };
@@ -53,6 +59,7 @@ impl crate::flow::engine::Engine {
             plan: (!planning).then(|| fixes_plan(&title, &failing)),
             takes: Takes::Ship("CI failed on GitHub: Ship to do again once fixed"),
             again: Some(FixStart::ShipCi { planning }),
+            picked: fresh,
         };
         self.start_fixes(project, slug, request);
     }

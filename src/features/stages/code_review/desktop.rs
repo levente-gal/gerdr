@@ -774,10 +774,7 @@ impl Gerdr {
         // What is kept to give back must be all that was sent. Saved now: once
         // the round is open the review on the page is no longer `wd`.
         self.feature_save_review();
-        let again = Some(crate::features::stages::fix::FixStart::CodeReview {
-            text: text.clone(),
-            unplanned,
-        });
+        let again = Some(crate::features::stages::fix::FixStart::CodeReview { unplanned });
         let what = "review comments";
         let started = match unplanned {
             true => self.comment_fixes_unplanned(&project, &slug, &path, &text, again),

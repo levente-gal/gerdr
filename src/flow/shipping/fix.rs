@@ -10,7 +10,13 @@ impl crate::flow::engine::Engine {
     /// Have an agent fix why shipping feature `slug` stopped: plan first
     /// when `planning`, else fix at once. A hook's refusal goes to the Build
     /// agent; the rest to an agent of the feature's own.
-    pub(in crate::flow) fn fix_ship_problem(&mut self, project: &str, slug: &str, planning: bool) {
+    pub(in crate::flow) fn fix_ship_problem(
+        &mut self,
+        project: &str,
+        slug: &str,
+        planning: bool,
+        fresh: Option<bool>,
+    ) {
         let Some(feature) = self.feature(project, slug).cloned() else {
             return;
         };
@@ -34,7 +40,7 @@ impl crate::flow::engine::Engine {
         }
         let log = crate::state_dir().join("git.log").display().to_string();
         if by_hook(&problem.why) {
-            return self.ship_problem_to_build(project, slug, planning, &problem.why, &log);
+            return self.ship_problem_to_build(project, slug, (planning, fresh), &problem.why, &log);
         }
         let check = self.last_probe(project, slug).and_then(|p| p.ship.as_ref());
         let bases = bases(&feature, check);
@@ -68,7 +74,7 @@ impl crate::flow::engine::Engine {
         &mut self,
         project: &str,
         slug: &str,
-        planning: bool,
+        (planning, fresh): (bool, Option<bool>),
         why: &str,
         log: &str,
     ) {
@@ -92,6 +98,7 @@ impl crate::flow::engine::Engine {
             plan,
             takes: Takes::Ship("A hook refused shipping: Ship to do again once fixed"),
             again: Some(FixStart::ShipProblem { planning }),
+            picked: fresh,
         };
         self.start_fixes(project, slug, request);
     }

@@ -703,8 +703,7 @@ impl Gerdr {
                         fallback,
                     } = *ask;
                     let feature = match &then {
-                        super::super::button::Button::Act { project, slug, .. }
-                        | super::super::button::Button::FixAgent { project, slug, .. } => {
+                        super::super::button::Button::Act { project, slug, .. } => {
                             Some((project.clone(), slug.clone()))
                         }
                         _ => None,

@@ -167,7 +167,7 @@ acted! {
     /// Why not, if not.
     CodeComment { change: crate::features::stages::doc_review::DocCommentChange } => Option<String>;
     /// Why not, if not.
-    CodeReviewFixes { unplanned: bool } => Option<String>;
+    CodeReviewFixes { unplanned: bool, fresh: Option<bool> } => Option<String>;
     /// The words held for its compact, taken back.
     ChatTakeBack { pane: String } => Option<String>
         = |a| Act::Chat { pane: a.pane, op: super::ChatOp::TakeBack };

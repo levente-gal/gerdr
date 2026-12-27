@@ -983,9 +983,10 @@ impl Engine {
 
     pub(in crate::flow) fn drop_fix_toasts(&mut self, project: &str, slug: &str) {
         use super::{Act, button::Button};
+        use crate::features::stages::fix::FixStart;
         let (p, s) = (project, slug);
-        self.drop_toasts_doing(Button::act(p, s, Act::FindingsGo { unplanned: false }));
-        self.drop_toasts_doing(Button::act(p, s, Act::FindingsGo { unplanned: true }));
+        self.drop_toasts_doing(Button::act(p, s, FixStart::Findings { unplanned: false }.act(None)));
+        self.drop_toasts_doing(Button::act(p, s, FixStart::Findings { unplanned: true }.act(None)));
         self.drop_toasts_doing(Button::act(p, s, Act::WriteFinalPlan));
     }
 
@@ -1258,12 +1259,7 @@ impl Engine {
             Act::Continue { stage } => self.continue_stage_agent(p, s, stage),
             Act::Approve { stage } => return answer::<acted::Approve>(self.approve_stage(p, s, stage)),
             Act::SendBack { stage, comments } => self.send_back_stage(p, s, stage, comments),
-            Act::FreshFixes { fresh, picked } => {
-                if picked {
-                    (self.jobs.build.fix_agent_picked).insert((p.to_owned(), s.to_owned()));
-                }
-                self.set_fresh_fixes(p, s, fresh)
-            }
+            Act::FreshFixes { fresh } => self.set_fresh_fixes(p, s, fresh),
             Act::FreshMilestones { fresh } => self.set_fresh_milestones(p, s, fresh),
             Act::StartUnplannedFixRound {
                 asked,
@@ -1283,10 +1279,10 @@ impl Engine {
                 text,
                 again,
             } => return answer::<acted::SendToBuild>(self.send_to_build(p, s, asked, &what, text, again)),
-            Act::FindingsGo { unplanned } => self.findings_go(p, s, unplanned),
+            Act::FindingsGo { unplanned, fresh } => self.findings_go(p, s, unplanned, fresh),
             Act::OfferFixes { text } => self.offer_fixes(p, s, text),
             Act::AfterDecision { done, undo } => self.after_decision(p, s, done, undo.map(|b| *b)),
-            Act::VerifyFixesGo { unplanned } => self.verify_fixes_go(p, s, unplanned),
+            Act::VerifyFixesGo { unplanned, fresh } => self.verify_fixes_go(p, s, unplanned, fresh),
             Act::PlanVerifyFixes => self.plan_verify_fixes(p, s),
             Act::MakeVerifyFixes => self.make_verify_fixes(p, s),
             Act::MakeFixes => return answer::<acted::MakeFixes>(self.make_fixes(p, s)),
@@ -1340,7 +1336,7 @@ impl Engine {
             Act::SentBackComments { stage, sent } => self.sent_back_comments(p, s, stage, sent),
             Act::Manual { change } => return self.change_manual(p, s, change),
             Act::ManualPassed => self.manual_passed(p, s),
-            Act::ManualFixesGo { unplanned } => self.send_manual_fixes(p, s, unplanned),
+            Act::ManualFixesGo { unplanned, fresh } => self.send_manual_fixes(p, s, unplanned, fresh),
             Act::Ship { change } => return self.change_ship(p, s, *change),
             Act::ShipRun { run } => self.ship_run(p, s, *run),
             Act::FinishReview => {
@@ -1400,8 +1396,8 @@ impl Engine {
                 return answer::<acted::DocComment>(self.change_doc_comments(p, s, file, change));
             }
             Act::CodeComment { change } => return answer::<acted::CodeComment>(self.change_code_comments(p, s, change)),
-            Act::CodeReviewFixes { unplanned } => {
-                return answer::<acted::CodeReviewFixes>(self.code_review_fixes(p, s, unplanned));
+            Act::CodeReviewFixes { unplanned, fresh } => {
+                return answer::<acted::CodeReviewFixes>(self.code_review_fixes(p, s, unplanned, fresh));
             }
             Act::Record { change } => return self.change_record(p, s, change),
             Act::Pr { change } => return self.change_pr(p, s, *change),

@@ -52,6 +52,7 @@ impl crate::flow::engine::Engine {
         project: &str,
         slug: &str,
         unplanned: bool,
+        fresh: Option<bool>,
     ) -> Option<String> {
         use crate::features::stages::fix::FixStart;
         let Some(f) = self.feature(project, slug).cloned() else {
@@ -93,17 +94,14 @@ impl crate::flow::engine::Engine {
             }));
             plan
         });
-        let again = Some(FixStart::CodeReview {
-            text: text.clone(),
-            unplanned,
-        });
         let request = FixRequest {
             asked: Stage::CodeReview,
             what: "review comments".into(),
             text,
             plan,
             takes: Takes::Comments,
-            again,
+            again: Some(FixStart::CodeReview { unplanned }),
+            picked: fresh,
         };
         self.start_fixes(project, slug, request);
         None

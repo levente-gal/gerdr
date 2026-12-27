@@ -998,7 +998,7 @@ fn button_of(label: &str, button: &crate::flow::button::Button) -> Option<SaidBu
         format!("/go?{}", pairs.join("&"))
     };
     Some(match button {
-        Button::Act { .. } | Button::FixAgent { .. } => {
+        Button::Act { .. } => {
             SaidButton::Flow { label: label.into(), flow: hand_out(Handed::Flow(button.clone())) }
         }
         Button::Open(Target::Doc {
@@ -1166,25 +1166,11 @@ fn run_acts(project: &str, slug: &str, acts: Vec<crate::flow::Act>, confirm: Opt
     out
 }
 
-/// Do flow button `button`, pressed on the page: its command, or the fix
-/// round's agent picked and the round started again.
+/// Do flow button `button`, pressed on the page: its command.
 fn do_button(button: crate::flow::button::Button) -> Answer {
-    use crate::flow::{Act, button::Button};
+    use crate::flow::button::Button;
     match button {
         Button::Act { project, slug, act } => run_acts(&project, &slug, vec![act], None),
-        Button::FixAgent {
-            project,
-            slug,
-            fresh,
-            again,
-        } => {
-            let go = again.act();
-            let picked = Act::FreshFixes {
-                fresh,
-                picked: true,
-            };
-            run_acts(&project, &slug, vec![picked, go], None)
-        }
         Button::Open(_) | Button::PauseAgents => Answer {
             error: Some("Not from the web view".into()),
             ..Answer::default()
@@ -1410,10 +1396,10 @@ fn code_review(project: &str, slug: &str, args: &Value) -> Reply {
         }
         "fixes" => vec![Act::CodeReviewFixes {
             unplanned: args["unplanned"].as_bool().unwrap_or(false),
+            fresh: None,
         }],
         "agent" => vec![Act::FreshFixes {
             fresh: args["fresh"].as_bool().unwrap_or(false),
-            picked: true,
         }],
         _ => match flow_link::with_view(|v| v.web_code_comment(project, slug, args)) {
             Err(why) => return Reply::error(502, &why),

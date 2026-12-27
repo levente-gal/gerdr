@@ -30,6 +30,9 @@ pub(in crate::flow) struct FixRequest {
     /// How the user started it, to start it so again once they picked which
     /// agent takes it; none: they aren't asked.
     pub again: Option<FixStart>,
+    /// The agent they picked then: a fresh one, or the one there. The page's
+    /// fix switch goes with it once the round starts.
+    pub picked: Option<bool>,
 }
 
 /// What a round takes from the stage asking, once it starts. What dropping
@@ -189,6 +192,7 @@ impl crate::flow::engine::Engine {
             plan,
             takes,
             again,
+            picked,
         } = request;
         if let Takes::Ship(log) = &takes
             && f.status == Status::Done
@@ -201,10 +205,10 @@ impl crate::flow::engine::Engine {
             self.show_warning(why);
             return false;
         }
-        if let Some(again) = again
-            && self.ask_fix_agent(&f, again)
-        {
-            return false;
+        match (picked, again) {
+            (Some(fresh), _) => f.fresh_fixes = fresh,
+            (None, Some(again)) if self.ask_fix_agent(&f, again) => return false,
+            _ => {}
         }
         let data = store::dir(None, project, slug);
         let copy = match takes.comments() {
@@ -505,6 +509,23 @@ mod tests {
                 .count()
         }
 
+        /// Its Build agent's context is full: a start asks which agent.
+        #[cfg(feature = "desktop")]
+        fn agent_full(&mut self) {
+            let mut probe = crate::features::tests::probe(None);
+            let full = crate::ai_work::context::Context {
+                used: 190_000,
+                window: Some(200_000),
+            };
+            probe.contexts.insert(Stage::Build, (4, full));
+            (self.engine.view.features).took_probe(&(P.to_owned(), S.to_owned()), probe);
+        }
+
+        #[cfg(feature = "desktop")]
+        fn asks(&self) -> bool {
+            (self.engine.out.iter()).any(|e| matches!(e, Effect::Ask(_)))
+        }
+
         /// What dropping a round must put back.
         fn source(&self) -> String {
             let f = self.f();
@@ -527,13 +548,7 @@ mod tests {
                 [
                     (Stage::Verify, FixStart::Verify { unplanned }),
                     (Stage::AiReview, FixStart::Findings { unplanned }),
-                    (
-                        Stage::CodeReview,
-                        FixStart::CodeReview {
-                            text: String::new(),
-                            unplanned,
-                        },
-                    ),
+                    (Stage::CodeReview, FixStart::CodeReview { unplanned }),
                     (Stage::ManualTest, FixStart::ManualTest { unplanned }),
                     (Stage::Ship, FixStart::ShipCi { planning }),
                     (Stage::Ship, FixStart::ShipProblem { planning }),
@@ -551,7 +566,7 @@ mod tests {
                 t.comment();
             }
             let before = t.source();
-            t.act(start.act());
+            t.act(start.act(None));
             let said = t.said().join("; ");
             let f = t.f();
             let round = f
@@ -626,7 +641,7 @@ mod tests {
             let f = t.engine.feature_mut(P, S).unwrap();
             *f = fixtures::in_round(f.clone(), stage, FixPhase::Ready);
             let (before, source) = (t.f().clone(), t.source());
-            t.act(start.act());
+            t.act(start.act(None));
             assert!(
                 t.said().iter().any(|s| s.contains("has a fix plan open")),
                 "{start:?}: {:?}",
@@ -647,7 +662,7 @@ mod tests {
             let mut t = at(Stage::Ship);
             t.engine.feature_mut(P, S).unwrap().tick(8, "you", None);
             assert_eq!(t.f().status, Status::Done);
-            t.act(start.act());
+            t.act(start.act(None));
             assert_eq!(t.f().status, Status::Open, "{start:?}");
             assert_eq!(t.f().current(), Some(Stage::Ship));
             let logged =
@@ -672,7 +687,7 @@ mod tests {
             let copy = fix_round::comments_copy(&store::dir(None, P, S), 1);
             std::fs::create_dir_all(copy).unwrap();
             let (before, source) = (t.f().clone(), t.source());
-            t.act(start.act());
+            t.act(start.act(None));
             assert!(
                 t.said()[0].starts_with("Fixes not started: couldn't keep a copy"),
                 "{:?}",
@@ -688,7 +703,7 @@ mod tests {
     fn a_round_has_what_it_took_before_its_agent_is_told() {
         let mut t = at(Stage::CodeReview);
         t.comment();
-        t.act(Act::CodeReviewFixes { unplanned: false });
+        t.act(FixStart::CodeReview { unplanned: false }.act(None));
         let at = |is: fn(&Effect) -> bool| t.engine.out.iter().position(is).unwrap();
         assert!(
             at(|e| matches!(e, Effect::CodeComments { .. }))
@@ -706,22 +721,42 @@ mod tests {
                 t.engine.feature_mut(P, S).unwrap().tick(8, "you", None);
                 assert_eq!(t.f().status, Status::Done);
             }
-            let mut probe = crate::features::tests::probe(None);
-            let full = crate::ai_work::context::Context {
-                used: 190_000,
-                window: Some(200_000),
-            };
-            probe.contexts.insert(Stage::Build, (4, full));
-            (t.engine.view.features).took_probe(&(P.to_owned(), S.to_owned()), probe);
+            t.agent_full();
             let (before, source) = (t.f().clone(), t.source());
-            t.act(start.act());
-            assert!(
-                t.engine.out.iter().any(|e| matches!(e, Effect::Ask(_))),
-                "{start:?}"
-            );
+            t.act(start.act(None));
+            assert!(t.asks(), "{start:?}");
             // Esc says nothing to the flow: a shipped feature stays closed.
             assert_eq!(*t.f(), before, "{start:?}");
             assert_eq!(t.source(), source, "{start:?}");
+        }
+    }
+
+    #[test]
+    #[cfg(feature = "desktop")]
+    fn the_agent_picked_takes_that_round_only() {
+        for (stage, start, _) in kinds() {
+            for fresh in [false, true] {
+                let mut t = at(stage);
+                t.comment();
+                t.agent_full();
+                t.engine.feature_mut(P, S).unwrap().fresh_fixes = !fresh;
+                let open = t.f().clone();
+                // Refused, the pick is gone with its start.
+                *t.engine.feature_mut(P, S).unwrap() =
+                    fixtures::in_round(open.clone(), stage, FixPhase::Ready);
+                t.act(start.act(Some(fresh)));
+                assert_eq!(t.f().fresh_fixes, !fresh, "{start:?}");
+                *t.engine.feature_mut(P, S).unwrap() = open;
+                t.act(start.act(None));
+                assert_eq!(t.asks(), fresh, "{start:?}: {:?}", t.said());
+            }
+            let mut t = at(stage);
+            t.comment();
+            t.agent_full();
+            t.act(start.act(Some(false)));
+            assert!(!t.asks(), "{start:?}");
+            assert!(t.f().fix_round.is_some(), "{start:?}: {:?}", t.said());
+            assert!(!t.f().fresh_fixes, "{start:?}");
         }
     }
 }

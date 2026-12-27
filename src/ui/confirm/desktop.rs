@@ -597,12 +597,6 @@ impl Gerdr {
             } => self.ship_run(&project, &slug, ShipRun::PullBase { repo }),
             Then::CloseShipped { project, slug } => self.close_shipped_said(&project, &slug),
             Then::MakeFixes { project, slug } => self.make_fixes_now(&project, &slug),
-            Then::FixAgent {
-                project,
-                slug,
-                fresh,
-                again,
-            } => self.fix_agent_picked(&project, &slug, fresh, again),
             Then::FixesGo {
                 project,
                 slug,

@@ -7,7 +7,7 @@ mod desktop;
 
 use super::phone_page::{busy_text, checking_text, doc_comments, sandbox_runs};
 use super::*;
-use crate::features::stages::{agents::PickKind, manual_test::ManualChange};
+use crate::features::stages::{agents::PickKind, fix::FixStart, manual_test::ManualChange};
 use crate::features::stages::{doc_review::DocFile, manual_test::Outcome as Manual};
 use crate::flow::view::View;
 
@@ -510,8 +510,8 @@ fn decide(
             let change = crate::features::own_checks::skip_change(feature, repo, command, *skip);
             vec![Act::Record { change }]
         }
-        PanelOutcome::SendFixes => vec![Act::FindingsGo { unplanned: false }],
-        PanelOutcome::MakeFindingFixes => vec![Act::FindingsGo { unplanned: true }],
+        PanelOutcome::SendFixes => vec![FixStart::Findings { unplanned: false }.act(None)],
+        PanelOutcome::MakeFindingFixes => vec![FixStart::Findings { unplanned: true }.act(None)],
         PanelOutcome::ResendFixes => vec![Act::FixesGo {
             go: crate::features::stages::fix::Go::Again,
             fresh: None,
@@ -828,8 +828,8 @@ fn decide(
                 None => return Press::Refused("That comment is gone already".into()),
             },
             Manual::MarkPassed => vec![Act::ManualPassed],
-            Manual::SendFailures => vec![Act::ManualFixesGo { unplanned: false }],
-            Manual::MakeFixes => vec![Act::ManualFixesGo { unplanned: true }],
+            Manual::SendFailures => vec![FixStart::ManualTest { unplanned: false }.act(None)],
+            Manual::MakeFixes => vec![FixStart::ManualTest { unplanned: true }.act(None)],
             Manual::EditComment(i) => match criterion(i).filter(|c| c.comment) {
                 Some(c) => {
                     return mark(ManualChange::EditComment {
@@ -967,9 +967,7 @@ fn decide(
             };
         }
         PanelOutcome::FixShipProblem(planning) => {
-            vec![ship(ShipRun::FixProblem {
-                planning: *planning,
-            })]
+            vec![FixStart::ShipProblem { planning: *planning }.act(None)]
         }
         // A pull request's review posts, pushes and finishes as the
         // desktop's confirm does, asked the same.

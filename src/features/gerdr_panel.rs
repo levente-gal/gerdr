@@ -31,10 +31,7 @@ impl PanelOutcome {
             Self::UpdatePrHead => Act::UpdatePrHead,
             Self::WriteSummary => Act::WriteSummary,
             Self::FreshMilestones(fresh) => Act::FreshMilestones { fresh: *fresh },
-            Self::FreshFixes(fresh) => Act::FreshFixes {
-                fresh: *fresh,
-                picked: false,
-            },
+            Self::FreshFixes(fresh) => Act::FreshFixes { fresh: *fresh },
             Self::Touch(repo) => Act::Touch { repo: repo.clone() },
             Self::PullBase(repo) => Act::ShipRun {
                 run: Box::new(ShipRun::PullBase { repo: repo.clone() }),
@@ -51,11 +48,7 @@ impl PanelOutcome {
                     only: None,
                 }),
             },
-            Self::FixCi(_, planning) => Act::ShipRun {
-                run: Box::new(ShipRun::FixCi {
-                    planning: *planning,
-                }),
-            },
+            Self::FixCi(_, planning) => crate::features::stages::fix::FixStart::ShipCi { planning: *planning }.act(None),
             Self::RerunShipCi(repo) => Act::ShipRun {
                 run: Box::new(ShipRun::RerunCi { repo: repo.clone() }),
             },

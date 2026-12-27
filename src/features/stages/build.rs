@@ -75,9 +75,6 @@ pub(crate) struct BuildState {
     /// What stops a feature's sandbox being started; there too while it is
     /// being stopped, so one thing happens to it at a time.
     pub(crate) sandbox_stops: BTreeMap<Key, Arc<AtomicBool>>,
-    /// The features whose user just picked the agent of the fix round
-    /// starting again: it isn't asked once more (see `Gerdr::fix_agent_picked`).
-    pub(crate) fix_agent_picked: BTreeSet<Key>,
 }
 
 /// Whether the Build agent's start waits for the feature's setup.

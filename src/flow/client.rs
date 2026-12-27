@@ -587,8 +587,8 @@ fn menu_action(button: super::button::Button) -> Option<MenuAction> {
     use super::button::{Button, Target};
     Some(match button {
         Button::Act { project, slug, act } => match act {
-            Act::FindingsGo { unplanned: false } => MenuAction::PlanFixes(project, slug),
-            Act::FindingsGo { unplanned: true } => MenuAction::MakeFindingFixes(project, slug),
+            Act::FindingsGo { unplanned: false, fresh: None } => MenuAction::PlanFixes(project, slug),
+            Act::FindingsGo { unplanned: true, fresh: None } => MenuAction::MakeFindingFixes(project, slug),
             Act::WriteFinalPlan => MenuAction::WriteFinalPlan(project, slug),
             Act::RerunFailedChecks => MenuAction::RunFailedChecks { project, slug },
             Act::UpdatePrHead => MenuAction::UpdatePrHead(project, slug),
@@ -626,28 +626,12 @@ fn menu_action(button: super::button::Button) -> Option<MenuAction> {
             },
         },
         Button::PauseAgents => MenuAction::ToggleAgentsPaused,
-        Button::FixAgent { .. } => {
-            tracing::warn!("flow: picking the fix agent is an ask's, not a toast's");
-            return None;
-        }
     })
 }
 
-/// What a flow ask's button does on this desktop: none but the fix
-/// agent's picks are asked.
+/// What a flow ask's button does on this desktop: its command.
 fn ask_then(button: super::button::Button) -> Option<crate::ui::confirm::Then> {
     match button {
-        super::button::Button::FixAgent {
-            project,
-            slug,
-            fresh,
-            again,
-        } => Some(crate::ui::confirm::Then::FixAgent {
-            project,
-            slug,
-            fresh,
-            again,
-        }),
         super::button::Button::Act {
             project,
             slug,
@@ -661,6 +645,13 @@ fn ask_then(button: super::button::Button) -> Option<crate::ui::confirm::Then> {
             slug,
             go,
             fresh,
+        }),
+        super::button::Button::Act { project, slug, act } => Some(crate::ui::confirm::Then::Acts {
+            project,
+            slug,
+            acts: vec![act],
+            loses: false,
+            after: Vec::new(),
         }),
         other => {
             tracing::warn!("flow: asking {other:?} isn't done here");

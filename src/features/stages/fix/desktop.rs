@@ -4,38 +4,6 @@ use super::*;
 use crate::Gerdr;
 
 impl Gerdr {
-    /// Start the fix round `start` of feature `slug` again.
-    fn start_fixes(&mut self, project: &str, slug: &str, start: FixStart) {
-        match start {
-            FixStart::CodeReview { text, unplanned } => self.feature_send_back(text, unplanned),
-            FixStart::ShipProblem { planning } => self.fix_ship_problem(project, slug, planning),
-            start => {
-                if let FixStart::Findings { .. } = start {
-                    self.feature_save_review();
-                }
-                self.flow_do(project, slug, start.act());
-            }
-        }
-    }
-
-    /// The user picked the agent of the fix round `again` of feature `slug`
-    /// (`ask_fix_agent`): a fresh one each round or the open one, as the
-    /// page's switch picks it, and the round starts again without asking.
-    pub(crate) fn fix_agent_picked(
-        &mut self,
-        project: &str,
-        slug: &str,
-        fresh: bool,
-        again: FixStart,
-    ) {
-        let picked = crate::flow::Act::FreshFixes {
-            fresh,
-            picked: true,
-        };
-        self.flow_do(project, slug, picked);
-        self.start_fixes(project, slug, again);
-    }
-
     /// The user picked the agent of the fixes of feature `slug`'s plan
     /// (`ask_fixes_agent`): a fresh one or the one that planned them
     /// (`fresh`), and they go as `go` says without asking again.

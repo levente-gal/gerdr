@@ -45,12 +45,21 @@ pub enum ShipRun {
     /// Stop taking the conflicts on, once asked: the merge is aborted.
     StopResolving,
     /// Send the checks failing on its pull requests to Build: planned
-    /// first (`planning`), or fixed at once.
-    FixCi { planning: bool },
+    /// first (`planning`), or fixed at once. `fresh`: the agent picked for
+    /// it (`Act::FindingsGo`).
+    FixCi {
+        planning: bool,
+        #[serde(default)]
+        fresh: Option<bool>,
+    },
     /// Run `repo`'s failed GitHub Actions runs again.
     RerunCi { repo: String },
     /// Have an agent fix why shipping stopped, planned first or not.
-    FixProblem { planning: bool },
+    FixProblem {
+        planning: bool,
+        #[serde(default)]
+        fresh: Option<bool>,
+    },
     /// Bring its worktrees back as they were when they went.
     Restore,
     /// Take repositories `keys` out of it, as `how` says.

@@ -75,6 +75,7 @@ impl crate::flow::engine::Engine {
         project: &str,
         slug: &str,
         unplanned: bool,
+        fresh: Option<bool>,
     ) {
         let Some(feature) = self.feature(project, slug) else {
             return;
@@ -115,6 +116,7 @@ impl crate::flow::engine::Engine {
             plan: unplanned.then_some(plan),
             takes: Takes::Manual,
             again: Some(crate::features::stages::fix::FixStart::ManualTest { unplanned }),
+            picked: fresh,
         };
         self.start_fixes(project, slug, request);
     }

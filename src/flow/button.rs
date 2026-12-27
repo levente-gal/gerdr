@@ -4,7 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::features::stages::{doc_review::DocFile, fix::FixStart};
+use crate::features::stages::doc_review::DocFile;
 
 use super::Act;
 
@@ -22,14 +22,6 @@ pub enum Button {
     Open(Target),
     /// Pause the agents, or resume them.
     PauseAgents,
-    /// Send feature `slug`'s fixes to a fresh Build agent or to the open one
-    /// (`fresh`), and start them again (`again`).
-    FixAgent {
-        project: String,
-        slug: String,
-        fresh: bool,
-        again: FixStart,
-    },
 }
 
 /// What a flow button shows.
@@ -79,7 +71,10 @@ mod tests {
     fn buttons_go_over_the_wire_and_back() {
         let (project, slug) = ("p".to_owned(), "f".to_owned());
         let buttons = [
-            Button::act("p", "f", Act::FindingsGo { unplanned: true }),
+            Button::act("p", "f", Act::FindingsGo {
+                unplanned: true,
+                fresh: Some(false),
+            }),
             Button::Open(Target::Doc {
                 project: project.clone(),
                 slug: slug.clone(),
@@ -87,12 +82,6 @@ mod tests {
             }),
             Button::Open(Target::Feature { project, slug }),
             Button::PauseAgents,
-            Button::FixAgent {
-                project: "p".into(),
-                slug: "f".into(),
-                fresh: true,
-                again: FixStart::Verify { unplanned: false },
-            },
         ];
         for button in buttons {
             let json = serde_json::to_string(&button).unwrap();

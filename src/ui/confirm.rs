@@ -205,14 +205,6 @@ pub enum Then {
     /// Make the fixes of this feature's plan, its comments unsent (see
     /// `Gerdr::make_fixes_now`).
     MakeFixes { project: String, slug: String },
-    /// Send this feature's fixes to a fresh Build agent or to the open one
-    /// (`fresh`), and start them again (see `Gerdr::fix_agent_picked`).
-    FixAgent {
-        project: String,
-        slug: String,
-        fresh: bool,
-        again: crate::features::stages::fix::FixStart,
-    },
     /// Tell the flow an ask of this feature went unanswered: its log line
     /// (`Act::Unanswered`).
     Unanswered {
@@ -320,7 +312,6 @@ impl Then {
                 | Then::InstallSkills(_)
                 | Then::FixHere { .. }
                 | Then::MakeFixes { .. }
-                | Then::FixAgent { .. }
                 | Then::FixesGo { .. }
                 | Then::Unanswered { .. }
                 | Then::AllowChatPlan { .. }

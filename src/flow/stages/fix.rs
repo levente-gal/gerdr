@@ -1552,10 +1552,6 @@ impl crate::flow::engine::Engine {
     /// the open Build agent's context says the other pick may be better
     /// (`fix_round::agent_hint`), ask which one takes it. Whether it asked.
     pub(in crate::flow) fn ask_fix_agent(&mut self, feature: &Feature, again: FixStart) -> bool {
-        let key = (feature.project.clone(), feature.slug.clone());
-        if self.jobs.build.fix_agent_picked.remove(&key) {
-            return false;
-        }
         let context = (self.last_probe(&feature.project, &feature.slug))
             .and_then(|p| p.context_of(feature, Stage::Build));
         let limits = self.view.fixes;
@@ -1589,11 +1585,8 @@ impl crate::flow::engine::Engine {
             ),
         };
         // Go switches the pick; the other button keeps it.
-        let then = |fresh| crate::flow::button::Button::FixAgent {
-            project: feature.project.clone(),
-            slug: feature.slug.clone(),
-            fresh,
-            again: again.clone(),
+        let then = |fresh| {
+            crate::flow::button::Button::act(&feature.project, &feature.slug, again.act(Some(fresh)))
         };
         let (keep, switch) = (then(feature.fresh_fixes), then(!feature.fresh_fixes));
         let ask = crate::flow::engine::AskUser {
@@ -1741,16 +1734,22 @@ impl crate::flow::engine::Engine {
 
     /// Plan fixes for feature `slug`'s failed Verify run.
     pub(in crate::flow) fn plan_verify_fixes(&mut self, project: &str, slug: &str) {
-        self.verify_fixes_go(project, slug, false);
+        self.verify_fixes_go(project, slug, false, None);
     }
 
     /// Make the fixes of feature `slug`'s failed Verify run with no plan:
     /// nothing in them is the user's, so gerdr writes it.
     pub(in crate::flow) fn make_verify_fixes(&mut self, project: &str, slug: &str) {
-        self.verify_fixes_go(project, slug, true);
+        self.verify_fixes_go(project, slug, true, None);
     }
 
-    pub(in crate::flow) fn verify_fixes_go(&mut self, project: &str, slug: &str, unplanned: bool) {
+    pub(in crate::flow) fn verify_fixes_go(
+        &mut self,
+        project: &str,
+        slug: &str,
+        unplanned: bool,
+        fresh: Option<bool>,
+    ) {
         let Some(feature) = self.feature(project, slug) else {
             return;
         };
@@ -1761,7 +1760,7 @@ impl crate::flow::engine::Engine {
             ));
         };
         let again = Some(FixStart::Verify { unplanned });
-        self.verify_fixes_of(project, slug, failures, unplanned, again);
+        self.verify_fixes_of(project, slug, failures, unplanned, (again, fresh));
     }
 
     /// A check of feature `slug`'s Verify run failed for its code while
@@ -1787,7 +1786,7 @@ impl crate::flow::engine::Engine {
         }
         let failures = feature::verify::code_failures(run);
         // Not the user's press: it goes to the agent picked, unasked.
-        self.verify_fixes_of(project, slug, failures, false, None);
+        self.verify_fixes_of(project, slug, failures, false, (None, None));
     }
 
     /// Start the round of `failures` of feature `slug`'s Verify run: planned,
@@ -1798,7 +1797,7 @@ impl crate::flow::engine::Engine {
         slug: &str,
         failures: Vec<String>,
         unplanned: bool,
-        again: Option<FixStart>,
+        (again, picked): (Option<FixStart>, Option<bool>),
     ) {
         let Some(feature) = self.feature(project, slug) else {
             return;
@@ -1823,6 +1822,7 @@ impl crate::flow::engine::Engine {
             plan,
             takes: Takes::Failures(failures),
             again,
+            picked,
         };
         self.start_fixes(project, slug, request);
     }

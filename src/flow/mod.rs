@@ -2386,10 +2386,7 @@ mod tests {
             panic!("new feature refused");
         };
         // A change is saved, and told back with the record as saved.
-        let act = Act::FreshFixes {
-            fresh: true,
-            picked: false,
-        };
+        let act = Act::FreshFixes { fresh: true };
         let Reply::Done { changed, said, .. } = daemon.command("p", "a", act, ClientKind::Desktop)
         else {
             panic!();
@@ -2421,12 +2418,7 @@ mod tests {
             body: "b".into(),
             other: None,
             go: "Fresh agent".into(),
-            then: button::Button::FixAgent {
-                project: "p".into(),
-                slug: "a".into(),
-                fresh: true,
-                again: FixStart::Verify { unplanned: false },
-            },
+            then: button::Button::act("p", "a", FixStart::Verify { unplanned: false }.act(Some(true))),
             fallback: Some(engine::Fallback {
                 secs: 120,
                 other: true,
@@ -2438,7 +2430,7 @@ mod tests {
             engine::Effect::DropToasts(button::Button::act(
                 "p",
                 "a",
-                Act::FindingsGo { unplanned: false },
+                FixStart::Findings { unplanned: false }.act(None),
             )),
             engine::Effect::Focus(crate::agents::AgentKey::Herdr("p1".into())),
         ];
@@ -2454,10 +2446,7 @@ mod tests {
             matches!(&said[..], [engine::Effect::Ask(a), engine::Effect::DropToasts(_), engine::Effect::Focus(_)] if a.go == "Fresh agent" && a.fallback.as_ref().is_some_and(|f| f.other && f.said.as_deref() == Some("No answer")))
         );
         // No such feature: refused.
-        let act = Act::FreshFixes {
-            fresh: true,
-            picked: false,
-        };
+        let act = Act::FreshFixes { fresh: true };
         assert!(matches!(
             daemon.command("p", "nope", act, ClientKind::Desktop),
             Reply::Refused { .. }
@@ -3257,10 +3246,7 @@ mod tests {
             level: crate::ui::toast::Level::Success,
             button: None,
         };
-        let act = || Act::FreshFixes {
-            fresh: true,
-            picked: false,
-        };
+        let act = || Act::FreshFixes { fresh: true };
         // As a command's act said them: the pane is the daemon's to close.
         daemon.engine.out = vec![engine::Effect::ClosePane("p9".into()), say.clone()];
         let Reply::Done { said, .. } = daemon.command("p", "a", act(), ClientKind::Web) else {

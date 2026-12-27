@@ -49,7 +49,7 @@ impl crate::flow::engine::Engine {
     /// fixes are planned first, as on its page.
     pub(in crate::flow) fn offer_fixes(&mut self, project: &str, slug: &str, text: String) {
         let (project, slug) = (project.to_owned(), slug.to_owned());
-        let act = crate::flow::Act::FindingsGo { unplanned: false };
+        let act = FixStart::Findings { unplanned: false }.act(None);
         let button = (
             "Plan fixes".to_owned(),
             crate::flow::button::Button::act(&project, &slug, act),
@@ -418,7 +418,13 @@ impl crate::flow::engine::Engine {
 }
 
 impl crate::flow::engine::Engine {
-    pub(in crate::flow) fn findings_go(&mut self, project: &str, slug: &str, unplanned: bool) {
+    pub(in crate::flow) fn findings_go(
+        &mut self,
+        project: &str,
+        slug: &str,
+        unplanned: bool,
+        fresh: Option<bool>,
+    ) {
         self.drop_fix_toasts(project, slug);
         let Some(f) = self.feature(project, slug) else {
             return;
@@ -476,6 +482,7 @@ impl crate::flow::engine::Engine {
                 comments: comments > 0,
             },
             again: Some(FixStart::Findings { unplanned }),
+            picked: fresh,
         };
         self.start_fixes(project, slug, request);
     }
