@@ -609,6 +609,10 @@ pub fn check_screens() {
                 let (Some(command), Some(on)) = (agent.command(), agent.screen_on()) else {
                     continue;
                 };
+                // Its command starts another agent now, which says its own version.
+                if agent.replaced() {
+                    continue;
+                }
                 let asked = std::process::Command::new(command)
                     .arg("--version")
                     .stdin(std::process::Stdio::null())

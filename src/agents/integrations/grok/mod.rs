@@ -160,7 +160,7 @@ impl Integration for Grok {
 
     /// Its menus' looks (`chat::menu::radio_menu`).
     fn screen_on(&self) -> Option<&'static str> {
-        Some("2.0.13")
+        Some("2.0.25")
     }
 
     fn command(&self) -> Option<&'static str> {

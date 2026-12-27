@@ -135,7 +135,7 @@ impl Integration for Claude {
         ModelSwitch::Typed
     }
 
-    /// `/effort`'s levels, the same for each model (2.1.332, 2.1.337).
+    /// `/effort`'s levels, the same for each model (2.1.332, 2.1.337, 2.1.358).
     fn efforts(&self, _model: Option<&str>) -> Vec<&'static str> {
         vec!["low", "medium", "high", "xhigh", "max"]
     }
