@@ -6,7 +6,7 @@
 //! Pure: the caller hands it what herdr says (`Seen`), the clock and file
 //! stamps, and judges the `Look` it gives back by its work's own rules
 //! (`features::stages::agents::judge` for a stage's file, `fix_round`'s
-//! `compact_next`, `plan_next` and `fixes_next` for a fix round,
+//! `plan_next` and `fixes_next` for a fix round,
 //! `features::retro::judge` for a retro). An agent
 //! paused or on a machine out of reach isn't looked at: nothing it shows
 //! says anything then.
@@ -34,8 +34,6 @@ pub enum Work {
     /// Its stage's file, or its conflicts.
     #[default]
     Stage,
-    /// Compacting its chat before a fix round.
-    Compact,
     /// Writing a fix round's plan.
     PlanFixes,
     /// Making a fix round's fixes.
@@ -51,8 +49,6 @@ impl Work {
     /// anything: it was too quick to see, or it never took the line.
     pub const fn starts(self) -> Duration {
         match self {
-            // A chat too short to compact stays idle: the round mustn't hang.
-            Self::Compact => Duration::from_secs(15),
             // A plan written needn't wait for a status that was missed.
             Self::PlanFixes => Duration::from_secs(15),
             Self::Fixes => Duration::from_secs(30),
@@ -73,7 +69,7 @@ impl Work {
             Self::Stage | Self::Retro => Duration::from_secs(600),
             Self::Fixes => Duration::from_secs(180),
             // Judged by their file or their start: not asked.
-            Self::Compact | Self::PlanFixes | Self::Tab => REST,
+            Self::PlanFixes | Self::Tab => REST,
         }
     }
 }
@@ -372,13 +368,7 @@ mod tests {
 
     #[test]
     fn every_work_has_its_times() {
-        for work in [
-            Work::Stage,
-            Work::Compact,
-            Work::PlanFixes,
-            Work::Fixes,
-            Work::Retro,
-        ] {
+        for work in [Work::Stage, Work::PlanFixes, Work::Fixes, Work::Retro] {
             assert!(work.starts() > Duration::ZERO, "{work:?}");
             assert!(work.quiet() >= work.starts().min(REST), "{work:?}");
         }

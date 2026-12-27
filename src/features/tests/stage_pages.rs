@@ -2183,7 +2183,6 @@ fn the_feature_keys_old_record_has_no_picks_and_a_pick_round_trips() {
 fn asked_items_are_in_the_fix_plan_until_the_fixes_go() {
     let mut round = manual_round(1, None, None);
     for (phase, word) in [
-        (FixPhase::Compacting, "in fix plan"),
         (FixPhase::Planning, "in fix plan"),
         (FixPhase::Ready, "in fix plan"),
         (FixPhase::Fixing, "being fixed"),

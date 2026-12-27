@@ -13,7 +13,7 @@ use crate::{
         Feature, Stage, Status,
         agents::StageRun,
         artifacts,
-        fix_round::{self, Compact, FixPhase, FixRound, Plan},
+        fix_round::{self, FixPhase, FixRound, Plan},
         watch::{AgentWatch, Look, Presence, STABLE, Seen, Work},
     },
     features::retro::{self, RetroAgent},
@@ -85,13 +85,6 @@ pub(crate) enum Watches {
 /// What a watch calls for, in the order it is to be done.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Call {
-    /// What feature `slug`'s round's agent told to compact came to; `to_fix`:
-    /// it makes the fixes next, with no plan.
-    Compact {
-        slug: String,
-        next: Compact,
-        to_fix: bool,
-    },
     /// What feature `slug`'s round's agent writing its plan came to: the
     /// plan written at `at`, refused when it was at `refused`.
     FixPlan {
@@ -382,16 +375,6 @@ impl Watching {
                     let data = (sight.data)(&f.slug);
                     let fixes = self.look_fixes(key, round, &data, seen, pane, now);
                     calls.push(Call::Fixes { slug, fixes });
-                }
-                // Only a round saved before each round got a fresh agent is
-                // told to compact: it goes on from there.
-                FixPhase::Compacting | FixPhase::CompactingToFix => {
-                    let watch = self.fix_watch(key, Work::Compact, now);
-                    calls.push(Call::Compact {
-                        slug,
-                        next: fix_round::compact_next(watch.agent.look(seen, now)),
-                        to_fix: round.phase == FixPhase::CompactingToFix,
-                    });
                 }
                 FixPhase::Planning => {
                     let at = stamp(&fix_round::path(&(sight.data)(&f.slug)));

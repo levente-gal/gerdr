@@ -9,9 +9,9 @@ Three watches followed a stage agent's pane: the stage watch (`Watch`, in `featu
 One agent watch, `feature::watch`, keeps what herdr showed of an agent over time.
 
 - It is pure. The caller hands it what herdr says now (`Seen`: status and whether the pane is there) and the clock, and gets back a `Look`. File stamps stay with the caller.
-- The watch is told the work it was given (`Work`: a stage's file, compact, plan the fixes, make them). New work starts it over.
+- The watch is told the work it was given (`Work`: a stage's file, plan the fixes, make them). New work starts it over.
 - One rule set holds for every work. Working and blocked both count as at work. A pane counts as gone only after `STABLE` (10 s). `REST` is defined once. Each work's start and quiet times sit in one table (`Work::starts`, `Work::quiet`).
-- Each work judges the `Look` by its own rules: `judge` for a stage's file, and `compact_next`, `plan_next` and `fixes_next` for a fix round. Their verdicts stay their own.
+- Each work judges the `Look` by its own rules: `judge` for a stage's file, and `plan_next` and `fixes_next` for a fix round. Their verdicts stay their own.
 - A feature's Build agent has one `Watch`, keyed by feature and `Stage::Build`. While a fix round is open, only the round's work is judged. Its end drops the watch, so the stage watch starts fresh.
 - An agent that is paused, or on a machine out of reach, isn't looked at, and every work waits.
 - A watch of a closed feature, or of conflicts no longer taken on, is dropped.

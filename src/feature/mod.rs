@@ -1595,15 +1595,14 @@ impl Feature {
 
     /// Its code reads `heads` (by `Repo::key`) at unix seconds `at`: the
     /// rounds' diffs take where they start, for one whose fixes went with no
-    /// reading at hand (before any commit of theirs: the agent compacts
-    /// first), and where they end, for those over since. Whether any changed.
+    /// reading at hand (before any commit of theirs), and where they end, for those over since. Whether any changed.
     pub fn rounds_read(&mut self, heads: &BTreeMap<String, String>, at: u64) -> bool {
         let mut changed = false;
         if let Some(round) = self.fix_round.as_mut()
             && round.trail.from.is_empty()
             && !heads.is_empty()
             && round.trail.went.is_some_and(|went| at >= went)
-            && (round.phase == fix_round::FixPhase::CompactingToFix || round.done == 0)
+            && round.done == 0
         {
             round.trail.from = heads.clone();
             changed = true;
@@ -2286,7 +2285,7 @@ pub(crate) mod tests {
             what: "1 failure".into(),
             input: "/i".into(),
             stage: Stage::ManualTest,
-            phase: fix_round::FixPhase::CompactingToFix,
+            phase: fix_round::FixPhase::Fixing,
             sent_back: 0,
             asked: 0,
             ready: None,

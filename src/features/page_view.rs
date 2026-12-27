@@ -773,10 +773,8 @@ fn note_made(c: &Comment, made: &[String]) -> bool {
 /// The fix plan of `feature`'s latest Code review round, as `probe` last read
 /// it, once written: while the agent writes it again, what is there is old.
 fn comment_plan(feature: &Feature, probe: Option<&Probe>) -> Option<PageSection> {
-    let writing = (feature.fix_round.as_ref()).is_some_and(|round| {
-        round.stage == Stage::CodeReview
-            && matches!(round.phase, FixPhase::Compacting | FixPhase::Planning)
-    });
+    let writing = (feature.fix_round.as_ref())
+        .is_some_and(|round| round.stage == Stage::CodeReview && round.phase == FixPhase::Planning);
     let blocks = probe?.docs.comment_plan.as_ref().filter(|_| !writing)?;
     Some(PageSection::Doc {
         name: feature::fix_round::FILE.to_owned(),

@@ -1566,9 +1566,6 @@ impl crate::flow::engine::Engine {
         self.watching = watching;
         for call in calls {
             match call {
-                Call::Compact { slug, next, to_fix } => {
-                    self.compact_seen(project, &slug, next, to_fix);
-                }
                 Call::FixPlan {
                     slug,
                     next,

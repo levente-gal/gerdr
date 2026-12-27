@@ -694,9 +694,8 @@ pub fn fix_plan_state(feature: Option<&Feature>, now: u64) -> String {
         FixPhase::Fixing if round.stalled.is_some() => STOPPED,
         FixPhase::Planning if round.stalled.is_some() => "fix plan stalled",
         FixPhase::Ready => "ready for review",
-        FixPhase::CompactingToFix => "agent compacting its chat before the fixes",
         FixPhase::Fixing => "agent making the fixes",
-        FixPhase::Compacting | FixPhase::Planning => "agent still working",
+        FixPhase::Planning => "agent still working",
     };
     let mut said = vec![label(round), state.to_owned()];
     match round.sent_back {
@@ -734,10 +733,8 @@ fn fix_plan_locked(feature: Option<&Feature>) -> Option<&'static str> {
         {
             None
         }
-        Some(FixPhase::Compacting | FixPhase::Planning) => {
-            Some("The agent is still writing the file")
-        }
-        Some(FixPhase::CompactingToFix | FixPhase::Fixing) => Some(FIXING_THEM),
+        Some(FixPhase::Planning) => Some("The agent is still writing the file"),
+        Some(FixPhase::Fixing) => Some(FIXING_THEM),
         None if feature.last_fix_round.is_some() => Some(FIXES_MADE),
         None => Some("No fix plan is open"),
     }

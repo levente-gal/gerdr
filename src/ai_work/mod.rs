@@ -344,7 +344,8 @@ pub enum SendKind {
     PlanReviewBack,
     /// Its file isn't there, or lacks something.
     Nudge,
-    /// Compact the chat before a fix round.
+    /// Compact the chat before a fix round: only AI work kept from before
+    /// says it.
     Compact,
     /// Plan the fixes.
     FixPlan,

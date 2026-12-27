@@ -313,7 +313,6 @@ fn a_plan_being_written_again_isnt_shown_as_if_it_were_the_one() {
             .any(|s| matches!(s, PageSection::Doc { .. }))
     };
     assert!(!has_doc(&comment_round(f.clone(), FixPhase::Planning)));
-    assert!(!has_doc(&comment_round(f.clone(), FixPhase::Compacting)));
     assert!(has_doc(&comment_round(f.clone(), FixPhase::Ready)));
     assert!(has_doc(&comment_round(f, FixPhase::Fixing)));
 }
@@ -1357,15 +1356,6 @@ fn a_fix_plan_stays_on_the_page_once_its_fixes_went() {
             (said, labels)
         })
     };
-    // About to make them: the plan can be read, not dropped any more.
-    let compacting = in_round(f.clone(), Stage::Verify, FixPhase::CompactingToFix);
-    assert_eq!(
-        held(&compacting, Stage::Verify),
-        Some((
-            "Verify failures \u{b7} making fixes".to_owned(),
-            vec![OPEN_PLAN.to_owned()]
-        ))
-    );
     // Making them: the plan can be read.
     let fixing = in_round(f.clone(), Stage::Verify, FixPhase::Fixing);
     assert_eq!(

@@ -7,7 +7,7 @@ use crate::{
     feature::{
         self, Feature, Stage, Status,
         fix_round::{
-            self, AgentHint, Compact, FixPhase, FixRound, Fixes, GiveBack, GroupAsk,
+            self, AgentHint, FixPhase, FixRound, Fixes, GiveBack, GroupAsk,
             GroupTokens, Plan,
         },
         store,
@@ -222,21 +222,6 @@ impl crate::flow::engine::Engine {
 }
 
 impl crate::flow::engine::Engine {
-    /// Fixes that couldn't go after the compact: the plan waits again.
-    fn fix_plan_waits_again(&mut self, project: &str, slug: &str) {
-        let now = feature::now();
-        let Some(f) = self.feature_mut(project, slug) else {
-            return;
-        };
-        if let Some(round) = f.fix_round.as_mut() {
-            round.phase = FixPhase::Ready;
-            round.ready = Some(now);
-        }
-        f.log(now, "Fixes not sent: the fix plan waits again");
-        self.save_feature(project, slug);
-        self.forget_fix_watch(project, slug);
-    }
-
     /// The agent won't get on with the round's fixes, as `why` says: the
     /// user is told, once, and can send it again or drop the plan.
     fn fixes_stopped(&mut self, feature: &Feature, why: String) {
@@ -1527,27 +1512,6 @@ impl crate::flow::engine::Engine {
                 "\u{201c}{title}\u{201d} left {stage}, so its fix plan was dropped"
             ));
             self.end_fix_round(project, slug, true);
-        }
-    }
-
-    /// What the agent told to compact before feature `slug`'s round came to
-    /// (`next`); `to_fix`: it makes the fixes next, with no plan.
-    pub(in crate::flow) fn compact_seen(
-        &mut self,
-        project: &str,
-        slug: &str,
-        next: Compact,
-        to_fix: bool,
-    ) {
-        match next {
-            Compact::Wait | Compact::Worked => {}
-            Compact::Go if !to_fix => self.ask_fix_plan(project, slug),
-            Compact::Go => {
-                if !self.send_fixes(project, slug, "Chat compacted", false) {
-                    // It said why: they can go again from the plan.
-                    self.fix_plan_waits_again(project, slug);
-                }
-            }
         }
     }
 

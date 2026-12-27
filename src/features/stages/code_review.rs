@@ -657,12 +657,7 @@ impl FeatureOf {
         }
         parts.push(format!("{} to decide", self.count(FindingState::Open)));
         let made = self.findings.iter().filter(|f| f.fix_made()).count();
-        let planning = (self.round.as_ref()).is_some_and(|(phase, _)| {
-            matches!(
-                phase,
-                FixPhase::Compacting | FixPhase::Planning | FixPhase::Ready
-            )
-        });
+        let planning = (self.round.as_ref()).is_some_and(|(phase, _)| *phase != FixPhase::Fixing);
         match self.count(FindingState::Sent) - made {
             0 => {}
             n => parts.push(format!(
@@ -873,12 +868,8 @@ impl FeatureOf {
                     .and_then(|(_, files)| files.iter().find(|d| d.path == f.file));
                 let mut comment = finding_comment(f, root, file);
                 let mut note = finding_note(f, &comment);
-                let planning = (self.round.as_ref()).is_some_and(|(phase, _)| {
-                    matches!(
-                        phase,
-                        FixPhase::Compacting | FixPhase::Planning | FixPhase::Ready
-                    )
-                });
+                let planning =
+                    (self.round.as_ref()).is_some_and(|(phase, _)| *phase != FixPhase::Fixing);
                 // Decided at AI review alone: past it, each key on one says so
                 // before it asks anything.
                 let settled = (self.closed || self.stage != Some(Stage::AiReview))

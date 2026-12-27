@@ -5,8 +5,7 @@
 //! review's comments, Manual test's failures), the round goes the same way:
 //! a fresh Build agent writes `fix-plan.md` and changes no code, the user
 //! reads it, comments and sends it back as often as it takes, and then that
-//! same agent makes the fixes. No chat grows over the rounds, so none is
-//! compacted. A feature has one round open at a time.
+//! same agent makes the fixes. A feature has one round open at a time.
 //!
 //! Make fixes skips the planning, beside Plan fixes wherever it is: gerdr
 //! writes the plan from what was sent (AI review's findings, Code review's
@@ -79,18 +78,14 @@ const ROUND: &str = "Fix round";
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum FixPhase {
-    /// The agent compacts its chat: only on a round saved before each round
-    /// got a fresh agent.
-    #[default]
-    Compacting,
     /// The agent writes the plan.
+    #[default]
+    #[serde(alias = "compacting")]
     Planning,
     /// The plan waits for the user.
     Ready,
-    /// The user said to make the fixes: the agent compacts its chat first.
-    /// Only on a round saved before each round got a fresh agent.
-    CompactingToFix,
     /// The agent makes the fixes.
+    #[serde(alias = "compacting-to-fix")]
     Fixing,
 }
 
@@ -416,13 +411,7 @@ pub fn span(round: &FixRound) -> Vec<(String, String, Option<String>)> {
 /// make for what `stage` asked: what went to it waits on the plan, not on
 /// the agent's fixes ("in fix plan", not "being fixed").
 pub fn planning(round: Option<&FixRound>, stage: Stage) -> bool {
-    round.is_some_and(|r| {
-        r.stage == stage
-            && matches!(
-                r.phase,
-                FixPhase::Compacting | FixPhase::Planning | FixPhase::Ready
-            )
-    })
+    round.is_some_and(|r| r.stage == stage && r.before_fixing())
 }
 
 impl FixRound {
@@ -454,10 +443,6 @@ impl FixRound {
     pub fn line(&self) -> String {
         let total = self.items.len();
         match (self.phase, self.stalled.is_some()) {
-            // Its chat compacted first is the agent's housekeeping: the
-            // activity says it, the stage's status says what it is for.
-            (FixPhase::Compacting, _) => "planning fixes".into(),
-            (FixPhase::CompactingToFix, _) => "making fixes".into(),
             (FixPhase::Planning, true) => "fix plan stalled".into(),
             (FixPhase::Planning, false) => "planning fixes".into(),
             (FixPhase::Ready, _) => "fix plan ready".into(),
@@ -488,7 +473,7 @@ impl FixRound {
     /// Whether it still waits for the agent's plan or the user's word: the
     /// code isn't being changed for it yet.
     pub fn before_fixing(&self) -> bool {
-        !matches!(self.phase, FixPhase::CompactingToFix | FixPhase::Fixing)
+        self.phase != FixPhase::Fixing
     }
 
     /// Whether its agent stopped with fixes left: the user's turn.
@@ -500,8 +485,8 @@ impl FixRound {
     /// the plan is being written, as an older reading no longer holds then.
     pub fn planned(&self) -> &[String] {
         match self.phase {
-            FixPhase::Compacting | FixPhase::Planning => &[],
-            FixPhase::Ready | FixPhase::CompactingToFix | FixPhase::Fixing => &self.items,
+            FixPhase::Planning => &[],
+            FixPhase::Ready | FixPhase::Fixing => &self.items,
         }
     }
 
@@ -518,7 +503,7 @@ impl FixRound {
     /// Whether an agent wrote it a plan by now: none while it plans, nor on
     /// a round gerdr listed the fixes of.
     pub fn has_plan(&self) -> bool {
-        !self.trail.unplanned && !matches!(self.phase, FixPhase::Compacting | FixPhase::Planning)
+        !self.trail.unplanned && self.phase != FixPhase::Planning
     }
 
     /// What dropping it is called: its plan once there is one, else the
@@ -1267,27 +1252,6 @@ pub fn mark_comments_made(fix: &mut CommentFix, round: &FixRound, left: &[String
     changed
 }
 
-/// What a compacting agent comes to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Compact {
-    Wait,
-    /// It works on it.
-    Worked,
-    /// Done, or it never will be: the plan's prompt goes.
-    Go,
-}
-
-/// The next step of an agent told to compact, as its watch sees it.
-pub fn compact_next(look: Look) -> Compact {
-    match look.presence {
-        Presence::Gone => Compact::Go,
-        Presence::Leaving => Compact::Wait,
-        Presence::Here if look.working() => Compact::Worked,
-        _ if look.worked || look.since >= Work::Compact.starts() => Compact::Go,
-        _ => Compact::Wait,
-    }
-}
-
 /// What a planning agent comes to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Plan {
@@ -1816,37 +1780,6 @@ mod tests {
         assert_eq!(round(old).ids(), Vec::<String>::new());
     }
 
-    #[test]
-    fn a_compact_before_the_fixes_is_past_the_users_word() {
-        let round = |phase| FixRound {
-            n: 1,
-            what: "1 finding".into(),
-            input: "/d/a.md".into(),
-            stage: Stage::Verify,
-            phase,
-            sent_back: 0,
-            asked: 1,
-            ready: None,
-            stalled: None,
-            give_back: GiveBack::Nothing,
-            items: Vec::new(),
-            done: 0,
-            groups: Vec::new(),
-            group: 0,
-            asking: None,
-            ended: None,
-            trail: Default::default(),
-        };
-        let compacting = round(FixPhase::CompactingToFix);
-        assert!(!compacting.before_fixing());
-        assert_eq!(compacting.line(), "making fixes");
-        assert!(round(FixPhase::Compacting).before_fixing());
-        // Kept in `feature.json`: a restart goes on from it.
-        let kept = serde_json::to_string(&compacting).unwrap();
-        let back: FixRound = serde_json::from_str(&kept).unwrap();
-        assert_eq!(back.phase, FixPhase::CompactingToFix);
-    }
-
     const SOON: Duration = Duration::from_secs(1);
     const LATE: Duration = Duration::from_secs(60);
 
@@ -1893,12 +1826,6 @@ mod tests {
         let busy = look(seen(true, working, true), LATE, LATE);
         let table = [
             (
-                Work::Compact,
-                compact_next(busy) == Compact::Worked,
-                compact_next(leaving) == Compact::Wait,
-                compact_next(gone) == Compact::Go,
-            ),
-            (
                 Work::PlanFixes,
                 plan_next(busy, true) == Plan::Worked,
                 plan_next(leaving, false) == Plan::Wait,
@@ -1917,37 +1844,6 @@ mod tests {
                 "{work:?}: {at_work} {waits} {goes}"
             );
         }
-    }
-
-    #[test]
-    fn a_compact_goes_on_once_done_or_if_nothing_comes_of_it() {
-        let idle = Some(AgentStatus::Idle);
-        let working = Some(AgentStatus::Working);
-        assert_eq!(
-            compact_next(look(seen(false, idle, true), SOON, SOON)),
-            Compact::Wait
-        );
-        assert_eq!(
-            compact_next(look(seen(false, working, true), SOON, SOON)),
-            Compact::Worked
-        );
-        assert_eq!(
-            compact_next(look(seen(true, working, true), LATE, LATE)),
-            Compact::Worked
-        );
-        assert_eq!(
-            compact_next(look(seen(true, idle, true), SOON, SOON)),
-            Compact::Go
-        );
-        // "Not enough messages to compact": it never works, and goes on.
-        assert_eq!(
-            compact_next(look(seen(false, idle, true), LATE, LATE)),
-            Compact::Go
-        );
-        assert_eq!(
-            compact_next(look(seen(false, None, false), SOON, SOON)),
-            Compact::Go
-        );
     }
 
     #[test]
@@ -2450,7 +2346,7 @@ mod tests {
             r#"{"n":2,"what":"2 findings","input":"/d/a.md","stage":"verify"}"#,
         )
         .unwrap();
-        assert_eq!(round.phase, FixPhase::Compacting);
+        assert_eq!(round.phase, FixPhase::Planning);
         assert_eq!(round.give_back, GiveBack::Nothing);
         assert_eq!(round.line(), "planning fixes");
     }
