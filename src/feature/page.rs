@@ -70,8 +70,10 @@ pub struct Docs {
     /// The comments the user left in the feature's diff: they go to Build
     /// with AI review's fixes, or wait for Code review. After them, flagged
     /// sent, those the latest of Code review's fix rounds took (`round_notes`).
+    #[serde(with = "notes_wire")]
     pub notes: Vec<crate::git::repos::review::Comment>,
     /// The comments Code review's earlier fix rounds took, by round.
+    #[serde(deserialize_with = "notes_wire::old")]
     pub old_notes: BTreeMap<u32, Vec<crate::git::repos::review::Comment>>,
     /// The fix plan of the latest of Code review's fix rounds, as its page
     /// shows it.
@@ -152,7 +154,15 @@ fn sent_notes(data: &Path, n: u32) -> Vec<crate::git::repos::review::Comment> {
             return Vec::new();
         }
     };
-    (kept.without_findings().comments.into_iter().enumerate())
+    as_sent(kept.without_findings().comments)
+}
+
+/// `comments`, all those one fix round took in the order they went, flagged
+/// sent.
+fn as_sent(
+    comments: Vec<crate::git::repos::review::Comment>,
+) -> Vec<crate::git::repos::review::Comment> {
+    (comments.into_iter().enumerate())
         .map(|(at, mut comment)| {
             comment.flag = Some(crate::git::repos::review::Flag {
                 id: crate::git::repos::review::comment_id(at),
@@ -164,6 +174,39 @@ fn sent_notes(data: &Path, n: u32) -> Vec<crate::git::repos::review::Comment> {
             comment
         })
         .collect()
+}
+
+/// `Docs`' comments between the flow daemon and its clients. `Comment::flag` is
+/// never written with a comment, as saved ones must not have it, so those that
+/// went travel apart and are flagged again on arrival.
+mod notes_wire {
+    use std::collections::BTreeMap;
+
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    use super::as_sent;
+    use crate::git::repos::review::Comment;
+
+    pub fn serialize<S: Serializer>(notes: &[Comment], to: S) -> Result<S::Ok, S::Error> {
+        let (own, sent): (Vec<_>, Vec<_>) = notes.iter().partition(|c| c.flag.is_none());
+        (own, sent).serialize(to)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<Comment>, D::Error> {
+        let (mut notes, sent) = <(Vec<Comment>, Vec<Comment>)>::deserialize(from)?;
+        notes.extend(as_sent(sent));
+        Ok(notes)
+    }
+
+    /// `Docs::old_notes`: all of them went.
+    pub fn old<'de, D: Deserializer<'de>>(
+        from: D,
+    ) -> Result<BTreeMap<u32, Vec<Comment>>, D::Error> {
+        let old = BTreeMap::<u32, Vec<Comment>>::deserialize(from)?;
+        Ok((old.into_iter())
+            .map(|(n, sent)| (n, as_sent(sent)))
+            .collect())
+    }
 }
 
 /// What a stage's page shows of a file too big to read through there.
@@ -579,6 +622,24 @@ mod comment_fix_tests {
             ..Review::default()
         };
         assert_eq!(review.without_findings().comments.len(), 1);
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn a_client_gets_the_comments_that_went_still_marked_sent() {
+        let data = scratch("wire");
+        keep(&data, 1, &["Old one", "Old two"]);
+        keep(&data, 2, &["New one", "New two"]);
+        let docs = Docs {
+            notes: vec![Comment {
+                text: "Not sent".into(),
+                ..Comment::default()
+            }],
+            ..Docs::default()
+        }
+        .with_comment_fixes(&data, &feature_with(&[1, 2], 2));
+        let sent = serde_json::to_string(&docs).unwrap();
+        assert_eq!(serde_json::from_str::<Docs>(&sent).unwrap(), docs);
         let _ = std::fs::remove_dir_all(&data);
     }
 
