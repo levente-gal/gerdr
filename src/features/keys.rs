@@ -1362,7 +1362,7 @@ pub(super) fn chain<'a>() -> &'a [Link<'a>] {
                     |t| {
                         let on = t.focus == TabArea::Stages || (t.findings() && t.criteria > 0);
                         let asking =
-                            fix_round_on(t.feature, t.stage).is_some_and(|r| r.asking.is_some());
+                            fix_round_on(t.feature, t.stage).is_some_and(|r| r.asking().is_some());
                         (on && asking)
                             .then_some(TabKey::Out(PanelOutcome::FixGroup { fresh: true }))
                     }
@@ -1373,7 +1373,7 @@ pub(super) fn chain<'a>() -> &'a [Link<'a>] {
                     |t| {
                         let on = t.focus == TabArea::Stages || (t.findings() && t.criteria > 0);
                         let asking =
-                            fix_round_on(t.feature, t.stage).is_some_and(|r| r.asking.is_some());
+                            fix_round_on(t.feature, t.stage).is_some_and(|r| r.asking().is_some());
                         (on && asking)
                             .then_some(TabKey::Out(PanelOutcome::FixGroup { fresh: false }))
                     }
@@ -2272,7 +2272,7 @@ fn page_hints(f: &Footer, choices: AgentChoices) -> Vec<(String, String)> {
             h.extend(f.fold());
             h.extend(f.reopen(None));
             if let Some(round) = fix_round_on(feature, stage) {
-                let make = match (round.phase == FixPhase::Ready, round.fixes_stopped()) {
+                let make = match (round.phase() == FixPhase::Ready, round.fixes_stopped()) {
                     _ if going => String::new(),
                     (true, _) => f.said(&O::MakeFixes),
                     (_, true) => "make fixes again".to_owned(),

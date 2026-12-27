@@ -2241,9 +2241,7 @@ const FOLDED: [&str; 2] = [crate::feature::fix_round::FILE, "evidence.md"];
 
 /// Whether `f`'s fix plan waits for the user: written, not yet made.
 fn fix_plan_waits(f: &Feature) -> bool {
-    f.fix_round.as_ref().is_some_and(|r| {
-        !r.fixes_stopped() && r.phase == crate::feature::fix_round::FixPhase::Ready
-    })
+    (f.fix_round.as_ref()).is_some_and(|r| r.ready_since().is_some())
 }
 
 /// The markdown files in a feature's folder, by name: not the copies kept

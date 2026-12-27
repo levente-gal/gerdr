@@ -367,7 +367,7 @@ pub(super) fn card_status(
         return (Some(Stage::Build), line, back.tone());
     }
     if let Some(round) = round {
-        let tone = match (round.phase, round.stalled.is_some()) {
+        let tone = match (round.phase(), round.stalled().is_some()) {
             _ if round.asks_loud() => chrome::CardTone::Waits,
             (FixPhase::Ready, _) => chrome::CardTone::Waits,
             (_, true) => chrome::CardTone::Failed,
@@ -454,7 +454,7 @@ pub(super) fn stage_failed(feature: &Feature, stage: Stage, probe: Option<&Probe
     }
     let run = feature.runs.get(&stage);
     let stalled =
-        (feature.fix_round.as_ref()).is_some_and(|r| r.stage == stage && r.stalled.is_some());
+        (feature.fix_round.as_ref()).is_some_and(|r| r.stage == stage && r.stalled().is_some());
     stalled
         || match stage {
             Stage::Build => {

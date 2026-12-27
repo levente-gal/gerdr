@@ -71,8 +71,9 @@ use serde::{Deserialize, Serialize};
 
 /// The record's format; bumped when a field changes meaning. 3: its history
 /// and its AI review's earlier rounds are kept in files of their own beside
-/// it (see `store`). 5: a finished pull request's review has Ship marked.
-pub const VERSION: u32 = 6;
+/// it (see `store`). 5: a finished pull request's review has Ship marked. 7:
+/// a fix round keeps one state.
+pub const VERSION: u32 = 7;
 
 /// The stages, in order. Every one has to be done; only Plan review can be
 /// done by skipping it.
@@ -1155,7 +1156,8 @@ impl Feature {
     /// Nothing changes for 3: saving it moves its history out (see `store`).
     /// From 4 a run keeps its phase, worked out once from its old flags.
     /// From 5 a pull request's review finished at Ship has Ship marked, so
-    /// it can be reopened.
+    /// it can be reopened. From 7 a fix round keeps one state, worked out once
+    /// from its old fields.
     pub fn migrate(&mut self, now: u64) -> bool {
         if self.version >= VERSION {
             return false;
@@ -1213,6 +1215,14 @@ impl Feature {
             };
             self.marks.insert(Stage::Verify, mark);
             self.log(now, "Verify marked done: a pull request's CI verifies it");
+        }
+        if self.version < 7 {
+            let rounds = (self.fix_round.iter_mut())
+                .chain(self.last_fix_round.iter_mut())
+                .chain(self.past_rounds.iter_mut());
+            for round in rounds {
+                round.migrate();
+            }
         }
         self.version = VERSION;
         true
@@ -1478,47 +1488,37 @@ impl Feature {
         true
     }
 
-    /// Open its last fix round again, unless one is open: on the stage it is
-    /// at now if that comes after the one that asked. A later one keeps the
-    /// round, as its page shows a round being fixed from an earlier stage, and
-    /// the round's card stays on the page of the stage that asked.
-    pub fn reopen_fix_round(&mut self) {
-        if self.fix_round.is_some() {
-            return;
-        }
+    /// The fixes of its open round, or of its last one with none open, went
+    /// to its Build agent at `now`, the code as last read (`heads`, by
+    /// `Repo::key`) if known. `anew`: a last round's are all to be made
+    /// again. Whether they could go.
+    ///
+    /// A last round opens again on the stage the feature is at now if that
+    /// comes after the one that asked. A later one keeps the round, as its
+    /// page shows a round being fixed from an earlier stage, and the round's
+    /// card stays on the page of the stage that asked.
+    pub fn fixes_sent(
+        &mut self,
+        now: u64,
+        heads: Option<&BTreeMap<String, String>>,
+        sent: fix_round::FixesSent,
+        anew: bool,
+    ) -> bool {
         let current = self.current();
-        self.fix_round = self.last_fix_round.take().map(|mut round| {
-            round.stage = current.map_or(round.stage, |at| at.max(round.stage));
-            // Open again, it isn't over, and its diff goes on.
-            round.ended = None;
-            round.trail.to.clear();
-            round
-        });
-        if current == Some(Stage::ManualTest) {
-            self.carry = self.fix_round.as_ref().map(|r| r.n).or(self.carry);
-        }
-    }
-
-    /// The open round's fixes go to the Build agent at `now`, the code as
-    /// last read (`heads`, by `Repo::key`) if known: its trail keeps when the
-    /// first went and where the code stood then, and the agent they go to.
-    pub fn fixes_going(&mut self, now: u64, heads: Option<&BTreeMap<String, String>>) {
         let run = self.runs.get(&Stage::Build);
-        let agent = run.map(|r| r.agent.clone()).unwrap_or_default();
-        let model = run.and_then(|r| r.model.clone()).unwrap_or_default();
-        let Some(round) = self.fix_round.as_mut() else {
-            return;
+        if let Some(round) = self.fix_round.as_mut() {
+            return round.fixes_sent(now, run, heads, sent);
+        }
+        let Some(mut round) = self.last_fix_round.take() else {
+            return false;
         };
-        let trail = &mut round.trail;
-        trail.went.get_or_insert(now);
-        if !agent.is_empty() {
-            (trail.agent, trail.model) = (agent, model);
+        round.stage = current.map_or(round.stage, |at| at.max(round.stage));
+        round.fixes_sent_again(now, run, heads, sent, anew);
+        if current == Some(Stage::ManualTest) {
+            self.carry = Some(round.n);
         }
-        if trail.from.is_empty()
-            && let Some(heads) = heads
-        {
-            trail.from = heads.clone();
-        }
+        self.fix_round = Some(round);
+        true
     }
 
     /// Its open agents' contexts are `contexts` (by stage, with the run each
@@ -2226,27 +2226,14 @@ pub(crate) mod tests {
         g.contexts_read(&read(1, 60_000), &ms(2));
         assert!(g.milestone_tokens.iter().all(|m| m.used.is_none()));
         // A fix round made by run 2 keeps its context, the newest of them.
-        let round = |n| fix_round::FixRound {
-            n,
-            what: String::new(),
-            input: "/i".into(),
-            stage: Stage::AiReview,
-            phase: fix_round::FixPhase::Fixing,
-            sent_back: 0,
-            asked: 0,
-            ready: None,
-            stalled: None,
-            give_back: fix_round::GiveBack::Nothing,
-            items: Vec::new(),
-            done: 0,
-            groups: Vec::new(),
-            group: 0,
-            asking: None,
-            ended: None,
-            trail: fix_round::Trail {
+        let round = |n| {
+            let mut r = fix_round::FixRound::new(n, "", "/i".into(), Stage::AiReview, 0)
+                .at(fix_round::FixPhase::Fixing);
+            r.trail = fix_round::Trail {
                 build_run: Some(2),
                 ..Default::default()
-            },
+            };
+            r
         };
         f.past_rounds.push(round(1));
         f.fix_round = Some(round(2));
@@ -2280,39 +2267,26 @@ pub(crate) mod tests {
     #[test]
     fn fix_rounds_keep_where_the_code_stood_when_their_fixes_went_and_ended() {
         let mut f = feature("x", 0);
-        f.fix_round = Some(fix_round::FixRound {
-            n: 1,
-            what: "1 failure".into(),
-            input: "/i".into(),
-            stage: Stage::ManualTest,
-            phase: fix_round::FixPhase::Fixing,
-            sent_back: 0,
-            asked: 0,
-            ready: None,
-            stalled: None,
-            give_back: fix_round::GiveBack::Nothing,
-            items: Vec::new(),
-            done: 0,
-            groups: Vec::new(),
-            group: 0,
-            asking: None,
-            ended: None,
-            trail: Default::default(),
-        });
+        f.fix_round = Some(
+            fix_round::FixRound::new(1, "1 failure", "/i".into(), Stage::ManualTest, 0)
+                .at(fix_round::FixPhase::Ready),
+        );
         f.fix_asked.insert(1, Stage::ManualTest);
         let heads = |h: &str| BTreeMap::from([("api".to_owned(), h.to_owned())]);
         // No reading at hand: the next one gives where they start.
-        f.fixes_going(100, None);
+        let sent = fix_round::FixesSent::default;
+        assert!(f.fixes_sent(100, None, sent(), false));
         assert!(f.fix_round.as_ref().unwrap().trail.from.is_empty());
         assert!(!f.rounds_read(&heads("a0"), 99));
         assert!(f.rounds_read(&heads("a1"), 101));
         // Sent again, it keeps where it started.
-        f.fixes_going(150, Some(&heads("a9")));
+        f.fix_round.as_mut().unwrap().stop("it stopped".into(), 140);
+        assert!(f.fixes_sent(150, Some(&heads("a9")), sent(), false));
         let trail = &f.fix_round.as_ref().unwrap().trail;
         assert_eq!((trail.went, trail.from.clone()), (Some(100), heads("a1")));
         // Over, the next reading gives where they end.
         let mut round = f.fix_round.take().unwrap();
-        round.ended = Some(200);
+        round.over(200);
         fix_round::keep_past(&mut f.past_rounds, round.clone());
         f.last_fix_round = Some(round);
         assert!(f.rounds_read(&heads("a2"), 201));
@@ -2320,53 +2294,64 @@ pub(crate) mod tests {
         assert_eq!(f.rounds_of(Stage::ManualTest).len(), 1);
         assert!(f.rounds_of(Stage::CodeReview).is_empty());
         // Reopened, it goes on to HEAD again.
-        f.reopen_fix_round();
+        assert!(f.fixes_sent(300, None, sent(), false));
         assert!(f.fix_round.as_ref().unwrap().trail.to.is_empty());
     }
 
     #[test]
-    fn the_last_fix_round_opens_again_on_the_stage_it_is_at() {
-        let round = |stage| fix_round::FixRound {
-            n: 1,
-            what: "1 finding".into(),
-            input: "/d/a.md".into(),
-            stage,
-            phase: fix_round::FixPhase::Fixing,
-            sent_back: 0,
-            asked: 1,
-            ready: None,
-            stalled: None,
-            give_back: Default::default(),
-            items: Vec::new(),
-            done: 0,
-            groups: Vec::new(),
-            group: 0,
-            asking: None,
-            ended: None,
-            trail: Default::default(),
+    fn an_older_record_s_fix_rounds_are_brought_to_their_state() {
+        let round = |n: u32| {
+            serde_json::json!({
+                "n": n, "what": "1 finding", "input": "/i", "stage": "ai-review",
+                "phase": "fixing", "asked": 10, "ready": 20, "stalled": "it stopped",
+            })
         };
+        let mut json = serde_json::to_value(feature("x", 0)).unwrap();
+        json["version"] = 6.into();
+        json["fix_round"] = round(3);
+        json["last_fix_round"] = round(2);
+        json["past_rounds"] = serde_json::json!([round(1)]);
+        let mut f: Feature = serde_json::from_value(json).unwrap();
+        assert!(f.migrate(99) && f.version == VERSION);
+        let rounds = (f.fix_round.iter().chain(&f.last_fix_round)).chain(&f.past_rounds);
+        for round in rounds {
+            assert_eq!((round.stopped_at(), round.written()), (Some(10), Some(20)));
+        }
+        // Saved, it reads back as it is.
+        let kept = serde_json::to_string(&f).unwrap();
+        assert!(!kept.contains("\"stalled\""), "{kept}");
+        let mut back: Feature = serde_json::from_str(&kept).unwrap();
+        assert!(!back.migrate(100));
+        assert_eq!(back, f);
+    }
+
+    #[test]
+    fn the_last_fix_round_opens_again_on_the_stage_it_is_at() {
+        let round = |stage| {
+            fix_round::FixRound::new(1, "1 finding", "/d/a.md".into(), stage, 1)
+                .at(fix_round::FixPhase::Fixing)
+        };
+        let again = |f: &mut Feature| f.fixes_sent(9, None, Default::default(), false);
         let mut f = feature("a", 1);
         let at = f.current().unwrap();
         f.last_fix_round = Some(round(Stage::Discover));
-        f.reopen_fix_round();
+        assert!(again(&mut f));
         assert_eq!(f.fix_round.as_ref().map(|r| r.stage), Some(at));
         assert_eq!(f.last_fix_round, None);
         // A later stage that asked keeps it: its card stays on that page.
         let mut later = feature("a", 1);
         later.last_fix_round = Some(round(Stage::Ship));
-        later.reopen_fix_round();
+        assert!(again(&mut later));
         assert_eq!(later.fix_round.as_ref().map(|r| r.stage), Some(Stage::Ship));
         // Open again, it isn't over.
         let mut over = feature("a", 1);
-        over.last_fix_round = Some(fix_round::FixRound {
-            ended: Some(5),
-            ..round(Stage::Ship)
-        });
-        over.reopen_fix_round();
+        let mut ended = round(Stage::Ship);
+        ended.over(5);
+        over.last_fix_round = Some(ended);
+        assert!(again(&mut over));
         assert_eq!(over.fix_round.as_ref().map(|r| r.ended), Some(None));
-        // One open stays, and nothing is left to open.
-        f.reopen_fix_round();
-        assert!(f.fix_round.is_some());
+        // With none open and none over, there is nothing to send.
+        assert!(!again(&mut feature("a", 1)));
         // Starting over the stage that asked, or one before, forgets it.
         let mut f = feature("b", 1);
         f.tick(1, "gerdr", None);

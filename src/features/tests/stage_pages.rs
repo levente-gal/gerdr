@@ -2187,7 +2187,7 @@ fn asked_items_are_in_the_fix_plan_until_the_fixes_go() {
         (FixPhase::Ready, "in fix plan"),
         (FixPhase::Fixing, "being fixed"),
     ] {
-        round.phase = phase;
+        round = round.at(phase);
         assert_eq!(sent_now(&round), word, "{phase:?}");
     }
 }
@@ -2492,9 +2492,8 @@ fn builds_page_lists_every_round_as_a_card_with_its_ticks() {
     f.verify_fixes = vec![verify_fix(3, 2)];
     let mut two = manual_round(2, None, None);
     two.stage = Stage::CodeReview;
-    two.phase = FixPhase::Planning;
     two.trail = Default::default();
-    f.fix_round = Some(two);
+    f.fix_round = Some(two.at(FixPhase::Planning));
     f.fix_rounds = 3;
     let mut read = probe(None);
     read.docs.fix_rounds = vec![(1, vec![(true, "r1-1".to_owned())])];
@@ -2882,25 +2881,16 @@ fn checks_failing_on_a_pull_request_go_to_build_from_its_card() {
     assert_eq!(keys_what(&f, ctx, &moved, "Ctrl+Enter"), "fix CI");
     // A round open, Ship to do again: Ship waits for it, and no other starts.
     assert!(f.untick(Stage::Ship, 2_000));
-    f.fix_round = Some(crate::feature::fix_round::FixRound {
-        n: 2,
-        what: "CI failures".into(),
-        input: root.join("in.md"),
-        stage: Stage::Ship,
-        phase: crate::feature::fix_round::FixPhase::Planning,
-        sent_back: 0,
-        asked: 0,
-        ready: None,
-        stalled: None,
-        give_back: Default::default(),
-        items: Vec::new(),
-        done: 0,
-        groups: Vec::new(),
-        group: 0,
-        asking: None,
-        ended: None,
-        trail: Default::default(),
-    });
+    f.fix_round = Some(
+        crate::feature::fix_round::FixRound::new(
+            2,
+            "CI failures",
+            root.join("in.md"),
+            Stage::Ship,
+            0,
+        )
+        .at(crate::feature::fix_round::FixPhase::Planning),
+    );
     assert_eq!(
         of(&f, &p, None),
         [("Alt+R", PanelOutcome::RerunShipCi("api".into()))]
@@ -4139,7 +4129,7 @@ fn a_browser_reads_a_sandbox_log_from_its_folder_and_gets_its_pages() {
 fn a_full_agent_s_ask_has_its_keys_on_the_page() {
     let mut f = feature("g", vec![repo("api", true)], Stage::ManualTest as usize);
     let mut round = manual_round(3, None, None);
-    round.asking = Some(crate::feature::fix_round::GroupAsk {
+    round.group_asked(crate::feature::fix_round::GroupAsk {
         group: 1,
         context: crate::ai_work::context::Context {
             used: 140_000,

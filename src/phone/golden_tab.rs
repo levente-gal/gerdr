@@ -199,10 +199,14 @@ fn features() -> (Vec<Feature>, Vec<(&'static str, &'static str, String)>) {
     );
     file("build", "setup.log", "npm install\nok\n");
 
-    let mut verify = in_round(feature("verify", api(), 4), Stage::Verify, FixPhase::Ready);
+    let mut verify = in_round(
+        feature("verify", api(), 4),
+        Stage::Verify,
+        FixPhase::Planning,
+    );
     if let Some(round) = &mut verify.fix_round {
         round.asked = t(1_900);
-        round.ready = Some(t(2_000));
+        round.plan_ready(Vec::new(), t(2_000));
     }
     verify
         .runs

@@ -667,11 +667,7 @@ fn review_waiting(feature: &Feature) -> Option<DocFile> {
         return Some(DocFile::Stage(stage));
     }
     let round = feature.fix_round.as_ref()?;
-    (feature.status == Status::Open
-        && !round.fixes_stopped()
-        && round.phase == FixPhase::Ready
-        && round.ready.is_some())
-    .then_some(DocFile::FixPlan)
+    (feature.status == Status::Open && round.phase() == FixPhase::Ready).then_some(DocFile::FixPlan)
 }
 
 /// The line comments on a file to review, as Send back lists them.
@@ -1171,7 +1167,7 @@ impl crate::flow::view::View {
     fn group_ask(&self, feature: &crate::feature::Feature) -> Option<WebAsk> {
         use crate::features::page_actions::{FRESH_AGENT, KEEP_AGENT};
         let round = feature.fix_round.as_ref()?;
-        let ask = round.asking?;
+        let ask = round.asking()?;
         if feature.writer.is_some() {
             return None;
         }

@@ -33,7 +33,7 @@ impl crate::flow::engine::Engine {
     ) -> Option<String> {
         let plans = stage == Stage::Build
             && (self.feature(project, slug)?.fix_round.as_ref())
-                .is_some_and(|r| r.phase == feature::fix_round::FixPhase::Planning);
+                .is_some_and(|r| r.phase() == feature::fix_round::FixPhase::Planning);
         self.checks_refusal(project, slug).filter(|_| !plans)
     }
 
@@ -869,7 +869,7 @@ impl crate::flow::engine::Engine {
         // A plan asked while the checks ran takes what failed after; one still
         // being written takes it once written (`fix_plan_read`).
         let ready = (snapshot.fix_round.as_ref())
-            .is_some_and(|r| r.phase == feature::fix_round::FixPhase::Ready);
+            .is_some_and(|r| r.phase() == feature::fix_round::FixPhase::Ready);
         if ready && self.send_late_verify_failures(project, slug) {
             return;
         }

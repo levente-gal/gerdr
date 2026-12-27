@@ -1268,7 +1268,7 @@ fn a_fix_round_shows_on_the_page_that_asked_and_takes_enter() {
     assert_eq!(sends, 1);
     // Stopped without a plan: ask again, or drop it.
     let mut stalled = planning.clone();
-    stalled.fix_round.as_mut().unwrap().stalled = Some("it stopped".into());
+    (stalled.fix_round.as_mut().unwrap()).plan_stalled("it stopped".into());
     assert_eq!(
         page_enter(&stalled, Stage::Verify, RowCtx::default()),
         Some(PanelOutcome::AskFixPlan)
@@ -1285,7 +1285,7 @@ fn a_fix_round_shows_on_the_page_that_asked_and_takes_enter() {
     // drop the plan, also on the stage its commits sent the feature to.
     let mut stopped = fixing.clone();
     let round = stopped.fix_round.as_mut().unwrap();
-    round.stalled = Some("it stopped".into());
+    round.stop("it stopped".into(), 1_200);
     let shown = labels_of(&stopped);
     for label in ["Make fixes again", "Drop plan\u{2026}"] {
         assert!(shown.contains(&label.to_owned()), "{label}: {shown:?}");
@@ -1309,7 +1309,7 @@ fn the_last_round_says_which_it_was_what_it_made_and_when() {
     round.what = "review comments".into();
     round.items = vec!["One".into(), "Two".into()];
     round.done = 2;
-    round.ready = Some(1_000);
+    round.trail.written = Some(1_000);
     round.ended = Some(1_900);
     let PageSection::File { name, state, .. } = last_round_card(&round, &[], 2_000) else {
         panic!("a file card");
@@ -1321,7 +1321,7 @@ fn the_last_round_says_which_it_was_what_it_made_and_when() {
     );
     // One kept from before it was timed says what it knows.
     round.ended = None;
-    round.ready = None;
+    round.trail.written = None;
     round.items.clear();
     let PageSection::File { state, .. } = last_round_card(&round, &[], 2_000) else {
         panic!("a file card");

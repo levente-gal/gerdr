@@ -43,7 +43,7 @@ impl Gerdr {
         let Some(f) = self.workspace_feature(w) else {
             return;
         };
-        let Some((round, ask)) = (f.fix_round.as_ref()).and_then(|r| Some((r, r.asking?))) else {
+        let Some((round, ask)) = (f.fix_round.as_ref()).and_then(|r| Some((r, r.asking()?))) else {
             return;
         };
         let key = (w, f.project.clone(), f.slug.clone(), ask.at);
@@ -100,7 +100,7 @@ impl Gerdr {
         }
         let f = self.feature(&project, &slug);
         let ask = f
-            .and_then(|f| f.fix_round.as_ref()?.asking)
+            .and_then(|f| f.fix_round.as_ref()?.asking())
             .filter(|a| a.at == at);
         let fresh = f.is_some_and(|f| f.fresh_fixes);
         match ask {

@@ -534,7 +534,7 @@ pub(super) fn fix_round_card(
     now: u64,
 ) -> PageSection {
     let mut state = fix_round_state(feature, round);
-    if let Some(at) = round.ready.filter(|_| round.phase == FixPhase::Ready) {
+    if let Some(at) = round.ready_since() {
         let written = format!(" \u{b7} written {}", crate::sys::clock::ago(now, at));
         state.text.push_str(&written);
     }
@@ -560,13 +560,13 @@ pub(super) fn fix_round_card(
 fn fix_round_state(feature: &Feature, round: &FixRound) -> CheckLine {
     let waits = (feature.runs.get(&Stage::Build)).is_some_and(|run| run.waits_to_send());
     // One colour per state, as on the rail and the sidebar's card.
-    let tone = match (round.phase, round.stalled.is_some()) {
-        _ if waits || round.asking.is_some() => CheckTone::Blocker,
+    let tone = match (round.phase(), round.stalled().is_some()) {
+        _ if waits || round.asking().is_some() => CheckTone::Blocker,
         (_, true) => CheckTone::Failed,
         (FixPhase::Ready, _) => CheckTone::Blocker,
         _ => CheckTone::Note,
     };
-    let said = match (waits, &round.stalled) {
+    let said = match (waits, round.stalled()) {
         (true, _) => "your turn \u{b7} send the prompt".to_owned(),
         // One word for it everywhere, then why.
         (false, Some(why)) => format!("{} \u{b7} {why}", round.line()),
@@ -584,7 +584,7 @@ pub(super) fn last_round_card(
 ) -> PageSection {
     let mut said = vec![round.what.clone(), round.made()];
     let ago = |at| crate::sys::clock::ago(now, at);
-    said.extend(round.ready.map(|at| format!("written {}", ago(at))));
+    said.extend(round.written().map(|at| format!("written {}", ago(at))));
     said.extend(round.ended.map(|at| format!("finished {}", ago(at))));
     PageSection::File {
         name: format!("Last fix plan: {}", round_label(round)),
@@ -1096,27 +1096,11 @@ pub(super) fn card_rounds(feature: &Feature, stage: Stage, probe: Option<&Probe>
     if let Some(round) = held.filter(|r| !out.iter().any(|o| o.n == r.n)) {
         out.push(round.clone());
     }
-    let stub = |n: u32, what: &str, asked: Stage, dropped: Option<u64>| FixRound {
-        n,
-        what: what.into(),
-        input: PathBuf::new(),
-        stage: feature.fix_asked.get(&n).copied().unwrap_or(asked),
-        phase: FixPhase::Fixing,
-        sent_back: 0,
-        asked: 0,
-        ready: None,
-        stalled: None,
-        give_back: Default::default(),
-        items: Vec::new(),
-        done: 0,
-        groups: Vec::new(),
-        group: 0,
-        asking: None,
-        ended: None,
-        trail: feature::fix_round::Trail {
-            dropped,
-            ..Default::default()
-        },
+    let stub = |n: u32, what: &str, asked: Stage, dropped: Option<u64>| {
+        let stage = feature.fix_asked.get(&n).copied().unwrap_or(asked);
+        let mut round = FixRound::stub(n, what, stage);
+        round.trail.dropped = dropped;
+        round
     };
     let comments = (feature.comment_fixes.iter())
         .map(|fix| (fix.round, "Code review's comments", Stage::CodeReview, None));
@@ -1244,7 +1228,7 @@ pub(crate) fn round_state_words(round: &FixRound, now: u64) -> String {
     match (round.trail.dropped, round.ended) {
         (Some(at), _) => format!("dropped {}", crate::sys::clock::ago(now, at)),
         (None, Some(at)) => format!("{} {}", round.made(), crate::sys::clock::ago(now, at)),
-        (None, None) => round.stalled.clone().unwrap_or_else(|| round.line()),
+        (None, None) => (round.stalled()).map_or_else(|| round.line(), str::to_owned),
     }
 }
 
@@ -1393,8 +1377,8 @@ fn fix_card(
     let (dot, state_line) = match (is_open, round.trail.dropped, round.ended) {
         (true, ..) => {
             let line = fix_round_state(feature, round);
-            let dot = match (round.phase, round.stalled.is_some()) {
-                _ if round.asking.is_some() => Dot::Blocked,
+            let dot = match (round.phase(), round.stalled().is_some()) {
+                _ if round.asking().is_some() => Dot::Blocked,
                 (_, true) => Dot::Blocked,
                 (FixPhase::Ready, false) => Dot::Idle,
                 _ => Dot::Working,
@@ -1455,7 +1439,7 @@ fn fix_card(
         )),
         (None, false) => {}
     }
-    if let Some(at) = round.ready.filter(|_| round.trail.went.is_none()) {
+    if let Some(at) = round.written().filter(|_| round.trail.went.is_none()) {
         meta.push(format!("plan written {}", crate::sys::clock::ago(now, at)));
     }
     if let Some(went) = round.trail.went {
@@ -1514,8 +1498,8 @@ fn fix_card(
             .collect()
     });
     let at_work = is_open
-        && round.phase == FixPhase::Fixing
-        && round.stalled.is_none()
+        && round.phase() == FixPhase::Fixing
+        && round.stalled().is_none()
         && matches!(state.agent_status, Some(AgentStatus::Working));
     let running = items_running(&fixes, &[], at_work);
     let names = |key: &str| (feature.repo(key)).map_or_else(|| key.to_owned(), |r| r.name.clone());
@@ -1574,7 +1558,7 @@ fn fix_card(
         running,
         changed,
         groups: round.group_lines(
-            (round.asking)
+            (round.asking())
                 .filter(|_| is_open)
                 .map(|a| a.countdown(feature.fresh_fixes, state.fixes, now))
                 .as_deref(),

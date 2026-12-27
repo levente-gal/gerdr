@@ -72,7 +72,7 @@ _Avoid_: agent tab (a tab here may hold other panes), remote pane.
 **Watching**: the one place that holds every watched agent and tab of a project: each stage run's Agent watch, each fix round's, each retro agent's, the conflicts agent's, each research agent's, and the tabs of own agents and of runs no agent watch looks at (gone only once they stay gone). Each tick it looks at them kind by kind, in a fixed order, and says what each calls for (`Call`); the flow does it. Owned by `flow::watching`. See ADR 0006.
 _Avoid_: watcher, monitor.
 
-**Fix round**: one pass of fixes: an agent plans them (the fix plan, which the user approves; Make fixes skips it), the agent makes them and ticks each one, and the feature goes back through Verify. Verify's failures, AI review's findings, code review comments, Manual test's failures and Ship's all go through it.
+**Fix round**: one pass of fixes: an agent plans them (the fix plan, which the user approves; Make fixes skips it), the agent makes them and ticks each one, and the feature goes back through Verify. Verify's failures, AI review's findings, code review comments, Manual test's failures and Ship's all go through it. It keeps one state: its agent plans (or is stalled), its plan is ready, or its fixes are being made (its agent at work, the user asked who makes the next group, or stopped with fixes left). Owned by `feature::fix_round`. ADR 0042.
 _Avoid_: rework, iteration.
 
 **Fix request**: what a stage asks to have fixed, and what the round takes from it: Verify's failures, AI review's findings, Code review's comments, Manual test's failures, or Ship's problem. It starts a fix round, or is refused with nothing changed. Owned by `flow::stages::fix_request`. ADR 0041.

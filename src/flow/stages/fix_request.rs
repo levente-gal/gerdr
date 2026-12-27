@@ -5,7 +5,7 @@
 use crate::{
     feature::{
         self, Feature, Stage, Status,
-        fix_round::{self, CommentFix, FixPhase, FixRound, GiveBack, VerifyFix},
+        fix_round::{self, CommentFix, FixRound, GiveBack, VerifyFix},
         manual,
         review_import::{self, FindingState},
         store,
@@ -59,9 +59,9 @@ impl Takes {
     }
 }
 
-/// Open `f`'s next round at `phase`, asked by stage `asked` for `what`, in
-/// file `input`.
-fn open_round(f: &mut Feature, asked: Stage, what: &str, input: PathBuf, phase: FixPhase) {
+/// Open `f`'s next round, asked by stage `asked` for `what`, in file `input`.
+/// `plan`: the one gerdr wrote for it, waiting at once.
+fn open_round(f: &mut Feature, asked: Stage, what: &str, input: PathBuf, plan: Option<&str>) {
     let (n, now) = (f.fix_rounds + 1, feature::now());
     f.fix_rounds = n;
     f.fix_asked.insert(n, asked);
@@ -71,32 +71,17 @@ fn open_round(f: &mut Feature, asked: Stage, what: &str, input: PathBuf, phase: 
     if f.current() == Some(Stage::ManualTest) {
         f.carry = Some(n);
     }
-    f.fix_round = Some(FixRound {
-        n,
-        what: what.to_owned(),
-        input,
-        stage: f.current().unwrap_or(Stage::Build),
-        phase,
-        sent_back: 0,
-        asked: now,
-        ready: (phase == FixPhase::Ready).then_some(now),
-        stalled: None,
-        give_back: GiveBack::Nothing,
-        items: Vec::new(),
-        done: 0,
-        groups: Vec::new(),
-        group: 0,
-        asking: None,
-        ended: None,
-        trail: fix_round::Trail {
-            run: match asked {
-                Stage::AiReview => f.review.as_ref().map(|r| r.n),
-                Stage::Verify => f.verify.as_ref().map(|r| r.n),
-                _ => None,
-            },
-            ..Default::default()
-        },
-    });
+    let mut round = FixRound::new(n, what, input, f.current().unwrap_or(Stage::Build), now);
+    round.trail.run = match asked {
+        Stage::AiReview => f.review.as_ref().map(|r| r.n),
+        Stage::Verify => f.verify.as_ref().map(|r| r.n),
+        _ => None,
+    };
+    if let Some(plan) = plan {
+        round.trail.unplanned = true;
+        round.plan_ready(fix_round::items(plan, &[]), now);
+    }
+    f.fix_round = Some(round);
     f.log(now, format!("Fix round {n} started: {what}"));
 }
 
@@ -233,15 +218,7 @@ impl crate::flow::engine::Engine {
                 return false;
             }
         }
-        let phase = match plan {
-            Some(_) => FixPhase::Ready,
-            None => FixPhase::Planning,
-        };
-        open_round(&mut f, asked, &what, input, phase);
-        if let (Some(plan), Some(round)) = (&plan, f.fix_round.as_mut()) {
-            round.items = fix_round::items(plan, &[]);
-            round.trail.unplanned = true;
-        }
+        open_round(&mut f, asked, &what, input, plan.as_deref());
         let criteria = match takes {
             Takes::Manual => {
                 self.view.load_criteria(project, slug);
@@ -340,21 +317,24 @@ mod tests {
             ship::PrState,
             store,
             verify::VerifyRun,
+            watch::{Look, Presence},
         },
         features::{
             fixtures,
             stages::{
                 agents::{Pick, stage_pick},
                 code_review::COMMENTS,
-                fix::FixStart,
+                fix::{FixStart, Go},
             },
         },
         flow::{
             Act, Version,
             engine::{Effect, Engine, Fake, Seen},
+            watching::FixesSeen,
         },
         git::repos::review::{self, Comment, Review},
         github::{ci::CiState, state},
+        panes::herdr::AgentStatus,
     };
 
     const P: &str = "acme";
@@ -578,7 +558,7 @@ mod tests {
                 false => FixPhase::Planning,
             };
             assert_eq!(
-                (round.n, round.stage, round.phase),
+                (round.n, round.stage, round.phase()),
                 (1, stage, phase),
                 "{start:?}: {said}"
             );
@@ -758,5 +738,102 @@ mod tests {
             assert!(t.f().fix_round.is_some(), "{start:?}: {:?}", t.said());
             assert!(!t.f().fresh_fixes, "{start:?}");
         }
+    }
+
+    /// A round of two fix groups at Verify, its first made by the agent in
+    /// `p1`, which is full and rests: who makes the second is asked.
+    #[cfg(feature = "desktop")]
+    fn asked_of_the_next_group() -> Flow {
+        let mut t = at(Stage::Verify);
+        t.act(FixStart::Verify { unplanned: true }.act(Some(false)));
+        let round = (t.engine.feature_mut(P, S).unwrap().fix_round.as_mut()).unwrap();
+        round.items = vec!["F1 a".into(), "F2 b".into()];
+        round.groups = [0, 1]
+            .map(|i| fix_round::FixGroup {
+                name: String::new(),
+                items: vec![i],
+            })
+            .into();
+        t.agent_full();
+        t.engine.fixes_seen(P, S, rests(Presence::Here));
+        t
+    }
+
+    /// Its agent at rest or gone, the second group's fix left.
+    #[cfg(feature = "desktop")]
+    fn rests(presence: Presence) -> FixesSeen {
+        let long = std::time::Duration::from_secs(3_600);
+        FixesSeen {
+            look: Look {
+                status: (presence == Presence::Here).then_some(AgentStatus::Idle),
+                presence,
+                worked: true,
+                since: long,
+                still: long,
+                rested: Some(long),
+                told: 0,
+            },
+            left: vec!["F2 b".into()],
+            kept: Vec::new(),
+            blocked: None,
+            probe: false,
+        }
+    }
+
+    #[test]
+    #[cfg(feature = "desktop")]
+    fn an_ask_outlives_its_agent_s_tab() {
+        let mut t = asked_of_the_next_group();
+        let round = t.f().fix_round.as_ref().unwrap();
+        assert!(round.asking().is_some(), "{:?}", t.said());
+        // Its tab closes: the ask stays, and goes on counting down.
+        t.engine.forget_pane(P, S, Stage::Build);
+        t.engine.fixes_seen(P, S, rests(Presence::Gone));
+        let ask = t.f().fix_round.as_ref().unwrap().asking().unwrap();
+        // Put off, it waits for the user.
+        t.act(Act::HoldFixGroup);
+        t.engine.view.fixes.ask_wait = 1;
+        t.engine.fixes_seen(P, S, rests(Presence::Gone));
+        let held = t.f().fix_round.as_ref().unwrap().asking();
+        assert!(held.is_some_and(|a| a.held));
+        // Unanswered, and answered to keep the agent that is gone: a fresh
+        // one makes the group.
+        for answered in [false, true] {
+            let mut t = asked_of_the_next_group();
+            t.engine.forget_pane(P, S, Stage::Build);
+            let f = t.engine.feature_mut(P, S).unwrap();
+            let mut round = f.fix_round.take().unwrap().at(FixPhase::Fixing);
+            round.group_asked(fix_round::GroupAsk { at: 0, ..ask });
+            f.fix_round = Some(round);
+            match answered {
+                true => {
+                    let (go, fresh) = (Go::Next, Some(false));
+                    t.act(Act::FixesGo { go, fresh });
+                }
+                false => t.engine.fixes_seen(P, S, rests(Presence::Gone)),
+            }
+            let round = t.f().fix_round.as_ref().unwrap();
+            assert_eq!(round.asking(), None, "{:?}", t.said());
+            let last = round.trail.groups.last().unwrap();
+            assert_eq!((last.group, last.run), (1, 5));
+            assert_eq!((last.fresh, last.unanswered), (true, !answered));
+        }
+    }
+
+    #[test]
+    #[cfg(feature = "desktop")]
+    fn stopped_fixes_wait_since_they_stopped() {
+        use crate::features::stages::agents::{GateKind, gate_of};
+        let mut t = asked_of_the_next_group();
+        let round = (t.engine.feature_mut(P, S).unwrap().fix_round.as_mut()).unwrap();
+        (round.trail.written, round.asked) = (Some(400), 300);
+        let blocked = FixesSeen {
+            blocked: Some("no key".into()),
+            ..rests(Presence::Here)
+        };
+        t.engine.fixes_seen(P, S, blocked);
+        let (_, since, kind) = gate_of(t.f(), |_| None).unwrap();
+        assert_eq!(kind, GateKind::FixesStopped);
+        assert!(since > 400, "{since}");
     }
 }

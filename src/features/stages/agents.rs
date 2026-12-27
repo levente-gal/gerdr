@@ -33,9 +33,7 @@ use crate::{
     feature::{
         self, Feature, PerProject, Stage, Status,
         agents::{StageRun, Stop, needs, run_needs, with_effort, with_model},
-        artifacts,
-        fix_round::FixPhase,
-        graph, layout, plan_review,
+        artifacts, graph, layout, plan_review,
         review_import::FindingState,
         run::{Next, Phase},
         store, verify,
@@ -561,18 +559,17 @@ pub(crate) fn gate_of(
     }
     // A round open holds what its stage waited for.
     if let Some(round) = &f.fix_round {
-        if let Some(ask) = round.asking.filter(|a| !a.keep) {
+        if let Some(ask) = round.asking().filter(|a| !a.keep) {
             let kind = GateKind::FixAgentFull {
                 group: u32::try_from(ask.group + 1).unwrap_or(u32::MAX),
                 groups: u32::try_from(round.group_count()).unwrap_or(u32::MAX),
             };
             return Some((round.stage, ask.at, kind));
         }
-        if round.fixes_stopped() {
-            let since = round.ready.unwrap_or(round.asked);
+        if let Some(since) = round.stopped_at() {
             return Some((round.stage, since, GateKind::FixesStopped));
         }
-        let since = round.ready.filter(|_| round.phase == FixPhase::Ready)?;
+        let since = round.ready_since()?;
         return Some((round.stage, since, GateKind::FixPlan));
     }
     let stage = f.current()?;
@@ -3628,38 +3625,32 @@ mod tests {
             f
         };
         // A fix plan holds Verify's gate until it can be read.
-        let round = |phase, ready| FixRound {
-            n: 1,
-            what: "Verify failures".into(),
-            input: "/d/a.md".into(),
-            stage: Stage::Verify,
-            phase,
-            sent_back: 0,
-            asked: 150,
-            ready,
-            stalled: None,
-            give_back: Default::default(),
-            items: Vec::new(),
-            done: 0,
-            groups: Vec::new(),
-            group: 0,
-            asking: None,
-            ended: None,
-            trail: Default::default(),
+        use crate::feature::fix_round::FixPhase;
+        let round = |phase| {
+            let mut round =
+                FixRound::new(1, "Verify failures", "/d/a.md".into(), Stage::Verify, 150);
+            if phase != FixPhase::Planning {
+                round.plan_ready(Vec::new(), 400);
+            }
+            if phase == FixPhase::Fixing {
+                round.fixes_sent(500, None, None, Default::default());
+            }
+            round
         };
         let mut planning = failed("f");
-        planning.fix_round = Some(round(FixPhase::Planning, None));
+        planning.fix_round = Some(round(FixPhase::Planning));
         let mut ready = failed("g");
-        ready.fix_round = Some(round(FixPhase::Ready, Some(400)));
+        ready.fix_round = Some(round(FixPhase::Ready));
         // Approved: its agent is at it, nothing waits for the user.
         let mut fixing = failed("h");
-        fixing.fix_round = Some(round(FixPhase::Fixing, Some(400)));
+        fixing.fix_round = Some(round(FixPhase::Fixing));
         // Stopped with fixes left it waits for the user, saying so.
         let mut halted = fixing.clone();
-        halted.fix_round.as_mut().unwrap().stalled = Some("it stopped".into());
+        let round = halted.fix_round.as_mut().unwrap();
+        round.stop("it stopped".into(), 600);
         assert_eq!(
             gate_of(&halted, |_| None),
-            Some((Stage::Verify, 400, GateKind::FixesStopped))
+            Some((Stage::Verify, 600, GateKind::FixesStopped))
         );
         let all = BTreeMap::from([(
             "one".to_owned(),

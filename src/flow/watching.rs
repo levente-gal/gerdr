@@ -362,10 +362,10 @@ impl Watching {
             // model isn't planning.
             let unsent = run.is_some_and(|r| r.unsent());
             let slug = f.slug.clone();
-            match round.phase {
+            match round.phase() {
                 FixPhase::Ready => {}
                 FixPhase::Fixing | FixPhase::Planning if unsent => {
-                    let work = match round.phase {
+                    let work = match round.phase() {
                         FixPhase::Fixing => Work::Fixes,
                         _ => Work::PlanFixes,
                     };

@@ -513,7 +513,7 @@ pub fn read_check_tail(socket: PathBuf, pane: &str, began: bool) -> Result<Vec<S
 mod comment_fix_tests {
     use super::*;
     use crate::{
-        feature::fix_round::{CommentFix, FixPhase, FixRound, GiveBack},
+        feature::fix_round::{CommentFix, FixPhase, FixRound},
         git::repos::review::{Comment, Review},
     };
 
@@ -606,25 +606,8 @@ mod comment_fix_tests {
         assert_eq!(docs, Docs::default());
         // Its copy couldn't be kept: the round still shows, its plan and all.
         let mut f = feature_with(&[], 1);
-        f.fix_round = Some(FixRound {
-            n: 1,
-            what: String::new(),
-            input: PathBuf::new(),
-            stage: Stage::CodeReview,
-            phase: FixPhase::Ready,
-            sent_back: 0,
-            asked: 0,
-            ready: None,
-            stalled: None,
-            give_back: GiveBack::Nothing,
-            items: Vec::new(),
-            done: 0,
-            groups: Vec::new(),
-            group: 0,
-            asking: None,
-            ended: None,
-            trail: Default::default(),
-        });
+        f.fix_round =
+            Some(FixRound::new(1, "", PathBuf::new(), Stage::CodeReview, 0).at(FixPhase::Ready));
         let docs = Docs::default().with_comment_fixes(&data, &f);
         assert!(docs.notes.is_empty() && docs.comment_plan.is_some());
         let _ = std::fs::remove_dir_all(&data);

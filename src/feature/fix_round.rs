@@ -23,8 +23,9 @@
 //! the AI review findings it covers (`mark_made`), and Manual test's
 //! failures (`mark_criteria_made`), so those pages show them made as they go.
 //!
-//! This is the round's record and what decides its next step. Gerdr's side
-//! is `crate::features::stages::fix`.
+//! This is the round's record and what decides its next step. Where it
+//! stands and what moves it is in `state`. Gerdr's side is
+//! `crate::features::stages::fix`.
 
 use std::{
     collections::BTreeMap,
@@ -33,6 +34,11 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
+
+mod state;
+
+pub use state::FixesSent;
+use state::{Making, State};
 
 use super::{
     Stage, artifacts,
@@ -74,18 +80,15 @@ pub const ALL_FIXES: &str = "All the fixes of the plan";
 /// What a round's heading in the build log says before its number.
 const ROUND: &str = "Fix round";
 
-/// Where a round stands.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+/// Which of its three parts a round is in. How it stands there, its readers
+/// say (`FixRound::stalled`, `asking`, `ready_since`, …).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FixPhase {
     /// The agent writes the plan.
-    #[default]
-    #[serde(alias = "compacting")]
     Planning,
     /// The plan waits for the user.
     Ready,
     /// The agent makes the fixes.
-    #[serde(alias = "compacting-to-fix")]
     Fixing,
 }
 
@@ -125,8 +128,13 @@ pub struct FixRound {
     pub input: PathBuf,
     /// The stage that asked: its page shows the round.
     pub stage: Stage,
+    /// Where it stands, changed only by the transitions in `state`.
     #[serde(default)]
-    pub phase: FixPhase,
+    state: State,
+    /// What it kept instead before record version 7: read only by
+    /// `Feature::migrate`, never written.
+    #[serde(default, skip_serializing, flatten)]
+    old: state::Old,
     /// How many times the plan was sent back.
     #[serde(default)]
     pub sent_back: u32,
@@ -134,13 +142,6 @@ pub struct FixRound {
     /// doesn't count.
     #[serde(default)]
     pub asked: u64,
-    /// Unix seconds the plan came to wait for the user.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub ready: Option<u64>,
-    /// Why the agent isn't getting on with the plan, as said to the user
-    /// once: it stopped without one, or its tab is gone.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub stalled: Option<String>,
     #[serde(default)]
     pub give_back: GiveBack,
     /// What the agent must tick in the build log for the round to end: read
@@ -157,10 +158,6 @@ pub struct FixRound {
     /// The group its agent makes now, from 0.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub group: usize,
-    /// The user is asked who makes the next group, its agent being full:
-    /// the feature waits for them (`GateKind::FixAgentFull`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub asking: Option<GroupAsk>,
     /// Unix seconds it was over, its fixes made: none while open, and on one
     /// over before this was kept.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -176,6 +173,10 @@ pub struct FixRound {
 /// diff.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Trail {
+    /// Unix seconds the plan its fixes went from came to wait for the user:
+    /// until they go, the round's state has it (`FixRound::written`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub written: Option<u64>,
     /// Unix seconds its fixes first went to the agent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub went: Option<u64>,
@@ -415,6 +416,84 @@ pub fn planning(round: Option<&FixRound>, stage: Stage) -> bool {
 }
 
 impl FixRound {
+    /// Round `n`, asked by `stage` for `what`, in file `input`, at unix
+    /// seconds `asked`: its plan is to be written.
+    pub fn new(n: u32, what: &str, input: PathBuf, stage: Stage, asked: u64) -> FixRound {
+        FixRound {
+            n,
+            what: what.to_owned(),
+            input,
+            stage,
+            state: State::default(),
+            old: Default::default(),
+            sent_back: 0,
+            asked,
+            give_back: GiveBack::Nothing,
+            items: Vec::new(),
+            done: 0,
+            groups: Vec::new(),
+            group: 0,
+            ended: None,
+            trail: Trail::default(),
+        }
+    }
+
+    /// A round kept only by its number: its fixes went, and no more is known.
+    pub fn stub(n: u32, what: &str, stage: Stage) -> FixRound {
+        FixRound {
+            state: State::Fixing(Making::Working),
+            ..FixRound::new(n, what, PathBuf::new(), stage, 0)
+        }
+    }
+
+    pub fn phase(&self) -> FixPhase {
+        match self.state {
+            State::Planning { .. } => FixPhase::Planning,
+            State::Ready { .. } => FixPhase::Ready,
+            State::Fixing(_) => FixPhase::Fixing,
+        }
+    }
+
+    /// Why its agent isn't getting on, with the plan or the fixes: it
+    /// stopped, or its tab is gone.
+    pub fn stalled(&self) -> Option<&str> {
+        match &self.state {
+            State::Planning { stalled } => stalled.as_deref(),
+            State::Fixing(Making::Stopped { why, .. }) => Some(why),
+            _ => None,
+        }
+    }
+
+    /// The ask of who makes its next group: the feature waits for the user
+    /// (`GateKind::FixAgentFull`).
+    pub fn asking(&self) -> Option<GroupAsk> {
+        match self.state {
+            State::Fixing(Making::Asking(ask)) => Some(ask),
+            _ => None,
+        }
+    }
+
+    /// Unix seconds since when its plan waits for the user, while it does.
+    pub fn ready_since(&self) -> Option<u64> {
+        match self.state {
+            State::Ready { since } => Some(since),
+            _ => None,
+        }
+    }
+
+    /// Unix seconds its plan was written, also once its fixes went.
+    pub fn written(&self) -> Option<u64> {
+        self.ready_since().or(self.trail.written)
+    }
+
+    /// Unix seconds since when its agent is stopped with fixes left.
+    pub fn stopped_at(&self) -> Option<u64> {
+        match self.state {
+            State::Fixing(Making::Stopped { at, .. }) => Some(at),
+            _ => None,
+        }
+    }
+
     /// Unix seconds it was over: its fixes made, or dropped.
     pub fn over_at(&self) -> Option<u64> {
         self.ended.or(self.trail.dropped)
@@ -436,29 +515,22 @@ impl FixRound {
     /// on it (sidebar, inbox): one agent full. The ask to keep a small
     /// agent with a fresh one per group goes on alone, quietly.
     pub fn asks_loud(&self) -> bool {
-        self.asking.is_some_and(|a| !a.keep)
+        self.asking().is_some_and(|a| !a.keep)
     }
 
     /// How the round stands, as a stage's card and rail say it: lowercase.
     pub fn line(&self) -> String {
         let total = self.items.len();
-        match (self.phase, self.stalled.is_some()) {
-            (FixPhase::Planning, true) => "fix plan stalled".into(),
-            (FixPhase::Planning, false) => "planning fixes".into(),
-            (FixPhase::Ready, _) => "fix plan ready".into(),
-            (FixPhase::Fixing, true) => {
-                format!("fixes stopped \u{b7} {} of {total} made", self.done)
-            }
-            (FixPhase::Fixing, false) if self.asking.is_some_and(|a| a.keep) => {
-                format!("keep agent? \u{b7} {} of {total} made", self.done)
-            }
-            (FixPhase::Fixing, false) if self.asking.is_some() => {
-                format!("agent full \u{b7} {} of {total} made", self.done)
-            }
-            (FixPhase::Fixing, false) if total == 0 => "making fixes".into(),
-            (FixPhase::Fixing, false) => {
-                format!("making fixes \u{b7} {} of {total} made", self.done)
-            }
+        let made = |how: &str| format!("{how} \u{b7} {} of {total} made", self.done);
+        match &self.state {
+            State::Planning { stalled: Some(_) } => "fix plan stalled".into(),
+            State::Planning { stalled: None } => "planning fixes".into(),
+            State::Ready { .. } => "fix plan ready".into(),
+            State::Fixing(Making::Stopped { .. }) => made("fixes stopped"),
+            State::Fixing(Making::Asking(ask)) if ask.keep => made("keep agent?"),
+            State::Fixing(Making::Asking(_)) => made("agent full"),
+            State::Fixing(Making::Working) if total == 0 => "making fixes".into(),
+            State::Fixing(Making::Working) => made("making fixes"),
         }
     }
 
@@ -473,18 +545,18 @@ impl FixRound {
     /// Whether it still waits for the agent's plan or the user's word: the
     /// code isn't being changed for it yet.
     pub fn before_fixing(&self) -> bool {
-        self.phase != FixPhase::Fixing
+        self.phase() != FixPhase::Fixing
     }
 
     /// Whether its agent stopped with fixes left: the user's turn.
     pub fn fixes_stopped(&self) -> bool {
-        self.phase == FixPhase::Fixing && self.stalled.is_some()
+        self.stopped_at().is_some()
     }
 
     /// The fixes its plan lists, to show ahead of the build log: none while
     /// the plan is being written, as an older reading no longer holds then.
     pub fn planned(&self) -> &[String] {
-        match self.phase {
+        match self.phase() {
             FixPhase::Planning => &[],
             FixPhase::Ready | FixPhase::Fixing => &self.items,
         }
@@ -492,18 +564,18 @@ impl FixRound {
 
     /// Whether the user can tell the agent to make the fixes now.
     pub fn can_make_fixes(&self) -> bool {
-        self.phase == FixPhase::Ready || self.fixes_stopped()
+        self.phase() == FixPhase::Ready || self.fixes_stopped()
     }
 
     /// Whether the user can drop it now: not with the agent making fixes.
     pub fn can_drop(&self) -> bool {
-        self.before_fixing() || self.fixes_stopped() || self.asking.is_some()
+        self.before_fixing() || self.fixes_stopped() || self.asking().is_some()
     }
 
     /// Whether an agent wrote it a plan by now: none while it plans, nor on
     /// a round gerdr listed the fixes of.
     pub fn has_plan(&self) -> bool {
-        !self.trail.unplanned && self.phase != FixPhase::Planning
+        !self.trail.unplanned && self.phase() != FixPhase::Planning
     }
 
     /// What dropping it is called: its plan once there is one, else the
@@ -523,7 +595,7 @@ impl FixRound {
     /// Whether its agent makes fixes with groups after the current one:
     /// its rest then isn't news, gerdr sends it on or asks.
     pub fn more_groups(&self) -> bool {
-        self.phase == FixPhase::Fixing
+        self.phase() == FixPhase::Fixing
             && self.ended.is_none()
             && self.group + 1 < self.group_count()
     }
@@ -584,12 +656,12 @@ impl FixRound {
                 if let Some(t) = self.trail.groups.iter().rev().find(|t| t.group == g) {
                     line.push_str(&t.tail());
                 }
-                match self.asking.filter(|a| a.group == g) {
+                match self.asking().filter(|a| a.group == g) {
                     Some(a) if a.keep => line.push_str(" \u{b7} asks: keep its agent?"),
                     Some(_) => line.push_str(" \u{b7} waits: its agent is full"),
                     None => {}
                 }
-                if let Some(wait) = wait.filter(|_| self.asking.is_some_and(|a| a.group == g)) {
+                if let Some(wait) = wait.filter(|_| self.asking().is_some_and(|a| a.group == g)) {
                     line.push_str(&format!(" \u{b7} {wait}"));
                 }
                 line
@@ -1498,24 +1570,11 @@ mod tests {
     #[test]
     fn a_round_goes_group_by_group() {
         let items: Vec<String> = ["F1 a", "F2 b", "F3 c"].map(str::to_owned).into();
-        let mut round = FixRound {
-            n: 4,
-            what: String::new(),
-            input: PathBuf::new(),
-            stage: Stage::AiReview,
-            phase: FixPhase::Fixing,
-            sent_back: 0,
-            asked: 0,
-            ready: None,
-            stalled: None,
-            give_back: GiveBack::Nothing,
-            items: items.clone(),
-            done: 0,
-            groups: Vec::new(),
-            group: 0,
-            asking: None,
-            ended: None,
-            trail: Default::default(),
+        let mut round = {
+            let mut r =
+                FixRound::new(4, "", PathBuf::new(), Stage::AiReview, 0).at(FixPhase::Fixing);
+            r.items = items.clone();
+            r
         };
         // From before groups: one of every fix.
         assert_eq!(round.group_count(), 1);
@@ -1568,7 +1627,7 @@ mod tests {
             compacted: false,
             unanswered: false,
         });
-        round.asking = Some(GroupAsk {
+        round.group_asked(GroupAsk {
             group: 1,
             context: Context {
                 used: 140_000,
@@ -1590,12 +1649,11 @@ mod tests {
         let json = serde_json::to_string(&FixRound {
             groups: Vec::new(),
             group: 0,
-            asking: None,
-            ..round.clone()
+            ..round.clone().at(FixPhase::Fixing)
         })
         .unwrap();
         let value: serde_json::Value = serde_json::from_str(&json).unwrap();
-        assert!(value["groups"].is_null() && value["asking"].is_null() && value["group"].is_null());
+        assert!(value["groups"].is_null() && value["group"].is_null());
         let back: FixRound = serde_json::from_str(&json).unwrap();
         assert_eq!(back.group_count(), 1);
     }
@@ -1650,27 +1708,15 @@ mod tests {
         let items: Vec<String> = ["C1 and C2: one cause", "C2: its test", "C10: a typo"]
             .map(str::to_owned)
             .into();
-        let round = FixRound {
-            n: 1,
-            what: String::new(),
-            input: PathBuf::new(),
-            stage: Stage::CodeReview,
-            phase: FixPhase::Fixing,
-            sent_back: 0,
-            asked: 0,
-            ready: None,
-            stalled: None,
-            give_back: GiveBack::Comments {
+        let round = {
+            let mut r =
+                FixRound::new(1, "", PathBuf::new(), Stage::CodeReview, 0).at(FixPhase::Fixing);
+            r.give_back = GiveBack::Comments {
                 copy: PathBuf::new(),
                 ids,
-            },
-            items: items.clone(),
-            done: 0,
-            groups: Vec::new(),
-            group: 0,
-            asking: None,
-            ended: None,
-            trail: Default::default(),
+            };
+            r.items = items.clone();
+            r
         };
         let mut fix = CommentFix {
             round: 1,
@@ -1707,24 +1753,11 @@ mod tests {
             ids: ids.iter().map(|id| id.to_string()).collect(),
             comments: None,
         };
-        let mut round = FixRound {
-            n: 4,
-            what: String::new(),
-            input: PathBuf::new(),
-            stage: Stage::AiReview,
-            phase: FixPhase::Fixing,
-            sent_back: 0,
-            asked: 0,
-            ready: None,
-            stalled: None,
-            give_back: ids(&["r1-2", "r3-1", "u2"]),
-            items: Vec::new(),
-            done: 0,
-            groups: Vec::new(),
-            group: 0,
-            asking: None,
-            ended: None,
-            trail: Default::default(),
+        let mut round = {
+            let mut r =
+                FixRound::new(4, "", PathBuf::new(), Stage::AiReview, 0).at(FixPhase::Fixing);
+            r.give_back = ids(&["r1-2", "r3-1", "u2"]);
+            r
         };
         // Not kept: the newest run among its findings' ids.
         assert_eq!(run_of(&round, &[]), Some(3));
@@ -1747,24 +1780,11 @@ mod tests {
 
     #[test]
     fn a_plan_must_speak_of_each_comment_and_an_old_round_of_none() {
-        let round = |back| FixRound {
-            n: 1,
-            what: String::new(),
-            input: PathBuf::new(),
-            stage: Stage::CodeReview,
-            phase: FixPhase::Planning,
-            sent_back: 0,
-            asked: 0,
-            ready: None,
-            stalled: None,
-            give_back: back,
-            items: Vec::new(),
-            done: 0,
-            groups: Vec::new(),
-            group: 0,
-            asking: None,
-            ended: None,
-            trail: Default::default(),
+        let round = |back| {
+            let mut r =
+                FixRound::new(1, "", PathBuf::new(), Stage::CodeReview, 0).at(FixPhase::Planning);
+            r.give_back = back;
+            r
         };
         let ids: Vec<String> = ["C1", "C10"].map(str::to_owned).into();
         let new = round(GiveBack::Comments {
@@ -2053,27 +2073,15 @@ mod tests {
         let items: Vec<String> = ["r1-1 and r1-2: one cause", "r1-2: its test", "r1-3: a typo"]
             .map(str::to_owned)
             .into();
-        let round = FixRound {
-            n: 1,
-            what: String::new(),
-            input: PathBuf::new(),
-            stage: Stage::AiReview,
-            phase: FixPhase::Fixing,
-            sent_back: 0,
-            asked: 0,
-            ready: None,
-            stalled: None,
-            give_back: GiveBack::Findings {
+        let round = {
+            let mut r =
+                FixRound::new(1, "", PathBuf::new(), Stage::AiReview, 0).at(FixPhase::Fixing);
+            r.give_back = GiveBack::Findings {
                 ids,
                 comments: None,
-            },
-            items: items.clone(),
-            done: 0,
-            groups: Vec::new(),
-            group: 0,
-            asking: None,
-            ended: None,
-            trail: Default::default(),
+            };
+            r.items = items.clone();
+            r
         };
         let made = |review: &AiReview| -> Vec<String> {
             (review.findings.iter())
@@ -2154,26 +2162,14 @@ mod tests {
         let items: Vec<String> = ["AC-1: save the form", "AC-2: its test", "AC-3: not sent"]
             .map(str::to_owned)
             .into();
-        let round = FixRound {
-            n: 1,
-            what: String::new(),
-            input: PathBuf::new(),
-            stage: Stage::ManualTest,
-            phase: FixPhase::Fixing,
-            sent_back: 0,
-            asked: 0,
-            ready: None,
-            stalled: None,
-            give_back: GiveBack::Manual {
+        let round = {
+            let mut r =
+                FixRound::new(1, "", PathBuf::new(), Stage::ManualTest, 0).at(FixPhase::Fixing);
+            r.give_back = GiveBack::Manual {
                 checks: vec![sent("AC-1"), sent("AC-2")],
-            },
-            items: items.clone(),
-            done: 0,
-            groups: Vec::new(),
-            group: 0,
-            asking: None,
-            ended: None,
-            trail: Default::default(),
+            };
+            r.items = items.clone();
+            r
         };
         let made = |test: &ManualTest| -> Vec<String> {
             (test.checks.iter())
@@ -2346,9 +2342,7 @@ mod tests {
             r#"{"n":2,"what":"2 findings","input":"/d/a.md","stage":"verify"}"#,
         )
         .unwrap();
-        assert_eq!(round.phase, FixPhase::Planning);
         assert_eq!(round.give_back, GiveBack::Nothing);
-        assert_eq!(round.line(), "planning fixes");
     }
 
     fn over(n: u32, from: &[(&str, &str)], to: &[(&str, &str)]) -> FixRound {
@@ -2358,29 +2352,17 @@ mod tests {
                 .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
                 .collect()
         };
-        FixRound {
-            n,
-            what: "1 failure".into(),
-            input: "/i".into(),
-            stage: Stage::ManualTest,
-            phase: FixPhase::Fixing,
-            sent_back: 0,
-            asked: 0,
-            ready: None,
-            stalled: None,
-            give_back: GiveBack::Nothing,
-            items: Vec::new(),
-            done: 0,
-            groups: Vec::new(),
-            group: 0,
-            asking: None,
-            ended: Some(100),
-            trail: Trail {
+        {
+            let mut r = FixRound::new(n, "1 failure", "/i".into(), Stage::ManualTest, 0)
+                .at(FixPhase::Fixing);
+            r.ended = Some(100);
+            r.trail = Trail {
                 went: Some(50),
                 from: heads(from),
                 to: heads(to),
                 ..Trail::default()
-            },
+            };
+            r
         }
     }
 

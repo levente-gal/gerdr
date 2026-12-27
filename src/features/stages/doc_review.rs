@@ -690,9 +690,9 @@ pub fn fix_plan_state(feature: Option<&Feature>, now: u64) -> String {
             None => "no fix plan open".into(),
         };
     };
-    let state = match round.phase {
-        FixPhase::Fixing if round.stalled.is_some() => STOPPED,
-        FixPhase::Planning if round.stalled.is_some() => "fix plan stalled",
+    let state = match round.phase() {
+        FixPhase::Fixing if round.stalled().is_some() => STOPPED,
+        FixPhase::Planning if round.stalled().is_some() => "fix plan stalled",
         FixPhase::Ready => "ready for review",
         FixPhase::Fixing => "agent making the fixes",
         FixPhase::Planning => "agent still working",
@@ -703,7 +703,7 @@ pub fn fix_plan_state(feature: Option<&Feature>, now: u64) -> String {
         1 => said.push("sent back once".to_owned()),
         n => said.push(format!("sent back {n} times")),
     }
-    if let Some(at) = round.ready.filter(|_| round.phase == FixPhase::Ready) {
+    if let Some(at) = round.ready_since() {
         said.push(format!("written {}", crate::sys::clock::ago(now, at)));
     }
     said.join(" \u{b7} ")
@@ -723,7 +723,7 @@ fn fix_plan_locked(feature: Option<&Feature>) -> Option<&'static str> {
     let Some(feature) = feature else {
         return Some("That feature is gone");
     };
-    match feature.fix_round.as_ref().map(|r| r.phase) {
+    match feature.fix_round.as_ref().map(|r| r.phase()) {
         Some(FixPhase::Ready) => None,
         Some(FixPhase::Fixing)
             if feature
@@ -1338,25 +1338,16 @@ mod tests {
         let mut f = crate::feature::tests::feature("a", 1);
         assert_eq!(fix_plan_state(Some(&f), 100), "no fix plan open");
         assert_eq!(fix_plan_locked(Some(&f)), Some("No fix plan is open"));
-        f.last_fix_round = Some(crate::feature::fix_round::FixRound {
-            n: 1,
-            what: "1 finding".into(),
-            input: "/d/a.md".into(),
-            stage: Stage::Verify,
-            phase: FixPhase::Fixing,
-            sent_back: 0,
-            asked: 1,
-            ready: None,
-            stalled: None,
-            give_back: Default::default(),
-            items: Vec::new(),
-            done: 0,
-            groups: Vec::new(),
-            group: 0,
-            asking: None,
-            ended: None,
-            trail: Default::default(),
-        });
+        f.last_fix_round = Some(
+            crate::feature::fix_round::FixRound::new(
+                1,
+                "1 finding",
+                "/d/a.md".into(),
+                Stage::Verify,
+                1,
+            )
+            .at(FixPhase::Fixing),
+        );
         assert_eq!(
             fix_plan_state(Some(&f), 100),
             "Fix round 1 \u{b7} fixes made"

@@ -327,7 +327,7 @@ impl Standing {
             // What's written elsewhere is only looked at here, as a closed one.
             closed: feature.status != Status::Open || feature.writer.is_some(),
             ready: feature.review.is_some() && run.is_some_and(|r| r.ready().is_some()),
-            round: (feature.fix_round.as_ref()).map(|round| (round.phase, round.line())),
+            round: (feature.fix_round.as_ref()).map(|round| (round.phase(), round.line())),
             posts: feature.posts_review(),
         }
     }

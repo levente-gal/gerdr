@@ -97,24 +97,7 @@ pub(crate) fn feature(slug: &str, repos: Vec<Repo>, done: usize) -> Feature {
 }
 
 pub(crate) fn in_round(mut f: Feature, stage: Stage, phase: FixPhase) -> Feature {
-    f.fix_round = Some(FixRound {
-        n: 1,
-        what: "Verify failures".into(),
-        input: "/d/a.md".into(),
-        stage,
-        phase,
-        sent_back: 0,
-        asked: 1_000,
-        ready: (phase == FixPhase::Ready).then_some(1_100),
-        stalled: None,
-        give_back: Default::default(),
-        items: Vec::new(),
-        done: 0,
-        groups: Vec::new(),
-        group: 0,
-        asking: None,
-        ended: None,
-        trail: Default::default(),
-    });
+    f.fix_round =
+        Some(FixRound::new(1, "Verify failures", "/d/a.md".into(), stage, 1_000).at(phase));
     f
 }

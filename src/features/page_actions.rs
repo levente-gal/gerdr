@@ -202,7 +202,7 @@ fn fix_round_buttons(
             PanelOutcome::SendPrompt(Stage::Build),
         ));
     }
-    match round.phase {
+    match round.phase() {
         _ if waits => {}
         FixPhase::Ready => {
             out.push((
@@ -214,11 +214,11 @@ fn fix_round_buttons(
                 PanelOutcome::MakeFixes,
             ));
         }
-        FixPhase::Planning if round.stalled.is_some() => out.push((
+        FixPhase::Planning if round.stalled().is_some() => out.push((
             button("Ask again", ButtonStyle::Primary),
             PanelOutcome::AskFixPlan,
         )),
-        FixPhase::Fixing if round.asking.is_some() => {
+        FixPhase::Fixing if round.asking().is_some() => {
             out.push((
                 button(FRESH_AGENT, ButtonStyle::Primary),
                 PanelOutcome::FixGroup { fresh: true },
@@ -228,7 +228,7 @@ fn fix_round_buttons(
                 PanelOutcome::FixGroup { fresh: false },
             ));
         }
-        FixPhase::Fixing if round.stalled.is_some() => out.push((
+        FixPhase::Fixing if round.stalled().is_some() => out.push((
             button("Make fixes again", ButtonStyle::Primary),
             PanelOutcome::MakeFixes,
         )),

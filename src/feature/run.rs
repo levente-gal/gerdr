@@ -560,8 +560,7 @@ mod tests {
                 let text = std::fs::read_to_string(&path).unwrap();
                 let code = text.split("#[cfg(test)]\nmod tests").next().unwrap();
                 for (n, line) in code.lines().enumerate() {
-                    // A fix round has a phase of its own.
-                    let set = line.contains(".phase =") && !line.contains("FixPhase");
+                    let set = line.contains(".phase =");
                     if set || line.contains(".old_flags") {
                         found.push(format!("{rel}:{}: {}", n + 1, line.trim()));
                     }

@@ -434,6 +434,7 @@ fn file(name: &str, state: CheckLine, buttons: &[usize]) -> PageSection {
 
 fn manual_round(n: u32, ended: Option<u64>, from: Option<&str>) -> FixRound {
     let mut trail = crate::feature::fix_round::Trail {
+        written: Some(1_100),
         went: Some(1_200),
         agent: "Claude Code".into(),
         asked: vec![crate::feature::fix_round::Asked {
@@ -447,25 +448,13 @@ fn manual_round(n: u32, ended: Option<u64>, from: Option<&str>) -> FixRound {
     if let Some(from) = from {
         trail.from = BTreeMap::from([("api".to_owned(), from.to_owned())]);
     }
-    FixRound {
-        n,
-        what: "1 failure".into(),
-        input: "/d/a.md".into(),
-        stage: Stage::ManualTest,
-        phase: FixPhase::Fixing,
-        sent_back: 0,
-        asked: 1_000,
-        ready: Some(1_100),
-        stalled: None,
-        give_back: Default::default(),
-        items: vec!["Keep the title".into()],
-        done: u32::from(ended.is_some()),
-        groups: Vec::new(),
-        group: 0,
-        asking: None,
-        ended,
-        trail,
-    }
+    let mut round = FixRound::new(n, "1 failure", "/d/a.md".into(), Stage::ManualTest, 1_000)
+        .at(FixPhase::Fixing);
+    round.items = vec!["Keep the title".into()];
+    round.done = u32::from(ended.is_some());
+    round.ended = ended;
+    round.trail = trail;
+    round
 }
 
 /// `f` with its AI review on its page and its findings placed in a file.

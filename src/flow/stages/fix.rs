@@ -7,8 +7,7 @@ use crate::{
     feature::{
         self, Feature, Stage, Status,
         fix_round::{
-            self, AgentHint, FixPhase, FixRound, Fixes, GiveBack, GroupAsk,
-            GroupTokens, Plan,
+            self, AgentHint, FixPhase, FixRound, Fixes, FixesSent, GiveBack, GroupAsk, Plan,
         },
         store,
         watch::Work,
@@ -92,40 +91,25 @@ impl crate::flow::engine::Engine {
         let now = feature::now();
         f.log(now, format!("Fix plan stalled: {why}"));
         if let Some(round) = f.fix_round.as_mut() {
-            round.phase = FixPhase::Planning;
-            round.stalled = Some(why);
+            round.plan_stalled(why);
         }
         self.save_feature(project, slug);
     }
 
-    /// The agent works on a plan again.
+    /// The agent of feature `slug`'s round, stalled or stopped, works again.
     fn fix_round_going(&mut self, project: &str, slug: &str) {
         if let Some(round) = self
             .feature_mut(project, slug)
             .and_then(|f| f.fix_round.as_mut())
         {
-            round.stalled = None;
+            round.goes_on();
         }
         self.save_feature(project, slug);
     }
 
-    /// What follows once the fixes of feature `slug`'s round went as `go`
-    /// says: a round sent again takes nothing to give back, as it took
-    /// nothing, and is over only once each of its fixes is ticked anew.
-    fn fixes_went(&mut self, project: &str, slug: &str, go: Go) {
-        if go != Go::Again {
-            return;
-        }
-        let Some(f) = self.feature_mut(project, slug) else {
-            return;
-        };
-        let Some(round) = f.fix_round.as_mut() else {
-            return;
-        };
-        round.give_back = GiveBack::Nothing;
-        round.done = 0;
-        let n = round.n;
-        self.save_feature(project, slug);
+    /// Untick the fixes of feature `slug`'s round `n`, sent again: it is over
+    /// only once each is ticked anew.
+    fn untick_fixes(&mut self, project: &str, slug: &str, n: u32) {
         let path = build_log(&store::dir(None, project, slug));
         let unticked = std::fs::read_to_string(&path)
             .map(|log| fix_round::untick(&log, n))
@@ -230,9 +214,10 @@ impl crate::flow::engine::Engine {
         let Some(f) = self.feature_mut(project, slug) else {
             return;
         };
-        f.log(feature::now(), format!("Fixes stopped: {why}"));
+        let now = feature::now();
+        f.log(now, format!("Fixes stopped: {why}"));
         if let Some(round) = f.fix_round.as_mut() {
-            round.stalled = Some(why.clone());
+            round.stop(why.clone(), now);
         }
         self.save_feature(project, slug);
         self.notify_feature(project, slug, pane, &why);
@@ -316,17 +301,16 @@ impl crate::flow::engine::Engine {
         let Some(f) = self.feature_mut(project, slug) else {
             return;
         };
-        let Some(round) = f.fix_round.take() else {
+        let Some(mut round) = f.fix_round.take() else {
             return;
         };
         let now = feature::now();
         let n = round.n;
-        let mut kept = round.clone();
         match back {
-            true => kept.trail.dropped = Some(now),
-            false => kept.ended = Some(now),
+            true => round.dropped(now),
+            false => round.over(now),
         }
-        fix_round::keep_past(&mut f.past_rounds, kept);
+        fix_round::keep_past(&mut f.past_rounds, round.clone());
         match back {
             true => {
                 f.log(now, format!("Fix round {n} dropped"));
@@ -343,10 +327,7 @@ impl crate::flow::engine::Engine {
                     let what = format!("Fix round {n} changed {ids}: Manual test to try again");
                     f.log(now, what);
                 }
-                f.last_fix_round = Some(FixRound {
-                    ended: Some(now),
-                    ..round.clone()
-                });
+                f.last_fix_round = Some(round.clone());
             }
         }
         self.save_feature(project, slug);
@@ -399,7 +380,7 @@ impl crate::flow::engine::Engine {
         }
         // Each is ticked: the count read last may be from before the last.
         if let Some(round) = (self.feature_mut(project, slug)).and_then(|f| f.fix_round.as_mut()) {
-            round.done = round.items.len() as u32;
+            round.ticked(round.items.len() as u32);
         }
         // Verify's failures fixed, its checks run again once this read of the
         // code is in, whether the fixes changed it or not (a test database
@@ -508,7 +489,7 @@ impl crate::flow::engine::Engine {
             if let Some(round) =
                 (self.feature_mut(project, slug)).and_then(|f| f.fix_round.as_mut())
             {
-                round.done = done;
+                round.ticked(done);
             }
             self.save_feature(project, slug);
             // Build's page lists them, ticks and all.
@@ -524,14 +505,19 @@ impl crate::flow::engine::Engine {
         match fix_round::fixes_next(look, left.len(), group_left.len(), blocked.as_deref()) {
             Fixes::Wait => {}
             Fixes::Worked => {
-                if round.stalled.is_some() {
+                if round.fixes_stopped() {
                     self.fix_round_going(project, slug);
                 }
             }
             Fixes::Done => self.fixes_made(feature),
             // Said once: it stays stopped until the user sends them again.
-            _ if round.stalled.is_some() => {}
+            _ if round.fixes_stopped() => {}
             Fixes::GroupDone => self.group_done(feature, round, &left, probe),
+            // Its tab closed while the user is asked who makes the next group:
+            // the ask stands, and a fresh agent makes it either way.
+            Fixes::Gone if round.asking().is_some() => {
+                self.group_done(feature, round, &left, probe);
+            }
             Fixes::GoOn => self.fixes_go_on(feature, round, &group_left.join("; ")),
             Fixes::Blocked => self.fixes_stopped(
                 feature,
@@ -563,7 +549,7 @@ impl crate::flow::engine::Engine {
     /// it waits. An ask unanswered past `GroupAsk::due` goes on as the
     /// switch says then.
     fn group_done(&mut self, feature: &Feature, round: &FixRound, left: &[String], probe: bool) {
-        if let Some(ask) = round.asking {
+        if let Some(ask) = round.asking() {
             if ask
                 .due(self.view.fixes)
                 .is_some_and(|due| feature::now() >= due)
@@ -590,7 +576,7 @@ impl crate::flow::engine::Engine {
         });
         match ask.filter(|_| limits.ask_wait > 0) {
             None => {
-                self.send_group(feature, next, fresh);
+                self.send_group(feature, next, fresh, false);
             }
             Some(context) => self.ask_group_agent(feature, round, next, context),
         }
@@ -624,7 +610,7 @@ impl crate::flow::engine::Engine {
         };
         f.log(now, format!("{title}: {body}"));
         if let Some(round) = f.fix_round.as_mut() {
-            round.asking = Some(ask);
+            round.group_asked(ask);
         }
         self.save_feature(project, slug);
         if !ask.keep {
@@ -635,7 +621,7 @@ impl crate::flow::engine::Engine {
     /// The ask of who makes group `ask.group` of `feature`'s round went
     /// unanswered: the group goes as the fix switch says now.
     fn group_unanswered(&mut self, feature: &Feature, ask: GroupAsk) {
-        let fresh = feature.fresh_fixes;
+        let fresh = feature.fresh_fixes || build_agent_gone(feature);
         let wait = fix_round::clock(self.view.fixes.ask_wait);
         let who = match fresh {
             true => "a fresh agent makes it",
@@ -646,17 +632,9 @@ impl crate::flow::engine::Engine {
             f.log(feature::now(), line);
         }
         let (project, slug) = (feature.project.as_str(), feature.slug.as_str());
-        if !self.send_group(feature, ask.group, fresh) {
+        if !self.send_group(feature, ask.group, fresh, true) {
             // It said why: tried once, the ask waits for the user.
             self.hold_fix_group(project, slug);
-            return;
-        }
-        let last = (self.feature_mut(project, slug))
-            .and_then(|f| f.fix_round.as_mut())
-            .and_then(|r| r.trail.groups.last_mut());
-        if let Some(last) = last {
-            last.unanswered = true;
-            self.save_feature(project, slug);
         }
     }
 
@@ -677,13 +655,13 @@ impl crate::flow::engine::Engine {
         let Some(f) = self.feature_mut(project, slug) else {
             return;
         };
-        let Some(ask) = f.fix_round.as_mut().and_then(|r| r.asking.as_mut()) else {
+        let Some(round) = f.fix_round.as_mut() else {
             return;
         };
-        if ask.held {
+        let Some(ask) = round.asking().filter(|ask| !ask.held) else {
             return;
-        }
-        ask.held = true;
+        };
+        round.ask_held();
         let group = ask.group + 1;
         f.log(
             feature::now(),
@@ -694,9 +672,9 @@ impl crate::flow::engine::Engine {
 
     /// Send fix group `g` of `feature`'s round to its Build agent, or to a
     /// fresh one (`fresh`, or that one can't be told): what it is to make
-    /// is the group's fixes not ticked yet. Whether it went; if not it said
-    /// why and changed nothing.
-    fn send_group(&mut self, feature: &Feature, g: usize, fresh: bool) -> bool {
+    /// is the group's fixes not ticked yet. `unanswered`: the ask of who makes
+    /// it was. Whether it went; if not it said why and changed nothing.
+    fn send_group(&mut self, feature: &Feature, g: usize, fresh: bool, unanswered: bool) -> bool {
         let (project, slug) = (feature.project.as_str(), feature.slug.as_str());
         let title = &feature.title;
         let Some(round) = feature.fix_round.as_ref() else {
@@ -736,8 +714,7 @@ impl crate::flow::engine::Engine {
                 .map_err(|e| e.to_string())
                 .and_then(|line| self.tell_build_agent(feature, SendKind::FixOn, line.trim())),
         };
-        let from = (round.trail.context).map(|c| c.used);
-        let (mut to, mut from, mut fresh) = ("the Build agent", from, false);
+        let (mut to, mut fresh) = ("the Build agent", false);
         if let Err(why) = sent {
             tracing::info!("sending fix group {group} of {project}/{slug}: {why}");
             let extra = [
@@ -751,25 +728,15 @@ impl crate::flow::engine::Engine {
             if !self.launch_fresh_build(project, slug, &extra) {
                 return false;
             }
-            (to, from, fresh) = (FRESH_BUILD_AGENT, Some(0), true);
+            (to, fresh) = (FRESH_BUILD_AGENT, true);
         }
         let now = feature::now();
         let Some(f) = self.feature_mut(project, slug) else {
             return false;
         };
         claim_build(f);
-        let run = f.runs.get(&Stage::Build).map_or(0, |r| r.n);
         if let Some(round) = f.fix_round.as_mut() {
-            round.group = g;
-            round.asking = None;
-            round.stalled = None;
-            round.trail.groups.push(GroupTokens {
-                group: g,
-                run,
-                fresh,
-                from,
-                ..GroupTokens::default()
-            });
+            round.group_sent(g, f.runs.get(&Stage::Build), fresh, unanswered);
         }
         f.log(now, format!("Fix group {group} sent to {to}"));
         self.save_feature(project, slug);
@@ -791,7 +758,9 @@ impl crate::flow::engine::Engine {
         let Some(feature) = self.feature(project, slug).cloned() else {
             return;
         };
-        let Some(round) = feature.fix_round.clone() else {
+        // Its fixes went, or its plan came, since the press: not planned again.
+        let Some(round) = (feature.fix_round.clone()).filter(|r| r.phase() == FixPhase::Planning)
+        else {
             return;
         };
         let data = store::dir(None, project, slug);
@@ -851,10 +820,7 @@ impl crate::flow::engine::Engine {
             .feature_mut(project, slug)
             .and_then(|f| f.fix_round.as_mut())
         {
-            round.phase = FixPhase::Planning;
-            round.asked = now;
-            round.ready = None;
-            round.stalled = None;
+            round.plan_asked(now);
         }
         self.save_feature(project, slug);
         self.forget_fix_watch(project, slug);
@@ -939,11 +905,7 @@ impl crate::flow::engine::Engine {
             return;
         };
         if let Some(round) = f.fix_round.as_mut() {
-            round.phase = FixPhase::Planning;
-            round.sent_back = back;
-            round.asked = now;
-            round.ready = None;
-            round.stalled = None;
+            round.plan_sent_back(now);
         }
         f.log(now, format!("Fix plan sent back ({back})"));
         self.save_feature(project, slug);
@@ -954,9 +916,17 @@ impl crate::flow::engine::Engine {
 
     /// Tell the Build agent of feature `slug`, or a fresh one, to make the
     /// fixes of its plan: the log says `why` and which of them got them.
-    /// `fresh`: a fresh one, as the user picked (`ask_fixes_agent`).
+    /// `fresh`: a fresh one, as the user picked (`ask_fixes_agent`). `anew`:
+    /// the last round's, all to be made again.
     /// Whether it went; if not it said why and changed nothing.
-    fn send_fixes(&mut self, project: &str, slug: &str, why: &str, fresh: bool) -> bool {
+    fn send_fixes(
+        &mut self,
+        project: &str,
+        slug: &str,
+        why: &str,
+        fresh: bool,
+        anew: bool,
+    ) -> bool {
         let Some(feature) = self.feature(project, slug).cloned() else {
             return false;
         };
@@ -1042,35 +1012,14 @@ impl crate::flow::engine::Engine {
         let Some(f) = self.feature_mut(project, slug) else {
             return false;
         };
-        f.reopen_fix_round();
-        f.fixes_going(now, heads.as_ref());
+        let sent = FixesSent {
+            items,
+            groups: grouped.groups.clone(),
+            group: grouped.group,
+            fresh: to == FRESH_BUILD_AGENT,
+        };
+        f.fixes_sent(now, heads.as_ref(), sent, anew);
         claim_build(f);
-        let run = f.runs.get(&Stage::Build).map_or(0, |r| r.n);
-        let fresh = to == FRESH_BUILD_AGENT;
-        if let Some(round) = f.fix_round.as_mut() {
-            round.phase = FixPhase::Fixing;
-            round.stalled = None;
-            round.asking = None;
-            round.items = items;
-            round.groups = grouped.groups.clone();
-            round.group = grouped.group;
-            round.done = 0;
-            // What the planner's context came to, read before the fixes.
-            if !round.trail.unplanned && round.trail.plan_context.is_none() {
-                round.trail.plan_context = round.trail.context;
-            }
-            let from = match fresh {
-                true => Some(0),
-                false => round.trail.context.map(|c| c.used),
-            };
-            round.trail.groups.push(GroupTokens {
-                group: round.group,
-                run,
-                fresh,
-                from,
-                ..GroupTokens::default()
-            });
-        }
         if let Some(run) = f.runs.get_mut(&Stage::Build).filter(|r| r.stop().is_some()) {
             run.go_on();
         }
@@ -1086,6 +1035,9 @@ impl crate::flow::engine::Engine {
             ),
         }
         self.save_feature(project, slug);
+        if anew {
+            self.untick_fixes(project, slug, n);
+        }
         self.forget_fix_watch(project, slug);
         // Build's page lists them from now on.
         self.probe_feature(project, slug);
@@ -1109,7 +1061,7 @@ impl crate::flow::engine::Engine {
         };
         let title = &feature.title;
         if go == Go::Next {
-            let Some(ask) = feature.fix_round.as_ref().and_then(|r| r.asking) else {
+            let Some(ask) = feature.fix_round.as_ref().and_then(FixRound::asking) else {
                 self.show_warning(format!("\u{201c}{title}\u{201d} has no fix group waiting"));
                 return false;
             };
@@ -1119,8 +1071,10 @@ impl crate::flow::engine::Engine {
                 ));
                 return false;
             }
-            let fresh = fresh == Some(true);
+            let gone = build_agent_gone(&feature);
+            let fresh = gone || fresh == Some(true);
             let who = match fresh {
+                true if gone => "its agent is gone, a fresh one makes it",
                 true => "the user picked a fresh agent",
                 false => "the user kept the agent there",
             };
@@ -1130,7 +1084,7 @@ impl crate::flow::engine::Engine {
                     format!("Fix group {}: {who}", ask.group + 1),
                 );
             }
-            return self.send_group(&feature, ask.group, fresh);
+            return self.send_group(&feature, ask.group, fresh, false);
         }
         let last = feature.fix_round.is_none()
             && feature.status == Status::Open
@@ -1203,11 +1157,7 @@ impl crate::flow::engine::Engine {
                 None => return false,
             },
         };
-        let went = self.send_fixes(project, slug, &why, fresh);
-        if went {
-            self.fixes_went(project, slug, go);
-        }
-        went
+        self.send_fixes(project, slug, &why, fresh, go == Go::Again)
     }
 
     /// Send the plan of feature `slug`'s round back for the Verify failures
@@ -1286,11 +1236,9 @@ impl crate::flow::engine::Engine {
             return;
         };
         if let Some(round) = f.fix_round.as_mut() {
-            round.phase = FixPhase::Ready;
-            round.ready = Some(now);
-            round.stalled = None;
             // Build's page lists them ahead of the build log.
-            round.items = read.map_or_else(|_| Vec::new(), |text| fix_round::items(&text, &ids));
+            let items = read.map_or_else(|_| Vec::new(), |text| fix_round::items(&text, &ids));
+            round.plan_ready(items, now);
         }
         f.log(now, "Fix plan ready for review");
         self.save_feature(project, slug);
@@ -1535,7 +1483,7 @@ impl crate::flow::engine::Engine {
         match next {
             Plan::Wait => {}
             Plan::Worked => {
-                if round.stalled.is_some() {
+                if round.stalled().is_some() {
                     self.fix_round_going(project, slug);
                 }
             }
@@ -1544,7 +1492,7 @@ impl crate::flow::engine::Engine {
                 self.fix_plan_read(&feature, &path, at);
             }
             Plan::Read => {}
-            Plan::Stopped if round.stalled.is_none() => {
+            Plan::Stopped if round.stalled().is_none() => {
                 self.fix_round_stalled(
                     project,
                     slug,
@@ -1553,7 +1501,7 @@ impl crate::flow::engine::Engine {
                     ),
                 );
             }
-            Plan::Gone if round.stalled.is_none() => {
+            Plan::Gone if round.stalled().is_none() => {
                 self.fix_round_stalled(
                     project,
                     slug,
@@ -1679,6 +1627,10 @@ impl crate::flow::engine::Engine {
     }
 }
 
+/// Whether `feature`'s Build agent's tab is gone.
+fn build_agent_gone(feature: &Feature) -> bool {
+    !(feature.runs.get(&Stage::Build)).is_some_and(|run| run.live())
+}
 
 /// The log line of a fix agent ask unanswered for `secs`, the fix switch at
 /// `fresh`: "No answer in 2:00 to who makes the fixes: a fresh agent does".
@@ -1798,7 +1750,7 @@ mod tests {
     #[cfg(feature = "desktop")]
     fn the_planner_s_fixes_go_to_a_fresh_agent_unless_it_is_small() {
         let mut f = grouped();
-        f.fix_round.as_mut().unwrap().phase = FixPhase::Ready;
+        f.fix_round = f.fix_round.map(|r| r.at(FixPhase::Ready));
         let pick = |f: &Feature, used| {
             let mut engine = engine_at(f, used);
             let fresh = engine.pick_fixes_agent(f, Go::Approved);
@@ -1834,7 +1786,7 @@ mod tests {
         engine.group_done(&f, &round, &left, false);
         let asked = engine
             .feature("acme", "a")
-            .and_then(|f| f.fix_round.as_ref()?.asking);
+            .and_then(|f| f.fix_round.as_ref()?.asking());
         let ask = asked.expect("asked who makes group 2");
         assert_eq!((ask.group, ask.context.used), (1, 140_000));
         let notes: Vec<&str> = (engine.out.iter())
@@ -1883,7 +1835,7 @@ mod tests {
         let round = f.fix_round.clone().unwrap();
         let left: Vec<String> = vec!["F2 b".into(), "F3 c".into()];
         let asked = |engine: &crate::flow::engine::Engine| {
-            (engine.feature("acme", "a")).and_then(|f| f.fix_round.as_ref()?.asking)
+            (engine.feature("acme", "a")).and_then(|f| f.fix_round.as_ref()?.asking())
         };
         // Full, it goes to a fresh agent with no ask.
         let mut engine = engine_at(&f, Some(140_000));
@@ -1905,7 +1857,9 @@ mod tests {
         assert_eq!(asked(&engine), Some(ask));
         // Unanswered past ask_wait, it goes on as the switch says.
         let mut late = waiting.clone();
-        late.fix_round.as_mut().unwrap().asking.as_mut().unwrap().at = 0;
+        let mut round = late.fix_round.take().unwrap().at(FixPhase::Fixing);
+        round.group_asked(GroupAsk { at: 0, ..ask });
+        late.fix_round = Some(round);
         let round = late.fix_round.clone().unwrap();
         engine.group_done(&late, &round, &left, false);
         let history = &engine.feature("acme", "a").unwrap().history;
@@ -1919,13 +1873,7 @@ mod tests {
         assert!(asked(&engine).is_none_or(|a| a.held));
         // Held, it never goes on alone.
         let mut held = late.clone();
-        held.fix_round
-            .as_mut()
-            .unwrap()
-            .asking
-            .as_mut()
-            .unwrap()
-            .held = true;
+        held.fix_round.as_mut().unwrap().ask_held();
         let mut engine = engine_at(&held, Some(60_000));
         let round = held.fix_round.clone().unwrap();
         engine.group_done(&held, &round, &left, false);
@@ -1942,7 +1890,7 @@ mod tests {
     #[cfg(feature = "desktop")]
     fn a_held_group_ask_waits_for_the_user() {
         let mut f = grouped();
-        f.fix_round.as_mut().unwrap().asking = Some(GroupAsk {
+        f.fix_round.as_mut().unwrap().group_asked(GroupAsk {
             group: 1,
             context: crate::ai_work::context::Context {
                 used: 60_000,
@@ -1955,7 +1903,7 @@ mod tests {
         let mut engine = engine_at(&f, Some(60_000));
         engine.hold_fix_group("acme", "a");
         let f = engine.feature("acme", "a").unwrap();
-        let ask = f.fix_round.as_ref().and_then(|r| r.asking).unwrap();
+        let ask = f.fix_round.as_ref().and_then(FixRound::asking).unwrap();
         assert!(ask.held && ask.due(engine.view.fixes).is_none());
         assert!(
             f.history
