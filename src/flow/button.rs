@@ -11,6 +11,8 @@ use super::Act;
 /// What pressing a flow button does.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+// Few at a time, most of them an `Act`: nothing to save by boxing it.
+#[allow(clippy::large_enum_variant)]
 pub enum Button {
     /// Have the flow do `act` to feature `slug` of `project`.
     Act {
