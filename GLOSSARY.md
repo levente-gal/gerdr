@@ -75,6 +75,9 @@ _Avoid_: watcher, monitor.
 **Fix round**: one pass of fixes: an agent plans them (the fix plan, which the user approves; Make fixes skips it), the agent makes them and ticks each one, and the feature goes back through Verify. Verify's failures, AI review's findings, code review comments, Manual test's failures and Ship's all go through it.
 _Avoid_: rework, iteration.
 
+**Fix request**: what a stage asks to have fixed, and what the round takes from it: Verify's failures, AI review's findings, Code review's comments, Manual test's failures, or Ship's problem. It starts a fix round, or is refused with nothing changed. Owned by `flow::stages::fix_request`. ADR 0041.
+_Avoid_: send back (a stage's file goes back to its agent), fix input.
+
 **Fix group**: the fixes of a fix round its agent is given at once, as the plan's `## Groups` section lists them (3 at a time in order without one). The next group goes only once these are ticked, as the fix switch says (per-group agents or one agent); the user is asked first only when the other may be better, and the ask has an ask fallback. Owned by `feature::fix_round`.
 **Per-group agents**: the fix switch's default (`Feature::fresh_fixes`, "Agent per group"): each fix round and each fix group of it gets a fresh Build agent. Its other side, "One agent", gives every group to the Build agent open. Between groups gerdr asks to keep a small agent (under `[fixes] keep_below`), or, with one agent, to start a fresh one for a full one (`ask_within` of `fresh_above`). ADR 0040.
 **Ask fallback**: what an ask of which agent makes the fixes does unanswered for `[fixes] ask_wait` seconds (120, 0 never asks): it goes on as the fix switch says then, counting down where it shows. Esc (Later on the web) holds it: it waits for the user. Group asks time out in the flow daemon (`GroupAsk::due`); round-start asks in the client showing them (`AskUser::fallback`). ADR 0040.
@@ -116,7 +119,7 @@ _Avoid_: cache, snapshot, client engine.
 **Web view**: `gerdr --web` (`--phone` the same), the page a phone or a browser reaches over the tailnet. A flow view client of kind web: it says so in its hello, forwards only `Load`, `Subscribe`, `Command`, `DiffOf` and `Chat`, and is never asked to do what the flow says; what its commands ask of herdr or a desktop is done by the desktop running the project's flow or the daemon. Nothing of it reaches a desktop but through the daemon. Linked to the daemon only while a page asks. See ADR 0018.
 _Avoid_: phone server.
 
-**Flow button**: what a button the flow puts on a toast or an ask does, in words every client reads (`flow::button::Button`): a command, a target to open, pausing the agents, or picking the fix round's agent. A desktop does it through its own menu action or confirm; a browser sends the command or opens its page. See ADR 0018.
+**Flow button**: what a button the flow puts on a toast or an ask does, in words every client reads (`flow::button::Button`): a command, a target to open, or pausing the agents. A desktop does it through its own menu action or confirm; a browser sends the command or opens its page. See ADR 0018.
 
 **Mirror**: what the flow daemon tells its clients of what runs: the jobs under way, the stage agents' standing, the retros, the checks, the features being started, other machines' views and load (`flow::engine::Mirror`). Part of the flow view: the daemon keeps it current where the run changes and sends it when it differs.
 

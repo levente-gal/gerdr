@@ -13,7 +13,7 @@ Since ADR 0013 the flow daemon alone writes features, so each stage's `impl Engi
 - The daemon's other ways in go to `flow/` too: what it does with a thread's result (`daemon_done`, `flow/gerdr_state.rs`), probes and the patch watch (`flow/gerdr_watch.rs`), and the busy work they share (`flow/access.rs`).
 - The `Engine` methods in `src/machines` stay there: links to other machines are an area of their own (ADR 0016).
 - An `Engine` method is private when only its own file calls it, `pub(in crate::flow)` when other flow code calls it, and `pub(crate)` only when code outside `flow` calls it, with a line saying who.
-- Calls between stages keep their shape: Ask for a fix (`fix_input`, `send_to_build`, …) and Ship's run in `flow/shipping/run.rs` are called as before.
+- Calls between stages keep their shape: Ask for a fix (`fix_input`, `send_to_build`, …) and Ship's run in `flow/shipping/run.rs` are called as before. (Asking for a fix is `start_fixes` since ADR 0041.)
 
 ## Why
 
