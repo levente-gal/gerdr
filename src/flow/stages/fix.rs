@@ -651,7 +651,7 @@ impl crate::flow::engine::Engine {
     /// The ask of who makes group `ask.group` of `feature`'s round went
     /// unanswered: the group goes as the fix switch says now.
     fn group_unanswered(&mut self, feature: &Feature, ask: GroupAsk) {
-        let fresh = feature.fresh_fixes || build_agent_gone(feature);
+        let fresh = feature.next_group_fresh();
         let wait = fix_round::clock(self.view.fixes.ask_wait);
         let who = match fresh {
             true => "a fresh agent makes it",
@@ -1104,7 +1104,7 @@ impl crate::flow::engine::Engine {
                 ));
                 return false;
             }
-            let gone = build_agent_gone(&feature);
+            let gone = feature.build_agent_gone();
             let fresh = gone || fresh == Some(true);
             let who = match fresh {
                 true if gone => "its agent is gone, a fresh one makes it",
@@ -1667,11 +1667,6 @@ fn plan_said(round: &FixRound) -> String {
         true => round.what.clone(),
         false => "fixes of the approved plan".to_owned(),
     }
-}
-
-/// Whether `feature`'s Build agent's tab is gone.
-fn build_agent_gone(feature: &Feature) -> bool {
-    !(feature.runs.get(&Stage::Build)).is_some_and(|run| run.live())
 }
 
 /// The log line of a fix agent ask unanswered for `secs`, the fix switch at

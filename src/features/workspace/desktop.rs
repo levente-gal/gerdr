@@ -61,7 +61,7 @@ impl Gerdr {
         let (keep, fresh) = (then(false), then(true));
         let countdown = ask.due(self.view.fixes).map(|due| Countdown {
             due,
-            what: super::capitalized(fallback_said(f.fresh_fixes)),
+            what: super::capitalized(fallback_said(f.next_group_fresh())),
             press: None,
             late: None,
         });
@@ -102,7 +102,7 @@ impl Gerdr {
         let ask = f
             .and_then(|f| f.fix_round.as_ref()?.asking())
             .filter(|a| a.at == at);
-        let fresh = f.is_some_and(|f| f.fresh_fixes);
+        let fresh = f.is_some_and(|f| f.next_group_fresh());
         match ask {
             None => {
                 self.ui.overlays.confirm = None;

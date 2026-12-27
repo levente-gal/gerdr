@@ -1560,7 +1560,7 @@ fn fix_card(
         groups: round.group_lines(
             (round.asking())
                 .filter(|_| is_open)
-                .map(|a| a.countdown(feature.fresh_fixes, state.fixes, now))
+                .map(|a| a.countdown(feature.next_group_fresh(), state.fixes, now))
                 .as_deref(),
         ),
         open: true,

@@ -789,6 +789,8 @@ mod tests {
         t.engine.forget_pane(P, S, Stage::Build);
         t.engine.fixes_seen(P, S, rests(Presence::Gone));
         let ask = t.f().fix_round.as_ref().unwrap().asking().unwrap();
+        // It says who makes the group now, whatever the fix switch.
+        assert!(t.f().next_group_fresh() && !t.f().fresh_fixes);
         // Put off, it waits for the user.
         t.act(Act::HoldFixGroup);
         t.engine.view.fixes.ask_wait = 1;
