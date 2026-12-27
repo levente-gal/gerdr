@@ -56,24 +56,6 @@ impl crate::flow::engine::Engine {
         );
         self.toast_with(text, Level::Success, Some(button));
     }
-
-    /// Keep a copy of feature `slug`'s Code review comments, for its fix
-    /// round to give back: where, if it could be made. A failure says so.
-    pub(in crate::flow) fn keep_comments(&mut self, project: &str, slug: &str) -> Option<PathBuf> {
-        let data = store::dir(None, project, slug);
-        let n = self.feature(project, slug)?.fix_rounds;
-        let copy = crate::feature::fix_round::comments_copy(&data, n);
-        match std::fs::copy(data.join(COMMENTS), &copy) {
-            Ok(_) => Some(copy),
-            Err(err) => {
-                tracing::warn!("keeping the comments of {project}/{slug}: {err}");
-                self.show_warning(format!(
-                    "Couldn't keep a copy of the comments: dropping the plan won't bring them back ({err})"
-                ));
-                None
-            }
-        }
-    }
 }
 
 impl crate::flow::engine::Engine {
@@ -334,54 +316,6 @@ impl crate::flow::engine::Engine {
         self.notify_feature(project, slug, pane, &summary);
         self.show_warning(summary);
         Ok(())
-    }
-
-    /// Start a fix round on `text` (Markdown) of feature `slug`, for its
-    /// Build agent: see `feature_fix`. `asked` is the stage sending it, and
-    /// `what` names it for the log, the toasts and the prompts: "review
-    /// comments", "2 findings". Whether it
-    /// started: a refusal says why, and nothing is taken.
-    ///
-    /// It goes to `prompts/build-<n>-<what>-<k>.md`, and the agent is told
-    /// where. Build stays done: the fixes' commits send the feature back to
-    /// it, and gerdr reads the code once the agent rests. `again` is how
-    /// the user started it, to start it again from (`fix_input`).
-    pub(in crate::flow) fn send_to_build(
-        &mut self,
-        project: &str,
-        slug: &str,
-        asked: Stage,
-        what: &str,
-        text: String,
-        again: Option<FixStart>,
-    ) -> bool {
-        self.fix_input(project, slug, what, &text, again)
-            .is_some_and(|input| self.start_fix_round(project, slug, asked, what, input))
-    }
-
-    /// Where `text` went for a new fix round of feature `slug`: none if a
-    /// round can't start now, as is said. Started by the user (`again`), it
-    /// can't either while they are asked which agent takes it: their answer
-    /// starts it again (`ask_fix_agent`).
-    pub(in crate::flow) fn fix_input(
-        &mut self,
-        project: &str,
-        slug: &str,
-        what: &str,
-        text: &str,
-        again: Option<FixStart>,
-    ) -> Option<PathBuf> {
-        let feature = self.feature(project, slug)?.clone();
-        if let Some(why) = self.fixes_refusal(&feature, what) {
-            self.show_warning(why);
-            return None;
-        }
-        if let Some(again) = again
-            && self.ask_fix_agent(&feature, again)
-        {
-            return None;
-        }
-        self.write_fix_input(&feature, what, text)
     }
 
     /// Write `text`, what a fix round of `feature` is to fix, and the

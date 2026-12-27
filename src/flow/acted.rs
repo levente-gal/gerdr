@@ -17,7 +17,7 @@ use crate::feature::{
     self, AfterStep, ContextRepo, KeptHead, Pr, ShipStep, Stage, layout, manual, pr,
     pr_submit::Posted, ship,
 };
-use crate::features::stages::fix::{FixStart, Go};
+use crate::features::stages::fix::Go;
 
 /// A command whose answer a client reads: `Answer`, null reading as its
 /// default (what the flow answers when it refused and said why).
@@ -98,20 +98,10 @@ use crate::features::stages::review::ReviewChange as ReviewC;
 acted! {
     /// Whether it was approved.
     Approve { stage: Stage } => bool;
-    /// Whether it started.
-    StartUnplannedFixRound { asked: Stage, what: String, input: PathBuf, plan: String } => bool;
-    /// Whether they went.
-    MakeUnplannedFixes {} => bool;
-    /// The input file written, if any.
-    FixInput { what: String, text: String, again: Option<FixStart> } => Option<PathBuf>;
-    /// Whether it was sent.
-    SendToBuild { asked: Stage, what: String, text: String, again: Option<FixStart> } => bool;
     /// Whether they went.
     MakeFixes {} => bool;
     /// Whether they went.
     FixesGo { go: Go, fresh: Option<bool> } => bool;
-    /// The file the comments were kept in, if any.
-    KeepComments {} => Option<PathBuf>;
     /// Whether setup started.
     StartSetup { only: Option<Vec<String>> } => bool;
     /// The place it now runs at, if it was taken.
@@ -363,9 +353,6 @@ impl Act {
         use Answers::{Done, Nothing, Other, WhyNot};
         match self {
             Act::Approve { .. }
-            | Act::StartUnplannedFixRound { .. }
-            | Act::MakeUnplannedFixes
-            | Act::SendToBuild { .. }
             | Act::MakeFixes
             | Act::FixesGo { .. }
             | Act::StartSetup { .. }
@@ -374,9 +361,7 @@ impl Act {
             | Act::OwnAgent { .. }
             | Act::AddContext { .. }
             | Act::RestoreContext { .. } => Done,
-            Act::FixInput { .. }
-            | Act::KeepComments
-            | Act::NextPlace { .. }
+            Act::NextPlace { .. }
             | Act::Take { .. }
             | Act::Viewed { .. }
             | Act::MakeFeature { .. }
@@ -399,8 +384,6 @@ impl Act {
             | Act::SendBack { .. }
             | Act::FreshFixes { .. }
             | Act::FreshMilestones { .. }
-            | Act::FixRoundGivesBack { .. }
-            | Act::FixRoundAsked { .. }
             | Act::FindingsGo { .. }
             | Act::OfferFixes { .. }
             | Act::AfterDecision { .. }
@@ -438,7 +421,6 @@ impl Act {
             | Act::Reopen { .. }
             | Act::PickAgent { .. }
             | Act::StagePick { .. }
-            | Act::CommentFixRound
             | Act::SentBackComments { .. }
             | Act::Chat {
                 op: ChatOp::Drive(_) | ChatOp::Answer { .. } | ChatOp::CompactSend { .. },

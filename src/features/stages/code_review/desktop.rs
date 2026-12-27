@@ -754,134 +754,45 @@ impl Gerdr {
         self.close_feature_diff(back);
     }
 
-    /// Send the user's comments (`text`, Markdown) to the Build agent, to
-    /// plan their fixes first or, `unplanned`, to make them at once from a
-    /// plan gerdr writes of them: once sent, they are deleted and the review
-    /// closed. The agent shows only if it waits for its prompt
-    /// (`show_build_agent`).
-    pub(crate) fn feature_send_back(&mut self, text: String, unplanned: bool) {
-        let Some(fe) = self.feature_of() else {
+    /// Send the user's comments in the open code review to the Build agent,
+    /// to plan their fixes first or, `unplanned`, to make them at once: the
+    /// flow daemon takes them as they are saved (`Act::CodeReviewFixes`), and
+    /// says when they went (`fixes_started`).
+    pub(crate) fn feature_send_back(&mut self, unplanned: bool) {
+        let Some((project, slug)) = self.feature_open() else {
             return;
         };
-        if fe.posts {
-            return self.show_warning(POSTED_LATER.into());
-        }
-        let (project, slug, path) = (fe.project.clone(), fe.slug.clone(), fe.comments.clone());
-        let stage = self.feature(&project, &slug).and_then(Feature::current);
-        if let Some(why) = stage_refusal(stage) {
-            return self.show_warning(why);
-        }
-        // What is kept to give back must be all that was sent. Saved now: once
-        // the round is open the review on the page is no longer `wd`.
         self.feature_save_review();
-        let again = Some(crate::features::stages::fix::FixStart::CodeReview { unplanned });
-        let what = "review comments";
-        let started = match unplanned {
-            true => self.comment_fixes_unplanned(&project, &slug, &path, &text, again),
-            false => self.flow_act(
-                &project,
-                &slug,
-                crate::flow::acted::SendToBuild {
-                    asked: Stage::CodeReview,
-                    what: (what).into(),
-                    text,
-                    again,
-                },
-            ),
-        };
-        if !started {
+        // Not saved, as said: they would be left out.
+        if self.wd().is_some_and(|wd| wd.diff.review_dirty) {
             return;
         }
-        let kept = self.flow_act(
-            &project,
-            &slug,
-            crate::flow::acted::KeepComments {},
-        );
-        let opened = kept.is_some();
-        if let Some(copy) = kept {
-            let ids = (0..review::load_file(&copy).comments.len())
-                .map(review::comment_id)
-                .collect();
-            let back = crate::feature::fix_round::GiveBack::Comments { copy, ids };
-            self.flow_do(
-                &project,
-                &slug,
-                crate::flow::Act::FixRoundGivesBack { back },
-            );
+        let act = crate::flow::Act::CodeReviewFixes {
+            unplanned,
+            fresh: None,
+        };
+        self.send_acts(&project, &slug, vec![act]);
+    }
+
+    /// Feature `slug`'s comments or findings went to a fix round, from here
+    /// or another client, asked by `stage`: its diff over the app closes, and
+    /// Code review's page goes to its fixes. Where a comment is being written
+    /// both stay.
+    pub(crate) fn fixes_started(&mut self, project: &str, slug: &str, stage: Stage) {
+        let done = self.repos.worktree.as_ref().is_some_and(|wd| {
+            let of = |fe: &FeatureOf| {
+                fe.project == project && fe.slug == slug && fe.span.is_none()
+            };
+            wd.feature().is_some_and(of) && !wd.writing_comment()
+        });
+        if done {
+            self.close_worktree_diff();
         }
-        self.code_review_round_opened(&project, &slug, opened);
-        self.code_comment_act(&project, &slug, DocCommentChange::Clear);
-        self.sent_comments_gone(&project, &slug);
-        self.close_feature_diff(false);
-        // Not sent: its plan waits on the page, with what was said of why.
-        if !unplanned
-            || self.flow_act(&project, &slug, crate::flow::acted::MakeUnplannedFixes {})
+        if stage == Stage::CodeReview
+            && let Some(panel) = self.ui.overlays.feature_tab.panel_of_mut(project, slug)
         {
-            self.show_build_agent(&project, &slug);
+            panel.show_fixes_asked();
         }
-    }
-
-    /// Open feature `slug`'s round of its Code review comments (saved at
-    /// `path`, `text` as sent) with the plan gerdr writes of them, one fix
-    /// each, as written. Whether it opened; a failure says so.
-    fn comment_fixes_unplanned(
-        &mut self,
-        project: &str,
-        slug: &str,
-        path: &Path,
-        text: &str,
-        again: Option<crate::features::stages::fix::FixStart>,
-    ) -> bool {
-        let Some(f) = self.feature(project, slug) else {
-            return false;
-        };
-        let names = self.projects.names(f);
-        let label =
-            |root: &Path| (f.touched().find(|r| r.worktree == root)).map(|r| names.label(r));
-        let mut plan = crate::feature::fix_round::header(
-            &f.title,
-            "Code review's comments, sent to fix with no plan asked for: each is the user's, as written. Read the code each is about before you change it.",
-        );
-        plan.push_str(&review::plan_items(&review::load_file(path), label));
-        let what = "review comments";
-        (self.flow_act(
-            project,
-            slug,
-            crate::flow::acted::FixInput {
-                what: (what).into(),
-                text: text.into(),
-                again,
-            },
-        ))
-        .is_some_and(|input| {
-            self.flow_act(
-                project,
-                slug,
-                crate::flow::acted::StartUnplannedFixRound {
-                    asked: Stage::CodeReview,
-                    what: (what).into(),
-                    input,
-                    plan: (&plan).into(),
-                },
-            )
-        })
-    }
-
-    /// Feature `slug`'s comments went to Build: they are gone from its diff
-    /// wherever that is, the one on its page included, which `wd` can't reach
-    /// with the round open, and from what counts them.
-    fn sent_comments_gone(&mut self, project: &str, slug: &str) {
-        let of = |wd: &mut crate::git::worktrees::diff::WorktreeDiff| {
-            (wd.feature()).is_some_and(|fe| fe.project == project && fe.slug == slug)
-        };
-        let popup = self.repos.worktree.as_mut();
-        let page = (self.ui.overlays.feature_tab.panel.as_mut()).and_then(|p| p.review_mut());
-        let open = (popup.into_iter().chain(page)).filter_map(|wd| of(wd).then_some(wd));
-        for wd in open {
-            wd.diff.review.comments.retain(|c| c.flag.is_some());
-            wd.diff.review_dirty = false;
-        }
-        self.notes_are(project, slug, Vec::new());
     }
 
     /// Whether a diff of feature `slug` is open, over the app or on its page:
@@ -895,19 +806,6 @@ impl Gerdr {
             || (self.ui.overlays.feature_tab.panel.as_ref())
                 .and_then(|panel| panel.review.as_deref())
                 .is_some_and(of)
-    }
-
-    /// Feature `slug`'s Code review just started a fix round, its comments
-    /// `kept` for the page to show: the page goes to its fixes whatever view was
-    /// picked last, and they show at once.
-    fn code_review_round_opened(&mut self, project: &str, slug: &str, kept: bool) {
-        if kept {
-            self.flow_do(project, slug, crate::flow::Act::CommentFixRound);
-        }
-        if let Some(panel) = self.ui.overlays.feature_tab.on_mut(project, slug) {
-            panel.review_view_by_stand();
-        }
-        self.probe_feature(project, slug);
     }
 
     /// Send the user's changes to the comments in the open code review, if

@@ -191,13 +191,13 @@ pub enum Effect {
         project: String,
         slug: String,
     },
-    /// Feature `slug`'s AI review findings went to its Build agent: their
-    /// diff closes if it is open, and with `comments` the cards of the
-    /// comments sent go.
-    FindingsSent {
+    /// What `stage` had the user look at in feature `slug`'s diff, AI
+    /// review's findings or Code review's comments, went to a fix round:
+    /// every desktop is done looking (`fixes_started`).
+    FixesStarted {
         project: String,
         slug: String,
-        comments: bool,
+        stage: crate::feature::Stage,
     },
     /// `stage`'s file of feature `slug` went to the archive folder: its doc
     /// tabs close, or say it is gone.
@@ -423,7 +423,8 @@ impl Effect {
             | Self::CiDone { .. }
             | Self::ReviewRetitled { .. }
             | Self::Doc { done: false, .. }
-            | Self::CodeComments { .. } => Audience::EveryDesktop,
+            | Self::CodeComments { .. }
+            | Self::FixesStarted { .. } => Audience::EveryDesktop,
             Self::Say { .. } => runner(true, Waits),
             Self::Ask(_)
             | Self::AskShip { .. }
@@ -453,7 +454,6 @@ impl Effect {
             | Self::FixPlanDone { .. }
             | Self::CommentsBack { .. }
             | Self::Doc { done: true, .. }
-            | Self::FindingsSent { .. }
             | Self::ForgetDocs { .. }
             | Self::DiffChanged { .. }
             | Self::CloseFeatureTabs { .. }
@@ -510,7 +510,7 @@ impl Effect {
             | Self::ShowMachinePane(_)
             | Self::Ask(_)
             | Self::ShowBuildAgent { .. }
-            | Self::FindingsSent { .. }
+            | Self::FixesStarted { .. }
             | Self::ForgetDocs { .. }
             | Self::DiffChanged { .. }
             | Self::CloseFeatureTabs { .. }
@@ -1035,15 +1035,6 @@ impl Engine {
         });
     }
 
-    /// Feature `slug`'s findings went to its Build agent (`FindingsSent`).
-    pub(in crate::flow) fn findings_sent(&mut self, project: &str, slug: &str, comments: bool) {
-        self.out.push(Effect::FindingsSent {
-            project: project.to_owned(),
-            slug: slug.to_owned(),
-            comments,
-        });
-    }
-
     /// Close feature `slug`'s doc tabs of `stage`, which is done.
     pub(in crate::flow) fn close_done_docs(
         &mut self,
@@ -1261,24 +1252,6 @@ impl Engine {
             Act::SendBack { stage, comments } => self.send_back_stage(p, s, stage, comments),
             Act::FreshFixes { fresh } => self.set_fresh_fixes(p, s, fresh),
             Act::FreshMilestones { fresh } => self.set_fresh_milestones(p, s, fresh),
-            Act::StartUnplannedFixRound {
-                asked,
-                what,
-                input,
-                plan,
-            } => return answer::<acted::StartUnplannedFixRound>(self.start_unplanned_fix_round(p, s, asked, &what, input, &plan)),
-            Act::MakeUnplannedFixes => return answer::<acted::MakeUnplannedFixes>(self.make_unplanned_fixes(p, s)),
-            Act::FixRoundGivesBack { back } => self.fix_round_gives_back(p, s, back),
-            Act::FixRoundAsked { asked } => self.fix_round_asked(p, s, asked),
-            Act::FixInput { what, text, again } => {
-                return answer::<acted::FixInput>(self.fix_input(p, s, &what, &text, again));
-            }
-            Act::SendToBuild {
-                asked,
-                what,
-                text,
-                again,
-            } => return answer::<acted::SendToBuild>(self.send_to_build(p, s, asked, &what, text, again)),
             Act::FindingsGo { unplanned, fresh } => self.findings_go(p, s, unplanned, fresh),
             Act::OfferFixes { text } => self.offer_fixes(p, s, text),
             Act::AfterDecision { done, undo } => self.after_decision(p, s, done, undo.map(|b| *b)),
@@ -1292,7 +1265,6 @@ impl Engine {
             Act::HoldFixGroup => self.hold_fix_group(p, s),
             Act::Unanswered { said } => self.unanswered(p, s, said),
             Act::AskFixPlan => self.ask_fix_plan(p, s),
-            Act::KeepComments => return answer::<acted::KeepComments>(self.keep_comments(p, s)),
             Act::WriteFinalPlan => self.write_final_plan(p, s),
             Act::WriteSummary => self.write_ship_summary(p, s, true),
             Act::ChangeDecisions => self.change_decisions_now(p, s),
@@ -1331,7 +1303,6 @@ impl Engine {
                 value,
             } => self.set_stage_pick(p, s, stage, &agent, kind, value),
             Act::Viewed { files, one } => return answer::<acted::Viewed>(self.set_viewed(p, s, &files, one)),
-            Act::CommentFixRound => self.comment_fix_round(p, s),
             Act::DeleteShot { id, name } => return answer::<acted::DeleteShot>(self.delete_shot(p, s, &id, &name)),
             Act::SentBackComments { stage, sent } => self.sent_back_comments(p, s, stage, sent),
             Act::Manual { change } => return self.change_manual(p, s, change),
@@ -2838,13 +2809,13 @@ mod tests {
                 None,
             ),
             (
-                Effect::FindingsSent {
+                Effect::FixesStarted {
                     project: p(),
                     slug: s(),
-                    comments: true,
+                    stage: Stage::CodeReview,
                 },
-                "runner",
-                "dropped",
+                "every",
+                "",
                 None,
             ),
             (

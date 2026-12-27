@@ -1,7 +1,7 @@
 //! Fix rounds, gerdr's side (see `feature::fix_round`): a fresh Build agent
 //! for each round, its plan asked for and watched, sent back, and the fixes
 //! made once the user says so. Whatever sends work to a done Build agent
-//! comes in through `Gerdr::send_to_build`.
+//! comes in through `Engine::start_fixes`.
 //!
 //! An agent that can't be reached is not a dead end: a fresh Build agent
 //! takes the round on, as the plan and what it fixes are in files.
@@ -21,9 +21,8 @@ use crate::{
 
 /// A fix round the user started, as their press started it: it starts so
 /// again once they picked its agent (`Engine::ask_fix_agent`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum FixStart {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FixStart {
     /// AI review's findings (`findings_go`).
     Findings { unplanned: bool },
     /// Verify's failures (`verify_fixes_go`).

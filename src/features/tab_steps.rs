@@ -108,6 +108,13 @@ impl FeaturePanel {
         self.review_view = None;
     }
 
+    /// Code review's page shows the fixes just asked for; its code still
+    /// while a comment is being written there.
+    pub(crate) fn show_fixes_asked(&mut self) {
+        let writing = self.review.as_ref().is_some_and(|wd| wd.writing_comment());
+        self.review_view = writing.then_some(chrome::ReviewView::Code);
+    }
+
     /// Its review is no longer up to date with what shows; gone when the
     /// feature moved past it (`at_it` false), to start anew.
     pub(crate) fn review_hidden(&mut self, at_it: bool) {

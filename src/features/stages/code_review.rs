@@ -2659,17 +2659,14 @@ mod tests {
         };
         let mut wd = popup(Stage::CodeReview, Vec::new(), own);
         assert_eq!(hint(&wd, B::PlanFixes).disabled, None);
-        let sent = wd.key(&mods(true, true), enter, enter, POPUP_ENV);
-        let Some(Done::SendBack(text)) = sent else {
-            panic!("{sent:?}");
-        };
-        assert!(text.contains("### C1: General comment\n"), "{text}");
-        assert!(text.contains("The whole of it reads badly"), "{text}");
-        assert!(!text.contains("the whole file"), "{text}");
-        // Made with no plan, the same text goes.
+        // The flow daemon has the comments: only what to do with them goes.
+        assert_eq!(
+            wd.key(&mods(true, true), enter, enter, POPUP_ENV),
+            Some(Done::SendBack(String::new()))
+        );
         assert_eq!(hint(&wd, B::MakeFixes).disabled, None);
         let made = wd.click(ReposHit::Button(B::MakeFixes), POPUP_ENV);
-        assert_eq!(made, Some(Done::MakeCommentFixes(text.clone())));
+        assert_eq!(made, Some(Done::MakeCommentFixes));
         let alt = crate::keys::ModifiersState {
             ctrl: true,
             alt: true,
@@ -2677,8 +2674,30 @@ mod tests {
         };
         assert_eq!(
             wd.key(&alt, enter, enter, POPUP_ENV),
-            Some(Done::MakeCommentFixes(text))
+            Some(Done::MakeCommentFixes)
         );
+    }
+
+    #[test]
+    fn fixes_asked_elsewhere_leave_a_comment_being_written() {
+        use crate::chrome::ReviewView::{Code, Fixes};
+        let mut f = crate::features::fixtures::feature("f", Vec::new(), 7);
+        f.comment_fixes.push(Default::default());
+        let wd = listed(&["src/a.rs", "top.rs"]);
+        let mut panel = crate::features::FeaturePanel::default();
+        panel.hold_review(wd);
+        panel.review_view = Some(Code);
+        panel.show_fixes_asked();
+        assert_eq!(panel.review_view_of(&f), Fixes);
+        let wd = panel.review_mut().unwrap();
+        // Down to a row a comment can be on.
+        for _ in 0..6 {
+            press(wd, plain(), Keysym::j);
+            press(wd, plain(), Keysym::c);
+        }
+        assert!(wd.writing_comment());
+        panel.show_fixes_asked();
+        assert_eq!(panel.review_view_of(&f), Code);
     }
 
     #[test]

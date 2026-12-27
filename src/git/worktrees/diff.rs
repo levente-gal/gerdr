@@ -763,8 +763,8 @@ pub enum Done {
     PlanFixes,
     /// The same with no plan (`Gerdr::make_finding_fixes`).
     MakeFixes,
-    /// Code review's comments, as Markdown, to fix with no plan.
-    MakeCommentFixes(String),
+    /// Code review's comments, to fix with no plan.
+    MakeCommentFixes,
     /// A feature's diff: mark every undecided finding to fix.
     FixAll,
     /// A feature's diff: ask for a comment on no line or file.
@@ -1214,6 +1214,12 @@ impl WorktreeDiff {
         at.is_some_and(|at| self.with_diff(env, |diff, ctx| diff.show_comment(at, ctx)))
     }
 
+    /// Whether a comment is being written, or waits to be saved: what is
+    /// closed or left now would lose it.
+    pub(crate) fn writing_comment(&self) -> bool {
+        self.diff.editing.is_some() || self.diff.review_dirty
+    }
+
     /// The comments saved on the feature's file under review, or on its
     /// code in Code review, in place of the user's shown, when they differ
     /// and none is being changed here: a browser's, through the flow daemon.
@@ -1455,7 +1461,7 @@ impl WorktreeDiff {
 
     /// Send the file under review back with its comments: there must be
     /// one, and none being written.
-    fn send_back(&self, env: Env) -> Option<Done> {
+    fn send_back(&self) -> Option<Done> {
         if self.only_read() {
             return Some(Done::Diff(Outcome::Notice(self.read_only_notice())));
         }
@@ -1473,11 +1479,12 @@ impl WorktreeDiff {
             return Some(Done::Diff(Outcome::Notice(DRAFT_OPEN)));
         }
         if self.feature().is_some() {
-            return Some(match self.with_ctx(env, |ctx| self.diff.send_review(ctx)) {
-                Ok(Outcome::Copy { text, .. }) => Done::SendBack(text),
-                _ => Done::Diff(Outcome::Notice(
+            return Some(match self.diff.review.own() {
+                0 => Done::Diff(Outcome::Notice(
                     crate::features::stages::code_review::NO_OWN_COMMENT,
                 )),
+                // The flow daemon has them.
+                _ => Done::SendBack(String::new()),
             });
         }
         // The comments on the suggestions are in their record: the host
@@ -1493,7 +1500,7 @@ impl WorktreeDiff {
 
     /// `button` of a feature's diff (`FeatureOf::buttons`): one it doesn't
     /// have now says why, as does one greyed once its host looks.
-    fn feature_press(&self, button: ReposButton, env: Env) -> Option<Done> {
+    fn feature_press(&self, button: ReposButton) -> Option<Done> {
         use ReposButton as B;
         let fe = self.feature()?;
         let has = (fe.buttons(self.diff.review.own()).iter()).any(|(b, _)| *b == button);
@@ -1505,9 +1512,9 @@ impl WorktreeDiff {
         }
         match button {
             B::Approve => self.approve(),
-            B::PlanFixes if fe.role() == Role::Review => self.send_back(env),
-            B::MakeFixes if fe.role() == Role::Review => match self.send_back(env) {
-                Some(Done::SendBack(text)) => Some(Done::MakeCommentFixes(text)),
+            B::PlanFixes if fe.role() == Role::Review => self.send_back(),
+            B::MakeFixes if fe.role() == Role::Review => match self.send_back() {
+                Some(Done::SendBack(_)) => Some(Done::MakeCommentFixes),
                 done => done,
             },
             B::PlanFixes => Some(Done::PlanFixes),
@@ -2050,8 +2057,8 @@ impl WorktreeDiff {
             Some(WtKey::GoOn) => return self.go_on(),
             Some(WtKey::Reopen) => return self.reopen(),
             Some(WtKey::Approve) => return self.approve(),
-            Some(WtKey::SendBack) => return self.send_back(env),
-            Some(WtKey::Feature(button)) => return self.feature_press(button, env),
+            Some(WtKey::SendBack) => return self.send_back(),
+            Some(WtKey::Feature(button)) => return self.feature_press(button),
             Some(WtKey::Scope) => return self.toggle_scope(env),
             Some(WtKey::Clear) => {
                 return self.click(ReposHit::Button(ReposButton::ClearReview), env);
@@ -2320,7 +2327,7 @@ impl WorktreeDiff {
                     | ReposButton::ReviewFixPlan
                     | ReposButton::GoOn
                     | ReposButton::Reopen),
-                ) => return self.feature_press(button, env),
+                ) => return self.feature_press(button),
                 ReposHit::Button(ReposButton::MarkViewed) => {
                     return self
                         .with_diff(env, |diff, ctx| diff.toggle_current(ctx))
@@ -2338,7 +2345,7 @@ impl WorktreeDiff {
         if self.doc().is_some() {
             match hit {
                 ReposHit::Button(ReposButton::Approve) => return self.approve(),
-                ReposHit::Button(ReposButton::SendBack) => return self.send_back(env),
+                ReposHit::Button(ReposButton::SendBack) => return self.send_back(),
                 ReposHit::Button(ReposButton::Reopen) => return self.reopen(),
                 ReposHit::Button(ReposButton::GoOn) => return self.go_on(),
                 ReposHit::DiffRestore(_) if self.only_read() => {
@@ -4235,7 +4242,7 @@ pub(crate) mod tests {
         assert_eq!(wd.permits().edit, Err(writing));
         let refused = Some(Done::Diff(Outcome::Notice(writing)));
         assert_eq!(wd.approve(), refused);
-        assert_eq!(wd.send_back(ENV), refused);
+        assert_eq!(wd.send_back(), refused);
         // Both buttons stay, greyed with why.
         let view = wd.view(ENV);
         for button in [ReposButton::Approve, ReposButton::SendBack] {

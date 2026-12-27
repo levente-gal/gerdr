@@ -11,6 +11,7 @@ use crate::{
         store,
     },
     features::stages::{code_review::COMMENTS, fix::FixStart},
+    flow::engine::Effect,
     git::repos::review::{self, Review},
 };
 use std::path::{Path, PathBuf};
@@ -60,13 +61,7 @@ impl Takes {
 
 /// Open `f`'s next round at `phase`, asked by stage `asked` for `what`, in
 /// file `input`.
-pub(super) fn open_round(
-    f: &mut Feature,
-    asked: Stage,
-    what: &str,
-    input: PathBuf,
-    phase: FixPhase,
-) {
+fn open_round(f: &mut Feature, asked: Stage, what: &str, input: PathBuf, phase: FixPhase) {
     let (n, now) = (f.fix_rounds + 1, feature::now());
     f.fix_rounds = n;
     f.fix_asked.insert(n, asked);
@@ -254,7 +249,8 @@ impl crate::flow::engine::Engine {
             }
             _ => Vec::new(),
         };
-        let (comments, findings) = (takes.comments(), matches!(takes, Takes::Findings { .. }));
+        let comments = takes.comments();
+        let looked = matches!(takes, Takes::Comments | Takes::Findings { .. });
         take(&mut f, takes, copy, &criteria);
         let n = f.fix_rounds;
         let Some(held) = self.feature_mut(project, slug) else {
@@ -266,8 +262,12 @@ impl crate::flow::engine::Engine {
         if comments {
             self.sent_comments_go(project, slug, &data);
         }
-        if findings {
-            self.findings_sent(project, slug, comments);
+        if looked {
+            self.out.push(Effect::FixesStarted {
+                project: project.to_owned(),
+                slug: slug.to_owned(),
+                stage: asked,
+            });
         }
         tracing::info!("feature {project}/{slug}: {what} sent to Build, fix round {n}");
         // Not sent: its plan waits on the page, with what was said of why.
@@ -705,10 +705,10 @@ mod tests {
         t.comment();
         t.act(FixStart::CodeReview { unplanned: false }.act(None));
         let at = |is: fn(&Effect) -> bool| t.engine.out.iter().position(is).unwrap();
-        assert!(
-            at(|e| matches!(e, Effect::CodeComments { .. }))
-                < at(|e| matches!(e, Effect::Drive { .. }))
-        );
+        let told = at(|e| matches!(e, Effect::Drive { .. }));
+        assert!(at(|e| matches!(e, Effect::CodeComments { .. })) < told);
+        // Every desktop looking at them is done with them.
+        assert!(at(|e| matches!(e, Effect::FixesStarted { .. })) < told);
     }
 
     #[test]

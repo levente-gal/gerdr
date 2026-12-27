@@ -641,11 +641,11 @@ impl Gerdr {
                 super::super::engine::Effect::ShowBuildAgent { project, slug } => {
                     self.show_build_agent(&project, &slug);
                 }
-                super::super::engine::Effect::FindingsSent {
+                super::super::engine::Effect::FixesStarted {
                     project,
                     slug,
-                    comments,
-                } => self.findings_sent(&project, &slug, comments),
+                    stage,
+                } => self.fixes_started(&project, &slug, stage),
                 super::super::engine::Effect::DropToasts(button) => {
                     if let Some(action) = menu_action(button) {
                         self.drop_toast_actions(|a| *a == action)
