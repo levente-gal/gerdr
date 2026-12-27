@@ -3604,7 +3604,7 @@ fn a_phone_press_is_the_command_a_desktop_sends() {
     );
     assert_eq!(
         press(&web, PanelOutcome::SendFixes),
-        Press::Acts(vec![Act::FindingsGo { unplanned: false }])
+        Press::Acts(vec![Act::FindingsGo { unplanned: false, fresh: None }])
     );
     // Picks: the agent's chip, its effort typed; the one it runs anyway is
     // no pick, one it can't run refused.
@@ -3766,16 +3766,12 @@ fn a_phone_press_is_the_command_a_desktop_sends() {
     // Code review's too: the daemon holds its comments (ADR 0020).
     use crate::features::stages::fix::FixStart;
     assert_eq!(
-        FixStart::ManualTest { unplanned: true }.act(),
-        crate::flow::Act::ManualFixesGo { unplanned: true }
+        FixStart::ManualTest { unplanned: true }.act(None),
+        crate::flow::Act::ManualFixesGo { unplanned: true, fresh: None }
     );
-    let review = FixStart::CodeReview {
-        text: String::new(),
-        unplanned: false,
-    };
     assert_eq!(
-        review.act(),
-        crate::flow::Act::CodeReviewFixes { unplanned: false }
+        FixStart::CodeReview { unplanned: false }.act(Some(true)),
+        crate::flow::Act::CodeReviewFixes { unplanned: false, fresh: Some(true) }
     );
 }
 

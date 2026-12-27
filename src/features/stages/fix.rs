@@ -1,7 +1,7 @@
 //! Fix rounds, gerdr's side (see `feature::fix_round`): a fresh Build agent
 //! for each round, its plan asked for and watched, sent back, and the fixes
 //! made once the user says so. Whatever sends work to a done Build agent
-//! comes in through `Gerdr::send_to_build`.
+//! comes in through `Engine::start_fixes`.
 //!
 //! An agent that can't be reached is not a dead end: a fresh Build agent
 //! takes the round on, as the plan and what it fixes are in files.
@@ -20,18 +20,17 @@ use crate::{
 };
 
 /// A fix round the user started, as their press started it: it starts so
-/// again once they picked its agent (`Gerdr::ask_fix_agent`).
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum FixStart {
+/// again once they picked its agent (`Engine::ask_fix_agent`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FixStart {
     /// AI review's findings (`findings_go`).
     Findings { unplanned: bool },
     /// Verify's failures (`verify_fixes_go`).
     Verify { unplanned: bool },
     /// Manual test's failures (`send_manual_fixes`).
     ManualTest { unplanned: bool },
-    /// Code review's comments, as sent (`feature_send_back`).
-    CodeReview { text: String, unplanned: bool },
+    /// Code review's comments (`code_review_fixes`).
+    CodeReview { unplanned: bool },
     /// Ship's failed CI (`fix_ship_ci`).
     ShipCi { planning: bool },
     /// What stopped shipping (`fix_ship_problem`).
@@ -39,17 +38,18 @@ pub enum FixStart {
 }
 
 impl FixStart {
-    /// The command that starts it again, alike on every client.
-    pub(crate) fn act(&self) -> crate::flow::Act {
+    /// The command that starts it, alike on every client: with the agent
+    /// picked (`fresh`), it isn't asked for.
+    pub(crate) fn act(self, fresh: Option<bool>) -> crate::flow::Act {
         use crate::{features::shipping::run::ShipRun, flow::Act};
         let ship = |run| Act::ShipRun { run: Box::new(run) };
-        match *self {
-            Self::Findings { unplanned } => Act::FindingsGo { unplanned },
-            Self::Verify { unplanned } => Act::VerifyFixesGo { unplanned },
-            Self::ManualTest { unplanned } => Act::ManualFixesGo { unplanned },
-            Self::ShipCi { planning } => ship(ShipRun::FixCi { planning }),
-            Self::ShipProblem { planning } => ship(ShipRun::FixProblem { planning }),
-            Self::CodeReview { unplanned, .. } => Act::CodeReviewFixes { unplanned },
+        match self {
+            Self::Findings { unplanned } => Act::FindingsGo { unplanned, fresh },
+            Self::Verify { unplanned } => Act::VerifyFixesGo { unplanned, fresh },
+            Self::ManualTest { unplanned } => Act::ManualFixesGo { unplanned, fresh },
+            Self::CodeReview { unplanned } => Act::CodeReviewFixes { unplanned, fresh },
+            Self::ShipCi { planning } => ship(ShipRun::FixCi { planning, fresh }),
+            Self::ShipProblem { planning } => ship(ShipRun::FixProblem { planning, fresh }),
         }
     }
 }

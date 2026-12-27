@@ -486,10 +486,6 @@ pub enum ManualChange {
         place: manual::Place,
         shot: Option<String>,
     },
-    /// The failures and comments `asked` went to Build.
-    Sent {
-        asked: Vec<crate::feature::fix_round::Asked>,
-    },
     /// Answers the new comment's id.
     AddComment {
         text: String,

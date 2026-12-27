@@ -286,23 +286,6 @@ impl Gerdr {
         self.press_planned(project, slug, &make, "");
     }
 
-    /// Feature `slug`'s findings went to its Build agent: from its diff,
-    /// that closes, what it sent gone from it, back on the page; with
-    /// `comments`, their cards go with them, with no wait for the probe.
-    pub(crate) fn findings_sent(&mut self, project: &str, slug: &str, comments: bool) {
-        if comments {
-            self.notes_are(project, slug, Vec::new());
-        }
-        let open = (self.feature_of()).is_some_and(|fe| fe.project == project && fe.slug == slug);
-        if open {
-            if let Some(wd) = self.wd_mut() {
-                wd.diff.review.comments.retain(|c| c.flag.is_some());
-                wd.diff.review_dirty = false;
-            }
-            self.close_feature_diff(false);
-        }
-    }
-
     /// Feature `slug`'s Build agent was just sent work: its tab comes up only
     /// when the agent waits for the user to send its prompt. One told the
     /// work by itself runs behind the page, where the rail and the stage's

@@ -7,6 +7,8 @@ use crate::feature::{
 };
 use crate::features::stages::manual_test::*;
 
+use super::fix_request::{FixRequest, Takes};
+
 impl crate::flow::engine::Engine {
     /// Mark feature `slug`'s manual test passed, from its page: refused,
     /// and why, while a criterion is left or its code isn't read clean.
@@ -73,6 +75,7 @@ impl crate::flow::engine::Engine {
         project: &str,
         slug: &str,
         unplanned: bool,
+        fresh: Option<bool>,
     ) {
         let Some(feature) = self.feature(project, slug) else {
             return;
@@ -106,24 +109,16 @@ impl crate::flow::engine::Engine {
             (0, _) => "manual test issues",
             _ => "manual test failures and issues",
         };
-        let again = Some(crate::features::stages::fix::FixStart::ManualTest { unplanned });
-        let asked_by = Stage::ManualTest;
-        let started = match unplanned {
-            false => self.send_to_build(project, slug, asked_by, what, text, again),
-            true => self
-                .fix_input(project, slug, what, &text, again)
-                .is_some_and(|input| {
-                    self.start_unplanned_fix_round(project, slug, asked_by, what, input, &plan)
-                }),
+        let request = FixRequest {
+            asked: Stage::ManualTest,
+            what: what.into(),
+            text,
+            plan: unplanned.then_some(plan),
+            takes: Takes::Manual,
+            again: Some(crate::features::stages::fix::FixStart::ManualTest { unplanned }),
+            picked: fresh,
         };
-        if !started {
-            return;
-        }
-        self.change_manual(project, slug, ManualChange::Sent { asked });
-        tracing::info!("sent {n} {what} of {project}/{slug} to Build");
-        if !unplanned || self.make_unplanned_fixes(project, slug) {
-            self.show_build_agent(project, slug);
-        }
+        self.start_fixes(project, slug, request);
     }
 
     /// Criterion `id` of feature `slug`, as its brief and comments say now.
@@ -178,13 +173,6 @@ impl crate::flow::engine::Engine {
             }
             _ => None,
         };
-        let criteria = match &change {
-            ManualChange::Sent { .. } => {
-                self.view.load_criteria(project, slug);
-                self.view.features.criteria(project, slug).to_vec()
-            }
-            _ => Vec::new(),
-        };
         let Some(f) = self.feature_mut(project, slug) else {
             return Value::Null;
         };
@@ -234,13 +222,6 @@ impl crate::flow::engine::Engine {
                 {
                     tracing::warn!("screenshot {name} of {project}/{slug} kept on no comment {id}");
                 }
-                (Value::Null, false)
-            }
-            ManualChange::Sent { asked } => {
-                let checks = manual::mark_sent(test, &criteria);
-                let back = crate::feature::fix_round::GiveBack::Manual { checks };
-                self.fix_round_gives_back(project, slug, back);
-                self.fix_round_asked(project, slug, asked);
                 (Value::Null, false)
             }
             ManualChange::AddComment { text, patch } => {

@@ -1,15 +1,22 @@
 //! The stage flow of `features::shipping::fix`: its `Engine` half,
 //! the flow daemon's (ADR 0034).
 
-use crate::flow::acted;
 use crate::features::shipping::fix::*;
 use crate::feature::{self, Stage};
+use crate::features::stages::fix::FixStart;
+use crate::flow::stages::fix_request::{FixRequest, Takes};
 
 impl crate::flow::engine::Engine {
     /// Have an agent fix why shipping feature `slug` stopped: plan first
     /// when `planning`, else fix at once. A hook's refusal goes to the Build
     /// agent; the rest to an agent of the feature's own.
-    pub(in crate::flow) fn fix_ship_problem(&mut self, project: &str, slug: &str, planning: bool) {
+    pub(in crate::flow) fn fix_ship_problem(
+        &mut self,
+        project: &str,
+        slug: &str,
+        planning: bool,
+        fresh: Option<bool>,
+    ) {
         let Some(feature) = self.feature(project, slug).cloned() else {
             return;
         };
@@ -33,7 +40,7 @@ impl crate::flow::engine::Engine {
         }
         let log = crate::state_dir().join("git.log").display().to_string();
         if by_hook(&problem.why) {
-            return self.ship_problem_to_build(project, slug, planning, &problem.why, &log);
+            return self.ship_problem_to_build(project, slug, (planning, fresh), &problem.why, &log);
         }
         let check = self.last_probe(project, slug).and_then(|p| p.ship.as_ref());
         let bases = bases(&feature, check);
@@ -67,7 +74,7 @@ impl crate::flow::engine::Engine {
         &mut self,
         project: &str,
         slug: &str,
-        planning: bool,
+        (planning, fresh): (bool, Option<bool>),
         why: &str,
         log: &str,
     ) {
@@ -75,35 +82,24 @@ impl crate::flow::engine::Engine {
             return;
         };
         let title = feature.title.clone();
-        // Refused before it opens, so a refusal changes nothing.
-        let change = acted::ShipOpenForFix {
-            log: "A hook refused shipping: Ship to do again once fixed".into(),
-        };
-        if !self.changed(project, slug, change) {
-            return;
-        }
         let text = hook_text(&title, why, log);
-        let again = Some(crate::features::stages::fix::FixStart::ShipProblem { planning });
-        let started = match planning {
-            true => self.send_to_build(project, slug, Stage::Ship, WHAT, text, again),
-            false => {
-                let mut plan = feature::fix_round::header(
-                    &title,
-                    "a git hook refusing to ship it: the user wrote nothing of their own, so no plan was asked for. Run what the hook runs before you change code.",
-                );
-                plan.push_str(&format!("\n### {why}\n"));
-                (self.fix_input(project, slug, WHAT, &text, again)).is_some_and(|input| {
-                    self.start_unplanned_fix_round(project, slug, Stage::Ship, WHAT, input, &plan)
-                })
-            }
+        let plan = (!planning).then(|| {
+            let mut plan = feature::fix_round::header(
+                &title,
+                "a git hook refusing to ship it: the user wrote nothing of their own, so no plan was asked for. Run what the hook runs before you change code.",
+            );
+            plan.push_str(&format!("\n### {why}\n"));
+            plan
+        });
+        let request = FixRequest {
+            asked: Stage::Ship,
+            what: WHAT.into(),
+            text,
+            plan,
+            takes: Takes::Ship("A hook refused shipping: Ship to do again once fixed"),
+            again: Some(FixStart::ShipProblem { planning }),
+            picked: fresh,
         };
-        if !started {
-            return;
-        }
-        tracing::info!("feature {project}/{slug}: Ship problem sent to Build");
-        // Not sent: its plan waits on the page.
-        if planning || self.make_unplanned_fixes(project, slug) {
-            self.show_build_agent(project, slug);
-        }
+        self.start_fixes(project, slug, request);
     }
 }

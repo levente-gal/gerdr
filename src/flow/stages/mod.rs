@@ -5,6 +5,7 @@ mod code_review;
 mod code_review_flow;
 mod doc_review;
 mod fix;
+pub(super) mod fix_request;
 mod lock;
 mod manual_test;
 mod plan_review;

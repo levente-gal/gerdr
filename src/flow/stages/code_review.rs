@@ -39,18 +39,4 @@ impl crate::flow::engine::Engine {
             }
         }
     }
-
-    /// Feature `slug`'s Code review just started a fix round with its
-    /// comments: they show as that round's fixes.
-    pub(in crate::flow) fn comment_fix_round(&mut self, project: &str, slug: &str) {
-        let Some(f) = self.feature_mut(project, slug) else {
-            return;
-        };
-        let round = f.fix_rounds;
-        f.comment_fixes.push(crate::feature::fix_round::CommentFix {
-            round,
-            made: Vec::new(),
-        });
-        self.save_feature(project, slug);
-    }
 }

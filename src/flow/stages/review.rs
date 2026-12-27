@@ -6,7 +6,6 @@ use crate::features::stages::review::*;
 use crate::{
     feature::{
         self, Stage, Status,
-        fix_round::GiveBack,
         review_import::{self, AiReview, CodeRead, Decision, FindingState, SinceReview},
         store,
     },
@@ -25,6 +24,8 @@ use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
 };
+
+use super::fix_request::{FixRequest, Takes};
 
 impl crate::flow::engine::Engine {
     /// Whether AI review of feature `slug` may go without its agent, so what
@@ -48,30 +49,12 @@ impl crate::flow::engine::Engine {
     /// fixes are planned first, as on its page.
     pub(in crate::flow) fn offer_fixes(&mut self, project: &str, slug: &str, text: String) {
         let (project, slug) = (project.to_owned(), slug.to_owned());
-        let act = crate::flow::Act::FindingsGo { unplanned: false };
+        let act = FixStart::Findings { unplanned: false }.act(None);
         let button = (
             "Plan fixes".to_owned(),
             crate::flow::button::Button::act(&project, &slug, act),
         );
         self.toast_with(text, Level::Success, Some(button));
-    }
-
-    /// Keep a copy of feature `slug`'s Code review comments, for its fix
-    /// round to give back: where, if it could be made. A failure says so.
-    pub(in crate::flow) fn keep_comments(&mut self, project: &str, slug: &str) -> Option<PathBuf> {
-        let data = store::dir(None, project, slug);
-        let n = self.feature(project, slug)?.fix_rounds;
-        let copy = crate::feature::fix_round::comments_copy(&data, n);
-        match std::fs::copy(data.join(COMMENTS), &copy) {
-            Ok(_) => Some(copy),
-            Err(err) => {
-                tracing::warn!("keeping the comments of {project}/{slug}: {err}");
-                self.show_warning(format!(
-                    "Couldn't keep a copy of the comments: dropping the plan won't bring them back ({err})"
-                ));
-                None
-            }
-        }
     }
 }
 
@@ -335,59 +318,16 @@ impl crate::flow::engine::Engine {
         Ok(())
     }
 
-    /// Start a fix round on `text` (Markdown) of feature `slug`, for its
-    /// Build agent: see `feature_fix`. `asked` is the stage sending it, and
-    /// `what` names it for the log, the toasts and the prompts: "review
-    /// comments", "2 findings". Whether it
-    /// started: a refusal says why, and nothing is taken.
-    ///
-    /// It goes to `prompts/build-<n>-<what>-<k>.md`, and the agent is told
-    /// where. Build stays done: the fixes' commits send the feature back to
-    /// it, and gerdr reads the code once the agent rests. `again` is how
-    /// the user started it, to start it again from (`fix_input`).
-    pub(in crate::flow) fn send_to_build(
+    /// Write `text`, what a fix round of `feature` is to fix, and the
+    /// criteria its agent names those it changes from, to a file of its own:
+    /// where. A failure says so.
+    pub(super) fn write_fix_input(
         &mut self,
-        project: &str,
-        slug: &str,
-        asked: Stage,
-        what: &str,
-        text: String,
-        again: Option<FixStart>,
-    ) -> bool {
-        self.fix_input(project, slug, what, &text, again)
-            .is_some_and(|input| self.start_fix_round(project, slug, asked, what, input))
-    }
-
-    /// Where `text` went for a new fix round of feature `slug`: none if a
-    /// round can't start now, as is said. Started by the user (`again`), it
-    /// can't either while they are asked which agent takes it: their answer
-    /// starts it again (`ask_fix_agent`).
-    pub(in crate::flow) fn fix_input(
-        &mut self,
-        project: &str,
-        slug: &str,
+        feature: &feature::Feature,
         what: &str,
         text: &str,
-        again: Option<FixStart>,
     ) -> Option<PathBuf> {
-        let feature = self.feature(project, slug)?.clone();
-        let title = &feature.title;
-        if feature.status != Status::Open || !feature.is_done(Stage::Build) {
-            self.show_warning(format!(
-                "\u{201c}{title}\u{201d} isn't built yet; nothing to send {what} to"
-            ));
-            return None;
-        }
-        if let Some(why) = self.fix_round_refusal(&feature) {
-            self.show_warning(why);
-            return None;
-        }
-        if let Some(again) = again
-            && self.ask_fix_agent(&feature, again)
-        {
-            return None;
-        }
-        let data = store::dir(None, project, slug);
+        let data = store::dir(None, &feature.project, &feature.slug);
         let dir = data.join("prompts");
         let n = feature.runs.get(&Stage::Build).map_or(0, |r| r.n);
         let key = file_key(what);
@@ -412,7 +352,13 @@ impl crate::flow::engine::Engine {
 }
 
 impl crate::flow::engine::Engine {
-    pub(in crate::flow) fn findings_go(&mut self, project: &str, slug: &str, unplanned: bool) {
+    pub(in crate::flow) fn findings_go(
+        &mut self,
+        project: &str,
+        slug: &str,
+        unplanned: bool,
+        fresh: Option<bool>,
+    ) {
         self.drop_fix_toasts(project, slug);
         let Some(f) = self.feature(project, slug) else {
             return;
@@ -434,16 +380,11 @@ impl crate::flow::engine::Engine {
         if undecided > 0 {
             return self.show_warning(decide_first(undecided));
         }
-        let ids: Vec<String> = (review.findings.iter())
-            .filter(|f| f.state == FindingState::Fix)
-            .map(|f| f.id.clone())
-            .collect();
         let (n, mut text) = review_import::fixes_markdown(review, &title, f.many_repos());
         if n == 0 {
             return self.show_warning(format!("\u{201c}{title}\u{201d} has no findings to fix"));
         }
-        let path = store::dir(None, project, slug).join(COMMENTS);
-        let own = review::load_file(&path);
+        let own = review::load_file(&store::dir(None, project, slug).join(COMMENTS));
         let comments = own.own();
         let mut what = plural(n, "finding");
         if comments > 0 {
@@ -455,7 +396,6 @@ impl crate::flow::engine::Engine {
             text.push_str(&own_comments_markdown(&own, &roots));
             what.push_str(&format!(" and {}", plural(comments, "comment")));
         }
-        let again = FixStart::Findings { unplanned };
         let plan = unplanned.then(|| {
             let mut plan = review_import::fixes_plan(review, &title, f.many_repos());
             if comments > 0 {
@@ -467,66 +407,18 @@ impl crate::flow::engine::Engine {
             }
             plan
         });
-        let started = match plan {
-            Some(plan) => self
-                .fix_input(project, slug, &what, &text, Some(again))
-                .is_some_and(|input| {
-                    self.start_unplanned_fix_round(
-                        project,
-                        slug,
-                        Stage::AiReview,
-                        &what,
-                        input,
-                        &plan,
-                    )
-                }),
-            None => self.send_to_build(project, slug, Stage::AiReview, &what, text, Some(again)),
-        };
-        if !started {
-            return;
-        }
-        // Sent, so they don't wait for Code review as well.
-        let kept = (comments > 0)
-            .then(|| self.keep_comments(project, slug))
-            .flatten();
-        let asked = review_import::asked(
-            self.feature(project, slug).and_then(|f| f.review.as_ref()),
-            &ids,
-        );
-        self.fix_round_asked(project, slug, asked);
-        self.fix_round_gives_back(
-            project,
-            slug,
-            GiveBack::Findings {
-                ids,
-                comments: kept,
+        let request = FixRequest {
+            asked: Stage::AiReview,
+            what,
+            text,
+            plan,
+            takes: Takes::Findings {
+                comments: comments > 0,
             },
-        );
-        if comments > 0 {
-            if let Err(err) = review::save_file(&path, &review::Review::default()) {
-                tracing::warn!("deleting {}: {err}", path.display());
-                self.show_error(format!("Couldn't delete the sent comments: {err}"));
-            }
-            self.probe_feature(project, slug);
-        }
-        let Some(f) = self.feature_mut(project, slug) else {
-            return;
+            again: Some(FixStart::Findings { unplanned }),
+            picked: fresh,
         };
-        if let Some(review) = f.review.as_mut() {
-            for finding in &mut review.findings {
-                if finding.state == FindingState::Fix {
-                    finding.state = FindingState::Sent;
-                    finding.made = false;
-                    finding.kept = false;
-                }
-            }
-        }
-        self.save_feature(project, slug);
-        self.findings_sent(project, slug, comments > 0);
-        // Not sent: its plan waits on the page, with what was said of why.
-        if !unplanned || self.make_unplanned_fixes(project, slug) {
-            self.show_build_agent(project, slug);
-        }
+        self.start_fixes(project, slug, request);
     }
 }
 

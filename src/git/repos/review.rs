@@ -260,14 +260,14 @@ pub fn markdown(
 }
 
 /// `markdown` with each comment headed by its id (`comment_id`): what goes to
-/// a feature's Build agent, whose plan must then speak of each.
+/// a feature's Build agent, whose plan must then speak of each. None says the
+/// code changed since: the agent reads the code as it is.
 pub fn numbered_markdown(
     review: &Review,
     order: &[PathBuf],
     label: impl Fn(&Path) -> String,
-    outdated: impl Fn(&Comment) -> bool,
 ) -> String {
-    write_markdown(review, order, label, outdated, true)
+    write_markdown(review, order, label, |_| false, true)
 }
 
 /// The id of the comment at `at` among those of a review sent to Build, the
@@ -714,7 +714,7 @@ mod numbered_tests {
             ],
             ..Review::default()
         };
-        let text = numbered_markdown(&review, &[], |_| "api".into(), |_| false);
+        let text = numbered_markdown(&review, &[], |_| "api".into());
         assert!(text.contains("### C1: `z.rs` (the whole file)"), "{text}");
         assert!(text.contains("### C2: `a.rs` (the whole file)"), "{text}");
         assert!(text.contains("### C3: General comment"), "{text}");

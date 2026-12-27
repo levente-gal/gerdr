@@ -1,12 +1,13 @@
 //! The stage flow of `features::shipping::ci`: its `Engine` half,
 //! the flow daemon's (ADR 0034).
 
-use crate::flow::acted;
 use crate::features::shipping::ci::*;
 use crate::feature::{
     Stage,
     pr::{self},
 };
+use crate::features::stages::fix::FixStart;
+use crate::flow::stages::fix_request::{FixRequest, Takes};
 
 impl crate::flow::engine::Engine {
     /// The pull requests of feature `slug` failing checks, as its project's
@@ -33,7 +34,13 @@ impl crate::flow::engine::Engine {
     /// Build agent as a fix round asked by Ship: to plan first when
     /// `planning`, else to fix at once. A shipped feature opens again at
     /// Ship for it.
-    pub(in crate::flow) fn fix_ship_ci(&mut self, project: &str, slug: &str, planning: bool) {
+    pub(in crate::flow) fn fix_ship_ci(
+        &mut self,
+        project: &str,
+        slug: &str,
+        planning: bool,
+        fresh: Option<bool>,
+    ) {
         let Some(feature) = self.feature(project, slug).cloned() else {
             return;
         };
@@ -44,32 +51,17 @@ impl crate::flow::engine::Engine {
                 "No check of \u{201c}{title}\u{201d}'s pull requests failed, as GitHub was last read"
             ));
         }
-        // Refused before it opens, so a refusal changes nothing.
-        let change = acted::ShipOpenForFix {
-            log: "CI failed on GitHub: Ship to do again once fixed".into(),
-        };
-        if !self.changed(project, slug, change) {
-            return;
-        }
         let text = failures_text(&title, &failing);
-        let again = Some(crate::features::stages::fix::FixStart::ShipCi { planning });
-        let started = match planning {
-            true => self.send_to_build(project, slug, Stage::Ship, WHAT, text, again),
-            false => {
-                let plan = fixes_plan(&title, &failing);
-                (self.fix_input(project, slug, WHAT, &text, again)).is_some_and(|input| {
-                    self.start_unplanned_fix_round(project, slug, Stage::Ship, WHAT, input, &plan)
-                })
-            }
+        let request = FixRequest {
+            asked: Stage::Ship,
+            what: WHAT.into(),
+            text,
+            plan: (!planning).then(|| fixes_plan(&title, &failing)),
+            takes: Takes::Ship("CI failed on GitHub: Ship to do again once fixed"),
+            again: Some(FixStart::ShipCi { planning }),
+            picked: fresh,
         };
-        if !started {
-            return;
-        }
-        tracing::info!("feature {project}/{slug}: CI failures sent to Build");
-        // Not sent: its plan waits on the page.
-        if planning || self.make_unplanned_fixes(project, slug) {
-            self.show_build_agent(project, slug);
-        }
+        self.start_fixes(project, slug, request);
     }
 
     /// Run the failed GitHub Actions runs of repository `repo` of feature

@@ -382,12 +382,12 @@ impl crate::Gerdr {
                 self.feature_approve();
                 None
             }
-            Done::SendBack(comments) if feature => {
-                self.feature_send_back(comments, false);
+            Done::SendBack(_) if feature => {
+                self.feature_send_back(false);
                 None
             }
-            Done::MakeCommentFixes(comments) => {
-                self.feature_send_back(comments, true);
+            Done::MakeCommentFixes => {
+                self.feature_send_back(true);
                 None
             }
             Done::PlanFixes => {

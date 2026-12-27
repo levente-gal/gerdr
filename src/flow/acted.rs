@@ -17,7 +17,7 @@ use crate::feature::{
     self, AfterStep, ContextRepo, KeptHead, Pr, ShipStep, Stage, layout, manual, pr,
     pr_submit::Posted, ship,
 };
-use crate::features::stages::fix::{FixStart, Go};
+use crate::features::stages::fix::Go;
 
 /// A command whose answer a client reads: `Answer`, null reading as its
 /// default (what the flow answers when it refused and said why).
@@ -98,20 +98,10 @@ use crate::features::stages::review::ReviewChange as ReviewC;
 acted! {
     /// Whether it was approved.
     Approve { stage: Stage } => bool;
-    /// Whether it started.
-    StartUnplannedFixRound { asked: Stage, what: String, input: PathBuf, plan: String } => bool;
-    /// Whether they went.
-    MakeUnplannedFixes {} => bool;
-    /// The input file written, if any.
-    FixInput { what: String, text: String, again: Option<FixStart> } => Option<PathBuf>;
-    /// Whether it was sent.
-    SendToBuild { asked: Stage, what: String, text: String, again: Option<FixStart> } => bool;
     /// Whether they went.
     MakeFixes {} => bool;
     /// Whether they went.
     FixesGo { go: Go, fresh: Option<bool> } => bool;
-    /// The file the comments were kept in, if any.
-    KeepComments {} => Option<PathBuf>;
     /// Whether setup started.
     StartSetup { only: Option<Vec<String>> } => bool;
     /// The place it now runs at, if it was taken.
@@ -167,7 +157,7 @@ acted! {
     /// Why not, if not.
     CodeComment { change: crate::features::stages::doc_review::DocCommentChange } => Option<String>;
     /// Why not, if not.
-    CodeReviewFixes { unplanned: bool } => Option<String>;
+    CodeReviewFixes { unplanned: bool, fresh: Option<bool> } => Option<String>;
     /// The words held for its compact, taken back.
     ChatTakeBack { pane: String } => Option<String>
         = |a| Act::Chat { pane: a.pane, op: super::ChatOp::TakeBack };
@@ -246,9 +236,6 @@ acted! {
     /// Whether it stopped.
     ShipResolvingStopped { committed: Vec<String> } => bool
         = |a| Act::Ship { change: Box::new(ShipC::ResolvingStopped { committed: a.committed }) };
-    /// Whether it was opened.
-    ShipOpenForFix { log: String } => bool
-        = |a| Act::Ship { change: Box::new(ShipC::OpenForFix { log: a.log }) };
     /// Whether it was kept.
     ShipProblem { why: Option<String> } => bool
         = |a| Act::Ship { change: Box::new(ShipC::Problem { why: a.why }) };
@@ -366,9 +353,6 @@ impl Act {
         use Answers::{Done, Nothing, Other, WhyNot};
         match self {
             Act::Approve { .. }
-            | Act::StartUnplannedFixRound { .. }
-            | Act::MakeUnplannedFixes
-            | Act::SendToBuild { .. }
             | Act::MakeFixes
             | Act::FixesGo { .. }
             | Act::StartSetup { .. }
@@ -377,9 +361,7 @@ impl Act {
             | Act::OwnAgent { .. }
             | Act::AddContext { .. }
             | Act::RestoreContext { .. } => Done,
-            Act::FixInput { .. }
-            | Act::KeepComments
-            | Act::NextPlace { .. }
+            Act::NextPlace { .. }
             | Act::Take { .. }
             | Act::Viewed { .. }
             | Act::MakeFeature { .. }
@@ -402,8 +384,6 @@ impl Act {
             | Act::SendBack { .. }
             | Act::FreshFixes { .. }
             | Act::FreshMilestones { .. }
-            | Act::FixRoundGivesBack { .. }
-            | Act::FixRoundAsked { .. }
             | Act::FindingsGo { .. }
             | Act::OfferFixes { .. }
             | Act::AfterDecision { .. }
@@ -441,7 +421,6 @@ impl Act {
             | Act::Reopen { .. }
             | Act::PickAgent { .. }
             | Act::StagePick { .. }
-            | Act::CommentFixRound
             | Act::SentBackComments { .. }
             | Act::Chat {
                 op: ChatOp::Drive(_) | ChatOp::Answer { .. } | ChatOp::CompactSend { .. },
@@ -488,7 +467,6 @@ impl Act {
                 | ShipC::ResolvingStopped { .. }
                 | ShipC::BaseUpdated { .. }
                 | ShipC::SummaryAsked { .. }
-                | ShipC::OpenForFix { .. }
                 | ShipC::Problem { .. }
                 | ShipC::AfterRan { .. }
                 | ShipC::AfterUndid { .. } => Done,
@@ -508,7 +486,7 @@ impl Act {
                 ManualC::AddComment { .. }
                 | ManualC::EditComment { .. }
                 | ManualC::DeleteComment { .. } => Other,
-                ManualC::Mark { .. } | ManualC::Place { .. } | ManualC::Sent { .. } => Nothing,
+                ManualC::Mark { .. } | ManualC::Place { .. } => Nothing,
             },
             Act::Sandbox { change } => match **change {
                 SandboxC::Picked { .. }

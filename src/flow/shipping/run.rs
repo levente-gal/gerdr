@@ -31,9 +31,11 @@ impl crate::flow::engine::Engine {
                 self.resolve_conflicts(project, slug, planning, only.as_deref())
             }
             ShipRun::StopResolving => self.stop_resolving(project, slug),
-            ShipRun::FixCi { planning } => self.fix_ship_ci(project, slug, planning),
+            ShipRun::FixCi { planning, fresh } => self.fix_ship_ci(project, slug, planning, fresh),
             ShipRun::RerunCi { repo } => self.rerun_ship_ci(project, slug, &repo),
-            ShipRun::FixProblem { planning } => self.fix_ship_problem(project, slug, planning),
+            ShipRun::FixProblem { planning, fresh } => {
+                self.fix_ship_problem(project, slug, planning, fresh)
+            }
             ShipRun::Restore => self.restore_worktrees(project, slug),
             ShipRun::SubmitReview { event } => self.submit_review(project, slug, event),
             ShipRun::RemoveRepos { keys, how } => self.remove_repos_now(project, slug, keys, how),

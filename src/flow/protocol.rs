@@ -8,11 +8,11 @@ use serde::{Deserialize, Serialize};
 
 use super::{button, engine};
 use crate::feature::{Feature, Stage};
-use crate::features::stages::fix::{FixStart, Go};
+use crate::features::stages::fix::Go;
 
 /// What a desktop and the daemon must both speak; a daemon of another is
 /// told to quit.
-pub const PROTOCOL: u32 = 27;
+pub const PROTOCOL: u32 = 28;
 
 /// The command line option that runs the daemon.
 pub const COMMAND: &str = "--flow";
@@ -246,46 +246,20 @@ pub enum Act {
         stage: Stage,
         comments: String,
     },
-    /// `picked`: the user just picked it for the round starting next,
-    /// which isn't asked once more.
     FreshFixes {
         fresh: bool,
-        #[serde(default)]
-        picked: bool,
     },
     FreshMilestones {
         fresh: bool,
     },
-    /// Answers whether it started.
-    StartUnplannedFixRound {
-        asked: Stage,
-        what: String,
-        input: PathBuf,
-        plan: String,
-    },
-    /// Answers whether they went.
-    MakeUnplannedFixes,
-    FixRoundGivesBack {
-        back: crate::feature::fix_round::GiveBack,
-    },
-    FixRoundAsked {
-        asked: Vec<crate::feature::fix_round::Asked>,
-    },
-    /// Answers the input file written, if any.
-    FixInput {
-        what: String,
-        text: String,
-        again: Option<FixStart>,
-    },
-    /// Answers whether it was sent.
-    SendToBuild {
-        asked: Stage,
-        what: String,
-        text: String,
-        again: Option<FixStart>,
-    },
+    /// Send AI review's findings to fix: planned first, or made at once
+    /// (`unplanned`).
     FindingsGo {
         unplanned: bool,
+        /// The agent the user picked for it when asked, a fresh one or the
+        /// one there: none, they are asked if its context says so.
+        #[serde(default)]
+        fresh: Option<bool>,
     },
     OfferFixes {
         text: String,
@@ -297,8 +271,13 @@ pub enum Act {
         #[serde(default)]
         undo: Option<Box<button::Button>>,
     },
+    /// The same for Verify's failures.
     VerifyFixesGo {
         unplanned: bool,
+        /// The agent the user picked for it when asked, a fresh one or the
+        /// one there: none, they are asked if its context says so.
+        #[serde(default)]
+        fresh: Option<bool>,
     },
     PlanVerifyFixes,
     MakeVerifyFixes,
@@ -323,8 +302,6 @@ pub enum Act {
         said: String,
     },
     AskFixPlan,
-    /// Answers the file the comments were kept in, if any.
-    KeepComments,
     WriteFinalPlan,
     /// Ask an agent to write the feature's Ship summary again.
     WriteSummary,
@@ -418,8 +395,6 @@ pub enum Act {
         files: Vec<crate::feature::viewed::ManyFile>,
         one: bool,
     },
-    /// Code review's comments went to a fix round: its fixes show as made.
-    CommentFixRound,
     /// Delete screenshot `name` of criterion `id`: answers whether it was
     /// on it.
     DeleteShot {
@@ -573,6 +548,10 @@ pub enum Act {
     /// sent they are deleted. Answers why not, if not.
     CodeReviewFixes {
         unplanned: bool,
+        /// The agent the user picked for it when asked, a fresh one or the
+        /// one there: none, they are asked if its context says so.
+        #[serde(default)]
+        fresh: Option<bool>,
     },
     /// Stop research `id`'s agent: its tab closes, and the watch takes it
     /// as stopped. Answers why not, if not.
@@ -594,6 +573,10 @@ pub enum Act {
     /// first, or made at once (`unplanned`).
     ManualFixesGo {
         unplanned: bool,
+        /// The agent the user picked for it when asked, a fresh one or the
+        /// one there: none, they are asked if its context says so.
+        #[serde(default)]
+        fresh: Option<bool>,
     },
     /// A change the user makes to the feature's plan review suggestions.
     PlanReview {

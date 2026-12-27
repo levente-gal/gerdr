@@ -3102,16 +3102,6 @@ impl DiffView {
 
     /// The review as Markdown for an agent, to copy, else why not.
     pub fn copy_review(&self, ctx: &Ctx) -> Result<Outcome, &'static str> {
-        self.review_markdown(ctx, false)
-    }
-
-    /// The review as Markdown for a feature's Build agent, each comment with
-    /// its id, else why not.
-    pub fn send_review(&self, ctx: &Ctx) -> Result<Outcome, &'static str> {
-        self.review_markdown(ctx, true)
-    }
-
-    fn review_markdown(&self, ctx: &Ctx, numbered: bool) -> Result<Outcome, &'static str> {
         if self.review.own() == 0 {
             return Err(match self.plain {
                 true => "No review comments: press c on a line",
@@ -3136,10 +3126,7 @@ impl DiffView {
             let at = comments.iter().position(|x| std::ptr::eq(x, c));
             at.is_some_and(|at| self.outdated.contains(&at))
         };
-        let text = match numbered {
-            true => review::numbered_markdown(&self.review, &order, label, outdated),
-            false => review::markdown(&self.review, &order, label, outdated),
-        };
+        let text = review::markdown(&self.review, &order, label, outdated);
         Ok(Outcome::Copy {
             text,
             count: self.review.own(),
