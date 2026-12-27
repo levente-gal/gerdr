@@ -404,7 +404,7 @@ pub trait Integration: Sync {
     fn asks_trust(&self) -> bool {
         false
     }
-    /// Whether it takes `--add-dir`, and its first message after `--`: it
+    /// Whether it takes `--add-dir`, and its first message after `prompt_flag`: it
     /// can be told what to do as it starts. One that doesn't gets a message
     /// as its last argument and nothing else.
     fn adds_dirs(&self) -> bool {
@@ -417,6 +417,11 @@ pub trait Integration: Sync {
     /// nested in another.
     fn adds_roots(&self) -> bool {
         false
+    }
+    /// What comes before its first message on its command: `--` keeps
+    /// `--add-dir` from taking it for a folder. None: nothing does.
+    fn prompt_flag(&self) -> Option<&'static str> {
+        self.adds_dirs().then_some("--")
     }
     /// Its command `line` allowed into `dirs`, none of them empty, for one
     /// that `adds_dirs`.
@@ -604,6 +609,10 @@ pub fn check_screens() {
                 let (Some(command), Some(on)) = (agent.command(), agent.screen_on()) else {
                     continue;
                 };
+                // Its command starts another agent now, which says its own version.
+                if agent.replaced() {
+                    continue;
+                }
                 let asked = std::process::Command::new(command)
                     .arg("--version")
                     .stdin(std::process::Stdio::null())

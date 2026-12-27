@@ -6,6 +6,7 @@
 mod commands;
 mod efforts;
 pub(crate) mod find;
+mod launch;
 pub(crate) mod live;
 mod parse;
 mod screen;
@@ -33,6 +34,7 @@ use crate::{
         usage::Message,
     },
     chat::{Source, commands::Command, menu::Menu, parse::Reader},
+    features::stages::models::Offer,
 };
 
 pub struct Antigravity;
@@ -151,6 +153,60 @@ impl Integration for Antigravity {
     /// It refuses a level its model lacks: `efforts` fits it first.
     fn effort_args(&self, word: &str) -> Vec<String> {
         vec!["--effort".into(), word.into()]
+    }
+
+    fn adds_dirs(&self) -> bool {
+        true
+    }
+
+    fn add_dirs(&self, line: String, dirs: &[PathBuf]) -> String {
+        launch::add_dirs(line, dirs)
+    }
+
+    /// It refuses a bare prompt, after `--` too (1.6.4).
+    fn prompt_flag(&self) -> Option<&'static str> {
+        Some("-i")
+    }
+
+    fn takes_model(&self) -> bool {
+        true
+    }
+
+    /// A chat gone back to starts on its default model (1.6.4).
+    fn retells_model(&self) -> bool {
+        true
+    }
+
+    fn resumes(&self) -> bool {
+        true
+    }
+
+    fn new_chat(&self, base: &str, id_file: &str) -> Option<String> {
+        Some(launch::new_chat(base, id_file))
+    }
+
+    fn run_model(&self, homes: &Homes, id: &str) -> Option<String> {
+        let chat = find::by_id(&homes.antigravity, id)?.main;
+        launch::last_model(&std::fs::read(chat).ok()?)
+    }
+
+    fn offers(&self, listed: &[Offer]) -> Vec<Offer> {
+        listed.to_vec()
+    }
+
+    fn models_read(&self) -> bool {
+        true
+    }
+
+    fn list_models(&self, base: &str) -> Result<Vec<Offer>, String> {
+        efforts::list_models(base)
+    }
+
+    fn reading_hint(&self, failed: bool) -> &'static str {
+        match failed {
+            false => "Reading Antigravity's models…",
+            true => "Couldn't read Antigravity's models: type a model's id…",
+        }
     }
 
     fn effort_on_screen<'a>(&self, on: &'a Screen) -> Option<&'a str> {

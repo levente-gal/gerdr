@@ -13,7 +13,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::sys::process::output_within;
+use crate::{
+    feature::agents::program, features::stages::models::Offer, sys::process::output_within,
+};
 
 /// How long `agy models` may take.
 const READ_LIMIT: Duration = Duration::from_secs(3);
@@ -74,6 +76,45 @@ fn read_again() {
     }
 }
 
+/// How long `agy models` may take for a picker, which waits for it off the
+/// event loop.
+const LIST_LIMIT: Duration = Duration::from_secs(30);
+
+/// The models its CLI `base` lists, for this account.
+pub(super) fn list_models(base: &str) -> Result<Vec<Offer>, String> {
+    let mut cmd = Command::new(program(base));
+    cmd.arg("models");
+    let out = output_within(cmd, LIST_LIMIT)?;
+    let offers = models(&rows(&String::from_utf8_lossy(&out.stdout)));
+    if out.status.success() && !offers.is_empty() {
+        return Ok(offers);
+    }
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let why = stderr.lines().map(str::trim).find(|line| !line.is_empty());
+    Err(why.unwrap_or("it listed none").to_owned())
+}
+
+/// The models of `rows`, each once: its effort is picked beside it, and
+/// `--model` takes the id without its level (1.6.4).
+fn models(rows: &[(String, String)]) -> Vec<Offer> {
+    let mut offers: Vec<Offer> = Vec::new();
+    for (id, name) in rows {
+        let leveled = (id.rsplit_once('-'))
+            .filter(|(_, level)| super::super::effort::named(level).is_some());
+        let (id, name) = match leveled {
+            Some((model, _)) => (model, name.split(" (").next().unwrap_or(name)),
+            None => (id.as_str(), name.as_str()),
+        };
+        if !offers.iter().any(|o| o.id == id) {
+            offers.push(Offer {
+                id: id.to_owned(),
+                name: name.to_owned(),
+            });
+        }
+    }
+    offers
+}
+
 /// The rows of what `agy models` printed: id, a tab, its name.
 fn rows(text: &str) -> Vec<(String, String)> {
     (text.lines())
@@ -103,6 +144,21 @@ fn levels(rows: &[(String, String)], model: Option<&str>) -> Vec<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_model_is_offered_once_without_its_level() {
+        let listed = rows(
+            "gemini-4-hydrogen-high\tGemini Hydrogen (High)\n\
+             gemini-4-hydrogen-low\tGemini Hydrogen (Low)\n\
+             gemini-next\tGemini Next\n",
+        );
+        let offers = models(&listed);
+        let ids: Vec<_> = (offers.iter())
+            .map(|o| (o.id.as_str(), o.name.as_str()))
+            .collect();
+        let hydrogen = ("gemini-4-hydrogen", "Gemini Hydrogen");
+        assert_eq!(ids, [hydrogen, ("gemini-next", "Gemini Next")]);
+    }
 
     #[test]
     fn a_models_levels_are_the_last_words_of_its_ids() {

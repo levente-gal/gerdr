@@ -189,9 +189,9 @@ impl Gerdr {
         if matches!(of, ModelFor::StageEffort { .. }) {
             return "Effort for this stage's next start…";
         }
-        let models = &self.desktop.listed_models;
-        if agent.models_read() && models.offers.is_empty() {
-            return match models.reading {
+        let models = self.desktop.listed_models.of(agent.label());
+        if agent.models_read() && models.is_none_or(|m| m.offers.is_empty()) {
+            return match models.map(|m| m.reading).unwrap_or_default() {
                 Reading::Busy => agent.reading_hint(false),
                 Reading::Failed => agent.reading_hint(true),
                 Reading::Idle => "Type a model's id…",
@@ -224,11 +224,9 @@ impl Gerdr {
             let levels = agent.efforts(model.as_ref().and_then(|m| m.picked.as_deref()));
             return effort_rows(slot, pick, &levels);
         }
-        let listed = match agent.models_read() {
-            true => self.desktop.listed_models.offers.clone(),
-            false => Vec::new(),
-        };
-        self.weighed(model_rows(slot, pick, &listed))
+        let listed = self.desktop.listed_models.of(agent.label());
+        let listed = listed.map_or(&[][..], |l| &l.offers);
+        self.weighed(model_rows(slot, pick, listed))
     }
 
     /// Open the switcher as the run prompt, for a command to launch in

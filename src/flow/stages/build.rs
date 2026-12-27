@@ -514,6 +514,8 @@ impl crate::flow::engine::Engine {
             self.save_feature(project, slug);
         }
         self.jobs.build.scopes.insert(key.clone(), scope);
+        let marked = (feature.marks.get(&Stage::Build)).and_then(|m| m.patch.clone());
+        self.jobs.build.marked.insert(key.clone(), marked);
         self.jobs.build.verifying.insert(key);
         self.publish();
         let title = feature.title.clone();
@@ -793,6 +795,7 @@ impl crate::flow::engine::Engine {
         self.jobs.build.verifying.remove(&key);
         self.jobs.build.stops.remove(&key);
         self.jobs.build.scopes.remove(&key);
+        let marked = self.jobs.build.marked.remove(&key);
         self.publish();
         let now = feature::now();
         let passed = evidence.passed();
@@ -837,6 +840,14 @@ impl crate::flow::engine::Engine {
         let snapshot = feature.clone();
         self.save_feature(project, slug);
         if outdated(&snapshot, &evidence) {
+            // Build's mark is as it was when they started: they read newer
+            // code than it, which another run would only read again. The
+            // code changed, as the next probe would say.
+            let build = (snapshot.marks.get(&Stage::Build)).and_then(|m| m.patch.clone());
+            if marked == Some(build) {
+                tracing::info!("feature {project}/{slug}: Verify ran on newer code than Build's");
+                return self.feature_code_is(project, slug, &evidence.patch);
+            }
             // Build was marked done on other code while the checks ran:
             // they run again on it.
             tracing::info!("feature {project}/{slug}: Verify ran on older code; again");
@@ -930,5 +941,53 @@ mod tests {
         engine.publish();
         assert!(engine.setting_up("p", "s"));
         assert!(!engine.setting_up("p", "t"));
+    }
+
+    /// An engine whose feature `a` of project `p`, Build marked done on
+    /// `p1`, has Verify's run 1 going, started with Build marked on `started`.
+    fn verifying(started: &str) -> crate::flow::engine::Engine {
+        use crate::feature::{Stage, verify::VerifyRun};
+        let mut engine =
+            crate::flow::engine::Engine::new(Box::new(crate::flow::engine::Fake::default()));
+        let mut f = crate::features::fixtures::feature("a", Vec::new(), 4);
+        f.project = "p".into();
+        f.marks.get_mut(&Stage::Build).unwrap().patch = Some("p1".into());
+        f.verify = Some(VerifyRun {
+            n: 1,
+            ..VerifyRun::default()
+        });
+        engine.view.features.all.insert("p".into(), vec![f]);
+        let key = ("p".to_owned(), "a".to_owned());
+        engine.jobs.build.verifying.insert(key.clone());
+        engine.jobs.build.marked.insert(key, Some(started.into()));
+        engine
+    }
+
+    /// Run 1 of `engine`'s feature `a` ends, having run on code `patch`: the
+    /// stage it is at then.
+    fn ended_on(
+        engine: &mut crate::flow::engine::Engine,
+        patch: &str,
+    ) -> Option<crate::feature::Stage> {
+        let evidence = crate::feature::verify::Evidence {
+            patch: patch.into(),
+            ..Default::default()
+        };
+        engine.verify_done("p", "a", 1, evidence);
+        engine.feature("p", "a").unwrap().current()
+    }
+
+    #[test]
+    fn checks_on_code_newer_than_builds_send_it_back_and_never_loop() {
+        use crate::feature::Stage;
+        let mut engine = verifying("p1");
+        assert_eq!(ended_on(&mut engine, "p2"), Some(Stage::Build));
+    }
+
+    #[test]
+    fn checks_on_code_older_than_builds_leave_builds_mark() {
+        use crate::feature::Stage;
+        let mut engine = verifying("p0");
+        assert_eq!(ended_on(&mut engine, "p0"), Some(Stage::Verify));
     }
 }

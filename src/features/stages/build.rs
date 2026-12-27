@@ -70,6 +70,9 @@ pub(crate) struct BuildState {
     pub(crate) verifying: BTreeSet<Key>,
     /// Which checks the next run of a feature's runs, while its code is read.
     pub(crate) scopes: BTreeMap<Key, Scope>,
+    /// The code Build was marked done on as a feature's running checks
+    /// started: `None` for no mark, or one not bound to code.
+    pub(crate) marked: BTreeMap<Key, Option<String>>,
     /// What stops the running checks of a feature, by their index.
     pub(crate) stops: BTreeMap<Key, Arc<Vec<AtomicBool>>>,
     /// What stops a feature's sandbox being started; there too while it is
