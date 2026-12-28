@@ -1080,7 +1080,7 @@ impl Link {
         }
     }
 
-    fn stop(&self) {
+    pub(crate) fn stop(&self) {
         self.cancel.store(true, Ordering::Relaxed);
     }
 

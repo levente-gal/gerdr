@@ -201,6 +201,7 @@ impl Gerdr {
             trusted: crate::projects::trust::trusted(project),
             runs: crate::panes::herdr::is_running(&project.session),
             window: self.open_elsewhere(&project.id),
+            stopping: crate::projects::lock::is_stopping(&project.id),
             cloning: self.clones_in_tab(&project.id) || crate::phone::clone::busy(&project.id),
             edited: self.projects.file_changed(&project.id),
             unreadable: self.projects.settings_unreadable(&project.id),
@@ -257,7 +258,10 @@ impl Gerdr {
         let Some(project) = self.projects.project(id) else {
             return;
         };
-        let runs = self.life.session_runs(&self.projects, id) || !keep::app_names(id).is_empty();
+        // Its stop commands may run with its session stopped: they end first.
+        let runs = self.life.session_runs(&self.projects, id)
+            || crate::projects::lock::is_stopping(id)
+            || !keep::app_names(id).is_empty();
         let sees = crate::projects::press::Sees {
             runs,
             ..self.project_sees(project)
@@ -746,7 +750,7 @@ impl crate::state::Life {
     /// Whether project `id` (of `projects`)'s herdr session runs, as last
     /// found out, else asked now.
     pub(crate) fn session_runs(&self, projects: &crate::projects::Store, id: &str) -> bool {
-        if self.stopping.contains(id) {
+        if self.stopping.contains_key(id) {
             return false;
         }
         // One seen stopped may have been started since, from the web.

@@ -12,7 +12,7 @@ use crate::features::stages::fix::Go;
 
 /// What a desktop and the daemon must both speak; a daemon of another is
 /// told to quit.
-pub const PROTOCOL: u32 = 29;
+pub const PROTOCOL: u32 = 30;
 
 /// The command line option that runs the daemon.
 pub const COMMAND: &str = "--flow";
@@ -765,6 +765,11 @@ pub enum Reply {
     /// client saved since.
     Project {
         project: String,
+    },
+    /// Stopping project `project` ended as `end` says: sent to every client.
+    ProjectStopped {
+        project: String,
+        end: crate::projects::run_commands::StopEnd,
     },
     /// What a probe of a feature read, to the desktops showing its project.
     Probed {

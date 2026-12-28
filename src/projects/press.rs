@@ -16,6 +16,8 @@ pub(crate) struct Sees<'a> {
     pub runs: bool,
     /// Another gerdr's window shows it.
     pub window: bool,
+    /// The flow daemon stops it now, its stop commands included.
+    pub stopping: bool,
     /// Its repositories are being cloned, by any client.
     pub cloning: bool,
     /// Its file changed since the client read it.
@@ -118,6 +120,10 @@ pub(crate) fn stop(sees: &Sees, apps: &[String], agents: &[String], yes: Option<
     if sees.window {
         return Press::Refused(format!("{name} is open in a gerdr window: stop it there"));
     }
+    // It joins the stop under way.
+    if sees.stopping {
+        return Press::Go { trust: false };
+    }
     if !sees.runs && apps.is_empty() {
         return Press::Refused(format!("{name} isn't running"));
     }
@@ -169,6 +175,9 @@ pub(crate) fn forget(sees: &Sees, unfinished: &[String], stops: bool, yes: Optio
     }
     if sees.edited {
         return Press::Refused(CHANGED.into());
+    }
+    if sees.stopping && !stops {
+        return Press::Refused(format!("{name} is still stopping: forget it once that's done"));
     }
     if sees.runs && !stops {
         return Press::Refused(format!("{name} still runs: stop it first"));
@@ -344,10 +353,26 @@ mod tests {
             trusted: false,
             runs: false,
             window: false,
+            stopping: false,
             cloning: false,
             edited: false,
             unreadable: None,
         }
+    }
+
+    #[test]
+    fn one_being_stopped_joins_the_stop_and_is_forgotten_after_it() {
+        let p = project();
+        let stopping = Sees {
+            stopping: true,
+            ..sees(&p)
+        };
+        assert_eq!(stop(&stopping, &[], &[], None), Press::Go { trust: false });
+        let Press::Refused(why) = forget(&stopping, &[], false, None) else {
+            panic!("forgotten while its stop commands run");
+        };
+        assert!(why.starts_with("Shop is still stopping"), "{why}");
+        assert!(matches!(forget(&stopping, &[], true, None), Press::Ask { .. }));
     }
 
     fn running(p: &Project) -> Sees<'_> {

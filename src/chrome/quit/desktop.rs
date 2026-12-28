@@ -108,7 +108,9 @@ impl Painter {
         );
         let body = shift(layout.body);
         let (body_x, body_end) = phys(body, scale);
-        let body_text = if switching {
+        let body_text = if let Some(failed) = &view.failed {
+            failed.clone()
+        } else if switching {
             format!(
                 "Switching stops what is checked of \u{201c}{}\u{201d}",
                 view.project
@@ -129,7 +131,10 @@ impl Painter {
             body_end,
             band(body, scale),
             scale,
-            p.muted,
+            match view.failed {
+                Some(_) => p.error,
+                None => p.muted,
+            },
         );
 
         // A row per checkbox: lit under the keyboard's cursor or the
@@ -219,6 +224,7 @@ mod tests {
             checked: false,
         };
         QuitView {
+            failed: None,
             project: "aft".into(),
             rows: vec![row; rows],
             cursor: 0,

@@ -47,7 +47,7 @@ impl Gerdr {
                 "Switch to another project to change {name}\u{2019}s id"
             ));
         }
-        if self.life.stopping.contains(id) {
+        if crate::projects::lock::is_stopping(id) {
             return Err(format!("{name} is still stopping"));
         }
         if crate::projects::lock::dir()

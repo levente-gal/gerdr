@@ -525,7 +525,18 @@ there. Before they first run, opening the stopped project lists every
 command it runs and asks "Run its commands?"; it asks again once they
 change, after a pull, say. They run as the settings file says when they
 run, so an edit made since doesn't slip past that question. Stop commands
-not trusted yet don't run, and a warning says so. Share (Ctrl+Alt+U in the project menu, or the current project's arrow
+not trusted yet don't run, and a warning says so.
+
+The flow daemon stops a project, also when you quit gerdr with "Terminals
+and agents" ticked: it presses Ctrl+C on the run commands, gives them up to
+5 seconds, stops the session, then runs the stop commands (ADR 0043). gerdr
+closes at once. If something goes wrong with no window open, a desktop
+notification and a web push say so. A project opened while it still stops
+opens by itself once that's done, so its start commands never run next to
+its stop commands. If the daemon can't be started, nothing is stopped and
+gerdr stays open.
+
+Share (Ctrl+Alt+U in the project menu, or the current project's arrow
 button) writes the file once from the project: its name, its workspaces in
 the home folder, their tabs, start and stop commands, tickets, repositories
 (`[[repo]]`, by folder and `origin` url) and the portable workflow keys,

@@ -205,6 +205,7 @@ pub(super) fn act(id: &str, what: &str, confirm: bool, seen: &str) -> Reply {
                 trusted: true,
                 runs: false,
                 window: false,
+                stopping: false,
                 cloning: busy(id),
                 edited: false,
                 unreadable: None,

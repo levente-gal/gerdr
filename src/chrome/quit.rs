@@ -19,6 +19,9 @@ const DETAIL_GAP: i32 = 12;
 /// What the quit dialog shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct QuitView {
+    /// Why the project couldn't be stopped, said in place of the line under
+    /// the title.
+    pub failed: Option<String>,
     /// The project's name.
     pub project: String,
     /// The checkboxes: what to stop, then "Don't ask again" when quitting.

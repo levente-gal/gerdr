@@ -388,6 +388,7 @@ pub(super) fn quit() -> QuitView {
         checked,
     };
     QuitView {
+        failed: None,
         project: "aft".into(),
         rows: vec![
             row("Terminals and agents", "herdr session", true),

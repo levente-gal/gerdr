@@ -541,6 +541,7 @@ mod tests {
                     let size = (w, h).into();
                     painter.welcome(&view, size, scale, theme.palette());
                     let quit = QuitView {
+                        failed: None,
                         project: "aft".into(),
                         rows: vec![QuitRow {
                             label: "Don't ask again".into(),

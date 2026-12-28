@@ -5,9 +5,9 @@
 //! exit code: what runs is read from those, with no herdr to ask.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, PoisonError},
     time::{Duration, Instant},
 };
 
@@ -19,6 +19,7 @@ use super::{
     PaneRecord, Project, RunState, WorkspaceRecord, hooks,
     hooks::Hook,
     keeper::{Kept, Save},
+    lock::{self, ProjectLock},
     write_atomic,
 };
 use crate::{
@@ -79,7 +80,9 @@ pub enum Ask {
     Restarts {
         only: Vec<String>,
     },
-    /// Stop the project's whole session, its agents too.
+    /// Stop the project's whole session, its agents too, then run its stop
+    /// commands (ADR 0043). Answered at once; how it ended is told every
+    /// client (`Reply::ProjectStopped`). One under way is joined.
     StopProject,
     /// A window closes herdr pane `pane`: what ran in it stopped on
     /// purpose, so its end is not told, and its command has no pane now.
@@ -95,6 +98,17 @@ pub enum Ask {
 
 fn yes() -> bool {
     true
+}
+
+/// How stopping a project ended.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StopEnd {
+    /// Its session is stopped.
+    pub stopped: bool,
+    /// What went wrong, as the user is told: why the session runs on, or
+    /// why its stop commands didn't run or failed.
+    #[serde(default)]
+    pub why: Option<String>,
 }
 
 /// How a project's run commands stand, as the flow daemon tells it
@@ -226,12 +240,36 @@ pub(crate) struct Runs {
     failed: BTreeMap<String, String>,
     /// How they did when the clients were told last.
     told: BTreeMap<String, Vec<Now>>,
+    /// The projects a client was told a daemon before this one still stops.
+    before: BTreeSet<String>,
+}
+
+/// What a page says while a project is being stopped.
+const STOPPING: &str = "Stopping the project…";
+
+/// The projects this daemon stops, by id, each with its lock. Apart from
+/// `Daemon`, whose lock long work may hold: a start under way looks here
+/// whether to end, and a daemon told to quit whether to finish one.
+static STOPS: Mutex<BTreeMap<String, Option<ProjectLock>>> = Mutex::new(BTreeMap::new());
+
+fn stops() -> std::sync::MutexGuard<'static, BTreeMap<String, Option<ProjectLock>>> {
+    STOPS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Whether this daemon stops a project now.
+pub(crate) fn stops_one() -> bool {
+    !stops().is_empty()
+}
+
+/// Whether this daemon stops project `id` now.
+fn stops_it(id: &str) -> bool {
+    stops().contains_key(id)
 }
 
 impl Runs {
     /// Whether any runs, or is being started or stopped.
     pub fn busy(&self) -> bool {
-        !self.doing.is_empty() || self.told.values().flatten().any(|now| now.up())
+        stops_one() || !self.doing.is_empty() || self.told.values().flatten().any(|now| now.up())
     }
 }
 
@@ -474,6 +512,7 @@ impl Daemon {
                 self.runs_moved(project, &from, &to);
                 Ok(())
             }
+            Ask::StopProject => self.stop_ask(project),
             ask => self.runs_ask(project, ask),
         };
         answered(done.map(|()| Value::Null))
@@ -646,10 +685,11 @@ impl Daemon {
                 }
             })
             .collect();
+        let doing = self.runs_doing(project);
         let runs = self.runs();
         Ok(RunStanding {
             commands,
-            doing: runs.doing.get(project).map(|d| (*d).to_owned()),
+            doing: doing.map(str::to_owned),
             failed: runs.failed.get(project).cloned(),
         })
     }
@@ -684,10 +724,86 @@ impl Daemon {
         })
     }
 
+    /// What is being done of project `project`, as a page says it.
+    fn runs_doing(&mut self, project: &str) -> Option<&'static str> {
+        if stops_it(project) {
+            return Some(STOPPING);
+        }
+        if !self.of_test() && lock::is_stopping(project) {
+            self.runs().before.insert(project.to_owned());
+            return Some(STOPPING);
+        }
+        self.runs().doing.get(project).copied()
+    }
+
+    /// What works at project `project` on a thread.
+    fn runs_worker(&mut self, project: &str) -> Result<Worker, String> {
+        let daemon = (self.homes().daemon.upgrade()).ok_or("The flow daemon isn't up yet")?;
+        Ok(Worker {
+            daemon,
+            project: project.to_owned(),
+        })
+    }
+
+    /// Stop project `project`, or join the stop under way. What is being
+    /// started of it is started no further, and waited for on the thread.
+    fn stop_ask(&mut self, project: &str) -> Result<(), String> {
+        self.runs_held(project)?;
+        if self.runs_doing(project) == Some(STOPPING) {
+            return Ok(());
+        }
+        let worker = self.runs_worker(project)?;
+        let lock = lock::stopping(project)
+            .map_err(|why| format!("Couldn't mark the project as stopping: {why}"))?;
+        stops().insert(project.to_owned(), lock);
+        let spawned = std::thread::Builder::new()
+            .name("project stop".into())
+            .spawn(move || {
+                let end = worker.stop_project();
+                let notified = worker.with(|daemon| daemon.stop_ended(&worker.project, end));
+                flow::left(notified);
+            });
+        if let Err(err) = spawned {
+            stops().remove(project);
+            return Err(format!("Couldn't start the work: {err}"));
+        }
+        self.runs().failed.remove(project);
+        self.runs_tell(project);
+        Ok(())
+    }
+
+    /// Stopping project `project` ended as `end` says: every client is told;
+    /// with no window there, the user is, of what went wrong. Whether they
+    /// were.
+    fn stop_ended(&mut self, project: &str, end: StopEnd) -> bool {
+        // Let go of first: a window told opens the project if it waits.
+        stops().remove(project);
+        let why = end.why.clone();
+        if let Some(why) = &why {
+            tracing::warn!("stopping {project}: {why}");
+            self.runs().failed.insert(project.to_owned(), why.clone());
+        }
+        self.runs_tell(project);
+        self.tell_everyone(Reply::ProjectStopped {
+            project: project.to_owned(),
+            end,
+        });
+        let Some(why) = why.filter(|_| !self.has_desktop()) else {
+            return false;
+        };
+        self.notify_at(
+            project,
+            &format!("stop:{project}"),
+            &format!("/go?p={}", crate::phone::encode(project)),
+            &why,
+        );
+        true
+    }
+
     fn runs_ask(&mut self, project: &str, ask: Ask) -> Result<(), String> {
-        let stopping = matches!(ask, Ask::Stop { .. } | Ask::StopProject);
+        let stopping = matches!(ask, Ask::Stop { .. });
         let all = self.runs_of(project, stopping)?;
-        if let Some(doing) = self.runs().doing.get(project) {
+        if let Some(doing) = self.runs_doing(project) {
             return Err(format!("Wait until this is done: {doing}"));
         }
         let only: Vec<&String> = match &ask {
@@ -701,16 +817,12 @@ impl Daemon {
         if (only.iter()).any(|id| !all.iter().any(|(l, _)| l.id == **id)) {
             return Err("That command is gone: look again".into());
         }
-        let daemon = (self.homes().daemon.upgrade()).ok_or("The flow daemon isn't up yet")?;
-        let worker = Worker {
-            daemon,
-            project: project.to_owned(),
-        };
+        let worker = self.runs_worker(project)?;
         let doing = match &ask {
             Ask::Start { .. } => "Starting…",
             Ask::Restart { .. } | Ask::Restarts { .. } => "Restarting…",
-            Ask::StopProject => "Stopping the project…",
             Ask::Stop { .. }
+            | Ask::StopProject
             | Ask::Closing { .. }
             | Ask::Moved { .. } => "Stopping…",
         };
@@ -722,14 +834,17 @@ impl Daemon {
                     Ask::Stop { only } => worker.stop(only.as_deref()),
                     Ask::Restart { only } => worker.restart(&[only]),
                     Ask::Restarts { only } => worker.restart(&only),
-                    Ask::StopProject => worker.stop_project(),
-                    Ask::Closing { .. } | Ask::Moved { .. } => Ok(()),
+                    Ask::StopProject | Ask::Closing { .. } | Ask::Moved { .. } => Ok(()),
                 };
                 worker.with(|daemon| {
                     let project = &worker.project;
                     daemon.runs().doing.remove(project);
                     if let Err(why) = end {
                         tracing::warn!("running {project}: {why}");
+                        // Cut off by a stop: that says how it went.
+                        if stops_it(project) {
+                            return;
+                        }
                         daemon.runs().failed.insert(project.clone(), why);
                     }
                     daemon.runs_tell(project);
@@ -776,6 +891,13 @@ impl Daemon {
             return;
         }
         self.runs_read();
+        for project in self.runs().before.clone() {
+            if !lock::is_stopping(&project) {
+                self.runs().before.remove(&project);
+                self.engine().projects_changed();
+                self.runs_tell(&project);
+            }
+        }
         for (project, book) in self.runs().books.clone() {
             let dir = root().join(&project);
             let states: Vec<Now> = (book.runs.iter())
@@ -860,6 +982,14 @@ impl Worker {
         root().join(&self.project)
     }
 
+    /// Why nothing is started while the project is being stopped.
+    fn not_stopping(&self) -> Result<(), String> {
+        match stops_it(&self.project) {
+            true => Err("the project is being stopped".into()),
+            false => Ok(()),
+        }
+    }
+
     /// Start command `only`, or all Start starts; the start commands first
     /// (`hook`), if none runs yet.
     fn start(&self, only: Option<&str>, hook: bool) -> Result<(), String> {
@@ -883,24 +1013,26 @@ impl Worker {
                 false => Err(problems.join(" · ")),
             };
         }
+        self.not_stopping()?;
         // The commands a yes trusted, not ones changed since it.
         if !super::trust::trusted(&project) {
             return Err(format!("{}'s commands changed: look again", project.name));
         }
-        let line = Hook::BeforeStart.line(&project);
-        if hook && first && !line.is_empty() {
-            hooks::run_of(
-                &project.id,
-                Hook::BeforeStart,
-                line,
-                &super::home::dir(&project),
-            )
-            .map_err(|why| format!("The start commands failed: {why}"))?;
+        if hook && first
+            && let Some(ready) = hooks::ready(&project, Hook::BeforeStart, None)?
+        {
+            let ended = || stops_it(&self.project);
+            hooks::run_of(&project.id, Hook::BeforeStart, &ready, ended)
+                .map_err(|why| format!("The start commands failed: {why}"))?;
+            self.not_stopping()?;
         }
         let repos = crate::features::project_root(&project)?;
         let mut preps = Vec::new();
         let mut consoles = Consoles::open(&project.session, &display)?;
         for l in wanted {
+            if stops_it(&self.project) {
+                break;
+            }
             let repo = (repos.repos.iter().chain(&repos.home)).find(|r| r.name == l.repo);
             let Some(main) = repo.map(|r| r.main.as_path()) else {
                 problems.push(format!("No repository {} here: {}", l.repo, l.command));
@@ -1038,38 +1170,77 @@ impl Worker {
         (all.into_iter().find(|(l, _)| l.id == id)).map_or_else(|| "It".into(), |(l, _)| l.command)
     }
 
-    /// Stop the project's session: its commands first, as they may have
-    /// something to put away.
-    fn stop_project(&self) -> Result<(), String> {
+    /// Stop the project, the one way it is stopped (ADR 0043): its commands
+    /// first, as they may have something to put away, its session, then its
+    /// stop commands.
+    fn stop_project(&self) -> StopEnd {
+        // A start under way ends first (`not_stopping`).
+        while self.with(|d| d.runs().doing.contains_key(&self.project)) {
+            std::thread::sleep(POLL);
+        }
+        match self.stop_session() {
+            Err(why) => StopEnd {
+                stopped: false,
+                why: Some(why),
+            },
+            Ok(held) => StopEnd {
+                stopped: true,
+                why: self.run_stop_commands(held).err(),
+            },
+        }
+    }
+
+    /// The first half of `stop_project`: the project as held, its session
+    /// stopped.
+    fn stop_session(&self) -> Result<Project, String> {
         if let Err(why) = self.stop(None) {
             tracing::warn!("stopping {}: {why}", self.project);
         }
         self.stopped(None, PROJECT_STOP_WAIT);
         let held = self.with(|d| d.runs_held(&self.project))?;
         herdr::stop_server(&held.session)
-            .map_err(|why| format!("Couldn't stop the project: {why}"))?;
+            .map_err(|why| format!("Couldn't stop {}: {why}", held.name))?;
+        // Gone, not only told to: a window waiting opens it anew right after.
+        let deadline = Instant::now() + PROJECT_STOP_WAIT;
+        while herdr::is_running(&held.session) && Instant::now() < deadline {
+            std::thread::sleep(POLL);
+        }
         // A window starting on its own isn't to open it.
         if let Err(why) = self.keep_stopped() {
             tracing::warn!("keeping that {} was stopped: {why}", self.project);
         }
-        let project = (self.with(|d| d.runs_project(&self.project)))
-            .map_err(|why| format!("Stopped {}. {why}", held.name))?;
-        let line = Hook::AfterStop.line(&project);
-        if line.is_empty() {
-            return Ok(());
-        }
-        if !super::trust::trusted(&project) {
-            let name = &project.name;
-            return Err(format!(
-                "Didn't run {name}'s stop commands: they aren't trusted. Open {name} while it's stopped to see them"
-            ));
-        }
-        let home = super::home::dir(&project);
-        hooks::run_of(&project.id, Hook::AfterStop, line, &home)
-            .map_err(|why| format!("The stop commands failed: {why}"))
+        Ok(held)
     }
 
+    /// Run the stop commands of the project, `held` as last read, as its
+    /// settings file says now.
+    fn run_stop_commands(&self, held: Project) -> Result<(), String> {
+        let (project, unread) = match self.with(|d| d.runs_project(&self.project)) {
+            Ok(project) => (project, None),
+            Err(why) => (held, Some(why)),
+        };
+        let Some(ready) = hooks::ready(&project, Hook::AfterStop, unread)? else {
+            return Ok(());
+        };
+        hooks::run_of(&project.id, Hook::AfterStop, &ready, || false)
+            .map_err(|why| format!("{}'s stop commands failed: {why}", project.name))
+    }
+
+    /// Keep that the project is stopped. A window that quits saves it at the
+    /// same time: its save wins, and this one is done again.
     fn keep_stopped(&self) -> Result<(), String> {
+        let mut kept = self.save_stopped();
+        for _ in 0..3 {
+            if kept.is_ok() {
+                break;
+            }
+            std::thread::sleep(POLL);
+            kept = self.save_stopped();
+        }
+        kept
+    }
+
+    fn save_stopped(&self) -> Result<(), String> {
         let (mut project, seen) = super::read_saved(&self.project)?;
         project.state = RunState::Stopped;
         let save = Save {
@@ -1363,6 +1534,49 @@ mod tests {
             "dir": dir, "venv": "auto", "tabs": [], "panes": panes,
         });
         serde_json::from_value(record).expect("a workspace record")
+    }
+
+    #[test]
+    fn a_stop_waits_for_the_start_under_way_and_tells_every_client_how_it_ended() {
+        use std::io::{BufRead, BufReader};
+        let id = "stop-once-test";
+        let tmp = TempDir::new();
+        let (mut daemon, client) = Daemon::in_test(tmp.0.clone());
+        let mut project = Project::new(id.into(), "Shop".into());
+        project.after_stop = "make down".into();
+        daemon.engine().projects.projects.push(project);
+        let daemon = Arc::new(Mutex::new(daemon));
+        let ask = |ask| daemon.lock().unwrap().run_commands(id, ask);
+        let start = || Ask::Start { only: None, hook: true };
+        {
+            let mut held = daemon.lock().unwrap();
+            held.homes().daemon = Arc::downgrade(&daemon);
+            held.runs().doing.insert(id.into(), "Starting…");
+        }
+        assert!(matches!(ask(Ask::StopProject), Reply::Done { .. }));
+        // Joined.
+        assert!(matches!(ask(Ask::StopProject), Reply::Done { .. }));
+        let Reply::Refused { why, .. } = ask(start()) else {
+            panic!("started while it stops");
+        };
+        assert_eq!(why, format!("Wait until this is done: {STOPPING}"));
+        std::thread::sleep(POLL * 3);
+        assert!(stops_it(id), "it didn't wait for the start under way");
+        daemon.lock().unwrap().runs().doing.remove(id);
+        client.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+        let end = (BufReader::new(client).lines())
+            .find_map(|line| match serde_json::from_str(&line.unwrap()) {
+                Ok(Reply::ProjectStopped { project, end }) if project == id => Some(end),
+                _ => None,
+            })
+            .unwrap();
+        assert!(end.stopped);
+        let why = end.why.unwrap();
+        assert!(why.starts_with("Didn't run Shop's stop commands"), "{why}");
+        assert!(!stops_it(id));
+        if let Some(dir) = lock::dir() {
+            let _ = std::fs::remove_file(dir.join(format!("{id}.stopping.lock")));
+        }
     }
 
     #[test]

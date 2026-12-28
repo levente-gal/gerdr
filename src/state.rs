@@ -370,15 +370,13 @@ pub struct Life {
     /// Where a check of which projects' sessions run sends its answer (by
     /// project id); `None` until set up.
     pub running_status: Option<channel::Sender<Vec<(String, bool)>>>,
-    /// Where stopping a project's session in the background sends whether
-    /// it stopped (by project id); `None` until set up.
-    pub stop_status: Option<channel::Sender<(String, bool)>>,
     /// Where a project's start or stop commands send how they went; `None`
     /// until set up.
     pub hook_status: Option<channel::Sender<projects::hooks::Done>>,
     /// The projects whose start commands run, by id.
     pub starting: HashSet<String>,
-    /// The opening waiting for its project's start commands.
+    /// The opening waiting for its project's start commands, or, while those
+    /// don't run, for the project to be stopped.
     pub opening: Option<projects::opening::Opening>,
     /// The shown project's sync with its shared file.
     pub shared: projects::shared_sync::SharedSync,
@@ -386,9 +384,11 @@ pub struct Life {
     pub shared_clones: Option<projects::shared_clone::Cloning>,
     /// A new project's home repository being cloned.
     pub home_clone: Option<projects::shared_clone::HomeClone>,
-    /// The projects whose sessions are being stopped, by id: not shown
-    /// until they have.
-    pub stopping: HashSet<String>,
+    /// The projects this window had the flow daemon stop, by id, until it
+    /// told how that ended: each with when it was last seen at it.
+    pub stopping: HashMap<String, Instant>,
+    /// `Gerdr::watch_stops` looks at them now and then.
+    pub stops_watched: bool,
     /// The projects to forget once their sessions have stopped, by id (see
     /// `Gerdr::forget_project`).
     pub forget_after_stop: HashSet<String>,

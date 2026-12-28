@@ -49,6 +49,7 @@ use crate::feature::{Feature, store};
 use crate::machines::work::WorkEvent;
 use crate::sys::ipc::{Listener, Stream};
 use engine::{Alone, Audience};
+use std::sync::atomic::Ordering::Relaxed;
 
 pub use protocol::*;
 pub(crate) use done::Done;
@@ -499,6 +500,7 @@ fn serve(path: &Path) -> std::io::Result<()> {
         tracing::info!("flow: another daemon runs");
         return Ok(());
     }
+    *ONLY.lock().unwrap_or_else(PoisonError::into_inner) = Some(lock);
     match std::fs::remove_file(path) {
         Err(err) if err.kind() != std::io::ErrorKind::NotFound => return Err(err),
         _ => {}
@@ -548,7 +550,9 @@ fn serve(path: &Path) -> std::io::Result<()> {
     }));
     let typed = state.clone();
     let lines = lines::start(move |went| {
-        if let Ok(mut daemon) = typed.lock() {
+        if let Ok(mut daemon) = typed.lock()
+            && !LEAVING.load(Relaxed)
+        {
             daemon.line_went(went);
         }
     })?;
@@ -563,6 +567,7 @@ fn serve(path: &Path) -> std::io::Result<()> {
             loop {
                 std::thread::sleep(engine::POLL);
                 match polled.lock() {
+                    _ if LEAVING.load(Relaxed) => break,
                     Ok(mut daemon) => daemon.tick(),
                     Err(_) => break,
                 }
@@ -582,8 +587,27 @@ fn serve(path: &Path) -> std::io::Result<()> {
             Err(err) => tracing::warn!("flow: {err}"),
         }
     }
-    drop(lock);
     Ok(())
+}
+
+/// The lock of the one daemon there is, while this is it.
+static ONLY: Mutex<Option<std::fs::File>> = Mutex::new(None);
+
+/// It was told to quit while it stops a project: another daemon may run
+/// from then on, so it does nothing but finish that, and ends (ADR 0043).
+static LEAVING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// A stop of a project ended: a daemon that only finished it ends too, a
+/// little later when it `notified` the user, as that goes out on threads.
+pub(crate) fn left(notified: bool) {
+    if !LEAVING.load(Relaxed) || crate::projects::run_commands::stops_one() {
+        return;
+    }
+    if notified {
+        std::thread::sleep(Duration::from_secs(5));
+    }
+    tracing::info!("flow: the project is stopped: ending");
+    std::process::exit(0);
 }
 
 /// Where what the flow said in a turn goes (`Daemon::turn`).
@@ -865,6 +889,31 @@ impl Daemon {
             let _ = std::fs::remove_file(path);
         }
         std::process::exit(0);
+    }
+
+    /// Told to quit while it stops a project: hand everything else over to
+    /// the daemon started next. Whether one is still being stopped.
+    // shortcut: a feature being made goes on in this one too; end it here if
+    // that is ever seen next to the new daemon resuming it.
+    fn leave(&mut self) -> bool {
+        if !crate::projects::run_commands::stops_one() {
+            return false;
+        }
+        LEAVING.store(true, Relaxed);
+        for s in self.state.subscribers.drain(..) {
+            let _ = s.out.shutdown(std::net::Shutdown::Both);
+        }
+        self.state.locks.clear();
+        for link in std::mem::take(&mut self.engine.machines.links).values() {
+            link.stop();
+        }
+        self.engine.ai_work = crate::ai_work::Live::off();
+        true
+    }
+
+    /// Whether a window hears what it tells.
+    pub(crate) fn has_desktop(&self) -> bool {
+        self.state.any_desktop().is_some()
     }
 
     /// Read the features of every project not held yet, now and then: the
@@ -1674,6 +1723,9 @@ fn jobs_done(
     let inserted = events.handle().insert_source(done, move |event, _, _| {
         let Event::Msg(done) = event else { return };
         let Ok(mut daemon) = taken.lock() else { return };
+        if LEAVING.load(Relaxed) {
+            return;
+        }
         let probed = match &done {
             crate::flow::Done::Probed { project, slug, .. } => {
                 Some((project.clone(), slug.clone()))
@@ -1712,6 +1764,9 @@ fn jobs_done(
         let Ok(mut daemon) = linked.lock() else {
             return;
         };
+        if LEAVING.load(Relaxed) {
+            return;
+        }
         daemon.turn(|d| (Some(At::Anywhere), d.engine.flow_link_event(serial, event)));
     });
     if let Err(err) = inserted {
@@ -1725,6 +1780,9 @@ fn jobs_done(
         let Ok(mut daemon) = worked.lock() else {
             return;
         };
+        if LEAVING.load(Relaxed) {
+            return;
+        }
         daemon.turn(|d| {
             let project = match &event {
                 WorkEvent::Started { project, .. } | WorkEvent::Pulled { project, .. } => {
@@ -1781,6 +1839,9 @@ fn connection(id: u64, stream: Stream, state: &Mutex<Daemon>, path: &Path) {
     let mut worker: Option<crate::git::work::Worker> = None;
     for line in BufReader::new(read).lines() {
         let Ok(line) = line else { break };
+        if LEAVING.load(Relaxed) {
+            break;
+        }
         let mut saved = None;
         let reply = match serde_json::from_str::<Request>(&line) {
             Err(err) => Reply::Error {
@@ -1788,8 +1849,17 @@ fn connection(id: u64, stream: Stream, state: &Mutex<Daemon>, path: &Path) {
             },
             Ok(Request::Quit) => {
                 tracing::info!("flow: told to quit");
+                let finishes = crate::projects::run_commands::stops_one()
+                    && (state.lock()).is_ok_and(|mut daemon| daemon.leave());
                 let _ = std::fs::remove_file(path);
+                if finishes {
+                    // After its socket: the next daemon makes its own.
+                    ONLY.lock().unwrap_or_else(PoisonError::into_inner).take();
+                }
                 let _ = writeln!(out, "{}", json(&Reply::Subscribed));
+                if finishes {
+                    return;
+                }
                 std::process::exit(0);
             }
             // Off the lock: a window waits for each of these.
@@ -1846,6 +1916,9 @@ fn connection(id: u64, stream: Stream, state: &Mutex<Daemon>, path: &Path) {
             }
             Ok(request) => {
                 let Ok(mut daemon) = state.lock() else { break };
+                if LEAVING.load(Relaxed) {
+                    break;
+                }
                 match request {
                     Request::Hello {
                         protocol,

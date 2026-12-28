@@ -14,7 +14,7 @@ use calloop::channel;
 
 use super::{
     Act, Display, Held, PROTOCOL, Reply, Request,
-    ask::{self, Asked, Failed},
+    ask::{Asked, Failed},
 };
 use crate::{
     projects::keeper::Kept,
@@ -138,6 +138,7 @@ impl Conn {
     }
 
     /// Ask `asked`, waiting `time` (ADR 0038): its answer, or why not.
+    #[cfg(test)]
     pub(crate) fn ask<A: Asked>(&mut self, asked: A, time: Duration) -> Result<A::Answer, Failed> {
         super::ask::ask(asked, |request| {
             self.call(request, time).map_err(|e| e.to_string())
@@ -204,6 +205,11 @@ pub enum Push {
     },
     /// Project `.0`'s file was saved or removed, by any client.
     Project(String),
+    /// Stopping project `project` ended as `end` says.
+    ProjectStopped {
+        project: String,
+        end: crate::projects::run_commands::StopEnd,
+    },
     /// Project `project`'s GitHub state, whole (ADR 0033).
     Github {
         project: String,
@@ -243,30 +249,6 @@ pub(crate) fn keep<A: Asked<Answer = Kept>>(asked: A) -> Result<Kept, Failed> {
         *held = Some(conn);
         Ok(reply)
     })
-}
-
-/// Have the daemon stop project `project`'s run commands, and wait up to
-/// `wait` for them to end: on a connection of its own, for a thread that
-/// stops the project. Why not, if it couldn't be asked.
-pub(crate) fn stop_runs(project: &str, wait: Duration) -> Result<(), String> {
-    use crate::projects::run_commands::{Ask, CommandState};
-    let (mut conn, ours) = Conn::open(None).map_err(|e| e.to_string())?;
-    ours?;
-    let stop = ask::RunCommands {
-        project: project.to_owned(),
-        ask: Ask::Stop { only: None },
-    };
-    conn.ask(stop, COMMAND_TIME)?;
-    let deadline = std::time::Instant::now() + wait;
-    while std::time::Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(200));
-        let project = project.to_owned();
-        let standing = conn.ask(ask::RunStanding { project }, COMMAND_TIME)?;
-        if !standing.commands.iter().any(CommandState::up) && standing.doing.is_none() {
-            return Ok(());
-        }
-    }
-    Ok(())
 }
 
 /// The desktop's link to the daemon.
@@ -551,6 +533,11 @@ fn subscribe(
                         }
                         Ok(Reply::Project { project }) => {
                             if tx.send(Push::Project(project)).is_err() {
+                                return;
+                            }
+                        }
+                        Ok(Reply::ProjectStopped { project, end }) => {
+                            if tx.send(Push::ProjectStopped { project, end }).is_err() {
                                 return;
                             }
                         }

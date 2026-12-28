@@ -63,6 +63,8 @@ pub struct QuitDialog {
     pub flow: bool,
     /// A project is shown, whose session it asks about.
     pub project: bool,
+    /// Why the project couldn't be stopped, when quitting just tried.
+    pub failed: Option<String>,
     /// The row under the keyboard's cursor.
     pub cursor: usize,
     /// What the pointer is over.
@@ -87,6 +89,7 @@ impl QuitDialog {
             apps,
             flow,
             project: true,
+            failed: None,
             cursor: 0,
             hover: None,
             switch: None,

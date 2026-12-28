@@ -61,6 +61,23 @@ impl ProjectLock {
     }
 }
 
+/// The lock on project `id` while a flow daemon stops it (ADR 0043), held
+/// until its stop commands ended: every gerdr and daemon sees it, and it goes
+/// with a daemon that crashes. None without a runtime folder.
+pub(crate) fn stopping(id: &str) -> io::Result<Option<ProjectLock>> {
+    (dir().map(|dir| ProjectLock::take(&dir, &stop_id(id)))).transpose()
+}
+
+/// Whether a flow daemon stops project `id` now, its stop commands included.
+pub(crate) fn is_stopping(id: &str) -> bool {
+    dir().is_some_and(|dir| is_open_elsewhere(&dir, &stop_id(id)))
+}
+
+/// No project's id has a dot.
+fn stop_id(id: &str) -> String {
+    format!("{id}.stopping")
+}
+
 /// Whether a gerdr holds project `id`'s lock in `dir`, this one included.
 pub fn is_open_elsewhere(dir: &Path, id: &str) -> bool {
     let Ok(file) = open(dir, id) else {

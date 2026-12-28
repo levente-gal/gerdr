@@ -1,6 +1,6 @@
 # 0035: A project action is decided once for every client
 
-Status: accepted.
+Status: accepted. Who stops a project: amended by ADR 0043.
 
 ## Context
 
@@ -12,9 +12,9 @@ The window and the web view each decided on their own what pressing an action on
 - The plan does no I/O. A client fills `Sees` with what it sees of the project: whether its commands were trusted, whether its session runs, whether another gerdr window shows it, whether it is being cloned, whether its file changed outside gerdr, why its settings file doesn't read. Each action gets the rest as arguments, such as the apps the project keeps running or its unfinished features.
 - A question carries `seen`, the `trust::digest` of what it showed. A yes presses the action again with it, and what changed since asks again. The window's `Then::Project` and the web view's `with: { seen }` both do that.
 - The clients only carry the plan out. The window does it with its dialogs and toasts, the web view with the JSON its pages read. A new project action, or a new reason to refuse one, goes in `projects::press`, never in one client alone.
-- Who does the work is unchanged:
+- Who does the work:
   - The window runs a project's start commands itself before it asks the daemon to start its run commands (ADR 0025, 2026-12-15 amendment).
-  - The window stops a project itself and runs its stop commands. The web view asks the daemon (`Ask::StopProject`).
+  - The flow daemon stops a project and runs its stop commands, for the window and the web view alike (`Ask::StopProject`, ADR 0043).
   - Only the window stops the apps a project keeps running, so only it can forget a project that runs, by stopping it first. The web view refuses that.
 - What each client says once an action is done stays its own.
 - Not in the plan yet: cloning a shared file's missing repositories, Port, Take shared and Share, and changing a setting. Each client still decides those itself. (Amended 2026-12-20: they are in it now; see below.)

@@ -198,6 +198,7 @@ impl Gerdr {
                 self.runs_came(&project);
                 self.project_file_came(&project);
             }
+            Push::ProjectStopped { project, end } => self.project_stopped(&project, end),
             Push::Settings { project, settings } => {
                 self.project_settings_came(&project, *settings);
             }
@@ -211,7 +212,7 @@ impl Gerdr {
     }
 
     /// Project `id`'s file was saved or removed by a client, this one too.
-    fn project_file_came(&mut self, id: &str) {
+    pub(crate) fn project_file_came(&mut self, id: &str) {
         use crate::projects::FileRead;
         match self.projects.file_read(id) {
             FileRead::Same => return,
@@ -961,6 +962,30 @@ impl Gerdr {
             tracing::warn!("flow: stopping the daemon: {err}");
         }
         self.flow.drop_links();
+    }
+
+    /// Have the daemon stop project `id` (ADR 0043), started when it doesn't
+    /// run: taken, it stops it on its own and tells how that ended
+    /// (`project_stopped`). Why not, else.
+    pub(crate) fn flow_stop_project(&mut self, id: &str) -> Result<(), String> {
+        let ask = || ask::RunCommands {
+            project: id.to_owned(),
+            ask: crate::projects::run_commands::Ask::StopProject,
+        };
+        let mut asked = self.flow_ask(ask());
+        if matches!(asked, Err(Failed::Down(_))) {
+            self.flow.drop_links();
+            if self.flow_start() {
+                self.flow.told = false;
+                self.drop_toasts(|t| t.text == NOT_RUNNING);
+                self.flow_restarted();
+                asked = self.flow_ask(ask());
+            }
+        }
+        asked.map(drop).map_err(|failed| match failed {
+            Failed::Down(_) => "the flow daemon isn't running".into(),
+            failed => failed.why().to_owned(),
+        })
     }
 
     /// Connect to the daemon anew, starting it when none runs.

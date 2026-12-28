@@ -235,6 +235,7 @@ impl Gerdr {
             .collect();
         Some(QuitView {
             project: self.project.as_deref().map(name).unwrap_or_default(),
+            failed: dialog.failed.clone(),
             rows,
             cursor: dialog.cursor,
             selected: dialog.selected,

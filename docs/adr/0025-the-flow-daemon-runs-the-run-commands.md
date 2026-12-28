@@ -1,6 +1,6 @@
 # 0025: The flow daemon runs a project's run commands
 
-Status: accepted. Where the commands run: replaced by ADR 0029, each in its own pane.
+Status: accepted. Where the commands run: replaced by ADR 0029, each in its own pane. Stopping a project: ADR 0043, by the daemon for a window too.
 
 ## Context
 
@@ -28,7 +28,7 @@ The daemon is the only thing that starts, stops and restarts run commands. A win
 - A browser's Start still runs the start commands itself (`hook` defaults to true).
 - A window restoring its terminals doesn't run a run command again: a terminal whose saved command is one, in its repository's main worktree, comes back as a shell, and a notice says so.
 - Prefix S and Prefix A in a console of the Run workspace stop and restart its command through the daemon. The run prompt lists the project's run commands with how each stands, and has rows to start or stop them all. "Run now" on a run command's row in the settings starts it through the daemon.
-- Stopping a project from a window has the daemon stop the run commands first (Ctrl+C, up to 5 s), then stops the session as before.
+- Stopping a project from a window has the daemon stop the run commands first (Ctrl+C, up to 5 s), then stops the session as before. (Amended by ADR 0043: the daemon does all of it.)
 - Closing the Run workspace asks "Stop N run commands?". The daemon stops them, then the consoles close. Closing one console (`Closing { pane }`) counts as stopping its command: its end is not told.
 
 ## Why

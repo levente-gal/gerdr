@@ -5778,11 +5778,12 @@ impl Gerdr {
         let sees = projects::opening::Sees {
             shown: self.project.as_deref(),
             elsewhere: self.open_elsewhere(&id),
-            stopping: self.life.stopping.contains(&id),
+            stopping: projects::lock::is_stopping(&id),
             starting: self.life.starting.contains(&id),
             waiting,
             project: project.map(|p| self.project_sees(p)),
         };
+        let stopping = sees.stopping;
         let step = opening.next(&sees, yes);
         // Another project is asked for now: the one starting only starts.
         if !waiting && step != Step::Refuse {
@@ -5803,14 +5804,27 @@ impl Gerdr {
                 if let Some(first) = self.life.opening.as_mut() {
                     first.join(opening);
                 }
-                self.show_notice(format!("{name} is still starting"));
+                self.show_notice(match stopping {
+                    true => still_stopping(&name),
+                    false => format!("{name} is still starting"),
+                });
+            }
+            Step::WaitStop => {
+                // Run for it before the stop, they run again after it.
+                opening.started = None;
+                self.life.opening = Some(opening);
+                self.watch_stops();
+                match self.project.is_some() {
+                    true => self.show_notice(still_stopping(&name)),
+                    false => self.welcome_says(still_stopping(&name)),
+                }
             }
             Step::Wait => {
                 self.life.opening = Some(opening);
                 self.show_notice(format!("{name} is still starting"));
             }
             Step::Start { .. } => {
-                if self.run_hook(&id, Hook::BeforeStart) {
+                if self.run_start_hook(&id) {
                     self.life.opening = Some(opening);
                     return self.show_notice(format!("Starting {name}…"));
                 }
@@ -5874,7 +5888,7 @@ impl Gerdr {
             return false;
         };
         // Its server is going down: attaching now would lose it.
-        if self.life.stopping.contains(id) {
+        if projects::lock::is_stopping(id) {
             self.show_notice(format!("{name} is still stopping"));
             return false;
         }
@@ -6016,11 +6030,16 @@ impl Gerdr {
             let text = format!("{name} is open in another gerdr");
             return self.toast_with(text, Level::Warning, Some(join));
         }
+        self.welcome_says(why);
+    }
+
+    /// Say `text` on the welcome screen, opened if it isn't.
+    fn welcome_says(&mut self, text: String) {
         if self.ui.overlays.welcome.is_none() {
             self.open_welcome(false);
         }
         if let Some(welcome) = self.ui.overlays.welcome.as_mut() {
-            welcome.refused = Some(why);
+            welcome.refused = Some(text);
         }
     }
 
@@ -6036,12 +6055,7 @@ impl Gerdr {
         }
         // Nothing shown keeps no lock, as one kept over a reload would.
         self.life.project_lock = None;
-        if self.ui.overlays.welcome.is_none() {
-            self.open_welcome(false);
-        }
-        if let Some(welcome) = self.ui.overlays.welcome.as_mut() {
-            welcome.refused = Some(text);
-        }
+        self.welcome_says(text);
     }
 
     /// Let go of the project shown: stop following its session, close the
@@ -6312,108 +6326,144 @@ impl Gerdr {
         self.refresh_project_menu();
     }
 
-    /// Stop project `id`'s herdr session, off the event loop, and its apps
+    /// Have the flow daemon stop project `id` (ADR 0043), and stop its apps
     /// kept running (see `keep`), as far as `stops` says, without asking
     /// (`stop_project` asks); not the shown one. `project_stopped` takes it
-    /// from there.
+    /// from there. Nothing is stopped when the daemon can't be had.
     pub fn stop_project_now(&mut self, id: &str, stops: projects::Stops) {
         if self.project.as_deref() == Some(id) {
             return tracing::warn!("not stopping project {id}: it is the one shown");
         }
-        let Some(session) = self.projects.project(id).map(|p| p.session.clone()) else {
+        let Some(name) = self.projects.project(id).map(|p| p.name.clone()) else {
             return tracing::warn!("no project {id} to stop");
         };
+        if stops.session
+            && let Err(why) = self.flow_stop_project(id)
+        {
+            self.life.forget_after_stop.remove(id);
+            self.life.id_after_stop.remove(id);
+            return self.show_error(format!("Couldn't stop {name}: {why}"));
+        }
         if stops.apps {
             self.stop_kept(id);
         }
-        // Only its apps: the project runs on.
-        if !stops.session || !self.life.stopping.insert(id.to_owned()) {
-            if self.life.forget_after_stop.remove(id) {
-                self.forget_project_now(id);
-            } else if let Some(new) = self.life.id_after_stop.remove(id) {
-                self.change_project_id_now(id, &new);
-            }
-            return;
+        if stops.session {
+            // Neither running nor stopped until the daemon says.
+            self.life.running.remove(id);
+            self.life.stopping.insert(id.to_owned(), Instant::now());
+            self.watch_stops();
         }
-        // Neither running nor stopped until it answers.
-        self.life.running.remove(id);
-        if self.life.stop_status.is_none() {
-            let (tx, rx) = channel::channel::<(String, bool)>();
-            let inserted = self.loop_handle.insert_source(rx, |event, _, state| {
-                if let channel::Event::Msg((id, stopped)) = event {
-                    state.project_stopped(&id, stopped);
-                }
-            });
-            match inserted {
-                Ok(_) => self.life.stop_status = Some(tx),
-                Err(err) => {
-                    self.life.stopping.remove(id);
-                    return tracing::warn!("stopping project {id}: {err}");
-                }
-            }
-        }
-        let Some(tx) = self.life.stop_status.clone() else {
-            self.life.stopping.remove(id);
-            return;
-        };
-        let id = id.to_owned();
-        let runs = (self.projects.project(&id)).is_some_and(|p| !p.workflow.run.is_empty());
-        std::thread::spawn(move || {
-            // The flow daemon's run commands first: Ctrl+C, a while to end.
-            if runs && let Err(why) = flow::client::stop_runs(&id, Duration::from_secs(5)) {
-                tracing::warn!("stopping project {id}'s run commands: {why}");
-            }
-            let stopped = match panes::herdr::stop_server(&session) {
-                Ok(()) => true,
-                Err(err) => {
-                    tracing::warn!("stopping project {id}'s herdr session: {err}");
-                    false
-                }
-            };
-            let _ = tx.send((id, stopped));
-        });
     }
 
-    /// Project `id`'s session was asked to stop, and `stopped` says whether
-    /// it did: then it counts as stopped, and the windows held for it close.
-    fn project_stopped(&mut self, id: &str, stopped: bool) {
-        self.life.stopping.remove(id);
+    /// Look now and then at the projects being stopped that this window
+    /// waits for. The daemon tells how a stop ended, but not one that went
+    /// away meanwhile, nor one told to quit that only finishes it.
+    fn watch_stops(&mut self) {
+        /// How often it looks.
+        const LOOK: Duration = Duration::from_millis(500);
+        /// How long after a stop ended the daemon has to tell of it.
+        const TELLS: Duration = Duration::from_secs(2);
+        if std::mem::replace(&mut self.life.stops_watched, true) {
+            return;
+        }
+        let timer = Timer::from_duration(LOOK);
+        let inserted = self.loop_handle.insert_source(timer, |_, _, state| {
+            let mut ended = Vec::new();
+            for (id, seen) in &mut state.life.stopping {
+                if projects::lock::is_stopping(id) {
+                    *seen = Instant::now();
+                } else if seen.elapsed() > TELLS {
+                    ended.push(id.clone());
+                }
+            }
+            for id in ended {
+                let session = state.projects.project(&id).map(|p| p.session.clone());
+                let stopped = !session.is_some_and(|s| panes::herdr::is_running(&s));
+                let end = projects::run_commands::StopEnd { stopped, why: None };
+                state.project_stopped(&id, end);
+            }
+            state.open_once_stopped();
+            let waits = !state.life.stopping.is_empty() || state.waits_for_stop();
+            state.life.stops_watched = waits;
+            match waits {
+                true => TimeoutAction::ToDuration(LOOK),
+                false => TimeoutAction::Drop,
+            }
+        });
+        if let Err(err) = inserted {
+            tracing::warn!("watching projects stop: {err}");
+            self.life.stops_watched = false;
+        }
+    }
+
+    /// Whether an opening waits for its project to be stopped: not one that
+    /// waits for its start commands.
+    fn waits_for_stop(&self) -> bool {
+        (self.life.opening.as_ref()).is_some_and(|o| !self.life.starting.contains(&o.id))
+    }
+
+    /// Go on with the opening waiting for its project to be stopped, if it
+    /// is, or if it couldn't be.
+    fn open_once_stopped(&mut self) {
+        if self.waits_for_stop()
+            && let Some(opening) =
+                (self.life.opening).take_if(|o| !projects::lock::is_stopping(&o.id))
+        {
+            self.open(opening);
+        }
+    }
+
+    /// Stopping project `id` ended as `end` says, whoever asked for it. The
+    /// window that did closes the windows held for it, forgets it or changes
+    /// its id if it was to, and says so; what went wrong, every window says.
+    pub(crate) fn project_stopped(&mut self, id: &str, end: projects::run_commands::StopEnd) {
+        // As the daemon kept it: stopped.
+        self.project_file_came(id);
+        // Said here already.
+        self.life.runs_asked.remove(id);
+        let asked = self.life.stopping.remove(id).is_some();
         let forget = self.life.forget_after_stop.remove(id);
         let new_id = self.life.id_after_stop.remove(id);
         let Some(name) = self.projects.project(id).map(|p| p.name.clone()) else {
             return;
         };
-        if !stopped {
+        match end.stopped {
+            true => _ = self.life.running.insert(id.to_owned(), false),
             // Whether it still runs is found out again.
-            self.check_running();
+            false => self.check_running(),
+        }
+        if !end.stopped {
             let kept = match (forget, &new_id) {
                 (true, _) => "; it is kept",
                 (false, Some(_)) => "; its id stays",
                 (false, None) => "",
             };
-            return self.show_error(format!("Couldn't stop {name}{kept}"));
+            let why = end.why.unwrap_or_else(|| format!("Couldn't stop {name}"));
+            self.show_error(format!("{why}{kept}"));
+            return self.open_once_stopped();
         }
-        self.life.running.insert(id.to_owned(), false);
-        if let Some(project) = self.projects.project_mut(id) {
-            project.state = RunState::Stopped;
-        }
-        self.projects.save();
-        self.run_hook(id, Hook::AfterStop);
-        // They go from `held` once closed (see `remove_window`).
-        let held = self.held.get(id).into_iter().flatten();
-        for toplevel in held.filter_map(Window::toplevel) {
-            toplevel.send_close();
-        }
-        if forget {
-            self.forget_project_now(id);
-            return self.show_success(format!("Stopped and forgot {name}"));
-        }
-        if let Some(new) = new_id {
-            // Its own toast says so, or why not.
-            return self.change_project_id_now(id, &new);
+        if asked {
+            // They go from `held` once closed (see `remove_window`).
+            let held = self.held.get(id).into_iter().flatten();
+            for toplevel in held.filter_map(Window::toplevel) {
+                toplevel.send_close();
+            }
+            if forget {
+                self.life.opening.take_if(|o| o.id == id);
+                self.forget_project_now(id);
+                self.show_success(format!("Stopped and forgot {name}"));
+            } else if let Some(new) = new_id {
+                // Its own toast says so, or why not.
+                self.change_project_id_now(id, &new);
+            } else {
+                self.show_success(format!("Stopped {name}"));
+            }
         }
         self.refresh_project_menu();
-        self.show_success(format!("Stopped {name}"));
+        if let Some(why) = end.why {
+            self.show_error(why);
+        }
+        self.open_once_stopped();
     }
 
     /// Show the project shown before this one, if it is still there.
@@ -6475,62 +6525,23 @@ impl Gerdr {
             .collect()
     }
 
-    /// End gerdr, stopping what `stops` says of the project. It counts as
-    /// stopped only once its session is.
+    /// End gerdr, stopping what `stops` says of the project: the flow daemon
+    /// stops it on its own (ADR 0043). When it can't be had, nothing is
+    /// stopped and gerdr stays, the quit dialog open to leave the project
+    /// running instead.
     pub fn quit_app(&mut self, stops: projects::Stops) {
-        // Best effort: their rsync stops rather than going on alone.
-        self.ai_work.stop_pulls();
         self.take_web_urls(panes::web_pages::read_now(
             self.web_panes(),
             &self.instance_dir,
         ));
         self.record_tabs();
-        self.web.close_web_control();
-        let stopped = stops.session && self.stop_session();
-        // Its apps kept running go if asked: their windows close with the
-        // others (see `close_windows`).
-        if stops.apps
-            && let Some(id) = self.project.clone()
-        {
-            self.stop_kept(&id);
-        }
-        // Its stop commands as its file says now (see `run_hook`).
-        if stopped
-            && let Some(id) = self.project.clone()
-            && let Ok(Some(now)) = self.projects.settings_now(&id)
-        {
-            self.project_settings_came(&id, now);
-        }
-        if stopped
-            && let Some(project) = self
-                .project
-                .as_deref()
-                .and_then(|id| self.projects.project(id))
-        {
-            let line = Hook::AfterStop.line(project);
-            let unreadable = self.projects.settings_unreadable(&project.id);
-            if let Some(why) = unreadable.filter(|_| !line.is_empty()) {
-                tracing::warn!("not running {}'s stop commands: {why}", project.id);
-            } else if !line.is_empty() && !projects::trust::trusted(project) {
-                tracing::warn!(
-                    "not running {}'s stop commands: they aren't trusted",
-                    project.id
-                );
-            } else if !line.is_empty() {
-                let dir = projects::home::dir(project);
-                projects::hooks::spawn_detached(&project.id, Hook::AfterStop, line, &dir);
-            }
-        }
         if let Some(project) = self
             .project
             .clone()
             .and_then(|id| self.projects.project_mut(&id))
         {
-            project.state = if stopped {
-                RunState::Stopped
-            } else {
-                RunState::Kept
-            };
+            // Until the daemon has stopped it.
+            project.state = RunState::Kept;
         }
         // Opened again as big, with the sidebar as wide.
         let size = self.output_size();
@@ -6546,42 +6557,37 @@ impl Gerdr {
             self.projects.daemon_back();
             self.projects.save();
         }
+        // All of it is saved: its session goes from here.
+        if stops.session
+            && let Some(id) = self.project.clone()
+            && let Err(why) = self.flow_stop_project(&id)
+        {
+            let name = self.projects.project(&id).map_or(id.clone(), |p| p.name.clone());
+            let failed = format!("Couldn't stop {name}: {why}");
+            tracing::error!("{failed}");
+            self.open_quit();
+            // In the dialog: a toast waits behind it.
+            if let Some(dialog) = self.ui.overlays.quit.as_mut() {
+                dialog.failed = Some(failed);
+            }
+            return;
+        }
+        // Best effort: their rsync stops rather than going on alone.
+        self.ai_work.stop_pulls();
+        self.web.close_web_control();
+        // Its apps kept running go if asked: their windows close with the
+        // others (see `close_windows`).
+        if stops.apps
+            && let Some(id) = self.project.clone()
+        {
+            self.stop_kept(&id);
+        }
         // Last: it is what saves.
         if stops.flow {
             self.stop_flow();
         }
         self.close_cursor_socket();
         self.loop_signal.stop();
-    }
-
-    /// Stop the shown project's herdr session, which saves its layout
-    /// first, even if gerdr lost touch with it; whether it is stopped now.
-    fn stop_session(&mut self) -> bool {
-        let Some(session) = self
-            .project
-            .as_deref()
-            .and_then(|id| self.projects.project(id))
-            .map(|p| p.session.clone())
-        else {
-            return false;
-        };
-        let stopped = match self.session.herdr.as_mut() {
-            Some(herdr) => herdr.stop(),
-            None if panes::herdr::is_running(&session) => {
-                panes::herdr::Herdr::on_socket(panes::herdr::socket_path(&session)).stop()
-            }
-            // Nothing runs.
-            None => return true,
-        };
-        match stopped {
-            Ok(()) => true,
-            // It may go before it answers.
-            Err(_) if !panes::herdr::is_running(&session) => true,
-            Err(err) => {
-                tracing::warn!("stopping the project's herdr session: {err}");
-                false
-            }
-        }
     }
 
     /// Show what gerdr was started for: project `name` (by id or name,
@@ -6635,10 +6641,11 @@ impl Gerdr {
             },
             None => match last {
                 Some(id)
-                    if self
-                        .projects
-                        .project(&id)
-                        .is_some_and(|p| p.state == RunState::Kept) =>
+                    if !projects::lock::is_stopping(&id)
+                        && self
+                            .projects
+                            .project(&id)
+                            .is_some_and(|p| p.state == RunState::Kept) =>
                 {
                     id
                 }
@@ -6670,10 +6677,11 @@ impl Gerdr {
         self.open_on(&id, folders);
     }
 
-    /// Run project `id`'s `hook` commands off the event loop, if it has
-    /// any (start commands not twice at once); `hook_done` takes it from
-    /// there. Whether they started.
-    fn run_hook(&mut self, id: &str, hook: Hook) -> bool {
+    /// Run project `id`'s start commands off the event loop, if it has any,
+    /// not twice at once; `hook_done` takes it from there. Whether they
+    /// started. Its stop commands are the flow daemon's to run (ADR 0043).
+    fn run_start_hook(&mut self, id: &str) -> bool {
+        let hook = Hook::BeforeStart;
         // What it holds may be older than the file the user sees: what runs
         // is what the file says now.
         let now = self.projects.settings_now(id);
@@ -6683,26 +6691,21 @@ impl Gerdr {
         let Some(project) = self.projects.project(id) else {
             return false;
         };
-        let line = hook.line(project).to_owned();
-        if line.is_empty() || (hook == Hook::BeforeStart && self.life.starting.contains(id)) {
+        if self.life.starting.contains(id) {
             return false;
         }
-        if let Err(why) = now {
-            let why = projects::run_commands::unreadable(&project.name, &why);
-            self.show_warning(why);
-            return false;
-        }
+        let unread =
+            (now.err()).map(|why| projects::run_commands::unreadable(&project.name, &why));
         // Asked before it starts (see `Opening::next`); one running since
         // before trust was asked for, or changed since, is said.
-        if !projects::trust::trusted(project) {
-            let name = project.name.clone();
-            self.show_warning(format!(
-                "Didn't run {name}'s {}: they aren't trusted. Open {name} while it's stopped to see them",
-                hook.label()
-            ));
-            return false;
-        }
-        let dir = projects::home::dir(project);
+        let ready = match projects::hooks::ready(project, hook, unread) {
+            Ok(Some(ready)) => ready,
+            Ok(None) => return false,
+            Err(why) => {
+                self.show_warning(why);
+                return false;
+            }
+        };
         if self.life.hook_status.is_none() {
             let (tx, rx) = channel::channel::<projects::hooks::Done>();
             let inserted = self.loop_handle.insert_source(rx, |event, _, state| {
@@ -6721,10 +6724,8 @@ impl Gerdr {
         let Some(tx) = self.life.hook_status.clone() else {
             return false;
         };
-        if hook == Hook::BeforeStart {
-            self.life.starting.insert(id.to_owned());
-        }
-        projects::hooks::spawn(id.to_owned(), hook, line, dir, tx);
+        self.life.starting.insert(id.to_owned());
+        projects::hooks::spawn(id.to_owned(), hook, ready, tx);
         true
     }
 
@@ -6749,7 +6750,7 @@ impl Gerdr {
         let run = projects::press::Run::StartCommands;
         let press = projects::press::runs(&self.project_sees(project), run, yes);
         if self.carry_press(id, press, ProjectAct::StartCommands).is_some()
-            && self.run_hook(id, Hook::BeforeStart)
+            && self.run_start_hook(id)
         {
             self.show_notice(format!("Running {name}'s start commands…"));
         }
@@ -7490,14 +7491,14 @@ fn new_gerdr(
             attach: args.attach,
             running: HashMap::new(),
             running_status: None,
-            stop_status: None,
             hook_status: None,
             starting: HashSet::new(),
             opening: None,
             shared: Default::default(),
             shared_clones: None,
             home_clone: None,
-            stopping: HashSet::new(),
+            stopping: HashMap::new(),
+            stops_watched: false,
             forget_after_stop: HashSet::new(),
             id_after_stop: HashMap::new(),
             refused: None,
@@ -7797,6 +7798,11 @@ fn zed_n_folder(command: &str) -> Option<&Path> {
         .unwrap_or(word);
     let dir = Path::new(folder);
     (crate::panes::desktop::shell_quote(folder) == word && dir.is_dir()).then_some(dir)
+}
+
+/// What is said of opening project `name` while it is being stopped.
+fn still_stopping(name: &str) -> String {
+    format!("{name} is still stopping: it opens once that's done")
 }
 
 #[cfg(test)]

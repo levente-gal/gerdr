@@ -12,11 +12,12 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[cfg(feature = "desktop")]
 use calloop::channel;
 
 use crate::{
     panes::herdr,
-    projects::Project,
+    projects::{Project, home, trust},
     sys::{
         dirs,
         process::{self, Pid, Signal},
@@ -28,6 +29,8 @@ use crate::{
 pub const BEFORE_START_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 /// How long the stop commands may take.
 pub const AFTER_STOP_TIMEOUT: Duration = Duration::from_secs(2 * 60);
+/// How long a command told to end has before it is killed.
+const END_WAIT: Duration = Duration::from_secs(5);
 /// How often a running command is checked on.
 const POLL: Duration = Duration::from_millis(100);
 
@@ -72,7 +75,44 @@ impl Hook {
     }
 }
 
+/// A project's start or stop commands that may run: the line, and the folder
+/// it runs in.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Ready {
+    line: String,
+    dir: PathBuf,
+}
+
+/// Whether project `project`'s `hook` commands may run: none when it has
+/// none, else why not, as the user is told. `unread`: what is said when its
+/// settings file doesn't read (`run_commands::unreadable`), if it doesn't.
+pub(crate) fn ready(
+    project: &Project,
+    hook: Hook,
+    unread: Option<String>,
+) -> Result<Option<Ready>, String> {
+    let line = hook.line(project);
+    if line.is_empty() {
+        return Ok(None);
+    }
+    if let Some(why) = unread {
+        return Err(why);
+    }
+    if !trust::trusted(project) {
+        let name = &project.name;
+        return Err(format!(
+            "Didn't run {name}'s {}: they aren't trusted. Open {name} while it's stopped to see them",
+            hook.label()
+        ));
+    }
+    Ok(Some(Ready {
+        line: line.to_owned(),
+        dir: home::dir(project),
+    }))
+}
+
 /// A finished run: the project's id, which commands, and why they failed.
+#[cfg(feature = "desktop")]
 pub type Done = (String, Hook, Result<(), String>);
 
 /// The log file of project `id`'s `hook`.
@@ -99,24 +139,40 @@ fn command(line: &str, dir: &Path, log: &Path) -> std::io::Result<Command> {
 }
 
 /// Run `line` with `sh -c` in `dir`, its output to `log`, killing it (and
-/// what it started) after `timeout`. An error says why it failed: the last
-/// line it wrote, else how it ended.
-pub fn run(line: &str, dir: &Path, log: &Path, timeout: Duration) -> Result<(), String> {
+/// what it started) after `timeout`; ended once `ended` says so. An error
+/// says why it failed: the last line it wrote, else how it ended.
+fn run(
+    line: &str,
+    dir: &Path,
+    log: &Path,
+    timeout: Duration,
+    ended: impl Fn() -> bool,
+) -> Result<(), String> {
     let mut cmd = command(line, dir, log).map_err(|err| err.to_string())?;
     let mut child = process::new_group(&mut cmd)
         .spawn()
         .map_err(|err| err.to_string())?;
-    let deadline = Instant::now() + timeout;
+    let mut deadline = Instant::now() + timeout;
+    let mut told = false;
     let status = loop {
         match child.try_wait() {
+            Ok(Some(_)) if told => return Err("it was stopped".into()),
             Ok(Some(status)) => break status,
+            Ok(None) if !told && ended() => {
+                told = true;
+                deadline = Instant::now() + END_WAIT;
+                // It leads its group.
+                let _ = process::signal_group(Pid(child.id()), Signal::End);
+            }
             Ok(None) if Instant::now() < deadline => std::thread::sleep(POLL),
             Ok(None) => {
-                // It leads its group.
                 let _ = process::signal_group(Pid(child.id()), Signal::Kill);
                 // Only reaping: it was just killed.
                 let _ = child.wait();
-                return Err(format!("timed out after {}s", timeout.as_secs()));
+                return Err(match told {
+                    true => "it was stopped".into(),
+                    false => format!("timed out after {}s", timeout.as_secs()),
+                });
             }
             Err(err) => return Err(err.to_string()),
         }
@@ -128,11 +184,17 @@ pub fn run(line: &str, dir: &Path, log: &Path, timeout: Duration) -> Result<(), 
     Err(crate::text::last_line(&written).map_or_else(|| status.to_string(), str::to_owned))
 }
 
-/// Run project `id`'s `hook`, `line`, in `dir`, and wait for it. What failed
-/// says where all it wrote is, not only its last line.
-pub fn run_of(id: &str, hook: Hook, line: &str, dir: &Path) -> Result<(), String> {
+/// Run project `id`'s `hook`, which is `ready`, and wait for it; ended once
+/// `ended` says so. What failed says where all it wrote is, not only its
+/// last line.
+pub(crate) fn run_of(
+    id: &str,
+    hook: Hook,
+    ready: &Ready,
+    ended: impl Fn() -> bool,
+) -> Result<(), String> {
     let log = log_file(id, hook);
-    run(line, dir, &log, hook.timeout()).map_err(|err| {
+    run(&ready.line, &ready.dir, &log, hook.timeout(), ended).map_err(|err| {
         let home = crate::home_dir();
         let at = crate::sys::paths::display(&log, home.as_deref(), 60);
         tracing::warn!("project {id}'s {} failed: {err}", hook.label());
@@ -140,27 +202,18 @@ pub fn run_of(id: &str, hook: Hook, line: &str, dir: &Path) -> Result<(), String
     })
 }
 
-/// Run project `id`'s `hook`, `line`, in `dir` on a thread of its own; `tx`
+/// Run project `id`'s `hook`, which is `ready`, on a thread of its own; `tx`
 /// gets how it went.
-pub fn spawn(id: String, hook: Hook, line: String, dir: PathBuf, tx: channel::Sender<Done>) {
+#[cfg(feature = "desktop")]
+pub(crate) fn spawn(id: String, hook: Hook, ready: Ready, tx: channel::Sender<Done>) {
     let spawned = std::thread::Builder::new()
         .name(format!("project {}", hook.slug()))
         .spawn(move || {
-            let result = run_of(&id, hook, &line, &dir);
+            let result = run_of(&id, hook, &ready, || false);
             let _ = tx.send((id, hook, result));
         });
     if let Err(err) = spawned {
         tracing::warn!("running the project's {}: {err}", hook.label());
-    }
-}
-
-/// Start project `id`'s `hook`, `line`, in `dir` in a session of its own
-/// and leave it: gerdr is quitting.
-pub fn spawn_detached(id: &str, hook: Hook, line: &str, dir: &Path) {
-    let started = command(line, dir, &log_file(id, hook))
-        .and_then(|mut cmd| process::detach(&mut cmd).spawn());
-    if let Err(err) = started {
-        tracing::warn!("running project {id}'s {}: {err}", hook.label());
     }
 }
 
@@ -175,7 +228,7 @@ mod tests {
     fn runs_in_the_folder_and_logs_its_output() {
         let tmp = TempDir::new();
         let log = tmp.0.join("logs/run.log");
-        run("echo hi && pwd > here", &tmp.0, &log, LONG).unwrap();
+        run("echo hi && pwd > here", &tmp.0, &log, LONG, || false).unwrap();
         assert_eq!(std::fs::read_to_string(&log).unwrap(), "hi\n");
         let here = std::fs::read_to_string(tmp.0.join("here")).unwrap();
         assert_eq!(
@@ -193,9 +246,10 @@ mod tests {
             &tmp.0,
             &log,
             LONG,
+            || false,
         );
         assert_eq!(err, Err("no such service: db".into()));
-        let silent = run("exit 3", &tmp.0, &log, LONG).unwrap_err();
+        let silent = run("exit 3", &tmp.0, &log, LONG, || false).unwrap_err();
         assert!(silent.contains('3'), "{silent}");
     }
 
@@ -204,9 +258,34 @@ mod tests {
         let tmp = TempDir::new();
         let log = tmp.0.join("run.log");
         let started = Instant::now();
-        let err = run("sleep 30", &tmp.0, &log, Duration::from_millis(300)).unwrap_err();
+        let err = run("sleep 30", &tmp.0, &log, Duration::from_millis(300), || false).unwrap_err();
         assert!(err.starts_with("timed out"), "{err}");
         assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn one_told_to_end_cleans_up_first() {
+        let tmp = TempDir::new();
+        let log = tmp.0.join("run.log");
+        let started = Instant::now();
+        let line = "trap 'echo bye > bye; exit 0' TERM; echo up > up; while :; do sleep 0.05; done";
+        let up = tmp.0.join("up");
+        let err = run(line, &tmp.0, &log, LONG, || up.exists()).unwrap_err();
+        assert_eq!(err, "it was stopped");
+        assert!(tmp.0.join("bye").exists());
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn untrusted_or_unread_commands_dont_run_and_none_says_nothing() {
+        let mut p = Project::new("hooks-gate-test".into(), "Shop".into());
+        let unread = || Some("doesn't read".to_owned());
+        assert_eq!(ready(&p, Hook::AfterStop, unread()), Ok(None));
+        p.after_stop = "make down".into();
+        assert_eq!(ready(&p, Hook::AfterStop, unread()), Err("doesn't read".into()));
+        assert_eq!(ready(&p, Hook::BeforeStart, unread()), Ok(None));
+        let why = ready(&p, Hook::AfterStop, None).unwrap_err();
+        assert!(why.starts_with("Didn't run Shop's stop commands: they aren't trusted"), "{why}");
     }
 
     #[test]

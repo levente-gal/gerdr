@@ -55,11 +55,11 @@ pub(crate) struct Sees<'a> {
     pub shown: Option<&'a str>,
     /// Another gerdr has it open.
     pub elsewhere: bool,
-    /// Its session is being stopped.
+    /// It is being stopped, by any gerdr.
     pub stopping: bool,
     /// Its start commands run.
     pub starting: bool,
-    /// An earlier opening of it waits for them.
+    /// An earlier opening of it waits for them, or for the stop.
     pub waiting: bool,
     /// As its press plan sees it; none for one that is gone.
     pub project: Option<press::Sees<'a>>,
@@ -70,10 +70,13 @@ pub(crate) struct Sees<'a> {
 pub(crate) enum Step {
     /// Nothing: another gerdr has the project open.
     Refuse,
-    /// Join the opening waiting for the start commands (`Opening::join`).
+    /// Join the opening waiting already (`Opening::join`).
     Join,
     /// Ask what to stop of the project shown.
     AskSwitch,
+    /// Wait until it is stopped, then open it anew: its session is going
+    /// down, and its start commands don't run while its stop commands do.
+    WaitStop,
     /// Do what the press plan says: ask about its commands.
     Press(Press),
     /// Wait for its start commands, which run already.
@@ -130,9 +133,10 @@ impl Opening {
         if sees.shown.is_some_and(|shown| !answered(shown)) {
             return Step::AskSwitch;
         }
-        let Some(project) =
-            (sees.project.as_ref()).filter(|_| !sees.stopping && self.started.is_none())
-        else {
+        if sees.stopping {
+            return Step::WaitStop;
+        }
+        let Some(project) = (sees.project.as_ref()).filter(|_| self.started.is_none()) else {
             return Step::Show { trust: false };
         };
         // Its start, run and stop commands may come from a shared file.
@@ -215,6 +219,7 @@ mod tests {
                 trusted,
                 runs: false,
                 window: false,
+                stopping: false,
                 cloning: false,
                 edited: false,
                 unreadable: None,
@@ -298,6 +303,27 @@ mod tests {
         // One without a folder doesn't have the first ask for one.
         first.join(Opening::of("shop"));
         assert!(!first.pick);
+    }
+
+    #[test]
+    fn one_being_stopped_is_waited_for_once_what_to_stop_here_is_said() {
+        let shop = shop("make up");
+        let mut sees = sees(&shop, true);
+        sees.stopping = true;
+        sees.shown = Some("aft");
+        let mut o = Opening::of("shop");
+        assert_eq!(o.next(&sees, None), Step::AskSwitch);
+        o.left = Some(("aft".into(), Stops::default()));
+        assert_eq!(o.next(&sees, None), Step::WaitStop);
+        // Started for it before the stop: they run again.
+        o.started = Some(true);
+        assert_eq!(o.next(&sees, None), Step::WaitStop);
+        sees.waiting = true;
+        assert_eq!(o.next(&sees, None), Step::Join);
+        o.started = None;
+        sees.waiting = false;
+        sees.stopping = false;
+        assert_eq!(o.next(&sees, None), Step::Start { trust: false });
     }
 
     #[test]

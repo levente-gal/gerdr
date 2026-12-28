@@ -95,6 +95,7 @@ pub(super) fn run(id: &str, what: &str, command: &str, confirm: bool, seen: &str
         trusted: trust::trusted(&project),
         runs: herdr::is_running(&project.session),
         window: in_window(id),
+        stopping: lock::is_stopping(id),
         cloning: super::clone::busy(id),
         // Saves read its file fresh: the daemon says if it changed.
         edited: false,
@@ -328,6 +329,7 @@ pub(super) fn forget(id: &str, confirm: bool, seen: &str) -> Reply {
         trusted: true,
         runs: herdr::is_running(&project.session),
         window: in_window(id),
+        stopping: lock::is_stopping(id),
         cloning: super::clone::busy(id),
         // Saves read its file fresh: the daemon says if it changed.
         edited: false,
