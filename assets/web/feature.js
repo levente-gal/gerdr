@@ -284,8 +284,8 @@ document.addEventListener("click", async (e) => {
     try {
       switch (b.dataset.rc) {
         case "approve":
-          if (b.title) say([{ text: b.title, level: "warning" }]);
-          else if (await sheet({ title: "Approve Code review?", go: "Approve" })) await ask("code-review", { op: "approve" });
+          // Held up, gerdr answers why.
+          await ask("code-review", { op: "approve" });
           break;
         case "plan":
         case "make":
