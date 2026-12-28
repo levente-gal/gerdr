@@ -58,6 +58,9 @@ _Avoid_: action table, outcome flags.
 **Project press plan**: what pressing an action on a project does, decided once for every client (`projects::press`, ADR 0035): opening or starting it (the trust question), restarting its run commands, Stop project, Forget and Rename. It says refused and why, a question to ask first, or go, trusting its commands first when the question listed them. A client says what it sees (`Sees`: commands trusted, its session running, another gerdr window showing it, cloning, its file changed outside gerdr, its settings file unreadable) and carries the plan out. A yes presses again with the question's `seen`, so what changed since asks again.
 _Avoid_: project plan (the Plan stage, a fix plan).
 
+**Opening**: one opening of a project in a window: what opens in it once it shows (folders, a linked feature, an agent's draft of its home, a clone) and what the questions on the way said. It moves into whatever waits: the switch dialog, the trust question, its start commands; a second one pressed while it waits for those joins it. Each next step is decided once (`projects::opening`, `Opening::next`) and `Gerdr::open` is the one way in.
+_Avoid_: switch (the dialog asking what to stop of the project left), pending project.
+
 **Code check**: gerdr reading a feature's code once a Plan, Build, AI review or Plan review agent rests with its file written, to take the file or refuse it: Plan and the reviews may only read the code, and Build must have committed every milestone. A refusal is said once until its reason changes, and the code is read again every 10 s. Owned by `features::stages::code_check`.
 _Avoid_: file check, verify (Verify runs the project's checks).
 
@@ -126,7 +129,7 @@ _Avoid_: phone server.
 **Command** (flow): what a gerdr asks the flow daemon's engine to do to a feature (`flow::Act`: start, resume, stop, tell, nudge, ready, approve, send back). Answered `Done`, with what the act answers and the records it changed, or `Refused` with why. Every client reads the reply the same way (`flow::outcome`); an answer that isn't of the type its reader expects is not done, never a default. An Act whose answer is read declares its type in `flow::acted` (ADR 0039).
 _Avoid_: flow server, state server.
 
-**Workspace record**: what a project remembers of a workspace: its kind, folder, herdr id, tabs and the commands its panes ran, to bring it back. `projects::records` decides when each is forgotten.
+**Workspace record**: what a project remembers of a workspace: its kind, folder, herdr id, tabs and the commands its panes ran, to bring it back. One is `unopened` until a window first shows its project: added from a browser, or a new project's home. `projects::records` decides when each is forgotten.
 
 **Shared project file**: `.gerdr/project.toml` in a project's home folder, in git: its name, workspaces and tabs, start and stop commands, tickets, repositories (`[[repo]]`) and portable workflow keys. A base, not the project: a teammate's project starts from it, what the team changes in it later is taken where the user didn't change it too, and what the user changes stays in their own project file until Port to shared. See ADR 0008.
 _Avoid_: team project, project config.

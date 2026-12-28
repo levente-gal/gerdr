@@ -23,16 +23,6 @@ impl FeatureTab {
         self.panel = None;
     }
 
-    /// Feature `slug` of project `home` to show once `home` is entered.
-    pub(crate) fn wait_for_project(&mut self, home: &str, slug: &str) {
-        self.pending = Some((home.to_owned(), slug.to_owned()));
-    }
-
-    /// The feature waiting for its project, if any, waiting no more.
-    pub(crate) fn take_pending(&mut self) -> Option<(String, String)> {
-        self.pending.take()
-    }
-
     /// What shipping feature `slug` of `project` closed just now, for its
     /// toast: no other feature's.
     pub(crate) fn take_just_closed(&mut self, project: &str, slug: &str) -> Option<AfterStep> {

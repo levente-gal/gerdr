@@ -771,7 +771,10 @@ impl Gerdr {
                 project,
                 home,
                 command,
-            } => self.start_home_draft(project, home, command),
+            } => {
+                let draft = crate::projects::opening::Work::Draft(command);
+                self.open_set_up_project(project, home, vec![draft]);
+            }
             Target::TerminalReload => self.toggle_terminal_reload(),
             Target::Zoom(step) => self.step_zoom(step),
             Target::TextSize(step) => self.step_text_size(step),

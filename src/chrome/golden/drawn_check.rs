@@ -46,7 +46,7 @@ fn cases() -> Vec<Case> {
     let mut out = Vec::new();
 
     let v = quit();
-    let layout = quit_layout(size, v.rows.len(), v.switch_to.is_some());
+    let layout = quit_layout(size, &v);
     let rects: Vec<Rect> = layout.rows.iter().chain(&layout.buttons).copied().collect();
     let (a, b) = (rects.clone(), rects);
     out.push(case(

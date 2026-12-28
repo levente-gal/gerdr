@@ -380,9 +380,6 @@ pub struct Life {
     pub starting: HashSet<String>,
     /// The opening waiting for its project's start commands.
     pub opening: Option<projects::opening::Opening>,
-    /// A project whose home's `AGENTS.md` an agent is to draft once it is
-    /// shown, by id, and the agent's command.
-    pub home_draft: Option<(String, String)>,
     /// The shown project's sync with its shared file.
     pub shared: projects::shared_sync::SharedSync,
     /// The Clone tab at work (see `Gerdr::clone_missing_repos`).
@@ -398,9 +395,9 @@ pub struct Life {
     /// Projects to give a new id once stopped: by id, the new one (see
     /// `project_rename`).
     pub id_after_stop: HashMap<String, String>,
-    /// A project to show although another gerdr has it open, by id (see
+    /// The opening refused last, as another gerdr has its project open (see
     /// `Gerdr::attach_project`).
-    pub attach_once: Option<String>,
+    pub refused: Option<projects::opening::Opening>,
     /// The project shown before the one shown now, by id, for
     /// `Action::LastProject`.
     pub previous_project: Option<String>,

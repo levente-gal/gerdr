@@ -6,7 +6,7 @@
 //! What it does next is decided here (`Opening::next`), once for every
 //! entry point; the window carries it out (`Gerdr::open`).
 
-use std::path::PathBuf;
+use std::{ffi::OsString, path::PathBuf};
 
 use super::{
     Stops,
@@ -24,6 +24,9 @@ pub struct Opening {
     pub created: bool,
     /// Ask for a folder when it shows without workspaces.
     pub pick: bool,
+    /// Show it although another gerdr has it open, as `--attach` does for
+    /// every project: the refusal's "Join here".
+    pub attach: bool,
     /// The project left for it, by id, and what of it to stop: the switch
     /// dialog's answer.
     pub left: Option<(String, Stops)>,
@@ -38,13 +41,19 @@ pub struct Opening {
 pub enum Work {
     /// Open the folder as a workspace of its kind; Cursor needs none.
     Open(Option<PathBuf>, WorkspaceKind),
+    /// Show the feature, by its slug.
+    Feature(String),
+    /// Have the agent CLI of this command draft its home's `AGENTS.md`.
+    Draft(String),
+    /// Clone its home repository `url` into `folder`, in a terminal.
+    Clone { url: String, folder: PathBuf },
 }
 
 /// What a window sees of the project an opening is about.
 pub(crate) struct Sees<'a> {
     /// The project shown, by id.
     pub shown: Option<&'a str>,
-    /// Another gerdr has it open, and it isn't to be shown here too.
+    /// Another gerdr has it open.
     pub elsewhere: bool,
     /// Its session is being stopped.
     pub stopping: bool,
@@ -110,7 +119,7 @@ impl Opening {
             return Step::Show { trust: false };
         }
         // Not even its start commands: they belong to the gerdr it is open in.
-        if sees.elsewhere {
+        if sees.elsewhere && !self.attach {
             return Step::Refuse;
         }
         // What to stop was asked for the first.
@@ -155,6 +164,22 @@ impl Opening {
         }
         // One of them that wants no folder has its own.
         self.pick &= other.pick;
+        self.attach |= other.attach;
+    }
+
+    /// What a new gerdr is started with to do it instead: its project and
+    /// folders. None when it has work the command line can't say. A
+    /// feature is left out: the project opens without it.
+    pub fn new_gerdr_args(&self) -> Option<Vec<OsString>> {
+        let mut args: Vec<OsString> = vec!["--project".into(), self.id.clone().into(), "--".into()];
+        for work in &self.work {
+            match work {
+                Work::Open(Some(folder), WorkspaceKind::Project) => args.push(folder.into()),
+                Work::Feature(_) => {}
+                Work::Open(..) | Work::Draft(_) | Work::Clone { .. } => return None,
+            }
+        }
+        Some(args)
     }
 
     /// Project `old` is `new` now.
@@ -246,7 +271,12 @@ mod tests {
         sees.shown = Some("aft");
         sees.elsewhere = true;
         sees.waiting = true;
-        assert_eq!(Opening::of("shop").next(&sees, None), Step::Refuse);
+        let mut o = Opening::of("shop");
+        assert_eq!(o.next(&sees, None), Step::Refuse);
+        // "Join here": on with it, its questions too.
+        o.attach = true;
+        sees.waiting = false;
+        assert_eq!(o.next(&sees, None), Step::AskSwitch);
     }
 
     #[test]
@@ -268,6 +298,30 @@ mod tests {
         // One without a folder doesn't have the first ask for one.
         first.join(Opening::of("shop"));
         assert!(!first.pick);
+    }
+
+    #[test]
+    fn a_new_gerdr_takes_folders_and_nothing_it_cant_be_told() {
+        let args = |work| Opening::with("shop", work).new_gerdr_args();
+        let says = |words: &[&str]| Some(words.iter().map(OsString::from).collect());
+        assert_eq!(args(vec![]), says(&["--project", "shop", "--"]));
+        let work = vec![Work::Feature("cart".into()), folder("/api"), folder("/web")];
+        assert_eq!(
+            args(work),
+            says(&["--project", "shop", "--", "/api", "/web"])
+        );
+        let clone = Work::Clone {
+            url: "git@host:shop.git".into(),
+            folder: "/shop".into(),
+        };
+        for work in [
+            Work::Open(Some("/api".into()), WorkspaceKind::Terminal),
+            Work::Open(None, WorkspaceKind::Cursor),
+            Work::Draft("claude".into()),
+            clone,
+        ] {
+            assert_eq!(args(vec![folder("/web"), work]), None);
+        }
     }
 
     #[test]

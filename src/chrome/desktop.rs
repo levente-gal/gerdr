@@ -398,7 +398,7 @@ impl Chrome {
                 // The quit dialog covers everything.
                 Kind::Quit => {
                     let quit = view.quit.take().map(|quit| {
-                        let layout = quit_layout(output, quit.rows.len(), quit.switch_to.is_some());
+                        let layout = quit_layout(output, &quit);
                         let (loc, size) = shadowed(layout.panel);
                         drawn.quit = Some(layout);
                         ((quit, output, theme, scale), loc, size)

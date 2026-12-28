@@ -5794,7 +5794,7 @@ impl Gerdr {
             projects::trust::trust(project);
         }
         match step {
-            Step::Refuse => self.refuse_open(&id),
+            Step::Refuse => self.refuse_open(opening),
             Step::AskSwitch => self.ask_switch(opening),
             Step::Press(press) => {
                 self.carry_press(&id, press, ProjectAct::Open(Box::new(opening)));
@@ -5844,10 +5844,12 @@ impl Gerdr {
             // workspaces are open, as they hold the commands' panes.
             self.runs_start_soon(id);
         }
-        self.home_draft_now(id);
         for work in opening.work {
             match work {
                 Work::Open(folder, kind) => self.open_folder(folder, kind),
+                Work::Feature(slug) => self.open_feature(id, &slug),
+                Work::Draft(agent) => self.start_home_draft(id, agent),
+                Work::Clone { url, folder } => self.start_home_clone(id, url, folder),
             }
         }
         if opening.pick && !here && self.workspaces.is_empty() {
@@ -5876,13 +5878,13 @@ impl Gerdr {
             self.show_notice(format!("{name} is still stopping"));
             return false;
         }
-        if self.open_elsewhere(id) {
-            self.refuse_open(id);
+        if !opening.attach && self.open_elsewhere(id) {
+            self.refuse_open(opening.clone());
             return false;
         }
-        // Open in another gerdr as well (`--attach`): a Zed and VS Codes of
-        // their own here.
-        let alongside = self.life.attach
+        // Open in another gerdr as well (`--attach`, "Join here"): a Zed and
+        // VS Codes of their own here.
+        let alongside = (self.life.attach || opening.attach)
             && self
                 .life
                 .project_lock
@@ -5950,7 +5952,6 @@ impl Gerdr {
         self.place_held(id);
         self.show_active();
         self.show_last_tab();
-        self.open_pending_feature(id);
         if let Some(left) = left {
             let stops = (opening.left.as_ref())
                 .filter(|(asked, _)| *asked == left)
@@ -5979,7 +5980,6 @@ impl Gerdr {
     /// shown here: never when started with `--attach`.
     pub(crate) fn open_elsewhere(&self, id: &str) -> bool {
         !self.life.attach
-            && self.life.attach_once.as_deref() != Some(id)
             && self.project.as_deref() != Some(id)
             && self
                 .life
@@ -5989,16 +5989,23 @@ impl Gerdr {
             && projects::lock::dir().is_some_and(|dir| projects::lock::is_open_elsewhere(&dir, id))
     }
 
-    /// Show project `id` here although another gerdr has it open, as
-    /// `--attach` does for every project: the refusal's "Join here".
+    /// Go on with the opening of project `id` just refused, although
+    /// another gerdr has it open: its "Join here".
     pub fn attach_project(&mut self, id: &str) {
-        self.life.attach_once = Some(id.to_owned());
-        self.switch_project(id);
+        let refused = self.life.refused.take_if(|o| o.id == id);
+        self.open(Opening {
+            attach: true,
+            ..refused.unwrap_or_else(|| Opening::of(id))
+        });
     }
 
-    /// Say that project `id` isn't shown because another gerdr has it
-    /// open: on the welcome screen when nothing is shown, else in a toast.
-    pub(crate) fn refuse_open(&mut self, id: &str) {
+    /// Say that the project of `opening` isn't shown because another gerdr
+    /// has it open: on the welcome screen when nothing is shown, else in a
+    /// toast. "Join here" goes on with it.
+    fn refuse_open(&mut self, opening: Opening) {
+        let id = opening.id.clone();
+        let id = id.as_str();
+        self.life.refused = Some(opening);
         let name = self.projects.project(id).map_or(id, |p| p.name.as_str());
         let why = format!("{name} is open in another gerdr: pick another, or join it here");
         if self.project.is_some() {
@@ -7487,14 +7494,13 @@ fn new_gerdr(
             hook_status: None,
             starting: HashSet::new(),
             opening: None,
-            home_draft: None,
             shared: Default::default(),
             shared_clones: None,
             home_clone: None,
             stopping: HashSet::new(),
             forget_after_stop: HashSet::new(),
             id_after_stop: HashMap::new(),
-            attach_once: None,
+            refused: None,
             previous_project: None,
             runs: None,
             runs_asked: Default::default(),

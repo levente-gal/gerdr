@@ -9,7 +9,7 @@ use xkeysym::Keysym;
 
 use super::form::{self, Kind, Outcome, Page};
 use super::{Ask, Standing};
-use crate::projects::opening::Opening;
+use crate::projects::opening::{Opening, Work};
 use crate::{
     Gerdr, WorkspaceKind, agents::AgentKey, chrome, ui::menu::MenuAction, ui::scroll::Motion,
     ui::text_field::TextField, ui::toast::Level, ui::tooltip::Tooltip,
@@ -79,24 +79,9 @@ impl Gerdr {
         }
     }
 
-    /// Have the agent CLI `command` draft the files of project `project`'s
-    /// home in `home`: once the project shows, so that its pane does too.
-    pub(crate) fn start_home_draft(&mut self, project: String, home: PathBuf, command: String) {
-        self.life.home_draft = Some((project.clone(), command));
-        self.open_set_up_project(project, home);
-        // Refused: open in another gerdr, say.
-        let coming = self.ui.overlays.quit.is_some() || self.life.opening.is_some();
-        if !coming {
-            self.life.home_draft = None;
-        }
-    }
-
-    /// Start the agent that is to draft the home of project `id`, shown
-    /// now, if one is, and go to its pane.
-    pub(crate) fn home_draft_now(&mut self, id: &str) {
-        let Some((_, agent)) = self.life.home_draft.take_if(|(of, _)| of == id) else {
-            return;
-        };
+    /// Have the agent CLI `agent` draft the files of project `id`'s home,
+    /// shown now so that its pane shows too, and go to its pane.
+    pub(crate) fn start_home_draft(&mut self, id: &str, agent: String) {
         let draft = crate::flow::ask::HomeDraft {
             project: id.to_owned(),
             agent,
@@ -226,7 +211,7 @@ impl Gerdr {
                 self.ask_home_setup(Ask::Dismiss);
                 self.ui.overlays.home_setup.park();
                 self.refresh_pointer_focus();
-                self.open_set_up_project(project, home);
+                self.open_set_up_project(project, home, Vec::new());
             }
             Outcome::Draft(home) => {
                 let Some(form) = &self.ui.overlays.home_setup.form else {
@@ -289,16 +274,16 @@ impl Gerdr {
     }
 
     /// Open the workspaces the shared file in `home` lists in `project`,
-    /// showing it: the flow has its settings already (see `take_shared`).
-    fn open_set_up_project(&mut self, project: String, home: PathBuf) {
+    /// showing it, then do `work`: the flow has its settings already (see
+    /// `take_shared`).
+    pub(crate) fn open_set_up_project(&mut self, project: String, home: PathBuf, work: Vec<Work>) {
         self.forget_sides_home();
         if self.project.as_deref() == Some(project.as_str()) {
             self.open_shared_home(&project, &home, false);
-            return self.home_draft_now(&project);
+        } else {
+            self.keep_unopened(&project, &home, WorkspaceKind::Project);
         }
-        self.keep_unopened(&project, &home, WorkspaceKind::Project);
-        // Its shared file says what opens in it.
-        self.open(Opening::with(&project, Vec::new()));
+        self.open(Opening::with(&project, work));
     }
 
     /// The form as the last frame drew it, while it is open.

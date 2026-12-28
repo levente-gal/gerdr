@@ -51,7 +51,7 @@ pub enum Check {
 #[derive(Debug)]
 pub struct QuitDialog {
     /// 0 Cancel, 1 Quit (as `QuitView::selected`); when switching,
-    /// 0 Cancel, 1 Switch, 2 Open in new gerdr.
+    /// 0 Cancel, 1 Switch, 2 Open in new gerdr, if one can do it.
     pub selected: usize,
     /// What is checked to stop.
     pub stops: Stops,
@@ -160,6 +160,11 @@ impl QuitDialog {
         }
     }
 
+    /// Whether a new gerdr can do the switch instead.
+    fn new_gerdr(&self) -> bool {
+        (self.switch.as_ref()).is_some_and(|s| s.new_gerdr_args().is_some())
+    }
+
     /// What pressing button `button` asks for.
     fn press(&self, button: usize) -> Outcome {
         match button {
@@ -167,7 +172,7 @@ impl QuitDialog {
                 stops: self.stops,
                 remember: self.dont_ask,
             },
-            NEW_GERDR if self.switch.is_some() => Outcome::NewGerdr,
+            NEW_GERDR if self.new_gerdr() => Outcome::NewGerdr,
             _ => Outcome::Cancel,
         }
     }
@@ -188,7 +193,9 @@ impl QuitDialog {
             Keysym::Tab if mods.shift => self.step(-1),
             Keysym::Right | Keysym::KP_Right | Keysym::Tab => self.step(1),
             Keysym::q | Keysym::Q if plain && !switching => return Some(self.press(GO)),
-            Keysym::n | Keysym::N if plain && switching => return Some(self.press(NEW_GERDR)),
+            Keysym::n | Keysym::N if plain && self.new_gerdr() => {
+                return Some(self.press(NEW_GERDR));
+            }
             Keysym::s | Keysym::S if plain && switching => return Some(self.press(GO)),
             _ => {}
         }
@@ -197,7 +204,7 @@ impl QuitDialog {
 
     /// Move the selection `by` buttons, wrapping around.
     fn step(&mut self, by: isize) {
-        let buttons = if self.switch.is_some() { 3 } else { 2 };
+        let buttons = if self.new_gerdr() { 3 } else { 2 };
         self.selected = (self.selected as isize + by).rem_euclid(buttons) as usize;
     }
 }
@@ -391,6 +398,16 @@ mod tests {
         );
         press(&mut dialog, Keysym::Tab);
         assert_eq!(dialog.selected, GO);
+    }
+
+    #[test]
+    fn no_new_gerdr_for_what_it_cant_be_told() {
+        let mut switch = switch();
+        switch.work = vec![crate::projects::opening::Work::Draft("claude".into())];
+        let mut dialog = QuitDialog::switching(Stops::default(), Vec::new(), switch);
+        assert_eq!(press(&mut dialog, Keysym::n), None);
+        press(&mut dialog, Keysym::Tab);
+        assert_eq!(dialog.selected, CANCEL);
     }
 
     #[test]

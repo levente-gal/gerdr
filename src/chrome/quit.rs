@@ -26,11 +26,13 @@ pub struct QuitView {
     /// The row under the keyboard's cursor.
     pub cursor: usize,
     /// The selected button: 0 Cancel, 1 Quit; 0 Cancel, 1 Switch, 2 Open
-    /// in new gerdr when switching.
+    /// in new gerdr (`new_gerdr`) when switching.
     pub selected: usize,
     pub hover: Option<QuitHit>,
     /// The project to switch to, when switching.
     pub switch_to: Option<String>,
+    /// A new gerdr can do the switch instead: its button shows.
+    pub new_gerdr: bool,
 }
 
 /// A checkbox of the quit dialog.
@@ -77,20 +79,20 @@ impl QuitView {
 }
 
 /// The keys the quit dialog takes besides its buttons, said by them.
-pub fn quit_keys(switching: bool) -> &'static [(&'static str, &'static str)] {
-    if switching {
-        &[("S", "switch"), ("N", "new gerdr")]
-    } else {
-        &[("Q", "quit"), ("Space", "check")]
+pub fn quit_keys(view: &QuitView) -> &'static [(&'static str, &'static str)] {
+    match (&view.switch_to, view.new_gerdr) {
+        (None, _) => &[("Q", "quit"), ("Space", "check")],
+        (Some(_), true) => &[("S", "switch"), ("N", "new gerdr")],
+        (Some(_), false) => &[("S", "switch"), ("Space", "check")],
     }
 }
 
-/// The buttons' labels: Cancel, Quit; Cancel, Switch, Open in new gerdr
-/// when switching projects.
-fn buttons(switching: bool) -> &'static [&'static str] {
-    if switching {
-        &["Cancel", "Switch", "Open in new gerdr"]
-    } else {
-        &["Cancel", "Quit"]
+/// The buttons' labels: Cancel, Quit; Cancel, Switch, and Open in new gerdr
+/// if one can, when switching projects.
+fn buttons(view: &QuitView) -> &'static [&'static str] {
+    match (&view.switch_to, view.new_gerdr) {
+        (None, _) => &["Cancel", "Quit"],
+        (Some(_), true) => &["Cancel", "Switch", "Open in new gerdr"],
+        (Some(_), false) => &["Cancel", "Switch"],
     }
 }

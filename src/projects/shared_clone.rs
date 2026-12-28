@@ -59,29 +59,40 @@ impl Gerdr {
     }
 
     /// Start project `name` for repository `url`, cloned into `folder` in
-    /// a terminal (see `HomeClone`); once cloned, the project takes its
-    /// shared file and clones the repositories it lists.
+    /// a terminal once it shows (see `HomeClone`); once cloned, the project
+    /// takes its shared file and clones the repositories it lists.
     pub(crate) fn clone_project(&mut self, name: &str, url: &str, folder: PathBuf) {
-        // One whose switch was cancelled, or whose tab was closed, gives way.
+        // One whose tab was closed gives way.
         if let Some(c) = &self.life.home_clone
             && c.tab.is_some_and(|t| self.tab_by_id(t).is_some())
         {
             return self.show_warning(format!("{} is still being cloned", c.url));
         }
-        let (Some(parent), Some(leaf)) = (folder.parent(), folder.file_name()) else {
+        if folder.parent().is_none() || folder.file_name().is_none() {
             return self.show_error(format!("Can't clone into {}", folder.display()));
+        }
+        let id = self.add_project(name);
+        let url = url.to_owned();
+        self.open(Opening::with(&id, vec![Work::Clone { url, folder }]).created());
+    }
+
+    /// Clone repository `url`, the home of project `id`, just shown, into
+    /// `folder`: a terminal workspace opens on the folder it goes into, for
+    /// its Clone tab.
+    pub(crate) fn start_home_clone(&mut self, id: &str, url: String, folder: PathBuf) {
+        let (Some(parent), Some(leaf)) = (folder.parent(), folder.file_name()) else {
+            return;
         };
-        let parent = parent.to_path_buf();
+        let (parent, leaf) = (parent.to_path_buf(), PathBuf::from(leaf));
         let dir = crate::projects::data_dir().join("clone");
         if let Err(err) = std::fs::create_dir_all(&dir) {
             return self.show_error(format!("Couldn't make {}: {err}", dir.display()));
         }
-        let id = self.add_project(name);
         let status = dir.join(format!("{id}-home.status"));
         let _ = std::fs::remove_file(&status);
         let repo = Repo {
-            folder: leaf.into(),
-            url: url.to_owned(),
+            folder: leaf,
+            url: url.clone(),
         };
         let path = status.with_extension("sh");
         if let Err(err) = std::fs::write(&path, script(&repo, &[], &status)) {
@@ -89,14 +100,13 @@ impl Gerdr {
         }
         tracing::info!("cloning {url} into {} for project {id}", folder.display());
         self.life.home_clone = Some(HomeClone {
-            project: id.clone(),
-            url: url.to_owned(),
+            project: id.to_owned(),
+            url,
             folder,
             status,
             tab: None,
         });
-        let work = vec![Work::Open(Some(parent), WorkspaceKind::Terminal)];
-        self.open(Opening::with(&id, work).created());
+        self.open_terminal(parent);
     }
 
     /// The home clone's project shown: open its Clone tab, then once the

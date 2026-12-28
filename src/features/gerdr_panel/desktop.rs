@@ -1,7 +1,8 @@
 //! What a gerdr with a window adds to `gerdr_panel`.
 
-use crate::flow::acted;
 use super::*;
+use crate::flow::acted;
+use crate::projects::opening::{Opening, Work};
 
 impl Gerdr {
     // ------------------------------------------------------------ panel
@@ -45,18 +46,10 @@ impl Gerdr {
         if self.project.as_deref() == Some(home) {
             return self.open_feature(home, slug);
         }
-        self.ui.overlays.feature_tab.wait_for_project(home, slug);
-        self.switch_project(home);
-    }
-
-    /// Once project `id` was entered: the feature a linked project's row
-    /// asked for, if it is that project's.
-    pub fn open_pending_feature(&mut self, id: &str) {
-        if let Some((home, slug)) = self.ui.overlays.feature_tab.take_pending()
-            && home == id
-        {
-            self.open_feature(&home, &slug);
-        }
+        self.open(Opening {
+            work: vec![Work::Feature(slug.to_owned())],
+            ..Opening::of(home)
+        });
     }
 
     /// Show the feature panel on feature `slug` of `project`: the first

@@ -398,6 +398,7 @@ pub(super) fn quit() -> QuitView {
         selected: 1,
         hover: Some(QuitHit::Button(0)),
         switch_to: None,
+        new_gerdr: false,
     }
 }
 
@@ -741,11 +742,7 @@ pub(super) fn surface_cases() -> Vec<Case> {
         }),
         case("quit", |painter, theme, scale| {
             let view = quit();
-            let layout = crate::chrome::quit_layout(
-                (800, 600).into(),
-                view.rows.len(),
-                view.switch_to.is_some(),
-            );
+            let layout = crate::chrome::quit_layout((800, 600).into(), &view);
             let buffer = painter.quit_dialog(&view, (800, 600).into(), scale, theme.palette());
             (buffer, shadowed(layout.panel.size.w, scale))
         }),

@@ -551,6 +551,7 @@ mod tests {
                         selected: 1,
                         hover: Some(QuitHit::Button(1)),
                         switch_to: None,
+                        new_gerdr: false,
                     };
                     painter.quit_dialog(&quit, size, scale, theme.palette());
                 }

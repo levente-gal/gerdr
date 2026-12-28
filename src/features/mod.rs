@@ -216,9 +216,6 @@ pub struct FeatureTab {
     /// The panels of the feature tabs not shown, by project and slug: a
     /// feature's tab shows again as it was left.
     pub(crate) parked: BTreeMap<(String, String), FeaturePanel>,
-    /// A feature of another project to show in the panel once that
-    /// project is entered, by project and slug (see `open_linked_feature`).
-    pub(crate) pending: Option<(String, String)>,
     /// What the Ship sheet open or last open asked to do, by project and
     /// slug: what shipping does once confirmed.
     pub(crate) asked: BTreeMap<(String, String), Asked>,

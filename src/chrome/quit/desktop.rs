@@ -10,10 +10,10 @@ use super::*;
 use crate::geometry::{Logical, Point, Rectangle, Size};
 use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
 
-/// Where the quit dialog's parts go, with `rows` checkboxes, centred on an
-/// output of `size`; asking about a switch to another project if
-/// `switching`.
-pub fn quit_layout(size: Size<i32, Logical>, rows: usize, switching: bool) -> QuitLayout {
+/// Where the parts of the quit dialog showing `view` go, centred on an
+/// output of `size`.
+pub fn quit_layout(size: Size<i32, Logical>, view: &QuitView) -> QuitLayout {
+    let rows = view.rows.len();
     let height = 2 * QUIT_PADDING
         + quit_title()
         + 2 * QUIT_LINE_GAP
@@ -43,7 +43,7 @@ pub fn quit_layout(size: Size<i32, Logical>, rows: usize, switching: bool) -> Qu
             Rectangle::new((x, y).into(), (inner, checkbox_row()).into())
         })
         .collect();
-    let buttons = dialog_buttons(panel, buttons(switching));
+    let buttons = dialog_buttons(panel, buttons(view));
     QuitLayout {
         panel,
         title,
@@ -66,7 +66,7 @@ impl Painter {
         scale: f64,
         p: &Palette,
     ) -> MemoryRenderBuffer {
-        let layout = quit_layout(size, view.rows.len(), view.switch_to.is_some());
+        let layout = quit_layout(size, view);
         self.quit_dialog_in(view, &layout, scale, p)
     }
 
@@ -186,21 +186,13 @@ impl Painter {
             (0, first.size.h).into(),
         );
         let keys_end = first.loc.x - QUIT_BUTTON_GAP;
-        self.dialog_keys(
-            &mut c,
-            quit_keys(switching),
-            None,
-            keys_row,
-            keys_end,
-            scale,
-            p,
-        );
+        self.dialog_keys(&mut c, quit_keys(view), None, keys_row, keys_end, scale, p);
         let go = if view.stops_any() {
             ButtonStyle::Destructive
         } else {
             ButtonStyle::Primary
         };
-        let labels = buttons(switching);
+        let labels = buttons(view);
         for (i, (rect, label)) in layout.buttons.iter().zip(labels).enumerate() {
             let style = match i {
                 0 => ButtonStyle::Plain,
@@ -216,21 +208,40 @@ impl Painter {
 
 #[cfg(test)]
 mod tests {
-    use super::quit_layout;
+    use super::{QuitRow, QuitView, quit_layout};
     use crate::chrome::inside;
     use crate::geometry::{Logical, Size};
 
+    fn view(rows: usize, switch: bool, new_gerdr: bool) -> QuitView {
+        let row = QuitRow {
+            label: String::new(),
+            detail: String::new(),
+            checked: false,
+        };
+        QuitView {
+            project: "aft".into(),
+            rows: vec![row; rows],
+            cursor: 0,
+            selected: 1,
+            hover: None,
+            switch_to: switch.then(|| "shop".into()),
+            new_gerdr,
+        }
+    }
+
     #[test]
-    fn switching_has_three_buttons() {
-        let l = quit_layout((1920, 1080).into(), 2, true);
-        assert_eq!((l.rows.len(), l.buttons.len()), (2, 3));
-        assert!(l.buttons.iter().all(|b| inside(l.panel, *b)));
+    fn switching_has_three_buttons_unless_no_new_gerdr_can() {
+        for (new_gerdr, buttons) in [(true, 3), (false, 2)] {
+            let l = quit_layout((1920, 1080).into(), &view(2, true, new_gerdr));
+            assert_eq!((l.rows.len(), l.buttons.len()), (2, buttons));
+            assert!(l.buttons.iter().all(|b| inside(l.panel, *b)));
+        }
     }
 
     #[test]
     fn quit_layout_is_centred_with_rows_above_the_buttons() {
         let size: Size<i32, Logical> = (1920, 1080).into();
-        let l = quit_layout(size, 3, false);
+        let l = quit_layout(size, &view(3, false, false));
         let p = l.panel;
         assert_eq!(l.buttons.len(), 2);
         assert_eq!(p.loc.x, 1920 - (p.loc.x + p.size.w));

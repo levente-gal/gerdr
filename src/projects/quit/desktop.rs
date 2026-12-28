@@ -2,10 +2,10 @@
 
 use super::*;
 use crate::{
-    Gerdr, WorkspaceKind,
+    Gerdr,
     chrome::{QuitRow, QuitView},
     panes::{herdr, keep, launch},
-    projects::{QuitChoice, opening::Work},
+    projects::QuitChoice,
     ui::toast::Level,
 };
 use std::process::Stdio;
@@ -88,9 +88,6 @@ impl Gerdr {
         if let Some(mut switch) = self.ui.overlays.quit.as_mut().and_then(|d| d.switch.take()) {
             self.ui.overlays.quit = None;
             self.refresh_pointer_focus();
-            if !matches!(outcome, Outcome::Go { .. }) {
-                self.life.home_draft = None;
-            }
             return match outcome {
                 Outcome::Go { stops, .. } => {
                     self.projects.save();
@@ -129,22 +126,17 @@ impl Gerdr {
     /// Show the project `switch` is about in a new gerdr, which keeps the
     /// one shown running here.
     fn open_in_new_gerdr(&mut self, switch: Opening) {
+        // Its button is hidden then.
+        let Some(args) = switch.new_gerdr_args() else {
+            return;
+        };
         let exe = match std::env::current_exe() {
             Ok(exe) => exe,
             Err(err) => return self.toast(format!("Couldn't start gerdr: {err}"), Level::Error),
         };
-        let folders = switch.work.iter().filter_map(|work| match work {
-            Work::Open(folder, WorkspaceKind::Project) => folder.as_ref(),
-            Work::Open(..) => None,
-        });
         let mut cmd = std::process::Command::new(exe);
         // gerdr's own environment: the new one opens on the same host.
-        cmd.arg("--project")
-            .arg(&switch.id)
-            .arg("--")
-            .args(folders)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null());
+        cmd.args(args).stdin(Stdio::null()).stdout(Stdio::null());
         crate::sys::process::new_group(&mut cmd);
         if let Some(log) = launch::log_file("gerdr") {
             cmd.stderr(Stdio::from(log));
@@ -248,6 +240,7 @@ impl Gerdr {
             selected: dialog.selected,
             hover: dialog.hover,
             switch_to: dialog.switch.as_ref().map(|s| name(&s.id)),
+            new_gerdr: dialog.new_gerdr(),
         })
     }
 }

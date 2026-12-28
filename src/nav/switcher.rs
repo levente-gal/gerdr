@@ -91,7 +91,7 @@ pub enum Target {
     /// `Gerdr::new_agent`).
     NewAgent(usize, String),
     /// An agent CLI's command, to draft a home's files (see
-    /// `Gerdr::start_home_draft`).
+    /// `Gerdr::open_set_up_project`).
     HomeDraft {
         project: String,
         home: std::path::PathBuf,
