@@ -166,7 +166,7 @@ impl Gerdr {
 
     /// Stop project `id`, its session and its apps (see
     /// `stop_project_now`), as its project press plan says: asked first.
-    /// `yes` as in `enter_project_as`.
+    /// `yes` as in `open_as`.
     pub fn stop_project(&mut self, id: &str, yes: Option<&str>) {
         let Some(project) = self.projects.project(id) else {
             return tracing::warn!("no project {id} to stop");
@@ -249,7 +249,7 @@ impl Gerdr {
     /// Forget project `id` (see `forget_project_now`), as its project press
     /// plan says: asked first; one that still runs stops before it is
     /// forgotten: a session left behind could never be reached again. Not
-    /// the shown one. `yes` as in `enter_project_as`.
+    /// the shown one. `yes` as in `open_as`.
     pub fn forget_project(&mut self, id: &str, yes: Option<&str>) {
         if self.project.as_deref() == Some(id) {
             return tracing::warn!("not forgetting project {id}: it is the one shown");
@@ -499,9 +499,7 @@ impl Gerdr {
             Then::Project { id, act, seen, .. } => {
                 let yes = Some(seen.as_str());
                 match act {
-                    ProjectAct::Open { pick, folders } => {
-                        self.enter_project_as(&id, pick, folders, yes)
-                    }
+                    ProjectAct::Open(opening) => self.open_as(*opening, yes),
                     ProjectAct::StartCommands => self.run_start_commands_as(&id, yes),
                     ProjectAct::Start(only) => self.run_start_as(&id, only, yes),
                     ProjectAct::Restart(only) => _ = self.run_restart_as(&id, only, yes),

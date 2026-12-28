@@ -9,6 +9,7 @@ use xkeysym::Keysym;
 
 use super::form::{self, Kind, Outcome, Page};
 use super::{Ask, Standing};
+use crate::projects::opening::Opening;
 use crate::{
     Gerdr, WorkspaceKind, agents::AgentKey, chrome, ui::menu::MenuAction, ui::scroll::Motion,
     ui::text_field::TextField, ui::toast::Level, ui::tooltip::Tooltip,
@@ -84,7 +85,7 @@ impl Gerdr {
         self.life.home_draft = Some((project.clone(), command));
         self.open_set_up_project(project, home);
         // Refused: open in another gerdr, say.
-        let coming = self.ui.overlays.quit.is_some() || self.life.pending_enter.is_some();
+        let coming = self.ui.overlays.quit.is_some() || self.life.opening.is_some();
         if !coming {
             self.life.home_draft = None;
         }
@@ -296,15 +297,8 @@ impl Gerdr {
             return self.home_draft_now(&project);
         }
         self.keep_unopened(&project, &home, WorkspaceKind::Project);
-        self.ask_switch(crate::projects::quit::Switch {
-            id: project,
-            then: crate::projects::quit::Then::Enter {
-                // Its shared file says what opens in it.
-                pick: false,
-                folders: Vec::new(),
-            },
-            created: false,
-        });
+        // Its shared file says what opens in it.
+        self.open(Opening::with(&project, Vec::new()));
     }
 
     /// The form as the last frame drew it, while it is open.

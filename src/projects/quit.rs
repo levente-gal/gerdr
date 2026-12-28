@@ -19,16 +19,13 @@
 #[cfg(feature = "desktop")]
 mod desktop;
 
-use std::path::PathBuf;
-
 use xkeysym::Keysym;
 
 use crate::{
-    WorkspaceKind,
     chrome::{self, QuitHit},
     geometry::{Logical, Point},
     keys::ModifiersState,
-    projects::Stops,
+    projects::{Stops, opening::Opening},
 };
 
 /// Cancel, the first.
@@ -71,7 +68,7 @@ pub struct QuitDialog {
     /// What the pointer is over.
     pub hover: Option<QuitHit>,
     /// The switch to another project it asks about, if not quitting.
-    pub switch: Option<Switch>,
+    pub switch: Option<Opening>,
 }
 
 impl QuitDialog {
@@ -109,7 +106,7 @@ impl QuitDialog {
 
     /// Asking about `switch`, with `stops` checked: Switch selected,
     /// what was asked for, unless it stops something, Cancel then.
-    fn switching(stops: Stops, apps: Vec<String>, switch: Switch) -> Self {
+    fn switching(stops: Stops, apps: Vec<String>, switch: Opening) -> Self {
         Self {
             switch: Some(switch),
             // Switching keeps gerdr, and so the flow daemon.
@@ -205,31 +202,6 @@ impl QuitDialog {
     }
 }
 
-/// A switch to another project, asked about (see `Gerdr::ask_switch`).
-#[derive(Debug)]
-pub struct Switch {
-    /// The project to show.
-    pub id: String,
-    pub then: Then,
-    /// The project was made for the switch: it goes if the switch is
-    /// cancelled.
-    pub created: bool,
-}
-
-/// What showing the project switched to comes with.
-#[derive(Debug)]
-pub enum Then {
-    /// As `Gerdr::enter_project`: `folders` opened in it, or with none
-    /// and `pick`, a folder asked for when it has no workspaces.
-    Enter { pick: bool, folders: Vec<PathBuf> },
-    /// `folder` opened in it as a workspace of `kind` (see
-    /// `Gerdr::create_project_with`).
-    Open {
-        folder: Option<PathBuf>,
-        kind: WorkspaceKind,
-    },
-}
-
 /// What the quit dialog asks gerdr to do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Outcome {
@@ -271,15 +243,8 @@ mod tests {
         vec!["Cursor".into()]
     }
 
-    fn switch() -> Switch {
-        Switch {
-            id: "aft".into(),
-            then: Then::Enter {
-                pick: true,
-                folders: Vec::new(),
-            },
-            created: false,
-        }
+    fn switch() -> Opening {
+        Opening::of("aft")
     }
 
     #[test]

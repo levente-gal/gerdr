@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use super::clones::{self, missing, script, went_through};
+use super::opening::{Opening, Work};
 use super::shared::{self, Repo, SharedTab};
 use crate::panes::desktop::shell_quote;
 use crate::ui::toast::Level;
@@ -94,14 +95,8 @@ impl Gerdr {
             status,
             tab: None,
         });
-        self.ask_switch(crate::projects::quit::Switch {
-            id,
-            then: crate::projects::quit::Then::Open {
-                folder: Some(parent),
-                kind: WorkspaceKind::Terminal,
-            },
-            created: true,
-        });
+        let work = vec![Work::Open(Some(parent), WorkspaceKind::Terminal)];
+        self.open(Opening::with(&id, work).created());
     }
 
     /// The home clone's project shown: open its Clone tab, then once the

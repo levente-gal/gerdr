@@ -9,8 +9,7 @@ use std::{
 };
 
 use crate::{
-    PendingEnter, PickFor, agents, ai_work, chrome, config, git, keys, machines, nav, panes,
-    projects, sys, ui,
+    PickFor, agents, ai_work, chrome, config, git, keys, machines, nav, panes, projects, sys, ui,
 };
 use crate::{
     chrome::{BarButton, Density, HelpHit, ThemeMode},
@@ -360,9 +359,6 @@ pub struct Procs {
 /// The project's start, stop and attach (see `projects`).
 #[derive(Default)]
 pub struct Life {
-    /// The project to stop once another is shown instead, and what of it
-    /// (see `ask_switch`).
-    pub stop_left: Option<(String, projects::Stops)>,
     /// The lock that tells other gerdrs the project shown is open here;
     /// kept while it is shown again after a reload.
     pub project_lock: Option<projects::lock::ProjectLock>,
@@ -382,8 +378,8 @@ pub struct Life {
     pub hook_status: Option<channel::Sender<projects::hooks::Done>>,
     /// The projects whose start commands run, by id.
     pub starting: HashSet<String>,
-    /// The project to show once its start commands are done.
-    pub pending_enter: Option<PendingEnter>,
+    /// The opening waiting for its project's start commands.
+    pub opening: Option<projects::opening::Opening>,
     /// A project whose home's `AGENTS.md` an agent is to draft once it is
     /// shown, by id, and the agent's command.
     pub home_draft: Option<(String, String)>,
@@ -402,9 +398,6 @@ pub struct Life {
     /// Projects to give a new id once stopped: by id, the new one (see
     /// `project_rename`).
     pub id_after_stop: HashMap<String, String>,
-    /// The project just made and being shown, by id: the switch's notice
-    /// says it was made.
-    pub just_created: Option<String>,
     /// A project to show although another gerdr has it open, by id (see
     /// `Gerdr::attach_project`).
     pub attach_once: Option<String>,

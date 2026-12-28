@@ -159,8 +159,8 @@ impl Gerdr {
         if self.life.previous_project.as_deref() == Some(old) {
             self.life.previous_project = Some(new.to_owned());
         }
-        if self.life.just_created.as_deref() == Some(old) {
-            self.life.just_created = Some(new.to_owned());
+        if let Some(opening) = &mut self.life.opening {
+            opening.renamed(old, new);
         }
         for nav in std::iter::once(&mut self.nav.history).chain(self.nav.kept.as_mut()) {
             if let Err(why) = rewrite.typed(nav) {

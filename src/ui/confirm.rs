@@ -38,11 +38,8 @@ const CANCEL: usize = 0;
 /// (see `Then::Project`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ProjectAct {
-    /// Show it (see `Gerdr::enter_project`).
-    Open {
-        pick: bool,
-        folders: Vec<std::path::PathBuf>,
-    },
+    /// Show it, as its opening says (see `Gerdr::open`).
+    Open(Box<crate::projects::opening::Opening>),
     /// Run its start commands again (see `Gerdr::run_start_commands`).
     StartCommands,
     /// Start its run command, or all Start starts (see `Gerdr::run_start`).

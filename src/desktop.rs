@@ -31,7 +31,7 @@ use nav::frecency::Frecency;
 use overlay::Overlay;
 use panes::layout::{Dir, Node, SavedLeaf, SavedNode};
 use projects::hooks::Hook;
-use ui::confirm::ProjectAct;
+use projects::opening::{Opening, Step, Work};
 use projects::{PaneRecord, RunState, TabRecord, VenvSetting, WorkspaceRecord};
 use smithay::{
     backend::{
@@ -77,6 +77,7 @@ use smithay::{
 };
 use sys::paths::tilde;
 use sys::process::{Pid, Signal};
+use ui::confirm::ProjectAct;
 use ui::menu::{ContextMenu, MenuAction, MenuSpec};
 use ui::rename::RenameTarget;
 use ui::toast::Level;
@@ -1064,18 +1065,6 @@ impl Workspace {
             starting: None,
         }
     }
-}
-
-/// A project to show once its start commands are done, and the folders to
-/// open in it (see `enter_project`).
-#[derive(Debug)]
-pub struct PendingEnter {
-    id: String,
-    pick: bool,
-    folders: Vec<PathBuf>,
-    /// A folder to open as a workspace of its kind once shown, as the
-    /// launcher's form asked (see `open_as`).
-    open: Option<(Option<PathBuf>, WorkspaceKind)>,
 }
 
 /// A divider that can be dragged with the mouse.
@@ -3429,10 +3418,10 @@ impl Gerdr {
                 if self.workspaces.len() == before
                     && !self.workspaces.iter().any(|ws| ws.dir.starts_with(&home))
                 {
-                    self.open_as(Some(home), kind);
+                    self.open_folder(Some(home), kind);
                 }
             }
-            _ => (unopened.into_iter()).for_each(|(dir, kind)| self.open_as(Some(dir), kind)),
+            _ => (unopened.into_iter()).for_each(|(dir, kind)| self.open_folder(Some(dir), kind)),
         }
     }
 
@@ -5770,99 +5759,82 @@ impl Gerdr {
     /// Show project `id`: the project shown now keeps running in the
     /// background. A project without workspaces asks for a folder.
     pub fn switch_project(&mut self, id: &str) {
-        self.ask_switch(projects::quit::Switch {
-            id: id.to_owned(),
-            then: projects::quit::Then::Enter {
-                pick: true,
-                folders: Vec::new(),
-            },
-            created: false,
-        });
+        self.open(Opening::of(id));
     }
 
-    /// Show project `id` as `enter_project_now` does, opening `folders` in
-    /// it; when its session doesn't run and it has start commands, once
-    /// they are done (see `hook_done`). The project shown stays meanwhile.
-    pub(crate) fn enter_project(&mut self, id: &str, pick: bool, folders: Vec<PathBuf>) {
-        self.enter_project_as(id, pick, folders, None);
+    /// Do `opening`: ask what is to be asked first, wait for its start
+    /// commands, and show its project (see `projects::opening`).
+    pub(crate) fn open(&mut self, opening: Opening) {
+        self.open_as(opening, None);
     }
 
-    /// `enter_project`, `yes` being the `seen` of the question about its
-    /// commands said yes to (see `projects::press`).
-    pub(crate) fn enter_project_as(
-        &mut self,
-        id: &str,
-        pick: bool,
-        mut folders: Vec<PathBuf>,
-        yes: Option<&str>,
-    ) {
-        // Not even its start commands: they belong to the gerdr it is open in.
-        if self.open_elsewhere(id) {
-            return self.refuse_open(id);
+    /// `open`, `yes` being the `seen` of the question about its commands
+    /// said yes to (see `projects::press`).
+    pub(crate) fn open_as(&mut self, mut opening: Opening, yes: Option<&str>) {
+        let id = opening.id.clone();
+        let project = self.projects.project(&id);
+        let name = project.map_or_else(|| id.clone(), |p| p.name.clone());
+        let waiting = self.life.opening.as_ref().is_some_and(|o| o.id == id);
+        let sees = projects::opening::Sees {
+            shown: self.project.as_deref(),
+            elsewhere: self.open_elsewhere(&id),
+            stopping: self.life.stopping.contains(&id),
+            starting: self.life.starting.contains(&id),
+            waiting,
+            project: project.map(|p| self.project_sees(p)),
+        };
+        let step = opening.next(&sees, yes);
+        // Another project is asked for now: the one starting only starts.
+        if !waiting && step != Step::Refuse {
+            self.life.opening = None;
         }
-        if self.project.as_deref() != Some(id)
-            && !self.life.stopping.contains(id)
-            && let Some(project) = self.projects.project(id)
+        if let Step::Start { trust: true } | Step::Show { trust: true } = step
+            && let Some(project) = self.projects.project(&id)
         {
-            let name = project.name.clone();
-            let cold = !Hook::BeforeStart.line(project).is_empty()
-                && !panes::herdr::is_running(&project.session);
-            let still_starting = self.life.starting.contains(id);
-            // Its start, run and stop commands may come from a shared file.
-            let sees = self.project_sees(project);
-            let sees = projects::press::Sees {
-                runs: sees.runs || still_starting,
-                ..sees
-            };
-            let press = projects::press::runs(&sees, projects::press::Run::Open, yes);
-            let act = ProjectAct::Open {
-                pick,
-                folders: std::mem::take(&mut folders),
-            };
-            let Some(ProjectAct::Open { folders: back, .. }) = self.carry_press(id, press, act)
-            else {
-                return;
-            };
-            folders = back;
-            if still_starting || cold {
-                self.life.pending_enter = Some(PendingEnter {
-                    id: id.to_owned(),
-                    pick,
-                    folders,
-                    open: None,
-                });
-                if still_starting {
-                    return self.show_notice(format!("{name} is still starting"));
+            projects::trust::trust(project);
+        }
+        match step {
+            Step::Refuse => self.refuse_open(&id),
+            Step::AskSwitch => self.ask_switch(opening),
+            Step::Press(press) => {
+                self.carry_press(&id, press, ProjectAct::Open(Box::new(opening)));
+            }
+            Step::Join => {
+                if let Some(first) = self.life.opening.as_mut() {
+                    first.join(opening);
                 }
-                if self.run_hook(id, Hook::BeforeStart) {
+                self.show_notice(format!("{name} is still starting"));
+            }
+            Step::Wait => {
+                self.life.opening = Some(opening);
+                self.show_notice(format!("{name} is still starting"));
+            }
+            Step::Start { .. } => {
+                if self.run_hook(&id, Hook::BeforeStart) {
+                    self.life.opening = Some(opening);
                     return self.show_notice(format!("Starting {name}…"));
                 }
                 // They couldn't run: start it anyway.
-                let pending = self.life.pending_enter.take();
-                return self.enter_project_now(
-                    id,
-                    pick,
-                    pending.map(|p| p.folders).unwrap_or_default(),
-                    false,
-                );
+                opening.started = Some(false);
+                self.show_opening(opening);
             }
+            Step::Show { .. } => self.show_opening(opening),
         }
-        self.enter_project_now(id, pick, folders, true);
     }
 
-    /// Show project `id`, opening `folders` in it; if it has no workspaces
-    /// and `pick`, ask for a folder to open in it. The project left, if any,
-    /// is remembered for `switch_to_last_project`, and a notice says it
-    /// keeps running. Started by this (its session didn't run), the flow
-    /// daemon starts its run commands, as `runs` lets it: not after start
+    /// Show the project of `opening` and do its work in it. The project
+    /// left, if any, is remembered for `switch_to_last_project`, and a
+    /// notice says it keeps running. Started by this (its session didn't
+    /// run), the flow daemon starts its run commands, but not after start
     /// commands that failed.
-    fn enter_project_now(&mut self, id: &str, pick: bool, folders: Vec<PathBuf>, runs: bool) {
-        // Another project was asked for since.
-        self.life.pending_enter = None;
+    fn show_opening(&mut self, opening: Opening) {
+        self.life.opening = None;
+        let id = opening.id.as_str();
+        let here = self.project.as_deref() == Some(id);
         let cold = (self.projects.project(id))
-            .filter(|p| runs && !p.workflow.run.is_empty() && self.project.as_deref() != Some(id))
+            .filter(|p| !here && opening.started != Some(false) && !p.workflow.run.is_empty())
             .is_some_and(|p| !panes::herdr::is_running(&p.session));
-        if !self.show_project(id, pick) {
+        if !self.show_project(&opening) {
             return;
         }
         // Which panes are its commands' (`run_command_of`).
@@ -5873,14 +5845,20 @@ impl Gerdr {
             self.runs_start_soon(id);
         }
         self.home_draft_now(id);
-        for folder in folders {
-            self.open_project(folder);
+        for work in opening.work {
+            match work {
+                Work::Open(folder, kind) => self.open_folder(folder, kind),
+            }
+        }
+        if opening.pick && !here && self.workspaces.is_empty() {
+            self.pick_workspace(WorkspaceKind::Project);
         }
     }
 
-    /// Show project `id`; if it has no workspaces and `pick`, ask for a
-    /// folder to open in it. Whether it is shown now.
-    pub(crate) fn show_project(&mut self, id: &str, pick: bool) -> bool {
+    /// Show the project of `opening`, without its work. Whether it is
+    /// shown now.
+    pub(crate) fn show_project(&mut self, opening: &Opening) -> bool {
+        let id = opening.id.as_str();
         if self.project.as_deref() == Some(id) {
             self.ui.overlays.welcome = None;
             return true;
@@ -5974,32 +5952,25 @@ impl Gerdr {
         self.show_last_tab();
         self.open_pending_feature(id);
         if let Some(left) = left {
-            // Asked for when switching (see `ask_switch`).
-            let stops = self
-                .life
-                .stop_left
-                .take()
-                .filter(|(stop, _)| *stop == left)
-                .map(|(_, stops)| stops)
+            let stops = (opening.left.as_ref())
+                .filter(|(asked, _)| *asked == left)
+                .map(|(_, stops)| *stops)
                 .unwrap_or_default();
             let name = |id: &str| self.projects.project(id).map(|p| p.name.clone());
             if let (Some(new), Some(old)) = (name(id), name(&left)) {
-                let created = self.life.just_created.as_deref() == Some(id);
                 let notice = if stops.session {
-                    projects::stop_notice(&new, &old, created)
+                    projects::stop_notice(&new, &old, opening.created)
                 } else {
-                    projects::switch_notice(&new, &old, created)
+                    projects::switch_notice(&new, &old, opening.created)
                 };
                 self.show_success(notice);
-                self.life.just_created = None;
             }
             if stops.any() {
                 self.stop_project_now(&left, stops);
             }
             self.life.previous_project = Some(left);
-        }
-        if pick && self.workspaces.is_empty() {
-            self.pick_workspace(WorkspaceKind::Project);
+        } else if opening.created {
+            self.show_success(format!("Created {name}"));
         }
         true
     }
@@ -6209,14 +6180,7 @@ impl Gerdr {
     /// Start a new, empty project called `name` and show it.
     pub fn create_project(&mut self, name: &str) {
         let id = self.add_project(name);
-        self.ask_switch(projects::quit::Switch {
-            id,
-            then: projects::quit::Then::Enter {
-                pick: true,
-                folders: Vec::new(),
-            },
-            created: true,
-        });
+        self.open(Opening::of(&id).created());
     }
 
     /// A new, empty project called `name`; returns its id. A herdr session
@@ -6289,41 +6253,18 @@ impl Gerdr {
             return self.switch_project(&id);
         }
         let (id, folder) = self.add_project_on(name, folder, kind);
-        self.ask_switch(projects::quit::Switch {
-            id,
-            then: projects::quit::Then::Open { folder, kind },
-            created: true,
-        });
-    }
-
-    /// Show project `id`, just made, opening `folder` in it as a workspace
-    /// of `kind`, if given.
-    pub(crate) fn enter_project_with(
-        &mut self,
-        id: &str,
-        folder: Option<PathBuf>,
-        kind: WorkspaceKind,
-    ) {
-        // The switch's notice says it was made, if there is one.
-        self.life.just_created = Some(id.to_owned());
-        self.enter_project(id, false, Vec::new());
-        match self.life.pending_enter.as_mut().filter(|p| p.id == id) {
-            // Waiting for its start commands: in it once shown, not here.
-            Some(pending) => pending.open = Some((folder, kind)),
-            None if self.project.as_deref() == Some(id) => self.open_as(folder, kind),
-            None => {}
-        }
-        // No switch said so: nothing was shown before.
-        if self.life.just_created.take().is_some()
-            && let Some(name) = self.projects.project(id).map(|p| p.name.clone())
-        {
-            self.show_success(format!("Created {name}"));
-        }
+        let work = match kind {
+            WorkspaceKind::Cursor => vec![Work::Open(None, kind)],
+            _ => (folder.into_iter())
+                .map(|folder| Work::Open(Some(folder), kind))
+                .collect(),
+        };
+        self.open(Opening::with(&id, work).created());
     }
 
     /// Open `folder` in the project shown as a workspace of `kind`; a
     /// Cursor one opens in the project's Cursor workspace.
-    fn open_as(&mut self, folder: Option<PathBuf>, kind: WorkspaceKind) {
+    fn open_folder(&mut self, folder: Option<PathBuf>, kind: WorkspaceKind) {
         match (folder, kind) {
             (Some(folder), WorkspaceKind::Project) => self.open_project(folder),
             (Some(folder), WorkspaceKind::Terminal) => self.open_terminal(folder),
@@ -6697,7 +6638,19 @@ impl Gerdr {
                 _ => return self.open_welcome(false),
             },
         };
-        self.enter_project(&id, folders.is_empty(), folders);
+        self.open_on(&id, folders);
+    }
+
+    /// Show project `id` from the command line, opening `folders` in it;
+    /// without any, one is asked for if it has no workspaces.
+    fn open_on(&mut self, id: &str, folders: Vec<PathBuf>) {
+        self.open(match folders.is_empty() {
+            true => Opening::of(id),
+            false => {
+                let open = |folder| Work::Open(Some(folder), WorkspaceKind::Project);
+                Opening::with(id, folders.into_iter().map(open).collect())
+            }
+        });
     }
 
     /// Start a new project called `name` from the command line and show
@@ -6707,7 +6660,7 @@ impl Gerdr {
         let first = (!folders.is_empty()).then(|| folders.remove(0));
         let (id, first) = self.add_project_on(name, first, WorkspaceKind::Project);
         folders.splice(0..0, first);
-        self.enter_project(&id, folders.is_empty(), folders);
+        self.open_on(&id, folders);
     }
 
     /// Run project `id`'s `hook` commands off the event loop, if it has
@@ -6732,7 +6685,7 @@ impl Gerdr {
             self.show_warning(why);
             return false;
         }
-        // Asked before it starts (see `enter_project`); one running since
+        // Asked before it starts (see `Opening::next`); one running since
         // before trust was asked for, or changed since, is said.
         if !projects::trust::trusted(project) {
             let name = project.name.clone();
@@ -6774,7 +6727,7 @@ impl Gerdr {
         self.run_start_commands_as(id, None);
     }
 
-    /// `run_start_commands`, `yes` as in `enter_project_as`.
+    /// `run_start_commands`, `yes` as in `open_as`.
     pub(crate) fn run_start_commands_as(&mut self, id: &str, yes: Option<&str>) {
         let Some(project) = self.projects.project(id) else {
             return;
@@ -6801,19 +6754,9 @@ impl Gerdr {
         let mut entered = false;
         if hook == Hook::BeforeStart {
             self.life.starting.remove(id);
-            if self.life.pending_enter.as_ref().is_some_and(|p| p.id == id)
-                && let Some(PendingEnter {
-                    id,
-                    pick,
-                    folders,
-                    open,
-                }) = self.life.pending_enter.take()
-            {
-                self.enter_project_now(&id, pick, folders, result.is_ok());
-                if let Some((folder, kind)) = open.filter(|_| self.project.as_deref() == Some(&id))
-                {
-                    self.open_as(folder, kind);
-                }
+            if let Some(mut opening) = self.life.opening.take_if(|o| o.id == id) {
+                opening.started = Some(result.is_ok());
+                self.open(opening);
                 entered = true;
             }
         }
@@ -7536,7 +7479,6 @@ fn new_gerdr(
             old_zed_until: None,
         },
         life: state::Life {
-            stop_left: None,
             project_lock: None,
             attach: args.attach,
             running: HashMap::new(),
@@ -7544,7 +7486,7 @@ fn new_gerdr(
             stop_status: None,
             hook_status: None,
             starting: HashSet::new(),
-            pending_enter: None,
+            opening: None,
             home_draft: None,
             shared: Default::default(),
             shared_clones: None,
@@ -7552,7 +7494,6 @@ fn new_gerdr(
             stopping: HashSet::new(),
             forget_after_stop: HashSet::new(),
             id_after_stop: HashMap::new(),
-            just_created: None,
             attach_once: None,
             previous_project: None,
             runs: None,

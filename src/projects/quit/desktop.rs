@@ -2,10 +2,10 @@
 
 use super::*;
 use crate::{
-    Gerdr,
+    Gerdr, WorkspaceKind,
     chrome::{QuitRow, QuitView},
     panes::{herdr, keep, launch},
-    projects::QuitChoice,
+    projects::{QuitChoice, opening::Work},
     ui::toast::Level,
 };
 use std::process::Stdio;
@@ -85,7 +85,7 @@ impl Gerdr {
         if let Outcome::Go { stops, .. } = outcome {
             self.projects.stop_picks = Some(stops);
         }
-        if let Some(switch) = self.ui.overlays.quit.as_mut().and_then(|d| d.switch.take()) {
+        if let Some(mut switch) = self.ui.overlays.quit.as_mut().and_then(|d| d.switch.take()) {
             self.ui.overlays.quit = None;
             self.refresh_pointer_focus();
             if !matches!(outcome, Outcome::Go { .. }) {
@@ -94,7 +94,8 @@ impl Gerdr {
             return match outcome {
                 Outcome::Go { stops, .. } => {
                     self.projects.save();
-                    self.switch_now(switch, stops)
+                    switch.left = self.project.clone().map(|id| (id, stops));
+                    self.open(switch)
                 }
                 Outcome::NewGerdr => self.open_in_new_gerdr(switch),
                 Outcome::Cancel if switch.created => self.forget_project_now(&switch.id),
@@ -113,56 +114,29 @@ impl Gerdr {
         self.quit_app(stops);
     }
 
-    /// Show project `switch.id` as `switch.then` says: right away when no
-    /// other project is shown, else once asked whether to stop the one
-    /// shown or keep it and open the other in a new gerdr.
-    pub fn ask_switch(&mut self, switch: Switch) {
-        let shown = self.project.as_deref();
-        if shown.is_none_or(|id| id == switch.id) {
-            return self.switch_now(switch, Stops::default());
-        }
-        // Not a question: it can't be shown here anyway.
-        if self.open_elsewhere(&switch.id) {
-            return self.refuse_open(&switch.id);
-        }
+    /// Ask what to stop of the project shown before `opening` goes on, or
+    /// to keep it and open the other in a new gerdr.
+    pub fn ask_switch(&mut self, opening: Opening) {
         self.ui.overlays.project_menu = None;
         self.ui.overlays.quit = Some(QuitDialog::switching(
             self.stop_picks(),
             self.shown_apps(),
-            switch,
+            opening,
         ));
         self.refresh_pointer_focus();
     }
 
-    /// Show the project `switch` is about, stopping what `stops` says of
-    /// the one left (see `show_project`).
-    fn switch_now(&mut self, switch: Switch, stops: Stops) {
-        self.life.stop_left = self
-            .project
-            .clone()
-            .filter(|_| stops.any())
-            .map(|id| (id, stops));
-        match switch.then {
-            Then::Enter { pick, folders } => self.enter_project(&switch.id, pick, folders),
-            Then::Open { folder, kind } => self.enter_project_with(&switch.id, folder, kind),
-        }
-    }
-
     /// Show the project `switch` is about in a new gerdr, which keeps the
     /// one shown running here.
-    fn open_in_new_gerdr(&mut self, switch: Switch) {
+    fn open_in_new_gerdr(&mut self, switch: Opening) {
         let exe = match std::env::current_exe() {
             Ok(exe) => exe,
             Err(err) => return self.toast(format!("Couldn't start gerdr: {err}"), Level::Error),
         };
-        let folders = match switch.then {
-            Then::Enter { folders, .. } => folders,
-            Then::Open {
-                folder: Some(folder),
-                kind: WorkspaceKind::Project,
-            } => vec![folder],
-            Then::Open { .. } => Vec::new(),
-        };
+        let folders = switch.work.iter().filter_map(|work| match work {
+            Work::Open(folder, WorkspaceKind::Project) => folder.as_ref(),
+            Work::Open(..) => None,
+        });
         let mut cmd = std::process::Command::new(exe);
         // gerdr's own environment: the new one opens on the same host.
         cmd.arg("--project")

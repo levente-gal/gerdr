@@ -188,7 +188,7 @@ impl Gerdr {
         self.run_start_as(project, only, None);
     }
 
-    /// `run_start`, `yes` as in `enter_project_as`.
+    /// `run_start`, `yes` as in `open_as`.
     pub(crate) fn run_start_as(&mut self, project: &str, only: Option<String>, yes: Option<&str>) {
         let Some(held) = self.projects.project(project) else {
             return;
@@ -203,7 +203,7 @@ impl Gerdr {
     }
 
     /// Ask the daemon to restart project `project`'s run commands `only`;
-    /// commands not trusted yet ask first. `yes` as in `enter_project_as`.
+    /// commands not trusted yet ask first. `yes` as in `open_as`.
     /// Whether it was asked now.
     pub(crate) fn run_restart_as(
         &mut self,

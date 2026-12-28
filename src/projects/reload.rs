@@ -6,6 +6,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use super::opening::Opening;
 use crate::{
     Gerdr,
     panes::herdr::{self, Herdr},
@@ -390,7 +391,7 @@ impl Gerdr {
         let reshown = match shown_edited {
             Some(id) if self.projects.project(&id).is_some() => {
                 self.life.project_lock = lock;
-                self.show_project(&id, false);
+                self.show_project(&Opening::of(&id));
                 self.projects.project(&id).map(|p| p.name.clone())
             }
             Some(_) => {
