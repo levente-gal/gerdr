@@ -130,8 +130,9 @@ impl Gerdr {
         let Some(c) = self.life.home_clone.take() else {
             return;
         };
-        let _ = std::fs::remove_file(&c.status);
-        let _ = std::fs::remove_file(c.status.with_extension("sh"));
+        for ext in ["status", "sh", "pid"] {
+            let _ = std::fs::remove_file(c.status.with_extension(ext));
+        }
         if end != Some(true) {
             let text = if gone {
                 format!("Not cloned: {}", c.url)
@@ -153,7 +154,13 @@ impl Gerdr {
             Ok(Some(file)) => {
                 self.name_from_file(&c.project, &c.folder, &file.name);
                 self.take_shared(&c.project, &file);
-                self.open_shared_home(&c.project, &c.folder, true);
+                let clone = !missing(&c.folder, &file.repos).is_empty();
+                self.open_shared_home(&c.project, &c.folder, clone);
+                // Its file opens nothing: the clone itself.
+                let home = crate::sys::fs::canonical(&c.folder).unwrap_or(c.folder);
+                if !clone && !self.workspaces.iter().any(|ws| ws.dir.starts_with(&home)) {
+                    self.open_project(home);
+                }
             }
             Ok(None) => self.open_project(c.folder),
             Err(err) => {
