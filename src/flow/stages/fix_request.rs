@@ -790,7 +790,10 @@ mod tests {
         t.engine.fixes_seen(P, S, rests(Presence::Gone));
         let ask = t.f().fix_round.as_ref().unwrap().asking().unwrap();
         // It says who makes the group now, whatever the fix switch.
-        assert!(fix_round::choice::group_unanswered(t.f()).is_fresh() && !t.f().fresh_fixes);
+        assert!(
+            fix_round::choice::group_unanswered(t.f()).said() == "a fresh agent"
+                && !t.f().fresh_fixes
+        );
         // Put off, it waits for the user.
         t.act(Act::HoldFixGroup);
         t.engine.view.fixes.ask_wait = 1;

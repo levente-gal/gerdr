@@ -168,15 +168,15 @@ impl FixAgentChoice {
             (There::Own(_), Moment::Again) => Pick::There(Why::AsSet),
         }
     }
-}
 
-/// Who takes the fixes once the user answered `fresh`: the agent they keep
-/// may be gone by then.
-pub fn answered(feature: &Feature, fresh: bool) -> Pick {
-    match There::of(feature, None) {
-        There::Gone => Pick::Fresh(Why::Gone),
-        _ if fresh => Pick::Fresh(Why::Picked),
-        _ => Pick::There(Why::Picked),
+    /// Who takes them once the user answered `fresh`: the agent they keep
+    /// may be gone by then.
+    pub fn answered(self, fresh: bool) -> Pick {
+        match self.there {
+            There::Gone => Pick::Fresh(Why::Gone),
+            _ if fresh => Pick::Fresh(Why::Picked),
+            _ => Pick::There(Why::Picked),
+        }
     }
 }
 
@@ -191,7 +191,8 @@ pub fn plans(feature: &Feature) -> bool {
     }
 }
 
-/// Who makes the next fix group of `feature`'s round, the ask unanswered.
+/// Who makes the next fix group of `feature`'s round, the ask unanswered,
+/// as its record stands: the flow knows sooner that the agent there is gone.
 pub fn group_unanswered(feature: &Feature) -> Pick {
     // Unasked, a next group doesn't go by its agent's context.
     let limits = FixesSettings::default();
@@ -284,10 +285,6 @@ impl AgentHint {
 }
 
 impl Pick {
-    pub fn is_fresh(self) -> bool {
-        matches!(self, Self::Fresh(_))
-    }
-
     /// What the feature's log says of a pick the fix switch alone doesn't
     /// explain.
     pub fn logged(self, limits: FixesSettings) -> Option<String> {
@@ -504,6 +501,10 @@ mod tests {
     fn the_agent_there_is_the_round_s_only_once_it_started_it() {
         use crate::feature::{agents::StageRun, fix_round::FixPhase};
         use crate::features::fixtures::{feature, in_round, repo};
+        let answer = |f: &Feature| {
+            let limits = FixesSettings::default();
+            FixAgentChoice::of(f, Moment::Again, None, limits).answered(false)
+        };
         let mut f = in_round(
             feature("a", vec![repo("api", true)], 3),
             Stage::Verify,
@@ -521,19 +522,19 @@ mod tests {
         assert_eq!(There::of(&f, None), There::Other(None));
         assert!(!plans(&f));
         f.fresh_fixes = false;
-        assert!(plans(&f) && !group_unanswered(&f).is_fresh());
+        assert!(plans(&f) && group_unanswered(&f) == Pick::There(Why::AsSet));
         f.fresh_fixes = true;
         f.fix_round.as_mut().unwrap().trail.build_run = Some(5);
         assert_eq!(There::of(&f, None), There::Own(None));
-        assert!(plans(&f) && group_unanswered(&f).is_fresh());
+        assert!(plans(&f) && group_unanswered(&f) == Pick::Fresh(Why::AsSet));
         // Over, the round sent again still goes there.
         f.last_fix_round = f.fix_round.take();
         assert_eq!(There::of(&f, None), There::Own(None));
-        assert_eq!(answered(&f, false), Pick::There(Why::Picked));
+        assert_eq!(answer(&f), Pick::There(Why::Picked));
         // Its tab gone: a fresh one, whatever the switch and the answer.
         f.runs.get_mut(&Stage::Build).unwrap().pane = None;
         f.fresh_fixes = false;
-        assert!(!plans(&f) && group_unanswered(&f).is_fresh());
-        assert_eq!(answered(&f, false), Pick::Fresh(Why::Gone));
+        assert!(!plans(&f) && group_unanswered(&f) == Pick::Fresh(Why::Gone));
+        assert_eq!(answer(&f), Pick::Fresh(Why::Gone));
     }
 }

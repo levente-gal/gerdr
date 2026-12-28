@@ -8,7 +8,7 @@ use crate::{
         self, Feature, Stage, Status,
         fix_round::{
             self, FixPhase, FixRound, Fixes, FixesSent, GiveBack, GroupAsk, Plan,
-            choice::{self, AgentHint, Choice, FixAgentChoice, Moment, Pick},
+            choice::{self, AgentHint, Choice, FixAgentChoice, Moment, Pick, There},
         },
         store,
         watch::Work,
@@ -602,11 +602,17 @@ impl crate::flow::engine::Engine {
     }
 
     /// Who takes the fixes of `feature` at `moment`, by its Build agent's
-    /// context as last read.
+    /// context as last read. Its record keeps a tab closed elsewhere for a
+    /// while: that agent is gone.
     fn fix_agent_choice(&self, feature: &Feature, moment: Moment) -> FixAgentChoice {
         let context = (self.last_probe(&feature.project, &feature.slug))
             .and_then(|p| p.context_of(feature, Stage::Build));
-        FixAgentChoice::of(feature, moment, context, self.view.fixes)
+        let mut choice = FixAgentChoice::of(feature, moment, context, self.view.fixes);
+        let pane = (feature.runs.get(&Stage::Build)).and_then(|r| r.pane.as_deref());
+        if pane.is_some_and(|p| !self.pane_there(&feature.project, p)) {
+            choice.there = There::Gone;
+        }
+        choice
     }
 
     /// Who makes group `next` of `feature`'s `round` is asked, for `hint`:
@@ -652,7 +658,7 @@ impl crate::flow::engine::Engine {
     /// The ask of who makes group `ask.group` of `feature`'s round went
     /// unanswered: the group goes as the fix switch says now.
     fn group_unanswered(&mut self, feature: &Feature, ask: GroupAsk) {
-        let pick = choice::group_unanswered(feature);
+        let pick = (self.fix_agent_choice(feature, Moment::NextGroup)).unasked();
         let line = pick.group_unanswered(ask.group + 1, self.view.fixes.ask_wait);
         if let Some(f) = self.feature_mut(&feature.project, &feature.slug) {
             f.log(feature::now(), line);
@@ -1105,7 +1111,8 @@ impl crate::flow::engine::Engine {
                 ));
                 return false;
             }
-            let pick = choice::answered(&feature, fresh == Some(true));
+            let choice = self.fix_agent_choice(&feature, Moment::NextGroup);
+            let pick = choice.answered(fresh == Some(true));
             if let Some(f) = self.feature_mut(project, slug) {
                 f.log(feature::now(), pick.group_answered(ask.group + 1));
             }
@@ -1184,7 +1191,7 @@ impl crate::flow::engine::Engine {
         };
         let choice = self.fix_agent_choice(&feature, moment);
         let pick = match fresh {
-            Some(fresh) => choice::answered(&feature, fresh),
+            Some(fresh) => choice.answered(fresh),
             None if !asks => choice.unasked(),
             None => match choice.choose() {
                 Choice::Go(pick) => pick,
@@ -1604,7 +1611,21 @@ mod tests {
             probe.contexts.insert(Stage::Build, (n, context));
         }
         engine.view.features.took_probe(&key, probe);
+        let panes = engine.view.mirror.panes.entry(f.project.clone());
+        panes.or_default().here.insert("p1".into());
         engine
+    }
+
+    #[test]
+    #[cfg(feature = "desktop")]
+    fn an_agent_whose_tab_closed_elsewhere_is_gone_before_its_record_says_so() {
+        let f = grouped();
+        let mut engine = engine_at(&f, Some(40_000));
+        let pick =
+            |e: &crate::flow::engine::Engine| e.fix_agent_choice(&f, Moment::Approved).unasked();
+        assert!(matches!(pick(&engine), Pick::There(_)));
+        engine.view.mirror.panes.clear();
+        assert_eq!(pick(&engine), Pick::Fresh(choice::Why::Gone));
     }
 
     /// A feature in a round of 3 fix groups, making the first, its own
