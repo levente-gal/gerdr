@@ -256,11 +256,21 @@ impl crate::flow::engine::Engine {
                 });
             };
             let report = match &remote {
-                // Its commands are the shared file's: none run on a guess.
-                _ if broken.is_some() => feature::setup::Report {
-                    failed: broken.map(|why| format!("the shared file doesn't read: {why}")),
-                    ..Default::default()
-                },
+                // Its commands are the shared file's: none run on a guess,
+                // but main's copies don't need it. Here only: shortcut, a
+                // machine gets none, until its setup can copy alone.
+                _ if broken.is_some() => {
+                    let failed = broken.map(|why| format!("the shared file doesn't read: {why}"));
+                    let mut report = match remote {
+                        Some(_) => feature::setup::Report::default(),
+                        None => {
+                            let mut progress = progress;
+                            setup::run(&feature, None, &extras, &venv, &log, &mut progress)
+                        }
+                    };
+                    report.failed = failed.or(report.failed);
+                    report
+                }
                 Some(remote) => {
                     let on_pane = |pane: String| {
                         // As for the progress.
@@ -282,7 +292,14 @@ impl crate::flow::engine::Engine {
                 }
                 None => {
                     let mut progress = progress;
-                    setup::run(&feature, &commands, &extras, &venv, &log, &mut progress)
+                    setup::run(
+                        &feature,
+                        Some(&commands),
+                        &extras,
+                        &venv,
+                        &log,
+                        &mut progress,
+                    )
                 }
             };
             Done::SetUp {
@@ -471,13 +488,15 @@ impl crate::flow::engine::Engine {
             );
         }
         // The checks need what the setup copies. A feature made before it
-        // copied anything hasn't had one. Each machine has its own worktrees.
+        // copied anything hasn't had one, and a failed one runs again: checks
+        // on a half-set-up worktree fail for it, and send fixers after it.
+        // Each machine has its own worktrees.
         let now = SetupNow {
             has_commands: setup::has_work(&feature),
             run: setup::standing(&feature, machine.as_deref()),
             running: self.jobs.build.setting_up.contains(&key),
         };
-        let first = setup_first(now, false);
+        let first = setup_first(now, true);
         let waits = match first {
             SetupFirst::No => false,
             SetupFirst::Wait => true,
@@ -572,7 +591,12 @@ impl crate::flow::engine::Engine {
         let key = (project.to_owned(), slug.to_owned());
         self.jobs.build.setting_up.remove(&key);
         let pending = self.jobs.build.pending.remove(&key);
-        let checks = self.jobs.build.pending_verify.remove(&key);
+        let mut checks = self.jobs.build.pending_verify.remove(&key);
+        // Checks a failed setup held back run once one works.
+        if report.failed.is_none() && self.jobs.build.blocked_verify.remove(&key) {
+            let at_verify = self.feature(project, slug).and_then(|f| f.current());
+            checks |= at_verify == Some(Stage::Verify);
+        }
         let sandbox = self.jobs.build.pending_sandbox.remove(&key);
         self.publish();
         let now = feature::now();
@@ -618,10 +642,21 @@ impl crate::flow::engine::Engine {
                 if pending {
                     text.push_str("; starting the Build agent anyway");
                 }
+                if checks {
+                    text.push_str(
+                        "; its checks didn't run: fix it, then Set up again, and they run",
+                    );
+                }
                 self.toast_with(text, Level::Warning, log());
             }
         }
-        if checks {
+        if checks && report.failed.is_some() {
+            self.jobs.build.blocked_verify.insert(key);
+            if let Some(f) = self.feature_mut(project, slug) {
+                f.log(feature::now(), "Verify didn't run: Setup failed");
+                self.save_feature(project, slug);
+            }
+        } else if checks {
             self.run_verify(project, slug);
         }
         if sandbox {

@@ -425,8 +425,8 @@ fn manual_order(
     }
 }
 
-/// Why Manual test's Mark passed (Mark done, on someone else's pull request)
-/// is greyed: what must happen first.
+/// Why a greyed button is greyed: Manual test's Mark passed (Mark done, on
+/// someone else's pull request), or Set up while it can't run.
 pub(super) fn mark_tip(page: &chrome::StagePage, i: usize) -> Option<String> {
     let button = page
         .buttons
@@ -435,6 +435,9 @@ pub(super) fn mark_tip(page: &chrome::StagePage, i: usize) -> Option<String> {
     let why = match button.label.as_str() {
         "Mark passed" => "Every criterion passes first: pressed, it says which are left",
         "Mark done" => "Every criterion is tried first: pressed, it says which are left",
+        "Set up" | "Set up again" => {
+            "Not while a setup or the checks run: setup changes the worktrees they use"
+        }
         _ => return None,
     };
     Some(why.to_owned())
@@ -784,9 +787,12 @@ fn writers_page_actions(
     if offers_setup(feature, stage) {
         let ran = (feature.setup.as_ref()).is_some_and(|run| run.finished.is_some());
         let label = if ran { "Set up again" } else { "Set up" };
-        if can_set_up(feature, ctx) {
-            out.push((button(label, ButtonStyle::Quiet), PanelOutcome::SetUp));
-        }
+        // Greyed while it can't run, saying why (`mark_tip`): never gone.
+        let style = match can_set_up(feature, ctx) {
+            true => ButtonStyle::Quiet,
+            false => ButtonStyle::Off,
+        };
+        out.push((button(label, style), PanelOutcome::SetUp));
         if offers_setup_log(feature, stage) {
             out.push((
                 button("Setup log", ButtonStyle::Quiet),
@@ -846,7 +852,8 @@ fn writers_page_actions(
         out.extend(check_buttons(i, row, feature, current));
     }
     if verify_going(feature, stage, ctx) {
-        out.retain(|(_, outcome)| outcome.facts().during_checks);
+        // A greyed one stays: it says what waits on the checks.
+        out.retain(|(b, outcome)| outcome.facts().during_checks || b.style == ButtonStyle::Off);
     }
     // The recap's: its summary, written again or by hand, while there is a
     // worktree to write it from.

@@ -784,20 +784,21 @@ fn verify_offers_what_works_for_how_its_checks_stand() {
         verify_title_buttons(&before, ctx),
         ["Run checks", "Set up", "Commands\u{2026}"]
     );
-    // Starting, or waiting for a setup: nothing to stop yet.
+    // Starting, or waiting for a setup: nothing to stop yet; Set up
+    // greyed.
     let starting = RowCtx {
         checks_busy: true,
         ..ctx
     };
     assert_eq!(
         verify_title_buttons(&before, starting),
-        ["Commands\u{2026}"]
+        ["Set up", "Commands\u{2026}"]
     );
     // Running: Stop all first, and what only reads.
     let running = verified(true);
     assert_eq!(
         verify_title_buttons(&running, ctx),
-        ["Stop all", "Evidence", "Commands\u{2026}"]
+        ["Stop all", "Evidence", "Set up", "Commands\u{2026}"]
     );
     let stop = page_actions(&running, Stage::Verify, ctx).remove(0);
     assert_eq!(stop.1, PanelOutcome::StopChecks);
@@ -957,18 +958,21 @@ fn work_that_changes_the_code_waits_for_the_checks() {
     running.last_fix_round = in_round(verified(true), Stage::Verify, FixPhase::Fixing).fix_round;
     assert!(!offered(&running, PanelOutcome::MakeFixes));
     assert!(offered(&running, PanelOutcome::ReviewFixPlan));
-    // On Build's page too: a setup would change the worktrees under them.
+    // On Build's page too: a setup would change the worktrees under them,
+    // so it is greyed.
     let build = |f: &Feature, ctx| {
-        (page_actions(f, Stage::Build, ctx).iter()).any(|(_, x)| *x == PanelOutcome::SetUp)
+        (page_actions(f, Stage::Build, ctx).into_iter())
+            .find(|(_, x)| *x == PanelOutcome::SetUp)
+            .map(|(b, _)| b.style)
     };
-    assert!(!build(&running, ctx));
+    assert_eq!(build(&running, ctx), Some(ButtonStyle::Off));
     let idle = feature("v", vec![repo("api", true)], 4);
-    assert!(build(&idle, ctx));
+    assert_eq!(build(&idle, ctx), Some(ButtonStyle::Quiet));
     let setting_up = RowCtx {
         setting_up: true,
         ..ctx
     };
-    assert!(!build(&idle, setting_up));
+    assert_eq!(build(&idle, setting_up), Some(ButtonStyle::Off));
 }
 
 #[test]

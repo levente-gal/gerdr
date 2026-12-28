@@ -874,10 +874,12 @@ fn copy(repo: &Repo, item: &Item, slug: &str, log: &File) -> Result<(), String> 
 
 /// Set up every repository of `feature` with a worktree: the copies, with
 /// the `extras` of the store file, then its `commands`, logging to `log`.
+/// With no `commands` (the shared file naming them doesn't read) only the
+/// copies: nothing runs on a guess.
 /// `progress` is told what runs, in words: "services-api: npm ci (2 of 3)".
 pub fn run(
     feature: &Feature,
-    commands: &PerRepo,
+    commands: Option<&PerRepo>,
     extras: &PerRepo,
     venv: &VenvSetting,
     log: &Path,
@@ -942,7 +944,7 @@ pub fn log_styles(text: &str) -> String {
 fn run_into(
     report: &mut Report,
     feature: &Feature,
-    commands: &PerRepo,
+    commands: Option<&PerRepo>,
     extras: &PerRepo,
     venv: &VenvSetting,
     log: &Path,
@@ -961,7 +963,8 @@ fn run_into(
         .filter(|r| r.worktree.is_dir())
         .collect();
     repos.sort_by_key(|r| r.key());
-    let total: usize = repos.iter().map(|r| lines_of(commands, r).len()).sum();
+    let own_of = |r: &Repo| commands.map_or_else(Vec::new, |c| lines_of(c, r));
+    let total: usize = repos.iter().map(|r| own_of(r).len()).sum();
     // Asking poetry or pipenv takes a moment: only with something to run.
     let mut tools: Option<Tools> = None;
     let mut i = 0;
@@ -1000,10 +1003,10 @@ fn run_into(
         report
             .not_copied
             .extend(problems.iter().map(|what| format!("{name}: {what}")));
-        let own = lines_of(commands, repo);
+        let own = own_of(repo);
         // With no commands of its own, what the worktree still lacks is built
         // by what its files name: main may never have had it.
-        let builds = match own.is_empty() {
+        let builds = match commands.is_some() && own.is_empty() {
             true => {
                 let found: Vec<String> = (items.iter())
                     .filter(|item| item.environment)
@@ -1412,7 +1415,7 @@ mod tests {
     fn set_up(f: &Feature, extras: &PerRepo, t: &Temp) -> Report {
         run(
             f,
-            &none(),
+            Some(&none()),
             extras,
             &VenvSetting::Auto,
             &t.0.join("setup.log"),
@@ -1436,7 +1439,7 @@ mod tests {
         let mut said = Vec::new();
         let report = run(
             &f,
-            &commands,
+            Some(&commands),
             &none(),
             &VenvSetting::Auto,
             &t.0.join("setup.log"),
@@ -1506,9 +1509,14 @@ mod tests {
             ("zzz", &["touch never"]),
         ]);
         let mut said = Vec::new();
-        let report = run(&f, &commands, &none(), &VenvSetting::Auto, &log, &mut |s| {
-            said.push(s)
-        });
+        let report = run(
+            &f,
+            Some(&commands),
+            &none(),
+            &VenvSetting::Auto,
+            &log,
+            &mut |s| said.push(s),
+        );
         assert_eq!(
             report.failed.as_deref(),
             Some("web: `exit 3` exited with 3")
@@ -1545,7 +1553,7 @@ mod tests {
         // A second run appends.
         run(
             &f,
-            &map(&[("api", &["true"])]),
+            Some(&map(&[("api", &["true"])])),
             &none(),
             &VenvSetting::Auto,
             &log,
@@ -1601,7 +1609,14 @@ mod tests {
         let log = t.0.join("data/setup.log");
         let commands = map(&[("api", &["true"])]);
         let again = |log: &Path| {
-            run(&f, &commands, &none(), &VenvSetting::Auto, log, &mut |_| {});
+            run(
+                &f,
+                Some(&commands),
+                &none(),
+                &VenvSetting::Auto,
+                log,
+                &mut |_| {},
+            );
             shown_log(&std::fs::read(log).unwrap())
         };
         assert!(again(&log).contains("copied .env"));
@@ -1613,6 +1628,23 @@ mod tests {
         );
         assert!(text.contains("api: true\n== in "), "{text}");
         assert!(text.contains("== Setup finished after "), "{text}");
+    }
+
+    // Without its commands (the shared file doesn't read) setup copies,
+    // and runs nothing: not even a venv the files name.
+    #[test]
+    fn a_setup_without_commands_only_copies() {
+        let t = Temp::new();
+        let f = feature_over(&t, &["api"], &[]);
+        put(&f.repos[0].main, ".env", "A=1\n");
+        ignore(&f.repos[0], ".env\n");
+        track(&f.repos[0].worktree, "requirements.txt", "");
+        let log = t.0.join("data/setup.log");
+        let report = run(&f, None, &none(), &VenvSetting::Auto, &log, &mut |_| {});
+        assert_eq!(report.copied, ["api: .env"]);
+        assert!(report.ran.is_empty(), "{:?}", report.ran);
+        assert!(f.repos[0].worktree.join(".env").is_file());
+        assert!(!f.repos[0].worktree.join(".venv").exists());
     }
 
     fn built(f: &Feature, envs: &[&str]) -> Vec<(String, Built)> {
@@ -1841,9 +1873,14 @@ mod tests {
         let log = t.0.join("data/setup.log");
         let commands = map(&[("web", &["touch own"])]);
         let mut said = Vec::new();
-        let report = run(&f, &commands, &none(), &VenvSetting::Auto, &log, &mut |s| {
-            said.push(s)
-        });
+        let report = run(
+            &f,
+            Some(&commands),
+            &none(),
+            &VenvSetting::Auto,
+            &log,
+            &mut |s| said.push(s),
+        );
         let build = "python3 -m venv .venv && .venv/bin/pip install -r requirements.txt";
         assert_eq!(
             report.failed,
@@ -1861,7 +1898,7 @@ mod tests {
         assert!(!web.join(".venv").exists());
         let again = run(
             &f,
-            &commands,
+            Some(&commands),
             &none(),
             &VenvSetting::Auto,
             &log,
@@ -1883,9 +1920,14 @@ mod tests {
         put(&web.worktree, "node_modules/own", "");
         let log = t.0.join("setup.log");
         let mut said = Vec::new();
-        let report = run(&f, &none(), &none(), &VenvSetting::Auto, &log, &mut |s| {
-            said.push(s)
-        });
+        let report = run(
+            &f,
+            Some(&none()),
+            &none(),
+            &VenvSetting::Auto,
+            &log,
+            &mut |s| said.push(s),
+        );
         assert_eq!(said, ["api: copying node_modules"]);
         let copied = api.worktree.join("node_modules/x/i.js");
         // Copy-on-write or not, depending on the file system under /tmp.

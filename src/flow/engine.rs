@@ -2641,6 +2641,28 @@ mod tests {
     }
 
     #[test]
+    fn checks_a_failed_setup_held_back_run_once_a_setup_works() {
+        let (mut engine, _) = engine(&root("setup-gate"));
+        engine.view.features.all.insert("p".into(), vec![at_stage(4)]);
+        let key = ("p".to_owned(), "a".to_owned());
+        let failed = crate::feature::setup::Report {
+            failed: Some("the shared file doesn't read: x".into()),
+            ..Default::default()
+        };
+        // Waiting on the setup, which fails: no checks, no fixers after them.
+        engine.jobs.build.pending_verify.insert(key.clone());
+        engine.setup_done("p", "a", failed.clone());
+        assert!(engine.jobs.build.blocked_verify.contains(&key));
+        assert!(engine.jobs.build.verifying.is_empty());
+        assert!(engine.feature("p", "a").unwrap().verify.is_none());
+        // Failing again keeps them held; working lets them go.
+        engine.setup_done("p", "a", failed);
+        assert!(engine.jobs.build.blocked_verify.contains(&key));
+        engine.setup_done("p", "a", crate::feature::setup::Report::default());
+        assert!(engine.jobs.build.blocked_verify.is_empty());
+    }
+
+    #[test]
     fn checks_under_way_are_waited_for_once() {
         let root = root("adopt");
         let (mut engine, _) = engine(&root);

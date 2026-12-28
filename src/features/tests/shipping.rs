@@ -669,6 +669,23 @@ fn setup_is_offered_where_tests_run_once_they_are_reached() {
         ..Default::default()
     });
     assert_eq!(setup(&f).unwrap().0, "Set up again");
+    // Greyed while the checks or a setup run, not gone.
+    let busy = |ctx: RowCtx| {
+        let actions = page_actions(&f, Stage::Verify, ctx);
+        let on = actions.iter().find(|(_, o)| *o == PanelOutcome::SetUp);
+        on.map(|(b, _)| (b.label.clone(), b.style))
+    };
+    let off = Some(("Set up again".into(), ButtonStyle::Off));
+    let checks_busy = RowCtx {
+        checks_busy: true,
+        ..RowCtx::default()
+    };
+    assert_eq!(busy(checks_busy), off);
+    let setting_up = RowCtx {
+        setting_up: true,
+        ..RowCtx::default()
+    };
+    assert_eq!(busy(setting_up), off);
     f.status = Status::Abandoned;
     assert_eq!(setup(&f), None);
 }

@@ -62,6 +62,9 @@ pub(crate) struct BuildState {
     pub(crate) pending: BTreeSet<Key>,
     /// Features whose Verify checks run once their setup ends.
     pub(crate) pending_verify: BTreeSet<Key>,
+    /// Features whose Verify checks didn't run as their setup failed: they
+    /// run once a setup works.
+    pub(crate) blocked_verify: BTreeSet<Key>,
     /// Features whose sandbox starts on another machine once its setup there ended.
     pub(crate) pending_sandbox: BTreeSet<Key>,
     /// Features being set up now.

@@ -61,7 +61,10 @@ gerdr makes the feature's folder `<root>/.features/<slug>`, a worktree on
 git and the tools that index the root. It runs the project's setup commands
 in the new worktrees (`workflow.setup`) and copies the ignored files they
 need (`.env` and the like, `workflow.copy`). The feature tab opens on
-Discover: pick its agent there and press Start agent.
+Discover: pick its agent there and press Start agent. Verify runs a failed
+setup again before its checks; failing again, the checks don't run, and
+they run once **Set up again** works. While the checks or a setup run, Set
+up again shows greyed.
 
 A feature still being made goes on when you quit gerdr: the flow daemon makes
 it. If that daemon is killed meanwhile, the start comes back as cut off the
@@ -591,6 +594,7 @@ and their time limit are never taken nor marked: a feature reads them from
 the shared file in its own folder each time it runs them, so a branch
 brings its own (ADR 0030). A repository the file has no list for keeps
 yours; a file that doesn't read fails Verify and setup with its error.
+Such a setup still copies the ignored files; it runs no command.
 Settings shows the file's lists for the repositories it covers, read-only:
 edit the file to change them. Cloning a missing repository runs the setup
 commands its question shows. A project you had before its file came
