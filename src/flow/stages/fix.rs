@@ -653,12 +653,7 @@ impl crate::flow::engine::Engine {
     /// unanswered: the group goes as the fix switch says now.
     fn group_unanswered(&mut self, feature: &Feature, ask: GroupAsk) {
         let pick = choice::group_unanswered(feature);
-        let wait = fix_round::clock(self.view.fixes.ask_wait);
-        let who = match pick {
-            Pick::Fresh(_) => "a fresh agent makes it",
-            Pick::There(_) => "the agent there makes it",
-        };
-        let line = format!("Fix group {}: no answer in {wait}, {who}", ask.group + 1);
+        let line = pick.group_unanswered(ask.group + 1, self.view.fixes.ask_wait);
         if let Some(f) = self.feature_mut(&feature.project, &feature.slug) {
             f.log(feature::now(), line);
         }
@@ -1111,16 +1106,8 @@ impl crate::flow::engine::Engine {
                 return false;
             }
             let pick = choice::answered(&feature, fresh == Some(true));
-            let who = match pick {
-                Pick::Fresh(choice::Why::Gone) => "its agent is gone, a fresh one makes it",
-                Pick::Fresh(_) => "the user picked a fresh agent",
-                Pick::There(_) => "the user kept the agent there",
-            };
             if let Some(f) = self.feature_mut(project, slug) {
-                f.log(
-                    feature::now(),
-                    format!("Fix group {}: {who}", ask.group + 1),
-                );
+                f.log(feature::now(), pick.group_answered(ask.group + 1));
             }
             return self.send_group(&feature, ask.group, pick, false);
         }
@@ -1202,12 +1189,20 @@ impl crate::flow::engine::Engine {
             None => match choice.choose() {
                 Choice::Go(pick) => pick,
                 Choice::Ask(hint) => {
-                    self.ask_fixes_agent(&feature, go, hint);
+                    let act = |fresh| crate::flow::Act::FixesGo {
+                        go,
+                        fresh: Some(fresh),
+                    };
+                    let what = format!("\u{201c}{title}\u{201d}, fix round {n}");
+                    self.ask_who_fixes(&feature, what, moment, hint, act);
                     return false;
                 }
             },
         };
-        if let Some(line) = pick.logged(self.view.fixes)
+        // A round just started says who has it by itself.
+        if let Some(line) = pick
+            .logged(self.view.fixes)
+            .filter(|_| moment != Moment::Start)
             && let Some(f) = self.feature_mut(project, slug)
         {
             f.log(feature::now(), line);
@@ -1333,99 +1328,50 @@ impl crate::flow::engine::Engine {
         self.fixes_go_to(project, slug, Go::Continue, None, asked)
     }
 
-    /// Ask, for `hint`, whether a fresh agent makes the fixes of `feature`
-    /// that go as `go` says: its plan is on disk.
-    fn ask_fixes_agent(&mut self, feature: &Feature, go: Go, hint: AgentHint) {
-        let (AgentHint::Full(c) | AgentHint::Small(c)) = hint;
-        let limits = self.view.fixes;
-        let then = |fresh| {
-            let act = crate::flow::Act::FixesGo {
-                go,
-                fresh: Some(fresh),
-            };
-            crate::flow::button::Button::act(&feature.project, &feature.slug, act)
-        };
-        let n = (feature.fix_round.as_ref())
-            .or(feature.last_fix_round.as_ref())
-            .map_or(0, |r| r.n);
-        let ask = crate::flow::engine::AskUser {
-            title: format!(
-                "\u{201c}{}\u{201d}, fix round {n}: make the fixes with a fresh agent?",
-                feature.title
-            ),
-            body: format!(
-                "The Build agent is at {}, {} for fixes: a fresh one starts clean with the plan",
-                c.said(),
-                choice::full_said(&c, limits)
-            ),
-            other: Some(("Keep this agent".to_owned(), then(false))),
-            go: "Fresh agent".to_owned(),
-            then: then(true),
-            // Unanswered, as the fix switch says.
-            fallback: Some(crate::flow::engine::Fallback {
-                secs: limits.ask_wait,
-                other: !feature.fresh_fixes,
-                said: Some(unanswered_said(limits.ask_wait, feature.fresh_fixes)),
-            }),
-        };
-        self.out
-            .push(crate::flow::engine::Effect::Ask(Box::new(ask)));
-    }
-}
-
-impl crate::flow::engine::Engine {
     /// Before the round the user started (`again`) goes to an agent: when
-    /// the open Build agent's context says the other pick may be better
-    /// (`FixAgentChoice`), ask which one takes it. Whether it asked.
+    /// the open Build agent's context says the other pick may be better,
+    /// ask which one takes it. Whether it asked.
     pub(in crate::flow) fn ask_fix_agent(&mut self, feature: &Feature, again: FixStart) -> bool {
-        let limits = self.view.fixes;
-        let Choice::Ask(hint) = self.fix_agent_choice(feature, Moment::Start).choose() else {
+        let moment = Moment::Start;
+        let Choice::Ask(hint) = self.fix_agent_choice(feature, moment).choose() else {
             return false;
         };
-        let short = crate::ai_work::context::short;
-        let (title, body, other, go) = match hint {
-            AgentHint::Full(c) => (
-                "fix with a fresh agent?",
-                format!(
-                    "The Build agent is at {}, {} for fixes: a fresh one starts clean",
-                    c.said(),
-                    choice::full_said(&c, limits)
-                ),
-                "Keep this agent",
-                "Fresh agent",
-            ),
-            AgentHint::Small(c) => (
-                "fix with the open agent?",
-                format!(
-                    "The Build agent is only at {}, under the {} set for fixes: it knows the code already",
-                    c.said(),
-                    short(limits.same_below)
-                ),
-                "Fresh agent",
-                "Open agent",
-            ),
-        };
-        // Go switches the pick; the other button keeps it.
-        let then = |fresh| {
-            crate::flow::button::Button::act(&feature.project, &feature.slug, again.act(Some(fresh)))
-        };
-        let (keep, switch) = (then(feature.fresh_fixes), then(!feature.fresh_fixes));
+        let what = format!("\u{201c}{}\u{201d}", feature.title);
+        let act = |fresh| again.act(Some(fresh));
+        self.ask_who_fixes(feature, what, moment, hint, act);
+        true
+    }
+
+    /// Ask who makes the fixes of `what`, `feature`'s, for `hint`: `act`
+    /// sends them, to a fresh agent or not. Unanswered, the fix switch's
+    /// side has them.
+    fn ask_who_fixes(
+        &mut self,
+        feature: &Feature,
+        what: String,
+        moment: Moment,
+        hint: AgentHint,
+        act: impl Fn(bool) -> crate::flow::Act,
+    ) {
+        let limits = self.view.fixes;
+        let ask = hint.question(moment, limits);
+        let then =
+            |fresh| crate::flow::button::Button::act(&feature.project, &feature.slug, act(fresh));
+        let as_set = self.fix_agent_choice(feature, moment).unasked();
         let ask = crate::flow::engine::AskUser {
-            title: format!("\u{201c}{}\u{201d}: {title}", feature.title),
-            body,
-            other: Some((other.to_owned(), keep)),
-            go: go.to_owned(),
-            then: switch,
-            // Unanswered, the pick stays.
+            title: format!("{what}: {}", ask.title),
+            body: ask.body,
+            other: Some((ask.other.to_owned(), then(feature.fresh_fixes))),
+            go: ask.go.to_owned(),
+            then: then(!feature.fresh_fixes),
             fallback: Some(crate::flow::engine::Fallback {
                 secs: limits.ask_wait,
                 other: true,
-                said: Some(unanswered_said(limits.ask_wait, feature.fresh_fixes)),
+                said: Some(as_set.unanswered(limits.ask_wait)),
             }),
         };
         self.out
             .push(crate::flow::engine::Effect::Ask(Box::new(ask)));
-        true
     }
 }
 
@@ -1637,17 +1583,6 @@ fn plan_said(round: &FixRound) -> String {
     }
 }
 
-/// The log line of a fix agent ask unanswered for `secs`, the fix switch at
-/// `fresh`: "No answer in 2:00 to who makes the fixes: a fresh agent does".
-fn unanswered_said(secs: u64, fresh: bool) -> String {
-    let who = match fresh {
-        true => "a fresh agent does",
-        false => "the Build agent there does",
-    };
-    let wait = fix_round::clock(secs);
-    format!("No answer in {wait} to who makes the fixes: {who}")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1737,7 +1672,7 @@ mod tests {
             notes[0]
         );
         assert!(
-            notes[0].contains("The Build agent (grok) is at 140k"),
+            notes[0].contains("The Build agent (grok) is at context 140k / 256k, within 10%"),
             "{}",
             notes[0]
         );
@@ -1850,12 +1785,7 @@ mod tests {
     #[test]
     #[cfg(feature = "desktop")]
     fn an_unanswered_ask_says_so_in_the_log() {
-        let said = unanswered_said(120, true);
-        assert_eq!(said, "No answer in 2:00 to who makes the fixes: a fresh agent does");
-        assert_eq!(
-            unanswered_said(60, false),
-            "No answer in 1:00 to who makes the fixes: the Build agent there does"
-        );
+        let said = Pick::Fresh(choice::Why::AsSet).unanswered(120);
         let f = grouped();
         let mut engine = engine_at(&f, Some(60_000));
         engine.unanswered("acme", "a", said.clone());

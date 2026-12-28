@@ -5,7 +5,7 @@ use crate::Gerdr;
 
 impl Gerdr {
     /// The user picked the agent of the fixes of feature `slug`'s plan
-    /// (`ask_fixes_agent`): a fresh one or the one that planned them
+    /// (`Engine::ask_who_fixes`): a fresh one or the one that planned them
     /// (`fresh`), and they go as `go` says without asking again.
     pub(crate) fn fixes_agent_picked(&mut self, project: &str, slug: &str, go: Go, fresh: bool) {
         let act = crate::flow::acted::FixesGo {

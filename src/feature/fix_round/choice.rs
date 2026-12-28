@@ -3,6 +3,7 @@
 //! an agent, and the words saying why (ADR 0040). It only decides: running
 //! the agents, asking and its timers are the flow's.
 
+use super::clock;
 use crate::{
     ai_work::context::{Context, short},
     config::FixesSettings,
@@ -204,13 +205,81 @@ fn full(context: &Context, limits: FixesSettings) -> bool {
     context.used >= limits.fresh_above.saturating_mul(100 - within) / 100
 }
 
-/// How `context`, full (`full`), stands to `[fixes] fresh_above`: "past
-/// the 150k set", or "within 10% of the 150k set" short of it.
-pub fn full_said(context: &Context, limits: FixesSettings) -> String {
-    let set = short(limits.fresh_above);
-    match context.used >= limits.fresh_above {
-        true => format!("past the {set} set"),
-        false => format!("within {}% of the {set} set", limits.ask_within.min(100)),
+/// What asks who makes the fixes: the button `go` takes the agent not
+/// picked, `other` keeps the pick.
+pub struct Question {
+    pub title: &'static str,
+    pub body: String,
+    pub go: &'static str,
+    pub other: &'static str,
+}
+
+impl AgentHint {
+    /// Where the agent there stands to the limit it is judged by at
+    /// `moment`: "at context 140k / 1M, within 10% of the 150k set".
+    fn stands(self, moment: Moment, limits: FixesSettings) -> String {
+        let set = short(limits.fresh_above);
+        match self {
+            Self::Full(c) if c.used >= limits.fresh_above => {
+                format!("at {}, past the {set} set", c.said())
+            }
+            Self::Full(c) => {
+                let within = limits.ask_within.min(100);
+                format!("at {}, within {within}% of the {set} set", c.said())
+            }
+            Self::Small(c) => {
+                let under = match moment {
+                    Moment::NextGroup => limits.keep_below,
+                    _ => limits.same_below,
+                };
+                format!("only at {}, under the {} set", c.said(), short(under))
+            }
+        }
+    }
+
+    /// What asks who makes a round's fixes at `moment`, a group's aside
+    /// (`group_why`).
+    pub fn question(self, moment: Moment, limits: FixesSettings) -> Question {
+        let stands = self.stands(moment, limits);
+        let starts = moment == Moment::Start;
+        match self {
+            Self::Full(_) => Question {
+                title: match starts {
+                    true => "fix with a fresh agent?",
+                    false => "make the fixes with a fresh agent?",
+                },
+                body: format!(
+                    "The Build agent is {stands} for fixes: a fresh one starts clean{}",
+                    if starts { "" } else { " with the plan" }
+                ),
+                go: "Fresh agent",
+                other: "Keep this agent",
+            },
+            Self::Small(_) => Question {
+                title: "fix with the open agent?",
+                body: format!("The Build agent is {stands} for fixes: it knows the code already"),
+                go: "Open agent",
+                other: "Fresh agent",
+            },
+        }
+    }
+
+    /// Why who makes the next fix group is asked, `agent` naming the one
+    /// there.
+    pub fn group_why(self, agent: &str, limits: FixesSettings) -> String {
+        let stands = self.stands(Moment::NextGroup, limits);
+        match self {
+            Self::Full(_) => format!("{agent} is {stands}."),
+            Self::Small(_) => format!("{agent} is {stands} to keep it."),
+        }
+    }
+
+    /// What the fix page says under the fix switch.
+    pub fn note(self) -> String {
+        match self {
+            Self::Full(c) => format!("{}: a fresh agent may fix better", c.said()),
+            Self::Small(c) => format!("{}: the open agent could take these fixes", c.said()),
+        }
     }
 }
 
@@ -237,12 +306,41 @@ impl Pick {
                 "The planner's context isn't known: a fresh agent makes the fixes".to_owned()
             }
             Why::FullAgent(c) => format!(
-                "The Build agent is at {}, {} for fixes: a fresh agent makes them",
-                c.said(),
-                full_said(&c, limits)
+                "The Build agent is {} for fixes: a fresh agent makes them",
+                AgentHint::Full(c).stands(Moment::Again, limits)
             ),
-            Why::AsSet | Why::NewRound | Why::Gone | Why::Picked => return None,
+            Why::Gone => "The Build agent is gone: a fresh agent makes the fixes".to_owned(),
+            Why::AsSet | Why::NewRound | Why::Picked => return None,
         })
+    }
+
+    /// The log line of an ask of who makes the fixes, unanswered for `secs`:
+    /// "No answer in 2:00 to who makes the fixes: a fresh agent does".
+    pub fn unanswered(self, secs: u64) -> String {
+        let who = match self {
+            Self::Fresh(_) => "a fresh agent does",
+            Self::There(_) => "the Build agent there does",
+        };
+        format!("No answer in {} to who makes the fixes: {who}", clock(secs))
+    }
+
+    /// The same of who makes fix group `n`.
+    pub fn group_unanswered(self, n: usize, secs: u64) -> String {
+        let who = match self {
+            Self::Fresh(_) => "a fresh agent makes it",
+            Self::There(_) => "the agent there makes it",
+        };
+        format!("Fix group {n}: no answer in {}, {who}", clock(secs))
+    }
+
+    /// The log line of the user's answer to who makes fix group `n`.
+    pub fn group_answered(self, n: usize) -> String {
+        let who = match self {
+            Self::Fresh(Why::Gone) => "its agent is gone, a fresh one makes it",
+            Self::Fresh(_) => "the user picked a fresh agent",
+            Self::There(_) => "the user kept the agent there",
+        };
+        format!("Fix group {n}: {who}")
     }
 
     /// Who makes the next fixes, unanswered: "a fresh agent".
@@ -358,11 +456,48 @@ mod tests {
             ..limits
         };
         assert!(!full(&at(149_999), none) && full(&at(150_000), none));
+    }
+
+    #[test]
+    fn the_words_say_which_side_of_the_limit_the_agent_is_on() {
+        let limits = FixesSettings::default();
+        let at = |used| Context { used, window: None };
+        let (near, past) = (AgentHint::Full(at(145_000)), AgentHint::Full(at(162_000)));
         assert_eq!(
-            full_said(&at(145_000), limits),
-            "within 10% of the 150k set"
+            near.group_why("The Build agent", limits),
+            "The Build agent is at context 145k, within 10% of the 150k set."
         );
-        assert_eq!(full_said(&at(150_000), limits), "past the 150k set");
+        assert_eq!(
+            past.group_why("The Build agent", limits),
+            "The Build agent is at context 162k, past the 150k set."
+        );
+        assert_eq!(
+            past.question(Moment::Again, limits).body,
+            "The Build agent is at context 162k, past the 150k set for fixes: a fresh one starts clean with the plan"
+        );
+        // Each moment names the limit it goes by.
+        let small = AgentHint::Small(at(40_000));
+        assert_eq!(
+            small.group_why("The Build agent", limits),
+            "The Build agent is only at context 40k, under the 80k set to keep it."
+        );
+        assert_eq!(
+            small.question(Moment::Start, limits).body,
+            "The Build agent is only at context 40k, under the 50k set for fixes: it knows the code already"
+        );
+        assert_eq!(
+            Pick::Fresh(Why::Gone).logged(limits).as_deref(),
+            Some("The Build agent is gone: a fresh agent makes the fixes")
+        );
+        assert_eq!(Pick::There(Why::AsSet).logged(limits), None);
+        assert_eq!(
+            Pick::There(Why::AsSet).unanswered(60),
+            "No answer in 1:00 to who makes the fixes: the Build agent there does"
+        );
+        assert_eq!(
+            Pick::Fresh(Why::AsSet).group_unanswered(2, 120),
+            "Fix group 2: no answer in 2:00, a fresh agent makes it"
+        );
     }
 
     #[test]

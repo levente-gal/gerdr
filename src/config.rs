@@ -89,26 +89,26 @@
 //! live_config_reload = false
 //!
 //! [fixes]
-//! # Tokens in the Build agent's context past which its fix page warns that
-//! # a fresh agent may fix better, and a fix round sent to it asks first.
-//! # By default 150000.
+//! # Tokens at which the Build agent's context is full for fixes, less
+//! # ask_within percent. With One agent, its fix page then warns that a
+//! # fresh agent may fix better, and gerdr asks before a round starts,
+//! # its fixes go, or the next fix group does. With Agent per group,
+//! # fixes sent again go to a fresh agent instead, unasked. By default
+//! # 150000.
 //! fresh_above = 200000
-//! # Tokens under which a fix round sent to a fresh agent asks first whether
-//! # the open Build agent should take it, as it knows the code. By default
-//! # 50000.
+//! # Tokens under which, with Agent per group, the Build agent there may
+//! # be better: gerdr asks before a round starts, and once you approve a
+//! # fix plan the agent that wrote it makes the fixes, unasked. By
+//! # default 50000.
 //! same_below = 30000
-//! # How near, in percent, the Build agent's context may come to
-//! # fresh_above before a fix round between fix groups asks for a fresh
-//! # agent: 10 asks from 135000 with fresh_above 150000. 0 to 90. By
-//! # default 10. Only with One agent for the fixes.
+//! # How near fresh_above, in percent, the Build agent counts as full: 10
+//! # is from 135000 on with fresh_above 150000. 0 to 90. By default 10.
 //! ask_within = 10
-//! # Tokens under which, with a fresh agent per fix group, a fix round
-//! # between groups asks whether the agent there makes the next one. By
-//! # default 80000.
+//! # Tokens under which, with Agent per group, gerdr asks between fix
+//! # groups whether the agent there makes the next one. By default 80000.
 //! keep_below = 60000
-//! # Seconds a fix round's ask of which agent makes its fixes waits for an
-//! # answer before it goes on as the fix switch says. 0 never asks. By
-//! # default 120.
+//! # Seconds such a question waits for an answer before gerdr goes on as
+//! # the fix switch says. 0 never asks. By default 120.
 //! ask_wait = 300
 //!
 //! [chat]
@@ -275,9 +275,11 @@ struct FixesConfig {
 /// from the `[fixes]` table (see `feature::fix_round::choice`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FixesSettings {
-    /// Tokens from which the open agent is better left for a fresh one.
+    /// Tokens from which, less `ask_within` percent, an agent is full for
+    /// fixes: better left for a fresh one.
     pub fresh_above: u64,
-    /// Tokens under which the open agent is better kept.
+    /// Tokens under which, with a fresh agent per fix group, the one there
+    /// may take a round (the user is asked) and makes the fixes it planned.
     pub same_below: u64,
     /// Percent under `fresh_above` from which the agent counts as full
     /// (`feature::fix_round::choice`).
@@ -1432,26 +1434,26 @@ const TEMPLATE: &str = "\
 # live_config_reload = false
 #
 # [fixes]
-# # Tokens in the Build agent's context past which its fix page warns that
-# # a fresh agent may fix better, and a fix round sent to it asks first.
-# # By default 150000.
+# # Tokens at which the Build agent's context is full for fixes, less
+# # ask_within percent. With One agent, its fix page then warns that a
+# # fresh agent may fix better, and gerdr asks before a round starts,
+# # its fixes go, or the next fix group does. With Agent per group,
+# # fixes sent again go to a fresh agent instead, unasked. By default
+# # 150000.
 # fresh_above = 200000
-# # Tokens under which a fix round sent to a fresh agent asks first whether
-# # the open Build agent should take it, as it knows the code. By default
-# # 50000.
+# # Tokens under which, with Agent per group, the Build agent there may
+# # be better: gerdr asks before a round starts, and once you approve a
+# # fix plan the agent that wrote it makes the fixes, unasked. By
+# # default 50000.
 # same_below = 30000
-# # How near, in percent, the Build agent's context may come to
-# # fresh_above before a fix round between fix groups asks for a fresh
-# # agent: 10 asks from 135000 with fresh_above 150000. 0 to 90. By
-# # default 10. Only with One agent for the fixes.
+# # How near fresh_above, in percent, the Build agent counts as full: 10
+# # is from 135000 on with fresh_above 150000. 0 to 90. By default 10.
 # ask_within = 10
-# # Tokens under which, with a fresh agent per fix group, a fix round
-# # between groups asks whether the agent there makes the next one. By
-# # default 80000.
+# # Tokens under which, with Agent per group, gerdr asks between fix
+# # groups whether the agent there makes the next one. By default 80000.
 # keep_below = 60000
-# # Seconds a fix round's ask of which agent makes its fixes waits for an
-# # answer before it goes on as the fix switch says. 0 never asks. By
-# # default 120.
+# # Seconds such a question waits for an answer before gerdr goes on as
+# # the fix switch says. 0 never asks. By default 120.
 # ask_wait = 300
 #
 # [chat]

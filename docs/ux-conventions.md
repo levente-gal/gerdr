@@ -479,6 +479,7 @@ is a hand over every control that takes a press and nowhere else
   no chat grows over the rounds), or the Build agent open writes its plan
   and makes every group ("One agent"); between groups gerdr asks only when
   the other may be better (under `[fixes] keep_below`, or One agent full),
+  fixes sent again leave a full agent for a fresh one with no ask per group,
   and an ask unanswered for `ask_wait` (2:00) goes on as the switch says,
   counting down; Esc holds it for the user;
   the fixes' agent card says "next fixes: this agent" or "next fixes: a fresh

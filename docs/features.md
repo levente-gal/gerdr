@@ -291,8 +291,8 @@ through one loop, a **fix round**:
    writes a fix plan, changing no code.
 2. You read the fix plan, edit it, or send it back. **Make fixes**
    (Ctrl+Enter) approves it.
-3. The same agent makes all the fixes, committing as it goes, and ticks
-   each one in `build.md` under "Fix round N".
+3. An agent makes the fixes, committing as it goes, and ticks each one in
+   `build.md` under "Fix round N".
 4. The code changed, so the feature goes back through Verify and the stages
    after it.
 
@@ -303,8 +303,12 @@ agent**) (Ctrl+Shift+B, changeable between groups). `[fixes]` in
 `config.toml` sets when gerdr asks, in tokens of the Build agent's context:
 per group, under `keep_below` (80000) it asks whether to keep the agent
 for the next group; with one agent, past `fresh_above` (150000, less
-`ask_within` percent) it asks whether to start a fresh one; under
-`same_below` (50000) sending a round to a fresh one asks first. An ask
+`ask_within` percent, 10) it asks whether to start a fresh one; under
+`same_below` (50000) sending a round to a fresh one asks first. Per group,
+the agent that wrote the plan makes its fixes only when under `same_below`,
+and fixes sent again (**Send again**, **Continue**) stay with the round's
+agent unless it is full; neither asks, and the activity log says why. An
+agent that is gone is replaced by a fresh one. An ask
 unanswered for `ask_wait` seconds (120; 0 never asks) goes on as the
 switch says, counting down on its dialog and the round's card, and the
 activity log says no one answered; Esc or Later holds it until you

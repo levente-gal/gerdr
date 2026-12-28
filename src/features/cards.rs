@@ -2341,17 +2341,12 @@ pub(super) fn fix_agent_note(feature: &Feature, state: &PanelState) -> Option<Pa
         .probe
         .and_then(|p| p.context_of(feature, Stage::Build));
     let choice = FixAgentChoice::of(feature, Moment::Start, context, state.fixes);
-    let (text, tone) = match choice.hint()? {
-        AgentHint::Full(c) => (
-            format!("{}: a fresh agent may fix better", c.said()),
-            CheckTone::Blocker,
-        ),
-        AgentHint::Small(c) => (
-            format!("{}: the open agent could take these fixes", c.said()),
-            CheckTone::Note,
-        ),
+    let hint = choice.hint()?;
+    let tone = match hint {
+        AgentHint::Full(_) => CheckTone::Blocker,
+        AgentHint::Small(_) => CheckTone::Note,
     };
-    Some(lines("", vec![line(text, tone)]))
+    Some(lines("", vec![line(hint.note(), tone)]))
 }
 
 /// Whether `stage`'s page has the choice of the agent its fixes go to, as

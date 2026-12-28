@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use crate::{
     feature::{
         self, Feature, Stage,
-        fix_round::{self, FixRound, GroupAsk},
+        fix_round::{self, FixRound, GroupAsk, choice::AgentHint},
     },
     features::stages::{agents::WatchKey, doc_review::DocFile},
 };
@@ -136,7 +136,6 @@ pub(crate) fn group_ask_words(
     ask: &GroupAsk,
     limits: crate::config::FixesSettings,
 ) -> (String, String) {
-    let short = crate::ai_work::context::short;
     let count = round.group_count();
     let title = format!(
         "\u{201c}{}\u{201d}: fix round {}, group {} of {count}",
@@ -156,19 +155,11 @@ pub(crate) fn group_ask_words(
         1 => "the last group".to_owned(),
         n => format!("{n} groups left"),
     };
-    let why = match ask.keep {
-        true => format!(
-            "{agent} is only at {}, under the {} set to keep it.",
-            short(ask.context.used),
-            short(limits.keep_below),
-        ),
-        false => format!(
-            "{agent} is at {}, within {}% of the {} limit.",
-            short(ask.context.used),
-            limits.ask_within,
-            short(limits.fresh_above),
-        ),
+    let hint = match ask.keep {
+        true => AgentHint::Small(ask.context),
+        false => AgentHint::Full(ask.context),
     };
+    let why = hint.group_why(&agent, limits);
     let body = format!("{why} Next: {}, {groups}.", round.group_said(ask.group));
     (title, body)
 }

@@ -83,6 +83,8 @@ _Avoid_: send back (a stage's file goes back to its agent), fix input.
 
 **Fix group**: the fixes of a fix round its agent is given at once, as the plan's `## Groups` section lists them (3 at a time in order without one). The next group goes only once these are ticked, as the fix switch says (per-group agents or one agent); the user is asked first only when the other may be better, and the ask has an ask fallback. Owned by `feature::fix_round`.
 **Per-group agents**: the fix switch's default (`Feature::fresh_fixes`, "Agent per group"): each fix round and each fix group of it gets a fresh Build agent. Its other side, "One agent", gives every group to the Build agent open. Between groups gerdr asks to keep a small agent (under `[fixes] keep_below`), or, with one agent, to start a fresh one for a full one (`ask_within` of `fresh_above`). ADR 0040.
+**Fix agent choice**: who takes a round's fixes each time they go to an agent (a round starts, its plan is approved, its fixes go again, the next group): the agent there, a fresh one, or the user is asked, and the words saying why. It goes by the fix switch, the agent there and its context, and `[fixes]`. Owned by `feature::fix_round::choice`. ADR 0040.
+_Avoid_: agent pick (the CLI and model picked for a stage).
 **Ask fallback**: what an ask of which agent makes the fixes does unanswered for `[fixes] ask_wait` seconds (120, 0 never asks): it goes on as the fix switch says then, counting down where it shows. Esc (Later on the web) holds it: it waits for the user. Group asks time out in the flow daemon (`GroupAsk::due`); round-start asks in the client showing them (`AskUser::fallback`). ADR 0040.
 _Avoid_: batch, chunk.
 
