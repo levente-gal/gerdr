@@ -890,6 +890,39 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "desktop")]
+    fn a_round_sent_again_leaves_a_full_agent_for_a_fresh_one() {
+        // Per group, no question, pressed or gone on by itself.
+        for pressed in [true, false] {
+            let mut t = over();
+            t.engine.feature_mut(P, S).unwrap().fresh_fixes = true;
+            t.agent_full();
+            if pressed {
+                let (go, fresh) = (Go::Again, None);
+                t.act(Act::FixesGo { go, fresh });
+            } else {
+                assert!(t.engine.continue_fixes(P, S, false), "{:?}", t.said());
+            }
+            assert!(!t.asks());
+            assert_eq!(t.f().runs[&Stage::Build].n, 5, "{:?}", t.said());
+            let past = "past the 150k set for fixes: a fresh agent makes them";
+            assert!(
+                (t.f().history.iter()).any(|e| e.what.contains(past)),
+                "{:?}",
+                t.f().history
+            );
+        }
+        // One agent: asked when pressed, kept when gerdr goes on by itself.
+        let mut t = over();
+        t.agent_full();
+        let (go, fresh) = (Go::Again, None);
+        t.act(Act::FixesGo { go, fresh });
+        assert!(t.asks() && t.f().fix_round.is_none());
+        assert!(t.engine.continue_fixes(P, S, false), "{:?}", t.said());
+        assert_eq!(t.f().runs[&Stage::Build].n, 4);
+    }
+
+    #[test]
     fn a_round_sent_again_counts_its_groups_from_the_start() {
         let mut t = over();
         send_again(&mut t, false);

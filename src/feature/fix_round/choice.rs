@@ -59,6 +59,8 @@ pub enum Why {
     GrownPlanner(Context),
     /// The planner's context couldn't be read.
     UnreadPlanner,
+    /// Per group, the round's own agent is full (`full`).
+    FullAgent(Context),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -138,12 +140,8 @@ impl FixAgentChoice {
         match (self.moment, self.fresh) {
             (Moment::Start, true) => small(self.limits.same_below),
             (Moment::NextGroup, true) => small(self.limits.keep_below),
-            // The planner rule picks one (`unasked`).
-            (Moment::Approved, true) => None,
-            (Moment::Again, true) => match self.there {
-                There::Own(_) => is_full(),
-                _ => None,
-            },
+            // The round's own agent is judged with no question (`unasked`).
+            (Moment::Approved | Moment::Again, true) => None,
             (_, false) => is_full(),
         }
     }
@@ -163,6 +161,9 @@ impl FixAgentChoice {
             // Its plan is on disk, and what it read to write it would crowd
             // the fixes.
             (There::Own(context), Moment::Approved) => planner(context),
+            (There::Own(Some(c)), Moment::Again) if full(&c, self.limits) => {
+                Pick::Fresh(Why::FullAgent(c))
+            }
             (There::Own(_), Moment::Again) => Pick::There(Why::AsSet),
         }
     }
@@ -235,6 +236,11 @@ impl Pick {
             Why::UnreadPlanner => {
                 "The planner's context isn't known: a fresh agent makes the fixes".to_owned()
             }
+            Why::FullAgent(c) => format!(
+                "The Build agent is at {}, {} for fixes: a fresh agent makes them",
+                c.said(),
+                full_said(&c, limits)
+            ),
             Why::AsSet | Why::NewRound | Why::Gone | Why::Picked => return None,
         })
     }
@@ -259,6 +265,7 @@ impl std::fmt::Display for Why {
             Self::SmallPlanner(_) => "its planner is small",
             Self::GrownPlanner(_) => "its planner read much",
             Self::UnreadPlanner => "its planner's context isn't known",
+            Self::FullAgent(_) => "the round's agent is full",
         })
     }
 }
@@ -297,7 +304,7 @@ mod tests {
             (Approved, false, false, ["there", "there", "there", "ask full", "there"]),
             (Approved, false, true, ["there", "there", "there", "ask full", "there"]),
             (Again, true, false, ["fresh", "fresh", "fresh", "fresh", "fresh"]),
-            (Again, true, true, ["there", "there", "there", "ask full", "there"]),
+            (Again, true, true, ["there", "there", "there", "fresh", "there"]),
             (Again, false, false, ["there", "there", "there", "ask full", "there"]),
             (Again, false, true, ["there", "there", "there", "ask full", "there"]),
             (NextGroup, true, false, ["ask small", "ask small", "fresh", "fresh", "fresh"]),
@@ -326,11 +333,10 @@ mod tests {
                     ask_wait: 0,
                     ..limits
                 };
-                let set = match (want, fresh, moment) {
-                    ("ask full", true, Again) => "there",
-                    ("ask full" | "ask small", true, _) => "fresh",
-                    ("ask full" | "ask small", false, _) => "there",
-                    (want, ..) => want,
+                let set = match (want, fresh) {
+                    ("ask small", true) => "fresh",
+                    ("ask full", false) => "there",
+                    (want, _) => want,
                 };
                 assert_eq!(says(choice(there, never).choose()), set, "{row}, never");
                 // The page's note stays.
