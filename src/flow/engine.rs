@@ -2452,6 +2452,41 @@ mod tests {
     }
 
     #[test]
+    fn a_file_is_not_ticked_viewed_past_code_review_or_once_closed() {
+        use crate::feature::Status;
+        use crate::features::stages::code_review::{FEATURE_CLOSED, REVIEW_DONE};
+        let root = root("ticks");
+        let (mut engine, _) = engine(&root);
+        let at = |stage: Stage| Stage::ALL.iter().position(|s| *s == stage).unwrap_or(0);
+        let act = Act::Viewed {
+            files: vec![("api/a.rs".into(), Some("b1".into()), false)],
+            one: true,
+        };
+        let review = at(Stage::CodeReview);
+        for (stage, status, why) in [
+            (review, Status::Done, FEATURE_CLOSED),
+            (at(Stage::ManualTest), Status::Open, REVIEW_DONE),
+        ] {
+            let f = Feature {
+                status,
+                ..crate::features::fixtures::feature("a", Vec::new(), stage)
+            };
+            let project = f.project.clone();
+            engine.view.features.all.insert(project.clone(), vec![f]);
+            engine.out.clear();
+            engine.act(&project, "a", act.clone());
+            let said = std::mem::take(&mut engine.out);
+            assert!(
+                (said.iter()).any(|e| matches!(e, Effect::Say { text, .. } if text == why)),
+                "{said:?}"
+            );
+            let f = engine.feature(&project, "a").expect("feature");
+            assert!(f.viewed.0.is_empty());
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn a_research_starts_and_is_answered_once() {
         use crate::feature::agents::ResearchRun;
         use crate::features::stages::research_change::ResearchChange;

@@ -2,6 +2,7 @@
 //! the flow daemon's (ADR 0034).
 
 use crate::feature::{Stage, viewed};
+use crate::features::stages::code_review::{REVIEW_DONE, code_locked};
 
 impl crate::flow::engine::Engine {
     /// Tick `files` of feature `slug` viewed in Code review, or untick them
@@ -18,8 +19,10 @@ impl crate::flow::engine::Engine {
             self.show_warning("That feature is gone".into());
             return None;
         };
-        if feature.is_done(Stage::CodeReview) {
-            self.show_warning("Code review is done: reopen it first".into());
+        // A fix round of a later stage takes comments, but no ticks.
+        let done = feature.is_done(Stage::CodeReview).then_some(REVIEW_DONE);
+        if let Some(why) = done.or_else(|| code_locked(feature)) {
+            self.show_warning(why.into());
             return None;
         }
         let set = match (one, files) {

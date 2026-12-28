@@ -333,6 +333,13 @@ impl Standing {
     }
 }
 
+/// Why `feature`'s code takes no comments or viewed ticks, if it doesn't:
+/// what its open diff says (`FeatureOf::locked`), asked by the flow daemon
+/// of the record as it is now.
+pub fn code_locked(feature: &Feature) -> Option<&'static str> {
+    FeatureOf::of(feature, &Default::default()).locked()
+}
+
 impl FeatureOf {
     /// Feature `feature`'s code review, its repositories named as `names`
     /// has them, none read yet.

@@ -12,11 +12,11 @@ use std::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::code_review::{Counts, FEATURE_CLOSED, FeatureOf, approve_refusal, next_step};
+use super::code_review::{Counts, FeatureOf, approve_refusal, code_locked, next_step};
 use super::doc_review::{DocCommentChange, changed_comments};
 use crate::{
     feature::review_import::{FindingState, Severity},
-    feature::{Feature, Status, viewed},
+    feature::{Feature, viewed},
     git::diff::{FileDiff, LineKind},
     git::repos::review::{self, Comment, Flag, Review},
 };
@@ -35,8 +35,8 @@ pub(crate) fn write_code_comment(
     path: &Path,
     change: DocCommentChange,
 ) -> Result<(), String> {
-    if feature.status != Status::Open {
-        return Err(FEATURE_CLOSED.into());
+    if let Some(why) = code_locked(feature) {
+        return Err(why.into());
     }
     if let DocCommentChange::Insert { comment } = &change
         && !feature.touched().any(|r| r.worktree == comment.root)
@@ -493,9 +493,9 @@ impl crate::flow::view::View {
 mod tests {
     use super::*;
     use crate::feature::Stage;
-    use crate::features::stages::code_review::COMMENTS;
+    use crate::features::stages::code_review::{COMMENTS, FEATURE_CLOSED, REVIEW_DONE};
     use crate::{
-        feature::Repo,
+        feature::{Repo, Status},
         git::runner::{self, Reach},
     };
 
@@ -505,6 +505,11 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("dir");
         dir
+    }
+
+    /// Where `stage` is among the stages.
+    fn stage(stage: Stage) -> usize {
+        Stage::ALL.iter().position(|s| *s == stage).expect("stage")
     }
 
     fn feature(worktree: &Path) -> Feature {
@@ -603,6 +608,31 @@ mod tests {
             write_code_comment(&closed, &path, DocCommentChange::Clear),
             Err(FEATURE_CLOSED.into())
         );
+        // Nor does one past Code review, till it is reopened; in a fix round
+        // it does again.
+        let mut done = Feature {
+            repos: f.repos.clone(),
+            ..crate::features::fixtures::feature("f", Vec::new(), stage(Stage::ManualTest))
+        };
+        for change in [
+            insert(on("Late", Vec::new())),
+            edit("Name it better"),
+            gone("Name it better"),
+            DocCommentChange::Clear,
+        ] {
+            assert_eq!(
+                write_code_comment(&done, &path, change),
+                Err(REVIEW_DONE.into())
+            );
+        }
+        done.fix_round = Some(crate::feature::fix_round::FixRound::new(
+            1,
+            "1 comment",
+            PathBuf::new(),
+            Stage::ManualTest,
+            0,
+        ));
+        write_code_comment(&done, &path, insert(on("In a round", Vec::new()))).expect("a round's");
         std::fs::remove_dir_all(&dir).expect("clean");
     }
 
@@ -638,10 +668,7 @@ mod tests {
         let api = dir.join("api");
         repo_with_changes(&api);
         // At Code review: the stages before it done.
-        let at = Stage::ALL
-            .iter()
-            .position(|s| *s == Stage::CodeReview)
-            .expect("stage");
+        let at = stage(Stage::CodeReview);
         let f = Feature {
             repos: feature(&api).repos,
             ..crate::features::fixtures::feature("f", Vec::new(), at)
