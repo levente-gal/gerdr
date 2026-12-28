@@ -97,26 +97,6 @@ pub enum Go {
 }
 
 /// A feature's key among the watches.
-/// Why a round's work starts a fresh Build agent rather than going to the
-/// one there, for the log.
-pub(crate) const NEW_ROUND: &str = "each fix round gets a fresh Build agent";
-/// The same, when the user picked a fresh one for the fixes of a plan.
-pub(crate) const PICKED_FRESH: &str = "the user picked a fresh agent for the fixes";
-
-/// Whether fixes go to `feature`'s Build agent as it is: one open while the
-/// user keeps the agent (`fresh_fixes` off), else only the one its open or
-/// last round started. A fresh one per round grows no chat over the rounds.
-pub(crate) fn own_agent(feature: &Feature) -> bool {
-    let build = feature.runs.get(&Stage::Build);
-    if !feature.fresh_fixes && build.is_some_and(|r| r.live()) {
-        return true;
-    }
-    let round = (feature.fix_round.as_ref()).or(feature.last_fix_round.as_ref());
-    round
-        .and_then(|r| r.trail.build_run)
-        .is_some_and(|n| Some(n) == build.map(|r| r.n))
-}
-
 /// Make `feature`'s Build agent its open round's own, a kept one too: the
 /// round's card and steps follow it from then on.
 pub(crate) fn claim_build(feature: &mut Feature) {
@@ -218,7 +198,6 @@ pub(crate) fn drop_fix_plan_words(feature: &Feature) -> (String, String, &'stati
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::feature::fix_round::FixPhase;
 
     #[test]
     fn the_last_plan_makes_way_for_the_next_round() {
@@ -235,56 +214,5 @@ mod tests {
         // With none there, nothing to do.
         archive_plan(&base, 4).unwrap();
         std::fs::remove_dir_all(&base).unwrap();
-    }
-
-    #[test]
-    fn a_round_goes_to_the_agent_started_for_it_only() {
-        use crate::features::fixtures::{feature, in_round, repo};
-        let mut f = in_round(
-            feature("a", vec![repo("api", true)], 3),
-            Stage::Verify,
-            FixPhase::Planning,
-        );
-        let run = |n| feature::agents::StageRun {
-            n,
-            ..Default::default()
-        };
-        // The Build agent there built it, or ran an earlier round: a fresh one.
-        f.runs.insert(Stage::Build, run(4));
-        assert!(!own_agent(&f));
-        f.fix_round.as_mut().unwrap().trail.build_run = Some(5);
-        assert!(!own_agent(&f));
-        // The one started for it: its plan sent back and its fixes go there.
-        f.runs.insert(Stage::Build, run(5));
-        assert!(own_agent(&f));
-        // Over, the round sent again still goes there.
-        f.last_fix_round = f.fix_round.take();
-        assert!(own_agent(&f));
-        f.last_fix_round = None;
-        assert!(!own_agent(&f));
-    }
-
-    #[test]
-    fn a_kept_agent_takes_the_fixes_while_open() {
-        use crate::features::fixtures::{feature, in_round, repo};
-        let mut f = in_round(
-            feature("a", vec![repo("api", true)], 3),
-            Stage::Verify,
-            FixPhase::Planning,
-        );
-        let open = feature::agents::StageRun {
-            n: 4,
-            pane: Some("p1".into()),
-            ..Default::default()
-        };
-        f.runs.insert(Stage::Build, open);
-        assert!(own_agent(&f));
-        // Fresh agents picked: the open one built it, so a fresh one.
-        f.fresh_fixes = true;
-        assert!(!own_agent(&f));
-        // Its tab gone: a fresh one too.
-        f.fresh_fixes = false;
-        f.runs.get_mut(&Stage::Build).unwrap().pane = None;
-        assert!(!own_agent(&f));
     }
 }

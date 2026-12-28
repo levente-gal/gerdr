@@ -1488,17 +1488,6 @@ impl Feature {
         true
     }
 
-    /// Whether its Build agent's tab is gone.
-    pub fn build_agent_gone(&self) -> bool {
-        !(self.runs.get(&Stage::Build)).is_some_and(|run| run.live())
-    }
-
-    /// Whether a fresh agent makes its round's next fix group, the ask of
-    /// who does left unanswered: as the fix switch says, or its agent gone.
-    pub fn next_group_fresh(&self) -> bool {
-        self.fresh_fixes || self.build_agent_gone()
-    }
-
     /// The fixes of its open round, or of its last one with none open, went
     /// to its Build agent at `now`, the code as last read (`heads`, by
     /// `Repo::key`) if known. Whether they could go.

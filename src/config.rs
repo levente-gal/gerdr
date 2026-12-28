@@ -272,7 +272,7 @@ struct FixesConfig {
 }
 
 /// Which agent the context of the Build agent suggests for fix rounds,
-/// from the `[fixes]` table (see `feature::fix_round::agent_hint`).
+/// from the `[fixes]` table (see `feature::fix_round::choice`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FixesSettings {
     /// Tokens from which the open agent is better left for a fresh one.
@@ -280,7 +280,7 @@ pub struct FixesSettings {
     /// Tokens under which the open agent is better kept.
     pub same_below: u64,
     /// Percent under `fresh_above` from which the agent counts as full
-    /// (`feature::fix_round::full`).
+    /// (`feature::fix_round::choice`).
     pub ask_within: u64,
     /// Tokens under which, with a fresh agent per fix group, the agent
     /// there may be kept for the next group: the user is asked.

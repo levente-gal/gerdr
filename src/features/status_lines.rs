@@ -86,7 +86,7 @@ pub(super) struct PanelState<'a> {
     pub(super) fix_model: Option<String>,
     pub(super) fix_effort: Option<String>,
     /// The `[fixes]` settings: when the agent the fixes go to is worth a
-    /// note (`fix_round::agent_hint`).
+    /// note (`fix_round::choice`).
     pub(super) fixes: crate::config::FixesSettings,
     /// What the button placing the next agent says, with machines to place it
     /// on (see `machine_work::place_label`).

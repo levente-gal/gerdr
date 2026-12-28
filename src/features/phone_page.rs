@@ -1205,7 +1205,7 @@ impl crate::flow::view::View {
                 PhoneButton::new(KEEP_AGENT, PanelOutcome::FixGroup { fresh: false }, false),
             ],
             wait: ask.due(self.fixes).map(|due| {
-                let what = crate::feature::fix_round::fallback_said(feature.next_group_fresh());
+                let what = crate::feature::fix_round::choice::group_unanswered(feature).said();
                 (due, what.to_owned())
             }),
             hold: (!ask.held).then(|| PhoneButton::new("Later", PanelOutcome::HoldFixGroup, false)),

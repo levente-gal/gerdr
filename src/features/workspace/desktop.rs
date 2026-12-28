@@ -30,7 +30,7 @@ impl Gerdr {
     /// and goes once its ask did. Esc leaves it on the round's card, held.
     pub(crate) fn fix_group_ask_here(&mut self) {
         use crate::{
-            feature::fix_round::fallback_said,
+            feature::fix_round::choice::group_unanswered,
             features::stages::fix::Go,
             ui::confirm::{Countdown, Then},
         };
@@ -61,7 +61,7 @@ impl Gerdr {
         let (keep, fresh) = (then(false), then(true));
         let countdown = ask.due(self.view.fixes).map(|due| Countdown {
             due,
-            what: super::capitalized(fallback_said(f.next_group_fresh())),
+            what: super::capitalized(group_unanswered(f).said()),
             press: None,
             late: None,
         });
@@ -87,7 +87,8 @@ impl Gerdr {
     /// and its countdown says what the fix switch now does unanswered.
     fn fix_group_ask_follows(&mut self) {
         use crate::{
-            feature::fix_round::fallback_said, features::stages::fix::Go, ui::confirm::Then,
+            feature::fix_round::choice::group_unanswered, features::stages::fix::Go,
+            ui::confirm::Then,
         };
         let Some((_, project, slug, at)) = self.desktop.fix_group_shown.clone() else {
             return;
@@ -102,7 +103,7 @@ impl Gerdr {
         let ask = f
             .and_then(|f| f.fix_round.as_ref()?.asking())
             .filter(|a| a.at == at);
-        let fresh = f.is_some_and(|f| f.next_group_fresh());
+        let who = f.map(|f| group_unanswered(f).said());
         match ask {
             None => {
                 self.ui.overlays.confirm = None;
@@ -118,8 +119,8 @@ impl Gerdr {
             Some(_) => {
                 let countdown =
                     (self.ui.overlays.confirm.as_mut()).and_then(|d| d.countdown.as_mut());
-                if let Some(c) = countdown {
-                    c.what = super::capitalized(fallback_said(fresh));
+                if let (Some(c), Some(who)) = (countdown, who) {
+                    c.what = super::capitalized(who);
                 }
             }
         }

@@ -1560,7 +1560,10 @@ fn fix_card(
         groups: round.group_lines(
             (round.asking())
                 .filter(|_| is_open)
-                .map(|a| a.countdown(feature.next_group_fresh(), state.fixes, now))
+                .map(|a| {
+                    let who = feature::fix_round::choice::group_unanswered(feature);
+                    a.countdown(who.said(), state.fixes, now)
+                })
                 .as_deref(),
         ),
         open: true,
@@ -2333,11 +2336,12 @@ fn with_context(status: String, feature: &Feature, stage: Stage, state: &PanelSt
 /// warning for a kept one past `[fixes] fresh_above`, a note for a fresh
 /// pick while the open one is under `same_below`.
 pub(super) fn fix_agent_note(feature: &Feature, state: &PanelState) -> Option<PageSection> {
-    use feature::fix_round::{AgentHint, agent_hint};
+    use feature::fix_round::choice::{AgentHint, FixAgentChoice, Moment};
     let context = state
         .probe
         .and_then(|p| p.context_of(feature, Stage::Build));
-    let (text, tone) = match agent_hint(feature.fresh_fixes, context, state.fixes)? {
+    let choice = FixAgentChoice::of(feature, Moment::Start, context, state.fixes);
+    let (text, tone) = match choice.hint()? {
         AgentHint::Full(c) => (
             format!("{}: a fresh agent may fix better", c.said()),
             CheckTone::Blocker,

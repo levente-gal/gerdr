@@ -35,6 +35,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
+pub mod choice;
 mod state;
 
 pub use state::FixesSent;
@@ -267,25 +268,14 @@ impl GroupAsk {
         (!self.held && limits.ask_wait > 0).then(|| self.at.saturating_add(limits.ask_wait))
     }
 
-    /// What its countdown says at unix seconds `now`, `fresh` the fix
-    /// switch: "a fresh agent in 1:42", or "waits for you" when held.
-    pub fn countdown(&self, fresh: bool, limits: FixesSettings, now: u64) -> String {
+    /// What its countdown says at unix seconds `now`, `who` makes the group
+    /// then (`choice::Pick::said`): "a fresh agent in 1:42", or "waits for
+    /// you" when held.
+    pub fn countdown(&self, who: &str, limits: FixesSettings, now: u64) -> String {
         match self.due(limits) {
             None => "waits for you".to_owned(),
-            Some(due) => format!(
-                "{} in {}",
-                fallback_said(fresh),
-                clock(due.saturating_sub(now))
-            ),
+            Some(due) => format!("{who} in {}", clock(due.saturating_sub(now))),
         }
-    }
-}
-
-/// Who makes the next fixes unanswered, as the fix switch says (`fresh`).
-pub fn fallback_said(fresh: bool) -> &'static str {
-    match fresh {
-        true => "a fresh agent",
-        false => "this agent",
     }
 }
 
@@ -1382,96 +1372,10 @@ pub fn plan_next(look: Look, written: bool) -> Plan {
     }
 }
 
-/// What the context of the open Build agent says of the agent picked for
-/// the next fix round, by the `[fixes]` settings.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum AgentHint {
-    /// It is kept and its context is past `fresh_above`: a fresh agent may
-    /// fix better.
-    Full(Context),
-    /// A fresh one is picked and the open one's context is under
-    /// `same_below`: it could take the fixes, knowing the code.
-    Small(Context),
-}
-
-/// Whether an agent at `context` is full for fixes: within `ask_within`
-/// percent of `fresh_above` (135k of 150k with 10).
-pub fn full(context: &Context, limits: FixesSettings) -> bool {
-    let within = limits.ask_within.min(100);
-    context.used >= limits.fresh_above.saturating_mul(100 - within) / 100
-}
-
-/// How `context`, full (`full`), stands to `[fixes] fresh_above`: "past
-/// the 150k set", or "within 10% of the 150k set" short of it.
-pub fn full_said(context: &Context, limits: FixesSettings) -> String {
-    let set = crate::ai_work::context::short(limits.fresh_above);
-    match context.used >= limits.fresh_above {
-        true => format!("past the {set} set"),
-        false => format!("within {}% of the {set} set", limits.ask_within.min(100)),
-    }
-}
-
-/// The hint for the next round's pick: `fresh` the feature's `fresh_fixes`,
-/// `context` the open Build agent's, none when there is none or it couldn't
-/// be read.
-pub fn agent_hint(
-    fresh: bool,
-    context: Option<&Context>,
-    limits: FixesSettings,
-) -> Option<AgentHint> {
-    let context = *context?;
-    match fresh {
-        false if full(&context, limits) => Some(AgentHint::Full(context)),
-        true if context.used < limits.same_below => Some(AgentHint::Small(context)),
-        _ => None,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::panes::herdr::AgentStatus;
-
-    #[test]
-    fn the_hint_follows_the_context_of_the_agent_open() {
-        let limits = FixesSettings::default();
-        let at = |used| Context {
-            used,
-            window: Some(200_000),
-        };
-        // Kept: full from 135k on, within 10% of 150k.
-        assert_eq!(agent_hint(false, Some(&at(134_999)), limits), None);
-        assert_eq!(
-            agent_hint(false, Some(&at(135_000)), limits),
-            Some(AgentHint::Full(at(135_000)))
-        );
-        // A fresh one picked: the open one is small under 50k.
-        assert_eq!(
-            agent_hint(true, Some(&at(49_999)), limits),
-            Some(AgentHint::Small(at(49_999)))
-        );
-        assert_eq!(agent_hint(true, Some(&at(50_000)), limits), None);
-        assert_eq!(full_said(&at(145_000), limits), "within 10% of the 150k set");
-        assert_eq!(full_said(&at(150_000), limits), "past the 150k set");
-        // No agent open, or none read: nothing to say.
-        assert_eq!(agent_hint(false, None, limits), None);
-        assert_eq!(agent_hint(true, None, limits), None);
-        // The settings' figures are the ones taken.
-        let set = FixesSettings {
-            fresh_above: 10,
-            same_below: 5,
-            ask_within: 0,
-            ..FixesSettings::default()
-        };
-        assert_eq!(
-            agent_hint(false, Some(&at(10)), set),
-            Some(AgentHint::Full(at(10)))
-        );
-        assert_eq!(
-            agent_hint(true, Some(&at(4)), set),
-            Some(AgentHint::Small(at(4)))
-        );
-    }
 
     #[test]
     fn a_round_names_the_criteria_its_fixes_changed() {
@@ -1512,8 +1416,14 @@ mod tests {
         };
         let limits = FixesSettings::default();
         assert_eq!(ask.due(limits), Some(220));
-        assert_eq!(ask.countdown(true, limits, 118), "a fresh agent in 1:42");
-        assert_eq!(ask.countdown(false, limits, 300), "this agent in 0:00");
+        assert_eq!(
+            ask.countdown("a fresh agent", limits, 118),
+            "a fresh agent in 1:42"
+        );
+        assert_eq!(
+            ask.countdown("this agent", limits, 300),
+            "this agent in 0:00"
+        );
         let never = FixesSettings {
             ask_wait: 0,
             ..limits
@@ -1521,28 +1431,7 @@ mod tests {
         assert_eq!(ask.due(never), None);
         ask.held = true;
         assert_eq!(ask.due(limits), None);
-        assert_eq!(ask.countdown(true, limits, 118), "waits for you");
-    }
-
-    #[test]
-    fn an_agent_is_full_within_ask_within_of_fresh_above() {
-        let at = |used| Context {
-            used,
-            window: Some(256_000),
-        };
-        let limits = FixesSettings::default();
-        assert!(!full(&at(134_999), limits));
-        assert!(full(&at(135_000), limits));
-        let none = FixesSettings {
-            ask_within: 0,
-            ..limits
-        };
-        assert!(!full(&at(149_999), none) && full(&at(150_000), none));
-        // The hint at a round's start goes by the same rule.
-        assert_eq!(
-            agent_hint(false, Some(&at(135_000)), limits),
-            Some(AgentHint::Full(at(135_000)))
-        );
+        assert_eq!(ask.countdown("a fresh agent", limits, 118), "waits for you");
     }
 
     #[test]
