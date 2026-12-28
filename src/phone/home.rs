@@ -299,19 +299,13 @@ fn finish(id: &str) -> Reply {
         Err(why) => return refused(format!("Couldn't read the project: {why}")),
     };
     let mut fresh = manage::made(id.to_owned(), &project.name, &home, file.as_ref());
-    let mut workspaces = project.workspaces.clone();
+    let mut project = project;
     for ws in fresh.workspaces.drain(..) {
         let real = |dir: &PathBuf| crate::sys::fs::canonical(dir).unwrap_or_else(|_| dir.clone());
-        if !workspaces.iter().any(|w| real(&w.dir) == ws.dir) {
-            let n = (1..).find(|n| !workspaces.iter().any(|w| w.id == format!("g{n}")));
-            workspaces.push(manage::unopened(
-                format!("g{}", n.unwrap_or_default()),
-                &ws.dir,
-            ));
+        if !project.workspaces.iter().any(|w| real(&w.dir) == ws.dir) {
+            project.add_unopened(&ws.dir, ws.kind);
         }
     }
-    let mut project = project;
-    project.workspaces = workspaces;
     let save = Save {
         project: Box::new(project),
         changed: vec!["workspaces".into()],

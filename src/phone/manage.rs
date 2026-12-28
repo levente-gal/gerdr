@@ -12,7 +12,7 @@ use crate::{
     home_dir,
     panes::herdr,
     projects::{
-        self, Kind, Project, Store, VenvSetting, WorkspaceRecord,
+        self, Kind, Project, Store, WorkspaceRecord,
         keeper::{Kept, Save},
         lock, menu, press,
         run_commands::Ask,
@@ -207,25 +207,6 @@ pub(super) fn folders(typed: &str) -> Reply {
     }))
 }
 
-/// The record of the workspace on `dir`, for a window to open.
-pub(super) fn unopened(id: String, dir: &Path) -> WorkspaceRecord {
-    WorkspaceRecord {
-        id,
-        herdr_id: None,
-        label: folder_name(dir),
-        kind: Kind::Project,
-        dir: dir.to_owned(),
-        venv: VenvSetting::Auto,
-        tabs: Vec::new(),
-        panes: Vec::new(),
-        folded: None,
-        side: None,
-        restart_choices: Vec::new(),
-        unopened: true,
-        checks_open: false,
-    }
-}
-
 /// The project called `name` made of folder `dir`, of id `id`.
 pub(super) fn made(id: String, name: &str, dir: &Path, shared: Option<&shared::Shared>) -> Project {
     let mut project = Project::new(id, name.to_owned());
@@ -243,7 +224,7 @@ pub(super) fn made(id: String, name: &str, dir: &Path, shared: Option<&shared::S
         }
     }
     project.workspaces = (dirs.iter().enumerate())
-        .map(|(i, dir)| unopened(format!("g{}", i + 1), dir))
+        .map(|(i, dir)| WorkspaceRecord::unopened(format!("g{}", i + 1), dir, Kind::Project))
         .collect();
     project
 }

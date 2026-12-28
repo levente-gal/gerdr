@@ -363,11 +363,7 @@ fn add_workspaces(id: &str, home: &Path, folders: &[PathBuf]) -> Result<(), Stri
         let mut added = false;
         for dir in dirs {
             if dir.is_dir() && !project.workspaces.iter().any(|w| w.dir == dir) {
-                let n = (1..).find(|n| !project.workspaces.iter().any(|w| w.id == format!("g{n}")));
-                let n = n.unwrap_or_default();
-                project
-                    .workspaces
-                    .push(manage::unopened(format!("g{n}"), &dir));
+                project.add_unopened(&dir, Kind::Project);
                 added = true;
             }
         }

@@ -106,7 +106,7 @@ impl Gerdr {
 
     /// The home clone's project shown: open its Clone tab, then once the
     /// clone is done, close the workspace it ran in and start the project
-    /// from the clone (see `open_pending_shared`).
+    /// from the clone (see `open_shared_home`).
     pub(crate) fn watch_home_clone(&mut self) {
         let Some(c) = &self.life.home_clone else {
             return;
@@ -147,9 +147,8 @@ impl Gerdr {
         match shared::read(&c.folder) {
             Ok(Some(file)) => {
                 self.name_from_file(&c.project, &c.folder, &file.name);
-                self.life.clone_all = Some(c.folder.clone());
-                self.take_shared(&c.project, c.folder, &file);
-                self.open_pending_shared(&c.project);
+                self.take_shared(&c.project, &file);
+                self.open_shared_home(&c.project, &c.folder, true);
             }
             Ok(None) => self.open_project(c.folder),
             Err(err) => {

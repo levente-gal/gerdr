@@ -10,7 +10,7 @@ use xkeysym::Keysym;
 use super::form::{self, Kind, Outcome, Page};
 use super::{Ask, Standing};
 use crate::{
-    Gerdr, agents::AgentKey, chrome, ui::menu::MenuAction, ui::scroll::Motion,
+    Gerdr, WorkspaceKind, agents::AgentKey, chrome, ui::menu::MenuAction, ui::scroll::Motion,
     ui::text_field::TextField, ui::toast::Level, ui::tooltip::Tooltip,
 };
 
@@ -291,11 +291,11 @@ impl Gerdr {
     /// showing it: the flow has its settings already (see `take_shared`).
     fn open_set_up_project(&mut self, project: String, home: PathBuf) {
         self.forget_sides_home();
-        self.life.open_shared = Some((project.clone(), home));
         if self.project.as_deref() == Some(project.as_str()) {
-            self.open_pending_shared(&project);
+            self.open_shared_home(&project, &home, false);
             return self.home_draft_now(&project);
         }
+        self.keep_unopened(&project, &home, WorkspaceKind::Project);
         self.ask_switch(crate::projects::quit::Switch {
             id: project,
             then: crate::projects::quit::Then::Enter {

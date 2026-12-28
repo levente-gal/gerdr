@@ -59,10 +59,9 @@ fn grid_splits(lens: &[usize], top: bool) -> Vec<(usize, usize, Dir, f64)> {
 }
 
 impl Gerdr {
-    /// Project `id`, just made on `home`, takes what `shared` says of the
-    /// whole project: its start and stop commands, tickets and workflow
-    /// keys. Its workspaces open once it is shown (`open_pending_shared`).
-    pub(crate) fn take_shared(&mut self, id: &str, home: PathBuf, shared: &Shared) {
+    /// Project `id`, just made, takes what `shared` says of the whole
+    /// project: its start and stop commands, tickets and workflow keys.
+    pub(crate) fn take_shared(&mut self, id: &str, shared: &Shared) {
         let Some(mut project) = self.projects.project(id).cloned() else {
             return tracing::warn!("no project {id} to start from its shared file");
         };
@@ -71,15 +70,24 @@ impl Gerdr {
             tracing::warn!("{why}");
             self.show_error(why);
         }
-        self.life.open_shared = Some((id.to_owned(), home));
     }
 
-    /// Open the shared file's workspaces in project `id`, just shown, if it
-    /// was made from one.
-    pub(crate) fn open_pending_shared(&mut self, id: &str) {
-        let Some((_, home)) = self.life.open_shared.take_if(|(of, _)| of == id) else {
-            return;
-        };
+    /// Keep project `id`'s home `home`, with its shared file, for the first
+    /// window that shows it: what the file lists opens then
+    /// (`restore_saved`), or `home` as a workspace of `kind`.
+    pub(crate) fn keep_unopened(&mut self, id: &str, home: &Path, kind: WorkspaceKind) {
+        let home = crate::sys::fs::canonical(home).unwrap_or(home.to_owned());
+        if let Some(project) = self.projects.project_mut(id) {
+            project.add_unopened(&home, kind.to_record());
+            self.projects.save();
+        }
+    }
+
+    /// Open the workspaces the shared file in `home` lists in project `id`,
+    /// shown; with `clone`, the repositories missing are cloned too, once
+    /// the question listing what that runs is said yes to.
+    pub(crate) fn open_shared_home(&mut self, id: &str, home: &Path, clone: bool) {
+        let home = crate::sys::fs::canonical(home).unwrap_or(home.to_owned());
         // Read again: it is the one the project starts from now.
         let shared = match shared::read(&home) {
             Ok(Some(shared)) => shared,
@@ -101,9 +109,7 @@ impl Gerdr {
         if let Some(first) = (self.workspaces.iter()).position(|ws| ws.dir.starts_with(&home)) {
             self.switch_workspace(first);
         }
-        // Added from its repository: the rest is cloned as well, once the
-        // question listing what that runs is said yes to.
-        if self.life.clone_all.take_if(|h| *h == home).is_some() {
+        if clone {
             return self.clone_missing_in(id, Some(home), None);
         }
         if missing.is_empty() {

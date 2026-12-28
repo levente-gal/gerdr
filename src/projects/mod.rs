@@ -634,8 +634,8 @@ pub struct WorkspaceRecord {
     /// `restart::checks`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub restart_choices: Vec<RestartChoice>,
-    /// Added from a browser: no window opened it yet. The first to show its
-    /// project does.
+    /// No window opened it yet: added from a browser, or a new project's
+    /// home. The first window to show its project does.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unopened: bool,
     /// Whether its Checks group was unfolded in the sidebar: it starts
@@ -1665,8 +1665,16 @@ impl Project {
         self.shared_base = Some(Box::new(shared));
     }
 
-    /// Give the workspace records saved before they had ids of their own
-    /// one: their herdr workspace's id, else a new one.
+    /// Keep a workspace of `kind` on `dir` for the first window that shows
+    /// the project to open, unless one is kept so already.
+    pub fn add_unopened(&mut self, dir: &Path, kind: Kind) {
+        if !self.workspaces.iter().any(|w| w.unopened && w.dir == dir) {
+            let id = self.new_workspace_id();
+            self.workspaces
+                .push(WorkspaceRecord::unopened(id, dir, kind));
+        }
+    }
+
     /// Saved commands, freed of what a launcher added to them: they would
     /// fail when run again (see `feature::agents::without_launcher`).
     fn clean_saved_commands(&mut self) {
@@ -1686,6 +1694,8 @@ impl Project {
         }
     }
 
+    /// Give the workspace records saved before they had ids of their own
+    /// one: their herdr workspace's id, else a new one.
     fn fill_workspace_ids(&mut self) {
         for record in &mut self.workspaces {
             if record.id.is_empty() {
@@ -1714,6 +1724,26 @@ impl Project {
 }
 
 impl WorkspaceRecord {
+    /// The record of the workspace of `kind` on `dir`, for a window to
+    /// open.
+    pub fn unopened(id: String, dir: &Path, kind: Kind) -> Self {
+        Self {
+            id,
+            herdr_id: None,
+            label: crate::sys::paths::folder_name(dir),
+            kind,
+            dir: dir.to_owned(),
+            venv: VenvSetting::Auto,
+            tabs: Vec::new(),
+            panes: Vec::new(),
+            folded: None,
+            side: None,
+            restart_choices: Vec::new(),
+            unopened: true,
+            checks_open: false,
+        }
+    }
+
     /// Whether it mirrors herdr workspace `herdr_id`.
     pub fn mirrors(&self, herdr_id: &str) -> bool {
         self.herdr_id.as_deref() == Some(herdr_id)
@@ -4081,6 +4111,23 @@ MISE_VERSION=x\0MISE_PYTHON_VERSION=3.12=rc\0HOME=/home/me\0garbage\0";
         assert_eq!(greeting(23), "Burning the midnight oil");
         assert_eq!(greeting(0), "Burning the midnight oil");
         assert!(local_hour() < 24);
+    }
+
+    #[test]
+    fn a_home_no_window_opened_yet_is_kept_once_and_runs_its_commands() {
+        let tmp = fixtures::TempDir::new();
+        let mut p = Project::new("shop".into(), "Shop".into());
+        p.add_unopened(&tmp.0, Kind::Terminal);
+        p.add_unopened(&tmp.0, Kind::Terminal);
+        assert_eq!(p.workspaces.len(), 1);
+        // Saved and read again: another gerdr opens it.
+        let p: Project = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
+        assert!(p.workspaces[0].unopened);
+        assert_eq!(
+            (p.workspaces[0].id.as_str(), p.workspaces[0].kind),
+            ("g1", Kind::Terminal)
+        );
+        assert_eq!(home::dir(&p), tmp.0);
     }
 
     #[test]

@@ -3396,7 +3396,7 @@ impl Gerdr {
                 if record.herdr_id.is_none() && !record.keeps_place() {
                     self.forget_workspace(&record.id);
                     if record.unopened {
-                        unopened.push(record.dir);
+                        unopened.push((record.dir, WorkspaceKind::from_record(record.kind)));
                     }
                 }
                 continue;
@@ -3415,22 +3415,24 @@ impl Gerdr {
         }
         self.prune();
         self.arrange();
-        // Added from a browser: opened now, as if added here.
+        // Kept for the first window to open: what its shared file lists.
         let home = unopened
             .iter()
-            .find(|dir| dir.join(projects::shared::FILE).is_file())
+            .find(|(dir, _)| dir.join(projects::shared::FILE).is_file())
             .cloned();
         match (home, self.project.clone()) {
-            (Some(home), Some(id)) => {
+            (Some((home, kind)), Some(id)) => {
                 let before = self.workspaces.len();
-                self.life.open_shared = Some((id.clone(), home.clone()));
-                self.open_pending_shared(&id);
-                // Its file opens none: its folder isn't lost.
-                if self.workspaces.len() == before {
-                    self.open_project(home);
+                self.open_shared_home(&id, &home, false);
+                // Its file opens none, and none is open in it: its folder
+                // isn't lost.
+                if self.workspaces.len() == before
+                    && !self.workspaces.iter().any(|ws| ws.dir.starts_with(&home))
+                {
+                    self.open_as(Some(home), kind);
                 }
             }
-            _ => unopened.into_iter().for_each(|dir| self.open_project(dir)),
+            _ => (unopened.into_iter()).for_each(|(dir, kind)| self.open_as(Some(dir), kind)),
         }
     }
 
@@ -5870,7 +5872,6 @@ impl Gerdr {
             // workspaces are open, as they hold the commands' panes.
             self.runs_start_soon(id);
         }
-        self.open_pending_shared(id);
         self.home_draft_now(id);
         for folder in folders {
             self.open_project(folder);
@@ -6230,17 +6231,27 @@ impl Gerdr {
     }
 
     /// A new project called `name`, as `add_project`. On `folder` with a
-    /// shared file it starts as the file says (`take_shared`), and the
-    /// file's workspaces open in place of the folder, if it names any.
+    /// shared file it starts as the file says (`take_shared`), and once it
+    /// is shown the file's workspaces open, or the folder as one of `kind`
+    /// if it names none.
     /// Its id, and the folder still to open in it, if any.
-    fn add_project_on(&mut self, name: &str, folder: Option<PathBuf>) -> (String, Option<PathBuf>) {
+    fn add_project_on(
+        &mut self,
+        name: &str,
+        folder: Option<PathBuf>,
+        kind: WorkspaceKind,
+    ) -> (String, Option<PathBuf>) {
         let id = self.add_project(name);
         let folder = match folder.as_deref().map(projects::shared::read) {
             Some(Ok(Some(shared))) => {
-                let home = folder.clone().unwrap_or_default();
-                self.take_shared(&id, home, &shared);
-                // A file naming no workspaces: the folder is the one.
-                folder.filter(|_| shared.workspaces.is_empty())
+                self.take_shared(&id, &shared);
+                // Cursor opens besides: it isn't on the folder.
+                let kind = match kind {
+                    WorkspaceKind::Cursor => WorkspaceKind::Project,
+                    kind => kind,
+                };
+                self.keep_unopened(&id, &folder.unwrap_or_default(), kind);
+                None
             }
             Some(Err(err)) => {
                 tracing::warn!("{err}");
@@ -6277,7 +6288,7 @@ impl Gerdr {
             ));
             return self.switch_project(&id);
         }
-        let (id, folder) = self.add_project_on(name, folder);
+        let (id, folder) = self.add_project_on(name, folder, kind);
         self.ask_switch(projects::quit::Switch {
             id,
             then: projects::quit::Then::Open { folder, kind },
@@ -6694,12 +6705,9 @@ impl Gerdr {
     /// it as the file says (see `add_project_on`).
     fn start_new_project(&mut self, name: &str, mut folders: Vec<PathBuf>) {
         let first = (!folders.is_empty()).then(|| folders.remove(0));
-        let shared = first.is_some();
-        let (id, first) = self.add_project_on(name, first);
-        let shared = shared && first.is_none();
+        let (id, first) = self.add_project_on(name, first, WorkspaceKind::Project);
         folders.splice(0..0, first);
-        // Its shared workspaces open once shown: no folder to ask for.
-        self.enter_project(&id, folders.is_empty() && !shared, folders);
+        self.enter_project(&id, folders.is_empty(), folders);
     }
 
     /// Run project `id`'s `hook` commands off the event loop, if it has
@@ -6734,10 +6742,7 @@ impl Gerdr {
             ));
             return false;
         }
-        // One just made from a shared file has no workspace yet: its home.
-        let dir = (self.life.open_shared.as_ref())
-            .filter(|(of, _)| of == id)
-            .map_or_else(|| projects::home::dir(project), |(_, home)| home.clone());
+        let dir = projects::home::dir(project);
         if self.life.hook_status.is_none() {
             let (tx, rx) = channel::channel::<projects::hooks::Done>();
             let inserted = self.loop_handle.insert_source(rx, |event, _, state| {
@@ -7541,11 +7546,9 @@ fn new_gerdr(
             starting: HashSet::new(),
             pending_enter: None,
             home_draft: None,
-            open_shared: None,
             shared: Default::default(),
             shared_clones: None,
             home_clone: None,
-            clone_all: None,
             stopping: HashSet::new(),
             forget_after_stop: HashSet::new(),
             id_after_stop: HashMap::new(),
