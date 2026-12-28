@@ -110,6 +110,8 @@ pub struct WorktreeDiff {
     /// A feature's file's: the user's comments on it as the flow daemon
     /// last had them, what a change here is sent against.
     pub saved: Vec<crate::git::repos::review::Comment>,
+    /// Those the flow daemon refused, still in the review.
+    pub refused: Vec<crate::git::repos::review::Comment>,
 }
 
 /// What a diff shows: each kind says once what its keys and clicks may do
@@ -1244,6 +1246,7 @@ impl WorktreeDiff {
             .comments;
         self.saved.clone_from(&saved);
         self.diff.review_dirty = !kept.is_empty();
+        self.refused.clone_from(&kept);
         let review = &mut self.diff.review;
         let own = review.comments.iter().filter(|c| c.flag.is_none());
         if own.eq(saved.iter().chain(&kept)) {
@@ -1259,6 +1262,20 @@ impl WorktreeDiff {
         let feature = self.kind.feature();
         let sections = sections(&self.root, &self.label, branch, &self.since, feature);
         self.diff.rebuild(&sections);
+    }
+
+    /// Whether all it has to send was refused, and would be again: its code
+    /// takes no comments now, as was said.
+    pub(crate) fn refused_still(&self) -> bool {
+        let own = self
+            .diff
+            .review
+            .comments
+            .iter()
+            .filter(|c| c.flag.is_none());
+        !self.refused.is_empty()
+            && self.feature().is_some_and(|fe| fe.locked().is_some())
+            && own.eq(self.saved.iter().chain(&self.refused))
     }
 
     /// The file under review as the diff has it, if read.

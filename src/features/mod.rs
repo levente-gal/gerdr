@@ -1287,7 +1287,9 @@ pub enum PanelOutcome {
     ApproveCode,
     /// Send Code review's comments to the Build agent: to plan their fixes,
     /// or (`unplanned`) to make them at once.
-    CodeFixes { unplanned: bool },
+    CodeFixes {
+        unplanned: bool,
+    },
     /// Give the keyboard to Manual test's criteria.
     ManualTest,
     /// What a Manual test page's criteria ask.

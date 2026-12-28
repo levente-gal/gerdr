@@ -1348,8 +1348,20 @@ fn diff_button(
     project: &str,
     slug: &str,
     id: &str,
-) -> Result<(crate::features::PanelOutcome, Option<&'static str>, Option<String>), String> {
-    let of = crate::flow::ask::DiffOf { project: project.to_owned(), slug: slug.to_owned(), repo: None, file: None };
+) -> Result<
+    (
+        crate::features::PanelOutcome,
+        Option<&'static str>,
+        Option<String>,
+    ),
+    String,
+> {
+    let of = crate::flow::ask::DiffOf {
+        project: project.to_owned(),
+        slug: slug.to_owned(),
+        repo: None,
+        file: None,
+    };
     let diff = flow_link::ask(of).map_err(String::from)?;
     let comments = diff.counts.comments;
     let button = (diff.buttons.iter())
@@ -1357,7 +1369,9 @@ fn diff_button(
         .find(|b| b.id() == id);
     match button {
         Some(b) => Ok((b.outcome().clone(), b.asks, diff.refusal)),
-        None => Err((diff.locked).unwrap_or_else(|| "That button isn't on its page any more".into())),
+        None => {
+            Err((diff.locked).unwrap_or_else(|| "That button isn't on its page any more".into()))
+        }
     }
 }
 

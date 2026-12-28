@@ -27,9 +27,22 @@ fn plural(n: usize, word: &str) -> String {
 /// The Code review of the feature `links` are of: `back` the stage page's
 /// path, `now` that of the stage it is at, `to` the path with a file open
 /// (none, all folded).
-pub(super) fn page(links: &Links, open: Option<&str>, back: &str, now: &str, to: &dyn Fn(Option<&str>) -> String) -> Markup {
+pub(super) fn page(
+    links: &Links,
+    open: Option<&str>,
+    back: &str,
+    now: &str,
+    to: &dyn Fn(Option<&str>) -> String,
+) -> Markup {
     let (project, slug) = (links.project, links.slug);
-    let mut d = match flow_link::ask(crate::flow::ask::DiffOf { project: project.to_owned(), slug: slug.to_owned(), repo: None, file: None }).map_err(String::from) {
+    let mut d = match flow_link::ask(crate::flow::ask::DiffOf {
+        project: project.to_owned(),
+        slug: slug.to_owned(),
+        repo: None,
+        file: None,
+    })
+    .map_err(String::from)
+    {
         Ok(d) => d,
         Err(why) => return html! { a.back-link href=(back) { "‹ Back" } p.error { (why) } },
     };
@@ -50,7 +63,11 @@ pub(super) fn page(links: &Links, open: Option<&str>, back: &str, now: &str, to:
     let free = d.locked.is_none();
     let fixes = d.buttons.iter().any(|b| b.button == ReposButton::PlanFixes);
     // Reopen waits on a stage gone on after it, as a desktop's says.
-    if let Some(reopen) = d.buttons.iter_mut().find(|b| b.button == ReposButton::Reopen) {
+    if let Some(reopen) = d
+        .buttons
+        .iter_mut()
+        .find(|b| b.button == ReposButton::Reopen)
+    {
         let kept = flow_link::with_view(|v| v.stage_lock_warning(project, slug, Stage::CodeReview));
         reopen.refusal = kept.ok().flatten();
     }
@@ -294,8 +311,21 @@ mod tests {
                 repos: vec![RepoOf::default()],
                 ..FeatureOf::default()
             };
-            let comments = vec![Comment { text: "Name it".into(), ..Comment::default() }; own];
-            let d = diff_page(&fe, &Review { comments, ..Review::default() }, None);
+            let comments = vec![
+                Comment {
+                    text: "Name it".into(),
+                    ..Comment::default()
+                };
+                own
+            ];
+            let d = diff_page(
+                &fe,
+                &Review {
+                    comments,
+                    ..Review::default()
+                },
+                None,
+            );
             let html = buttons(&d, "/now", "/plan").into_string();
             let words = (html.split('<').skip(1))
                 .filter_map(|x| x.split_once('>'))
@@ -313,15 +343,40 @@ mod tests {
         assert_eq!(words(Stage::AiReview, false, false, 0), "");
         assert_eq!(words(Stage::AiReview, true, false, 0), "Add comment…");
         let review = Stage::CodeReview;
-        assert_eq!(words(review, true, false, 0), "*Approve* Add comment… (Make fixes) (Plan fixes)");
-        assert_eq!(words(review, true, false, 1), "*Plan fixes* Add comment… Make fixes (Approve)");
+        assert_eq!(
+            words(review, true, false, 0),
+            "*Approve* Add comment… (Make fixes) (Plan fixes)"
+        );
+        assert_eq!(
+            words(review, true, false, 1),
+            "*Plan fixes* Add comment… Make fixes (Approve)"
+        );
         assert_eq!(words(review, true, true, 1), "*Approve* Add comment…");
         let (done, html) = shown(Stage::ManualTest, true, false, 0);
         assert_eq!(done, "*Go to Manual test* Reopen");
         assert!(html.contains(r#"href="/now""#), "{html}");
+        // A fix round's plan waiting: only that, and no word of Approve.
+        let round = FeatureOf {
+            stage: Some(review),
+            round: Some((
+                crate::feature::fix_round::FixPhase::Ready,
+                "Fix round 1".into(),
+            )),
+            ..FeatureOf::default()
+        };
+        let d = diff_page(&round, &Review::default(), None);
+        let html = buttons(&d, "/now", "/plan").into_string();
+        assert!(
+            html.contains(r#"href="/plan""#) && html.ends_with("Review fix plan</a>"),
+            "{html}"
+        );
+        assert!(d.next.starts_with("A fix plan is open"), "{}", d.next);
         // Greyed, it says why, and its press goes: gerdr answers.
         let (_, html) = shown(review, true, false, 0);
-        assert!(html.contains("Add a comment first (") && !html.contains("disabled "), "{html}");
+        assert!(
+            html.contains("Add a comment first (") && !html.contains("disabled "),
+            "{html}"
+        );
     }
 
     #[test]
@@ -351,14 +406,26 @@ mod tests {
             ..FileOpen::default()
         };
         let html = file_body("r/a.rs", false, &x, true).into_string();
-        assert!(html.contains(r#"<button data-unfold="r/a.rs|0|3">⋯ 3 unchanged lines</button>"#), "{html}");
-        assert!(html.contains(r#"hidden data-run="r/a.rs|0|3" data-preserve-attr="hidden""#), "{html}");
-        assert!(html.contains(r#"<span class="c-keyword">fn</span>"#), "{html}");
+        assert!(
+            html.contains(r#"<button data-unfold="r/a.rs|0|3">⋯ 3 unchanged lines</button>"#),
+            "{html}"
+        );
+        assert!(
+            html.contains(r#"hidden data-run="r/a.rs|0|3" data-preserve-attr="hidden""#),
+            "{html}"
+        );
+        assert!(
+            html.contains(r#"<span class="c-keyword">fn</span>"#),
+            "{html}"
+        );
         assert!(html.contains("why &lt;this&gt;?"), "{html}");
         assert!(html.contains(r#"<button data-rc-edit="4">Edit comment…</button>"#), "{html}");
         assert!(html.contains("line 10 · x"), "{html}");
         // Once it takes no comments, they only read.
         let html = file_body("r/a.rs", false, &x, false).into_string();
-        assert!(html.contains("why &lt;this&gt;?") && !html.contains("omment…"), "{html}");
+        assert!(
+            html.contains("why &lt;this&gt;?") && !html.contains("omment…"),
+            "{html}"
+        );
     }
 }

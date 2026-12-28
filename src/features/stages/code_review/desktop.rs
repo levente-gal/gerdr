@@ -796,6 +796,9 @@ impl Gerdr {
         }) else {
             return true;
         };
+        if wd.refused_still() {
+            return false;
+        }
         wd.diff.review_dirty = false;
         let Some((project, slug)) = wd.feature().map(|f| (f.project.clone(), f.slug.clone()))
         else {

@@ -2527,6 +2527,30 @@ mod tests {
     }
 
     #[test]
+    fn a_comment_refused_once_done_waits_for_reopen_and_isnt_sent_at_every_key() {
+        let mine = |text: &str| Comment {
+            root: "/w/api".into(),
+            text: text.into(),
+            ..Comment::default()
+        };
+        let own = Review {
+            comments: vec![mine("Late")],
+            ..Review::default()
+        };
+        let mut wd = popup(Stage::ManualTest, Vec::new(), own);
+        // Refused as sent: kept, still to send, but not again and again.
+        assert!(!wd.refused_still());
+        wd.take_saved_keeping(vec![mine("Late")]);
+        assert!(wd.diff.review_dirty && wd.refused_still());
+        // Changed, or reopened, it goes.
+        wd.diff.review.comments[0].text = "Later".into();
+        assert!(!wd.refused_still());
+        wd.diff.review.comments[0].text = "Late".into();
+        wd.feature_mut().unwrap().stage = Some(Stage::CodeReview);
+        assert!(!wd.refused_still());
+    }
+
+    #[test]
     fn ai_review_goes_by_its_findings_and_never_asks_for_a_comment() {
         use crate::git::worktrees::diff::Done;
         use ReposButton as B;

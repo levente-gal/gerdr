@@ -13,7 +13,9 @@ The flow daemon is the one writer of Code review's comments, as it is of a file'
 - Comments change by command (`Act::CodeComment`), with the change ADR 0019's line comments take (`DocCommentChange`): a desktop sends each change of the user's as its own command, a browser its own; an edit or delete names what it saw, and one changed since is refused. A comment is added only as `Insert`, quoting the diff's lines it is on, as a desktop's review quotes them and as `DiffOf` gives them to a browser. After each change every desktop's review of the feature takes the daemon's comments in (`Effect::CodeComments`), its tab's too while another tab shows, unless one is being written there; a review coming back to show takes in what changed meanwhile, and an open one ticks the files the record has viewed.
 - Sending them to fix is a command too (`Act::CodeReviewFixes`): the daemon writes the text from the comments, starts the round planned or unplanned, keeps them for the round and deletes them. A fix round's agent picked on an ask starts it again by that command, on every client.
 - `Request::DiffOf { project, slug, repo, file }` answers a feature's diff, read then through the git runner: its files per repository, each's viewed tick and committed blob, its counts, and the gate Approve asks; of one file, its hunks with old and new line numbers, each line coloured as the desktop colours code, and the comments and findings placed on their lines. The user's own findings on no file come with the general comments, named as a desktop names them. A binary file is listed, not shown; a file past 3000 lines is listed with its size. It is read off the daemon's lock.
-- Approve's gate is one function (`FeatureOf::gate`) of the viewed ticks, the comments, the findings and the diff as read. A desktop asks it of its open review; the web server asks it of the daemon's read before it sends Approve.
+- Approve's gate is one function (`FeatureOf::gate`) of the viewed ticks, the comments, the findings and the diff as read. A desktop asks it of its open review; the web server, of the daemon's read (`DiffPage::refusal`). Each hands what it says to the press plan (`Sees::review_held`), which decides Approve on both, as it does Plan fixes and Make fixes. The daemon doesn't ask it again: that would read the whole diff twice.
+- Once Code review is done, or the feature closed, its comments and viewed ticks no longer change: the daemon refuses them (`code_locked`), by the rule a desktop's diff and a browser's page show (`FeatureOf::locked`). In a fix round, comments are taken again.
+- A browser's page has the buttons of a desktop's diff (`FeatureOf::buttons`, sent in `DiffPage`).
 
 ## Why
 
@@ -29,3 +31,5 @@ The flow daemon is the one writer of Code review's comments, as it is of a file'
 - A big diff is read whole for each `DiffOf`, a file's hunks only sent.
 - `PROTOCOL` went to 8 (`CodeComment`, `CodeReviewFixes`, `CodeComments`, `DiffOf`).
 - `PROTOCOL` went to 9 (`DiffOf` lists the general findings).
+- `PROTOCOL` went to 29 (`DiffOf` sends the page's buttons, and why it is locked).
+- A comment refused keeps its words: a desktop's stays in its review, sent once it is reopened; a browser's box comes back with them.

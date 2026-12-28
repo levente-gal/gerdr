@@ -12,11 +12,11 @@ use std::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::code_review::{Counts, FeatureOf, approve_refusal, code_locked, next_step};
+use super::code_review::{Counts, FeatureOf, Role, approve_refusal, code_locked, next_step};
 use super::doc_review::{DocCommentChange, changed_comments};
 use crate::{
-    feature::review_import::{FindingState, Severity},
     chrome::ReposButton,
+    feature::review_import::{FindingState, Severity},
     feature::{Feature, Stage, viewed},
     git::diff::{FileDiff, LineKind},
     git::repos::review::{self, Comment, Flag, Review},
@@ -247,7 +247,11 @@ pub enum Mark {
 pub(crate) fn diff_page(fe: &FeatureOf, own: &Review, only: Option<(&str, &str)>) -> DiffPage {
     let gate = fe.gate(fe.stage, false, true, own.own());
     let counts = fe.counts(own.own());
-    let (next, _) = next_step(&gate, counts.files, counts.changed);
+    // In a fix round there is no Approve to go on with.
+    let next = match fe.role() {
+        Role::Round(_) => fe.not_now().to_owned(),
+        _ => next_step(&gate, counts.files, counts.changed).0,
+    };
     let refusal = approve_refusal(&gate);
     let buttons = (fe.buttons(own.own()).into_iter())
         .map(|(button, why)| DiffButton {
