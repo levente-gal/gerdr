@@ -9,9 +9,12 @@ use maud::{Markup, PreEscaped, html};
 
 use super::flow_link;
 use super::shell::keyed;
-use crate::feature::viewed::Tick;
-use crate::features::stages::code_review_flow::{FileOpen, FindingOf, LineComment, Mark};
-use crate::git::worktrees::diff;
+use super::shell_feature::{Links, button};
+use crate::chrome::ReposButton;
+use crate::feature::{Stage, viewed::Tick};
+use crate::features::phone_page::PhoneButton;
+use crate::features::stages::code_review::{key_of, stands_out};
+use crate::features::stages::code_review_flow::{DiffPage, FileOpen, FindingOf, LineComment, Mark};
 
 /// A run of unchanged lines this long folds, but its first and last few.
 const FOLD_RUN: usize = 8;
@@ -21,10 +24,12 @@ fn plural(n: usize, word: &str) -> String {
     format!("{n} {word}{}", if n == 1 { "" } else { "s" })
 }
 
-/// The Code review of feature `slug`: `back` the stage page's path, `to`
-/// the path with a file open (none, all folded).
-pub(super) fn page(project: &str, slug: &str, open: Option<&str>, back: &str, to: &dyn Fn(Option<&str>) -> String) -> Markup {
-    let d = match flow_link::ask(crate::flow::ask::DiffOf { project: project.to_owned(), slug: slug.to_owned(), repo: None, file: None }).map_err(String::from) {
+/// The Code review of the feature `links` are of: `back` the stage page's
+/// path, `now` that of the stage it is at, `to` the path with a file open
+/// (none, all folded).
+pub(super) fn page(links: &Links, open: Option<&str>, back: &str, now: &str, to: &dyn Fn(Option<&str>) -> String) -> Markup {
+    let (project, slug) = (links.project, links.slug);
+    let mut d = match flow_link::ask(crate::flow::ask::DiffOf { project: project.to_owned(), slug: slug.to_owned(), repo: None, file: None }).map_err(String::from) {
         Ok(d) => d,
         Err(why) => return html! { a.back-link href=(back) { "‹ Back" } p.error { (why) } },
     };
@@ -42,7 +47,13 @@ pub(super) fn page(project: &str, slug: &str, open: Option<&str>, back: &str, to
         Some((f.binary, f.open?))
     });
     let comments = d.counts.comments;
-    let fixes = comments > 0 && !d.posts;
+    let free = d.locked.is_none();
+    let fixes = d.buttons.iter().any(|b| b.button == ReposButton::PlanFixes);
+    // Reopen waits on a stage gone on after it, as a desktop's says.
+    if let Some(reopen) = d.buttons.iter_mut().find(|b| b.button == ReposButton::Reopen) {
+        let kept = flow_link::with_view(|v| v.stage_lock_warning(project, slug, Stage::CodeReview));
+        reopen.refusal = kept.ok().flatten();
+    }
     let many = d.repos.len() > 1;
     let pick = |fresh: bool, label: &str| {
         let lit = d.fresh_fixes == fresh;
@@ -56,20 +67,10 @@ pub(super) fn page(project: &str, slug: &str, open: Option<&str>, back: &str, to
             div.pstatus { (d.next) }
         }
         div.buttons.review-acts data-clear-ask=(crate::features::clear_ask(comments)) data-field="Your comment"
-            data-add="Comment" data-general-field="What should change?"
-            data-delete-ask="Delete this comment?" data-delete="Delete" {
-            // The keys of the desktop's code review.
-            @let (key, tip) = keyed(diff::APPROVE_KEY, d.refusal.as_deref());
-            button.primary[d.approve].held[!d.approve] data-rc="approve" data-chord=[key] title=[tip] { "Approve" }
-            @if fixes {
-                @let (key, tip) = keyed(diff::SEND_BACK_KEY, None);
-                button data-rc="plan" data-chord=[key] title=[tip] { "Plan fixes" }
-                @let (key, tip) = keyed(diff::MAKE_COMMENT_FIXES_KEY, None);
-                button data-rc="make" data-chord=[key] title=[tip] { "Make fixes" }
-            }
-            @let (key, tip) = keyed(crate::git::diff_view::button_chord(crate::chrome::ReposButton::CommentFile), None);
-            button data-rc="general" data-chord=[key] title=[tip] { "Add comment" "…" }
-            @if comments > 0 {
+            data-add="Comment" data-delete-ask="Delete this comment?" data-delete="Delete"
+            data-locked=[d.locked.as_deref()] {
+            (buttons(&d, now, &(links.doc)(crate::feature::fix_round::FILE)))
+            @if comments > 0 && free {
                 @let (key, tip) = keyed(crate::git::repos::CLEAR_REVIEW_KEY, None);
                 button data-rc="clear" data-chord=[key] title=[tip] { "Clear review" "…" }
             }
@@ -80,7 +81,7 @@ pub(super) fn page(project: &str, slug: &str, open: Option<&str>, back: &str, to
         }
         @if !d.general.is_empty() || !d.general_findings.is_empty() {
             h3 { "General comments" }
-            @for x in &d.general { (comment(x, html! {})) }
+            @for x in &d.general { (comment(x, html! {}, free)) }
             @for x in &d.general_findings { (finding(x)) }
         }
         @if !d.off_diff.is_empty() {
@@ -99,7 +100,7 @@ pub(super) fn page(project: &str, slug: &str, open: Option<&str>, back: &str, to
                         div.row {
                             input.viewed type="checkbox" data-key=(key) data-blob=(f.blob.as_deref().unwrap_or_default())
                                 data-dirty=[f.dirty.then_some("1")] checked[f.tick == Tick::Yes]
-                                title=[f.note.as_deref()] aria-label="Viewed";
+                                title=[d.locked.as_deref().or(f.note.as_deref())] aria-label="Viewed" disabled[!free];
                             a.path href=(to((!is_open).then_some(key))) aria-expanded=(is_open) {
                                 @match &f.orig {
                                     Some(o) => { (o) " → " (f.path) },
@@ -115,7 +116,7 @@ pub(super) fn page(project: &str, slug: &str, open: Option<&str>, back: &str, to
                         }
                         @if is_open {
                             @match &hunks {
-                                Some((binary, x)) => (file_body(key, *binary, x)),
+                                Some((binary, x)) => (file_body(key, *binary, x, free)),
                                 None => p.quiet.small { "Couldn't read its diff." },
                             }
                         }
@@ -126,15 +127,38 @@ pub(super) fn page(project: &str, slug: &str, open: Option<&str>, back: &str, to
     }
 }
 
-/// A comment of the review, with Edit and Delete; `extra` over its words.
-fn comment(x: &LineComment, extra: Markup) -> Markup {
+/// The buttons of diff `d`, those of a desktop's: the one to press next
+/// first. Going to the stage it is at (`now`) and reading its fix plan
+/// (`plan`) are links.
+fn buttons(d: &DiffPage, now: &str, plan: &str) -> Markup {
+    let comments = d.counts.comments;
+    let mut all: Vec<_> = d.buttons.iter().collect();
+    all.sort_by_key(|b| b.refusal.is_some() || !stands_out(b.button, comments));
+    let review = d.stage == Some(Stage::CodeReview);
+    html! {
+        @for b in all {
+            @if let ReposButton::GoOn | ReposButton::ReviewFixPlan = b.button {
+                @let (key, tip) = keyed(key_of(b.button, review), None);
+                a.button.primary href=(if b.button == ReposButton::GoOn { now } else { plan }) data-chord=[key] title=[tip] { (b.label) }
+            } @else if let Some(b) = PhoneButton::of_diff(b, d.stage, comments) {
+                (button(&b, ""))
+            }
+        }
+    }
+}
+
+/// A comment of the review, with Edit and Delete while it takes them
+/// (`free`); `extra` over its words.
+fn comment(x: &LineComment, extra: Markup, free: bool) -> Markup {
     html! {
         div.line-comment data-was=(x.text) {
             (extra)
             div { (x.text) }
-            div.buttons {
-                button data-rc-edit=(x.at) { "Edit comment" "…" }
-                button data-rc-delete=(x.at) { "Delete" }
+            @if free {
+                div.buttons {
+                    button data-rc-edit=(x.at) { "Edit comment" "…" }
+                    button data-rc-delete=(x.at) { "Delete" }
+                }
             }
         }
     }
@@ -169,14 +193,15 @@ fn where_(x: &LineComment) -> Markup {
 }
 
 /// A file's diff (`binary`: not shown): its comments on the file, its hunks
-/// with their lines (gerdr's coloured HTML), what is said at each line under it.
-fn file_body(key: &str, binary: bool, x: &FileOpen) -> Markup {
+/// with their lines (gerdr's coloured HTML), what is said at each line under
+/// it; no comment button once it takes none (not `free`).
+fn file_body(key: &str, binary: bool, x: &FileOpen, free: bool) -> Markup {
     let off: Vec<&LineComment> = x.comments.iter().filter(|y| y.on.is_none()).collect();
     html! {
-        div.buttons { button data-rc-file { "Comment on file" "…" } }
+        @if free { div.buttons { button data-rc-file { "Comment on file" "…" } } }
         @for y in off {
             @let place = if y.lines { "on lines no longer in the diff" } else { "on the file" };
-            (comment(y, html! { div.where { (place) @if let Some(q) = y.quote.as_deref().filter(|q| !q.is_empty()) { " · " (q) } } }))
+            (comment(y, html! { div.where { (place) @if let Some(q) = y.quote.as_deref().filter(|q| !q.is_empty()) { " · " (q) } } }, free))
         }
         @if binary {
             p.quiet.small { "Binary file: not shown" }
@@ -209,7 +234,7 @@ fn file_body(key: &str, binary: bool, x: &FileOpen) -> Markup {
                         @let found: Vec<&FindingOf> = x.findings.iter().filter(|y| y.on == Some((hi, li))).collect();
                         @if !here.is_empty() || !found.is_empty() {
                             tr.said { td colspan="3" {
-                                @for y in &here { (comment(y, where_(y))) }
+                                @for y in &here { (comment(y, where_(y), free)) }
                                 @for y in &found { (finding(y)) }
                             } }
                         }
@@ -255,6 +280,50 @@ mod tests {
         assert_eq!(folds(mixed, &|_| false), vec![(4, 2)]);
     }
 
+    /// The page's buttons are the desktop diff's, wherever the feature is.
+    #[test]
+    fn its_buttons_are_the_desktops_at_every_stage() {
+        use crate::features::stages::code_review::{FeatureOf, RepoOf};
+        use crate::features::stages::code_review_flow::diff_page;
+        use crate::git::repos::review::{Comment, Review};
+        let shown = |stage: Stage, ready: bool, posts: bool, own: usize| {
+            let fe = FeatureOf {
+                stage: Some(stage),
+                ready,
+                posts,
+                repos: vec![RepoOf::default()],
+                ..FeatureOf::default()
+            };
+            let comments = vec![Comment { text: "Name it".into(), ..Comment::default() }; own];
+            let d = diff_page(&fe, &Review { comments, ..Review::default() }, None);
+            let html = buttons(&d, "/now", "/plan").into_string();
+            let words = (html.split('<').skip(1))
+                .filter_map(|x| x.split_once('>'))
+                .filter(|(tag, _)| !tag.starts_with('/'))
+                .map(|(tag, word)| match tag {
+                    t if t.contains("held") => format!("({word})"),
+                    t if t.contains("primary") => format!("*{word}*"),
+                    _ => word.to_owned(),
+                })
+                .collect::<Vec<_>>();
+            (words.join(" "), html)
+        };
+        let words = |stage, ready, posts, own| shown(stage, ready, posts, own).0;
+        assert_eq!(words(Stage::Build, false, false, 0), "");
+        assert_eq!(words(Stage::AiReview, false, false, 0), "");
+        assert_eq!(words(Stage::AiReview, true, false, 0), "Add comment…");
+        let review = Stage::CodeReview;
+        assert_eq!(words(review, true, false, 0), "*Approve* Add comment… (Make fixes) (Plan fixes)");
+        assert_eq!(words(review, true, false, 1), "*Plan fixes* Add comment… Make fixes (Approve)");
+        assert_eq!(words(review, true, true, 1), "*Approve* Add comment…");
+        let (done, html) = shown(Stage::ManualTest, true, false, 0);
+        assert_eq!(done, "*Go to Manual test* Reopen");
+        assert!(html.contains(r#"href="/now""#), "{html}");
+        // Greyed, it says why, and its press goes: gerdr answers.
+        let (_, html) = shown(review, true, false, 0);
+        assert!(html.contains("Add a comment first (") && !html.contains("disabled "), "{html}");
+    }
+
     #[test]
     fn a_file_shows_its_lines_and_what_is_said_at_them() {
         use crate::features::stages::code_review_flow::{Hunk, HunkLine};
@@ -281,12 +350,15 @@ mod tests {
             }],
             ..FileOpen::default()
         };
-        let html = file_body("r/a.rs", false, &x).into_string();
+        let html = file_body("r/a.rs", false, &x, true).into_string();
         assert!(html.contains(r#"<button data-unfold="r/a.rs|0|3">⋯ 3 unchanged lines</button>"#), "{html}");
         assert!(html.contains(r#"hidden data-run="r/a.rs|0|3" data-preserve-attr="hidden""#), "{html}");
         assert!(html.contains(r#"<span class="c-keyword">fn</span>"#), "{html}");
         assert!(html.contains("why &lt;this&gt;?"), "{html}");
         assert!(html.contains(r#"<button data-rc-edit="4">Edit comment…</button>"#), "{html}");
         assert!(html.contains("line 10 · x"), "{html}");
+        // Once it takes no comments, they only read.
+        let html = file_body("r/a.rs", false, &x, false).into_string();
+        assert!(html.contains("why &lt;this&gt;?") && !html.contains("omment…"), "{html}");
     }
 }

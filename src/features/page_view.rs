@@ -673,6 +673,7 @@ fn review_toolbar(
     ctx: RowCtx,
 ) -> (Option<(String, bool)>, Vec<chrome::ReviewButton>) {
     use crate::chrome::ReposButton as B;
+    use crate::features::stages::code_review::stands_out;
     let wd = (panel.review.as_deref())
         .filter(|_| crate::features::stages::code_review::review_page(panel, feature))
         .filter(|wd| {
@@ -708,8 +709,7 @@ fn review_toolbar(
             }
             let style = match (&hint.disabled, hint.button) {
                 (Some(_), _) => ButtonStyle::Off,
-                (None, B::Approve | B::GoOn) => ButtonStyle::Primary,
-                (None, B::PlanFixes) if gate.comments > 0 => ButtonStyle::Primary,
+                (None, b) if stands_out(b, gate.comments) => ButtonStyle::Primary,
                 _ => ButtonStyle::Plain,
             };
             chrome::ReviewButton {

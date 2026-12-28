@@ -47,14 +47,14 @@ setInterval(countdowns, 1000);
 // written, with `field`), null on Cancel or Escape. With `wait` ({secs,
 // other}), unanswered that long it answers itself, as the desktop's does:
 // "late" or "late-other".
-export function sheet({ title, body, go, loses, other, field, label, keep, hint, value = "", wait }) {
+export function sheet({ title, body, go, loses, other, field, label, keep, hint, error, value = "", wait }) {
   const ask = document.getElementById("ask");
   const due = wait && wait.secs > 0 && (!wait.other || other) ? Date.now() / 1000 + wait.secs : null;
   const what = due && (wait.other ? other : go);
   ask.innerHTML = `<form class="ask" role="dialog" aria-modal="true" aria-labelledby="ask-title">
     <h2 id="ask-title">${esc(title)}</h2>${body ? `<p class="ask-body">${esc(body)}</p>` : ""}
     ${due ? `<p class="ask-wait" data-due="${due}" data-what="${esc(what)}"></p>` : ""}
-    ${field ? `<label for="sheet-text">${esc(label || title)}</label><textarea id="sheet-text" rows="${keep ? 6 : 2}">${esc(value)}</textarea>${hint ? `<p class="quiet small">${esc(hint)}</p>` : ""}` : ""}
+    ${field ? `<label for="sheet-text">${esc(label || title)}</label><textarea id="sheet-text" rows="${keep ? 6 : 2}">${esc(value)}</textarea>${hint ? `<p class="quiet small">${esc(hint)}</p>` : ""}${error ? `<p class="error small" role="alert">${esc(error)}</p>` : ""}` : ""}
     <div class="buttons"><button type="button" value="">Cancel</button>${other ? `<button type="button" value="other">${esc(other)}</button>` : ""}<button class="go${loses ? " loses" : ""}" value="ok">${esc(go)}</button></div></form>`;
   const form = ask.querySelector("form");
   const box = form.querySelector("textarea");
@@ -81,8 +81,8 @@ export function sheet({ title, body, go, loses, other, field, label, keep, hint,
 }
 
 // Ask gerdr to do it; what it asks back is asked here and sent again.
-// True when it went.
-async function ask(what, body) {
+// True when it went. With `refused`, why it didn't goes there, not said.
+async function ask(what, body, refused) {
   let answer = await post(what, body);
   // The Ship sheet: its steps, and the squash's commit message to edit.
   if (answer.ship) {
@@ -100,10 +100,27 @@ async function ask(what, body) {
     if (!picked) return false;
     answer = await post(what, { ...body, ...a.with, confirm: true, other: picked === "other" || picked === "late-other", late: String(picked).startsWith("late") });
   }
-  if (answer.error) { say([{ text: answer.error }], true); return false; }
   const said = answer.said || [];
+  // The flow daemon's own refusal comes as a warning it says.
+  const why = answer.error || (refused && said.find((l) => /warning|error/.test(l.level))?.text);
+  if (why) {
+    if (refused) refused(why);
+    else say([{ text: why }], true);
+    return false;
+  }
   say(said.length ? said : [{ text: "Done", level: "success" }]);
   return true;
+}
+
+// A comment on the code asked for in a sheet (`args`), then sent as `what`
+// with its `text`: refused, the sheet comes back with the words and why.
+async function askComment(args, what, body) {
+  let { value } = args, error;
+  while ((value = await sheet({ ...args, field: true, value, error }))) {
+    error = null;
+    await ask(what, { ...body, text: value }, (why) => { error = why; });
+    if (!error) return;
+  }
 }
 
 const pressing = new Set();
@@ -132,6 +149,10 @@ document.addEventListener("click", async (e) => {
   } else {
     const id = b.dataset.press;
     const label = b.textContent.trim().replace(/…$/, "");
+    const review = !!b.closest(".review-acts");
+    if (review && b.dataset.asks !== undefined) {
+      return askComment({ title: b.dataset.asks, go: label }, "press", { id, review });
+    }
     let text;
     if (b.dataset.asks !== undefined) {
       // "Model: default…" sets a value: its sheet saves.
@@ -141,7 +162,7 @@ document.addEventListener("click", async (e) => {
     if (pressing.has(id)) return;
     pressing.add(id);
     b.disabled = true;
-    try { await ask("press", { stage, id, text }); } finally { pressing.delete(id); b.disabled = false; }
+    try { await ask("press", { stage, id, text, review }); } finally { pressing.delete(id); b.disabled = false; }
   }
 });
 
@@ -261,8 +282,8 @@ document.addEventListener("click", async (e) => {
   if (edit || del) {
     const was = t.closest(".line-comment").dataset.was;
     if (edit) {
-      const text = await sheet({ title: w.field, field: true, value: was, go: edit.textContent.trim().replace(/…$/, "") });
-      if (text) await ask("code-review", { op: "edit", at: Number(edit.dataset.rcEdit), was, text });
+      await askComment({ title: w.field, value: was, go: edit.textContent.trim().replace(/…$/, "") },
+        "code-review", { op: "edit", at: Number(edit.dataset.rcEdit), was });
     } else if (await sheet({ title: w.deleteAsk, body: was, go: w.delete })) {
       await ask("code-review", { op: "delete", at: Number(del.dataset.rcDelete), was });
     }
@@ -270,41 +291,18 @@ document.addEventListener("click", async (e) => {
   }
   const onFile = t.closest("button[data-rc-file]");
   if (onFile && file) {
-    const text = await sheet({ title: w.field, field: true, go: onFile.textContent.trim().replace(/…$/, "") });
-    if (text) await ask("code-review", { op: "add", repo: file.dataset.repo, path: file.dataset.path, lines: [], text });
+    await askComment({ title: w.field, go: onFile.textContent.trim().replace(/…$/, "") },
+      "code-review", { op: "add", repo: file.dataset.repo, path: file.dataset.path, lines: [] });
     return;
   }
   const agent = t.closest("button[data-rc-agent]");
   if (agent) return void ask("code-review", { op: "agent", fresh: !!agent.dataset.rcAgent });
-  const b = t.closest("button[data-rc]");
-  if (b) {
-    if (b.disabled) return;
-    const label = b.textContent.trim().replace(/…$/, "");
-    b.disabled = true;
-    try {
-      switch (b.dataset.rc) {
-        case "approve":
-          // Held up, gerdr answers why.
-          await ask("code-review", { op: "approve" });
-          break;
-        case "plan":
-        case "make":
-          if (await sheet({ title: `${label}?`, body: "Your comments go to the Build agent, and leave the review.", go: label }))
-            await ask("code-review", { op: "fixes", unplanned: b.dataset.rc === "make" });
-          break;
-        case "general": {
-          const text = await sheet({ title: w.generalField, field: true, go: w.add });
-          if (text) await ask("code-review", { op: "add", lines: [], text });
-          break;
-        }
-        case "clear":
-          if (await sheet({ title: w.clearAsk, go: label })) await ask("code-review", { op: "clear" });
-          break;
-      }
-    } finally { b.disabled = false; }
+  const clear = t.closest("button[data-rc=clear]");
+  if (clear) {
+    if (await sheet({ title: w.clearAsk, go: clear.textContent.trim().replace(/…$/, "") })) await ask("code-review", { op: "clear" });
     return;
   }
-  if (t.closest("a, button, input, .line-comment") || !file) return;
+  if (t.closest("a, button, input, .line-comment") || !file || w.locked) return;
   const rowOf = (n) => (n?.nodeType === 1 ? n : n?.parentElement)?.closest("tr.dl");
   const sel = getSelection();
   const ends = sel && !sel.isCollapsed && file.contains(sel.anchorNode) && file.contains(sel.focusNode)
@@ -318,8 +316,8 @@ document.addEventListener("click", async (e) => {
   const lines = picked.map((r) => ({ kind: KIND[r.dataset.k], number: Number(r.dataset.number), text: r.dataset.t }));
   picked.forEach((r) => r.classList.add("picked"));
   try {
-    const text = await sheet({ title: w.field, field: true, go: w.add });
-    if (text) await ask("code-review", { op: "add", repo: file.dataset.repo, path: file.dataset.path, lines, text });
+    await askComment({ title: w.field, go: w.add },
+      "code-review", { op: "add", repo: file.dataset.repo, path: file.dataset.path, lines });
   } finally { picked.forEach((r) => r.classList.remove("picked")); }
 });
 

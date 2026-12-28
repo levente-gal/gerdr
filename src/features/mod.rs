@@ -1283,6 +1283,11 @@ pub enum PanelOutcome {
     ReviewView(chrome::ReviewView),
     /// Review the feature's diff (Code review).
     CodeReview,
+    /// Approve Code review, from its diff.
+    ApproveCode,
+    /// Send Code review's comments to the Build agent: to plan their fixes,
+    /// or (`unplanned`) to make them at once.
+    CodeFixes { unplanned: bool },
     /// Give the keyboard to Manual test's criteria.
     ManualTest,
     /// What a Manual test page's criteria ask.

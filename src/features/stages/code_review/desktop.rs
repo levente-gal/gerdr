@@ -659,7 +659,10 @@ impl Gerdr {
             wd.place_findings(env);
             let at = wd.diff.review.own() - 1;
             wd.with_diff(env, |diff, ctx| diff.show_comment(at, ctx));
-            self.feature_save_review();
+            // Refused, as said: it stays there, still to send.
+            if !self.feature_save_review() {
+                return;
+            }
         } else {
             if !self.code_comment_act(project, slug, DocCommentChange::Insert { comment }) {
                 return;
@@ -723,55 +726,30 @@ impl Gerdr {
         self.ask_edit_finding(&project, &slug, id);
     }
 
-    /// Approve Code review, unless something holds it up (said why).
-    pub(crate) fn feature_approve(&mut self) {
-        let Some(wd) = self.wd() else {
-            return;
-        };
-        let Some(fe) = wd.feature() else {
-            return;
-        };
-        let stage = self
-            .feature(&fe.project, &fe.slug)
-            .and_then(Feature::current);
-        let Some(mut gate) = wd.approve_gate(stage) else {
-            return;
+    /// What holds up approving feature `slug`'s Code review, by its open
+    /// diff: none, nothing does.
+    pub(crate) fn code_review_held(&self, project: &str, slug: &str) -> Option<String> {
+        let of = |fe: &FeatureOf| fe.project == project && fe.slug == slug && fe.span.is_none();
+        let stage = self.feature(project, slug).and_then(Feature::current);
+        let gate = (self.wd())
+            .filter(|wd| wd.feature().is_some_and(of))
+            .and_then(|wd| wd.approve_gate(stage));
+        let Some(mut gate) = gate else {
+            return Some("Open its diff to approve it".into());
         };
         // A press waits out a read under way: its files may have changed.
-        let target = Target::Feature(fe.project.clone(), fe.slug.clone());
+        let target = Target::Feature(project.to_owned(), slug.to_owned());
         gate.read &= !self.repos.wd_reads.busy(&target);
-        if let Some(why) = approve_refusal(&gate) {
-            return self.show_warning(why);
-        }
-        let (project, slug, back) = (fe.project.clone(), fe.slug.clone(), fe.back);
-        self.flow_do(
-            &project,
-            &slug,
-            crate::flow::Act::ReadAndTick {
-                stage: Stage::CodeReview,
-            },
-        );
-        self.close_feature_diff(back);
+        approve_refusal(&gate)
     }
 
-    /// Send the user's comments in the open code review to the Build agent,
-    /// to plan their fixes first or, `unplanned`, to make them at once: the
-    /// flow daemon takes them as they are saved (`Act::CodeReviewFixes`), and
-    /// says when they went (`fixes_started`).
-    pub(crate) fn feature_send_back(&mut self, unplanned: bool) {
-        let Some((project, slug)) = self.feature_open() else {
-            return;
-        };
-        self.feature_save_review();
-        // Not saved, as said: they would be left out.
-        if self.wd().is_some_and(|wd| wd.diff.review_dirty) {
-            return;
+    /// Press `outcome` in the open code review, as its press plan says:
+    /// Approve, or its comments sent to the Build agent, which the flow
+    /// daemon says when they went (`fixes_started`).
+    pub(crate) fn feature_press(&mut self, outcome: &crate::features::PanelOutcome) {
+        if let Some((project, slug)) = self.feature_open() {
+            self.press_planned(&project, &slug, outcome, "");
         }
-        let act = crate::flow::Act::CodeReviewFixes {
-            unplanned,
-            fresh: None,
-        };
-        self.send_acts(&project, &slug, vec![act]);
     }
 
     /// Feature `slug`'s comments or findings went to a fix round, from here
@@ -811,22 +789,23 @@ impl Gerdr {
     /// Send the user's changes to the comments in the open code review, if
     /// any: the flow daemon writes them (`Act::CodeComment`), each change
     /// as its own command, and the review then shows what it has; why not
-    /// is said.
-    pub(crate) fn feature_save_review(&mut self) {
+    /// is said. Whether none is left to send.
+    pub(crate) fn feature_save_review(&mut self) -> bool {
         let Some(wd) = self.wd_mut().filter(|wd| {
             wd.diff.review_dirty && (wd.feature()).is_some_and(|fe| fe.span.is_none())
         }) else {
-            return;
+            return true;
         };
         wd.diff.review_dirty = false;
         let Some((project, slug)) = wd.feature().map(|f| (f.project.clone(), f.slug.clone()))
         else {
-            return;
+            return true;
         };
         self.send_comment_changes(&project, &slug, |change| crate::flow::acted::CodeComment {
             change,
         });
         self.code_review_counted();
+        !self.wd().is_some_and(|wd| wd.diff.review_dirty)
     }
 
     /// Have the flow daemon make `change` to feature `slug`'s Code review

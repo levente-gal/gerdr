@@ -70,8 +70,10 @@ pub enum HereStep {
     PickedNotice(Stage),
     /// Forget Code review's diff and close it: its stage started over.
     ForgetCodeReview,
+    /// Close Code review's diff, as Esc does: approved.
+    CloseCodeReview,
     /// Save the comments of the feature's open diff, for its findings to
-    /// go with them.
+    /// go with them, or to be sent themselves: not saved, the press ends.
     SaveReview,
     /// Save the comments of the file shown, to count them.
     SaveDocReview,
@@ -116,6 +118,9 @@ pub(crate) trait Sees {
     fn draft_open(&self, file: DocFile) -> bool;
     /// What runs in the feature's workspace, that finishing stops.
     fn running(&self) -> Vec<String>;
+    /// What holds up approving Code review, by its diff as the client has
+    /// it read (`FeatureOf::gate`): none, nothing does.
+    fn review_held(&self) -> Option<String>;
 }
 
 /// Why `act` wasn't done, for a command that answers it
@@ -149,6 +154,9 @@ pub(crate) struct WebSees<'a> {
     pub view: &'a View,
     pub project: &'a str,
     pub slug: &'a str,
+    /// What holds up Code review by the diff the daemon read for this press
+    /// (`DiffPage::refusal`).
+    pub held: Option<String>,
 }
 
 impl Sees for WebSees<'_> {
@@ -164,6 +172,10 @@ impl Sees for WebSees<'_> {
 
     fn running(&self) -> Vec<String> {
         Vec::new()
+    }
+
+    fn review_held(&self) -> Option<String> {
+        self.held.clone()
     }
 }
 
@@ -216,7 +228,9 @@ fn here_steps(
         }
         PanelOutcome::DeleteOwnFinding(_) => vec![HereStep::NoteCard { decided: None }],
         // A toast's button can come while the open diff has comments unsaved.
-        PanelOutcome::SendFixes | PanelOutcome::MakeFindingFixes => vec![HereStep::SaveReview],
+        PanelOutcome::SendFixes
+        | PanelOutcome::MakeFindingFixes
+        | PanelOutcome::CodeFixes { .. } => vec![HereStep::SaveReview],
         // Its agent's tab opens there.
         PanelOutcome::FixSandbox | PanelOutcome::FixShipProblem(_) => {
             vec![HereStep::OpenWorkspace]
@@ -241,6 +255,7 @@ fn here_steps(
             vec![HereStep::PickedNotice(*stage)]
         }
         PanelOutcome::StartOver(Stage::CodeReview) => vec![HereStep::ForgetCodeReview],
+        PanelOutcome::ApproveCode => vec![HereStep::CloseCodeReview],
         PanelOutcome::ResendFixes => vec![HereStep::ShowBuildAgent],
         // Its comments deleted, its review closed.
         PanelOutcome::ApproveDoc(stage) => vec![HereStep::DocDone(DocFile::Stage(*stage))],
@@ -339,6 +354,13 @@ fn decide(
     if let Some(act) = outcome.plain_act() {
         return Press::Acts(vec![act]);
     }
+    // Code review goes by its diff, however it is marked done.
+    let approve_code = || match sees.review_held() {
+        Some(why) => Press::Refused(why),
+        None => Press::Acts(vec![Act::ReadAndTick {
+            stage: Stage::CodeReview,
+        }]),
+    };
     let review = |change| Act::Review { change };
     let ship = |run| Act::ShipRun { run: Box::new(run) };
     let findings = feature.review.as_ref();
@@ -408,7 +430,9 @@ fn decide(
         None => Press::Acts(vec![Act::Manual { change }]),
     };
     let acts = match outcome {
+        PanelOutcome::ApproveCode => return approve_code(),
         PanelOutcome::Tick => match feature.tick_step() {
+            Some(TickStep::ReadAndTick(Stage::CodeReview)) => return approve_code(),
             Some(TickStep::ReadAndTick(stage)) => vec![Act::ReadAndTick { stage }],
             Some(TickStep::Approve(stage)) => vec![Act::Approve { stage }],
             Some(TickStep::Tick) => vec![
@@ -512,6 +536,12 @@ fn decide(
         }
         PanelOutcome::SendFixes => vec![FixStart::Findings { unplanned: false }.act(None)],
         PanelOutcome::MakeFindingFixes => vec![FixStart::Findings { unplanned: true }.act(None)],
+        PanelOutcome::CodeFixes { unplanned } => vec![
+            FixStart::CodeReview {
+                unplanned: *unplanned,
+            }
+            .act(None),
+        ],
         PanelOutcome::ResendFixes => vec![Act::FixesGo {
             go: crate::features::stages::fix::Go::Again,
             fresh: None,

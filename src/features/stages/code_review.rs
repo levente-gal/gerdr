@@ -333,6 +333,57 @@ impl Standing {
     }
 }
 
+/// What pressing `button` of a feature's diff at `stage` does, as its page's
+/// outcomes: none for one that only shows something (`ReviewFixPlan`,
+/// `GoOn`, the scope's).
+pub(crate) fn outcome_of(
+    button: ReposButton,
+    stage: Option<Stage>,
+) -> Option<crate::features::PanelOutcome> {
+    use crate::features::PanelOutcome as O;
+    let review = stage == Some(Stage::CodeReview);
+    Some(match button {
+        ReposButton::Approve => O::ApproveCode,
+        ReposButton::PlanFixes if review => O::CodeFixes { unplanned: false },
+        ReposButton::MakeFixes if review => O::CodeFixes { unplanned: true },
+        ReposButton::PlanFixes => O::SendFixes,
+        ReposButton::MakeFixes => O::MakeFindingFixes,
+        ReposButton::FixAllFindings => O::FixAllFindings,
+        ReposButton::AddComment => O::AddComment,
+        ReposButton::Reopen => O::Untick(Stage::CodeReview),
+        _ => return None,
+    })
+}
+
+/// Whether `button` is the one to press next, pressable, with `comments` of
+/// the user's.
+pub fn stands_out(button: ReposButton, comments: usize) -> bool {
+    match button {
+        ReposButton::Approve | ReposButton::GoOn => true,
+        ReposButton::PlanFixes => comments > 0,
+        _ => false,
+    }
+}
+
+/// The key of `button` of a feature's diff, at Code review (`review`) or not:
+/// empty for one not of its own.
+pub fn key_of(button: ReposButton, review: bool) -> &'static str {
+    use ReposButton as B;
+    match button {
+        // Ctrl+Enter approves Code review.
+        B::MakeFixes if review => crate::git::worktrees::diff::MAKE_COMMENT_FIXES_KEY,
+        B::AddComment => "Shift+C",
+        B::FixAllFindings => "Shift+F",
+        B::AllChanges | B::SinceReview => "Shift+A",
+        B::PlanFixes => crate::git::worktrees::diff::SEND_BACK_KEY,
+        B::MakeFixes | B::ReviewFixPlan | B::Approve | B::GoOn => {
+            crate::git::worktrees::diff::APPROVE_KEY
+        }
+        B::Reopen => crate::git::worktrees::diff::SEND_BACK_KEY,
+        _ => "",
+    }
+}
+
 /// Why `feature`'s code takes no comments or viewed ticks, if it doesn't:
 /// what its open diff says (`FeatureOf::locked`), asked by the flow daemon
 /// of the record as it is now.
@@ -535,6 +586,14 @@ impl FeatureOf {
         }
     }
 
+    /// What `button` says.
+    pub fn label_of(&self, button: ReposButton) -> String {
+        match button {
+            ReposButton::GoOn => self.go_on_label(),
+            _ => button.label().into(),
+        }
+    }
+
     /// What Go on is called: going to the stage the feature is at.
     pub fn go_on_label(&self) -> String {
         match self.stage {
@@ -574,22 +633,7 @@ impl FeatureOf {
     /// The key of `button` as it stands with `own` comments of the user's:
     /// empty for one not of its own.
     pub fn key_of(&self, button: ReposButton, _own: usize) -> &'static str {
-        use ReposButton as B;
-        match button {
-            // Ctrl+Enter approves Code review.
-            B::MakeFixes if self.role() == Role::Review => {
-                crate::git::worktrees::diff::MAKE_COMMENT_FIXES_KEY
-            }
-            B::AddComment => "Shift+C",
-            B::FixAllFindings => "Shift+F",
-            B::AllChanges | B::SinceReview => "Shift+A",
-            B::PlanFixes => crate::git::worktrees::diff::SEND_BACK_KEY,
-            B::MakeFixes | B::ReviewFixPlan | B::Approve | B::GoOn => {
-                crate::git::worktrees::diff::APPROVE_KEY
-            }
-            B::Reopen => crate::git::worktrees::diff::SEND_BACK_KEY,
-            _ => "",
-        }
+        key_of(button, self.role() == Role::Review)
     }
 
     /// Its keys as it stands with `own` comments of the user's, before the

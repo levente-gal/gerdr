@@ -1980,10 +1980,7 @@ impl WorktreeDiff {
         (fe.buttons(self.diff.review.own()).into_iter())
             .map(|(button, disabled)| Hint {
                 button,
-                label: match button {
-                    ReposButton::GoOn => fe.go_on_label(),
-                    _ => button.label().into(),
-                },
+                label: fe.label_of(button),
                 key: fe.key_of(button, self.diff.review.own()).into(),
                 disabled: match button {
                     ReposButton::Approve => (self.approve_gate(fe.stage)).and_then(|gate| {

@@ -60,6 +60,29 @@ impl PhoneButton {
         }
     }
 
+    /// Button `b` of Code review's page as a browser presses it, the feature
+    /// at `stage` with `comments` of the user's: none for one that is a link
+    /// there, or the desktop's alone.
+    pub(crate) fn of_diff(
+        b: &crate::features::stages::code_review_flow::DiffButton,
+        stage: Option<Stage>,
+        comments: usize,
+    ) -> Option<Self> {
+        use crate::features::stages::code_review::{key_of, outcome_of, stands_out};
+        let next = b.refusal.is_none() && stands_out(b.button, comments);
+        Some(Self {
+            off: b.refusal.is_some(),
+            why: b.refusal.clone(),
+            key: Some(key_of(b.button, stage == Some(Stage::CodeReview))),
+            ..Self::new(&b.label, outcome_of(b.button, stage)?, next)
+        })
+    }
+
+    /// What pressing it does.
+    pub(crate) fn outcome(&self) -> &PanelOutcome {
+        &self.outcome
+    }
+
     /// How the phone names it, to press it: what it does, so two of one
     /// label ("Run again" on each check) are told apart.
     pub(crate) fn id(&self) -> String {
@@ -1264,7 +1287,8 @@ impl crate::flow::view::View {
 
     /// What a web client does for `outcome` pressed on feature `slug`'s
     /// page, `text` written for it if it asks (`PhoneButton::asks`): its
-    /// press plan, as a browser sees the feature.
+    /// press plan, as a browser sees the feature. Approving Code review is
+    /// `web_press_read`'s: refused here, its diff not read.
     pub(crate) fn web_press(
         &self,
         projects: &crate::projects::Store,
@@ -1273,10 +1297,26 @@ impl crate::flow::view::View {
         outcome: &PanelOutcome,
         text: &str,
     ) -> Press {
+        let held = Some("Approve it on its Code review page".into());
+        self.web_press_read(projects, project, slug, outcome, text, held)
+    }
+
+    /// `web_press`, for a button of Code review's page: `held` says what
+    /// holds up approving it, by its diff just read.
+    pub(crate) fn web_press_read(
+        &self,
+        projects: &crate::projects::Store,
+        project: &str,
+        slug: &str,
+        outcome: &PanelOutcome,
+        text: &str,
+        held: Option<String>,
+    ) -> Press {
         let sees = WebSees {
             view: self,
             project,
             slug,
+            held,
         };
         press(self, projects, project, slug, outcome, text, &sees).press
     }
@@ -1348,6 +1388,7 @@ impl crate::flow::view::View {
             view: self,
             project,
             slug,
+            held: None,
         };
         let message = match super::press::ship_press(self, projects, feature, Vec::new(), &sees) {
             Press::Ship {

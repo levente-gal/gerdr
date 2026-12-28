@@ -1204,7 +1204,7 @@ enum Pressed {
 pub(crate) const DESKTOP_ONLY: &str = "Only gerdr on the desktop shows that";
 
 /// Press button `id` of the page of `stage` of feature `slug` (`args`, as
-/// the page sends them): a command, as a desktop sends it. A review
+/// the page sends them), or of its Code review page (`review`): a command, as a desktop sends it. A review
 /// reopened reads its pull requests' CI first, here (ADR 0012).
 fn press(project: &str, slug: &str, args: &Value) -> Reply {
     use crate::features::{Press, starting_press};
@@ -1213,6 +1213,12 @@ fn press(project: &str, slug: &str, args: &Value) -> Reply {
     let confirm = args["confirm"].as_bool().unwrap_or(false);
     let text = args["text"].as_str().unwrap_or_default().trim();
     let store = projects::Store::load().0;
+    // One of Code review's page goes by its diff, read now.
+    let review = args["review"].as_bool().unwrap_or(false);
+    let on_diff = match review.then(|| diff_button(project, slug, id)).transpose() {
+        Ok(found) => found,
+        Err(why) => return Reply::json(&json!({ "error": why })),
+    };
     // What the desktop says after it is read from how things stood before.
     let (mut before, mut pick, mut reads) = (Vec::new(), None, Vec::new());
     let found = flow_link::with_view(|view| {
@@ -1239,9 +1245,12 @@ fn press(project: &str, slug: &str, args: &Value) -> Reply {
                 }
             };
         }
-        let (outcome, asks) = match view.phone_button(&store, project, slug, stage, id) {
-            Err(why) => return Pressed::Refused(why),
-            Ok((outcome, asks, _)) => (outcome, asks),
+        let (outcome, asks, held) = match on_diff {
+            Some((outcome, asks, held)) => (outcome, asks, Some(held)),
+            None => match view.phone_button(&store, project, slug, stage, id) {
+                Err(why) => return Pressed::Refused(why),
+                Ok((outcome, asks, _)) => (outcome, asks, None),
+            },
         };
         *before = view.suggestion_states(project, slug);
         *pick = match outcome {
@@ -1253,7 +1262,11 @@ fn press(project: &str, slug: &str, args: &Value) -> Reply {
         if asks.is_some() && text.is_empty() && !picks {
             return Pressed::Refused("Write what it asks for first".into());
         }
-        let press = match view.web_press(&store, project, slug, &outcome, text) {
+        let press = match held {
+            Some(held) => view.web_press_read(&store, project, slug, &outcome, text, held),
+            None => view.web_press(&store, project, slug, &outcome, text),
+        };
+        let press = match press {
             Press::CiFirst { reads: ci, then } => {
                 *reads = ci;
                 *then
@@ -1316,23 +1329,11 @@ fn press(project: &str, slug: &str, args: &Value) -> Reply {
             }
         }
         Ok(Pressed::Asks(_, acts, _)) => {
-            if let Some(why) = acts
-                .iter()
-                .find_map(|a| code_review_refusal(project, slug, a))
-            {
-                return Reply::json(&json!({ "error": why }));
-            }
             let mut went = run_acts(project, slug, acts, None);
             said_after(project, slug, &store, &before, pick, &mut went);
             said_reply(went)
         }
         Ok(Pressed::Acts(acts)) => {
-            if let Some(why) = acts
-                .iter()
-                .find_map(|a| code_review_refusal(project, slug, a))
-            {
-                return Reply::json(&json!({ "error": why }));
-            }
             let mut went = run_acts(project, slug, acts, Picked::of(args));
             said_after(project, slug, &store, &before, pick, &mut went);
             said_reply(went)
@@ -1340,27 +1341,30 @@ fn press(project: &str, slug: &str, args: &Value) -> Reply {
     }
 }
 
-/// Why `act` can't approve feature `slug`'s Code review now, as a desktop's
-/// Approve asks it (`FeatureOf::gate`) of the diff the daemon reads now;
-/// none for another act.
-fn code_review_refusal(project: &str, slug: &str, act: &crate::flow::Act) -> Option<String> {
-    use crate::flow::Act;
-    let (Act::ReadAndTick { stage } | Act::Approve { stage }) = act else {
-        return None;
-    };
-    if *stage != Stage::CodeReview {
-        return None;
-    }
-    match flow_link::ask(crate::flow::ask::DiffOf { project: project.to_owned(), slug: slug.to_owned(), repo: None, file: None }).map_err(String::from) {
-        Ok(diff) => diff.refusal,
-        Err(why) => Some(why),
+/// Button `id` of feature `slug`'s Code review page (`PhoneButton::of_diff`)
+/// as its diff stands now: what it does, what it asks for first, and what
+/// holds up Approve, as a desktop's asks it (`FeatureOf::gate`).
+fn diff_button(
+    project: &str,
+    slug: &str,
+    id: &str,
+) -> Result<(crate::features::PanelOutcome, Option<&'static str>, Option<String>), String> {
+    let of = crate::flow::ask::DiffOf { project: project.to_owned(), slug: slug.to_owned(), repo: None, file: None };
+    let diff = flow_link::ask(of).map_err(String::from)?;
+    let comments = diff.counts.comments;
+    let button = (diff.buttons.iter())
+        .filter_map(|b| crate::features::phone_page::PhoneButton::of_diff(b, diff.stage, comments))
+        .find(|b| b.id() == id);
+    match button {
+        Some(b) => Ok((b.outcome().clone(), b.asks, diff.refusal)),
+        None => Err((diff.locked).unwrap_or_else(|| "That button isn't on its page any more".into())),
     }
 }
 
-/// A press on a feature's Code review page (`args`: `op` and what it
+/// A change on a feature's Code review page (`args`: `op` and what it
 /// takes): a comment added, edited or deleted, the review cleared (asked
-/// first on the page), a file ticked viewed, Approve (refused as a
-/// desktop's is, by the gate), the comments sent to fix, or where fixes go.
+/// first on the page), a file ticked viewed, or where fixes go. Its buttons
+/// are `press`'s.
 fn code_review(project: &str, slug: &str, args: &Value) -> Reply {
     use crate::flow::Act;
     let refusal = flow_link::with_view(|v| v.feature(project, slug).map(|_| v.writer_refusal(project, slug)));
@@ -1385,19 +1389,6 @@ fn code_review(project: &str, slug: &str, args: &Value) -> Reply {
                 one: true,
             }]
         }
-        "approve" => {
-            let act = Act::ReadAndTick {
-                stage: Stage::CodeReview,
-            };
-            if let Some(why) = code_review_refusal(project, slug, &act) {
-                return Reply::json(&json!({ "error": why }));
-            }
-            vec![act]
-        }
-        "fixes" => vec![Act::CodeReviewFixes {
-            unplanned: args["unplanned"].as_bool().unwrap_or(false),
-            fresh: None,
-        }],
         "agent" => vec![Act::FreshFixes {
             fresh: args["fresh"].as_bool().unwrap_or(false),
         }],

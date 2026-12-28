@@ -67,7 +67,7 @@ pub(super) fn tab_of(
         let back = at(place.look.stage);
         return html! {
             div.feature data-project=(place.project) data-slug=(slug) {
-                (super::shell_review::page(&place.project, slug, place.look.file.as_deref(), &back, &code))
+                (super::shell_review::page(&links, place.look.file.as_deref(), &back, &at(None), &code))
             }
         };
     }
@@ -352,7 +352,7 @@ fn stage_menu(p: &TabPage) -> Markup {
 /// that asks for text opens a field first; any other asks only what its
 /// press plan asks. One off with a reason looks off but presses, as on the
 /// desktop: gerdr says what is left.
-fn button(b: &PhoneButton, cls: &str) -> Markup {
+pub(super) fn button(b: &PhoneButton, cls: &str) -> Markup {
     let label = &b.label;
     let asks = b.asks;
     let dots = if asks.is_some() && !label.ends_with('…') { "…" } else { "" };

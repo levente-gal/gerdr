@@ -190,6 +190,9 @@ impl PanelOutcome {
 
             // Code review and Manual test.
             O::CodeReview => desk("review code"),
+            O::ApproveCode => phone("approve", PRESS),
+            O::CodeFixes { unplanned: false } => phone("plan fixes", PRESS),
+            O::CodeFixes { unplanned: true } => phone("make fixes", PRESS),
             O::ManualTest => desk("try the criteria"),
             O::Manual(manual) => match manual {
                 Manual::Toggle(_) | Manual::Clear(_) | Manual::Fail(..) => phone("", PRESS),

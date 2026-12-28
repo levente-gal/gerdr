@@ -16,7 +16,8 @@ use super::code_review::{Counts, FeatureOf, approve_refusal, code_locked, next_s
 use super::doc_review::{DocCommentChange, changed_comments};
 use crate::{
     feature::review_import::{FindingState, Severity},
-    feature::{Feature, viewed},
+    chrome::ReposButton,
+    feature::{Feature, Stage, viewed},
     git::diff::{FileDiff, LineKind},
     git::repos::review::{self, Comment, Flag, Review},
 };
@@ -88,12 +89,16 @@ pub struct DiffPage {
     pub title: String,
     /// Where Code review stands (`FeatureOf::state`).
     pub state: String,
+    /// The stage the feature is at.
+    pub stage: Option<Stage>,
     /// Why Approve can't approve now, as a desktop's Approve asks it.
     pub refusal: Option<String>,
     /// What to do next, in words (`next_step`).
     pub next: String,
-    /// Approve is the step to take.
-    pub approve: bool,
+    /// Its buttons now, those of a desktop's diff (`FeatureOf::buttons`).
+    pub buttons: Vec<DiffButton>,
+    /// Why it takes no comments or viewed ticks (`FeatureOf::locked`).
+    pub locked: Option<String>,
     pub counts: Counts,
     /// The user's comments on the change as a whole.
     pub general: Vec<LineComment>,
@@ -104,10 +109,17 @@ pub struct DiffPage {
     /// lists them under `diff_view::OFF_DIFF`: each by its repository and place.
     pub off_diff: Vec<(String, FindingOf)>,
     pub repos: Vec<RepoPage>,
-    /// What its reviews want goes to GitHub (`FeatureOf::posts`).
-    pub posts: bool,
     /// Its fixes go to a fresh agent (`Feature::fresh_fixes`).
     pub fresh_fixes: bool,
+}
+
+/// A button of a `DiffPage`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiffButton {
+    pub button: ReposButton,
+    pub label: String,
+    /// Why it can't be pressed yet.
+    pub refusal: Option<String>,
 }
 
 /// A touched repository of a `DiffPage`.
@@ -235,7 +247,18 @@ pub enum Mark {
 pub(crate) fn diff_page(fe: &FeatureOf, own: &Review, only: Option<(&str, &str)>) -> DiffPage {
     let gate = fe.gate(fe.stage, false, true, own.own());
     let counts = fe.counts(own.own());
-    let (next, approve) = next_step(&gate, counts.files, counts.changed);
+    let (next, _) = next_step(&gate, counts.files, counts.changed);
+    let refusal = approve_refusal(&gate);
+    let buttons = (fe.buttons(own.own()).into_iter())
+        .map(|(button, why)| DiffButton {
+            button,
+            label: fe.label_of(button),
+            refusal: match button {
+                ReposButton::Approve => refusal.clone(),
+                _ => why,
+            },
+        })
+        .collect();
     let diffs: HashMap<PathBuf, (Option<crate::git::diff_read::Seen>, Vec<FileDiff>)> =
         (fe.repos.iter())
             .map(|r| (r.root.clone(), (None, r.files.clone())))
@@ -302,15 +325,16 @@ pub(crate) fn diff_page(fe: &FeatureOf, own: &Review, only: Option<(&str, &str)>
     DiffPage {
         title: fe.title.clone(),
         state: fe.state.clone(),
-        refusal: approve_refusal(&gate),
+        stage: fe.stage,
+        refusal,
         next,
-        approve,
+        buttons,
+        locked: fe.locked().map(Into::into),
         counts,
         general,
         general_findings,
         off_diff,
         repos,
-        posts: fe.posts,
         fresh_fixes: false,
     }
 }
@@ -492,7 +516,6 @@ impl crate::flow::view::View {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::feature::Stage;
     use crate::features::stages::code_review::{COMMENTS, FEATURE_CLOSED, REVIEW_DONE};
     use crate::{
         feature::{Repo, Status},
@@ -687,7 +710,12 @@ mod tests {
         // Not all viewed: the gate says so, as a desktop's does.
         let refusal = list.refusal.clone().unwrap_or_default();
         assert!(refusal.starts_with("3 files not viewed"), "{refusal}");
-        assert!(!list.approve);
+        let approve = |x: &DiffPage| {
+            (x.buttons.iter())
+                .find(|b| b.button == ReposButton::Approve)
+                .map(|b| b.refusal.clone())
+        };
+        assert_eq!(approve(&list), Some(list.refusal.clone()));
         // One file's hunks, each line numbered old and new, coloured.
         let one = |path: &str| {
             let got = diff_of(&f, &store, Some("api"), Some(path));
@@ -745,7 +773,7 @@ mod tests {
         assert_eq!(ticked, Ok(true));
         assert_eq!(file(&fe).tick, viewed::Tick::Yes);
         let all = diff_page(&fe, &own, None);
-        assert_eq!((all.counts.viewed, all.approve), (1, true));
+        assert_eq!(all.counts.viewed, 1);
         assert_eq!(all.refusal, None);
     }
 

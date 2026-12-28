@@ -31,6 +31,11 @@ impl Sees for DeskSees<'_> {
     fn running(&self) -> Vec<String> {
         self.gerdr.ending_running(self.project, self.slug)
     }
+
+    fn review_held(&self) -> Option<String> {
+        let (project, slug) = (self.project, self.slug);
+        self.gerdr.code_review_held(project, slug)
+    }
 }
 
 impl Gerdr {
@@ -197,7 +202,8 @@ impl Gerdr {
                     self.close_feature_diff(false);
                 }
             }
-            HereStep::SaveReview => self.feature_save_review(),
+            HereStep::CloseCodeReview => self.close_feature_review(),
+            HereStep::SaveReview => return self.feature_save_review(),
             HereStep::SaveDocReview => self.doc_save_review(),
             HereStep::WaitForProbe => {
                 let key = (project.to_owned(), slug.to_owned());

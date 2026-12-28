@@ -561,6 +561,9 @@ impl Gerdr {
                 }
             }
             PanelOutcome::CodeReview => self.open_feature_diff(&project, &slug, None),
+            PanelOutcome::ApproveCode | PanelOutcome::CodeFixes { .. } => {
+                self.press_planned(&project, &slug, &outcome, "");
+            }
             PanelOutcome::ManualTest => self.focus_criteria(&project, &slug),
             PanelOutcome::Manual(outcome) => self.apply_manual_test_on(&project, &slug, outcome),
             PanelOutcome::FoldCriterion(i, open) => self.fold_criterion(i, open),

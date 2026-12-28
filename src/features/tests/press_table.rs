@@ -94,6 +94,8 @@ fn every_outcome() -> Vec<PanelOutcome> {
         O::FoldRound(1),
         O::ReviewView(crate::chrome::ReviewView::Code),
         O::CodeReview,
+        O::ApproveCode,
+        O::CodeFixes { unplanned: false },
         O::ManualTest,
         O::Manual(Manual::Toggle(0)),
         O::Manual(Manual::Write(0)),
@@ -271,6 +273,8 @@ FindingRefused("no") => here
 FoldRound(1) => here
 ReviewView(Code) => here
 CodeReview => here
+ApproveCode => refused
+CodeFixes { unplanned: false } => acts
 ManualTest => here
 Manual(Toggle(0)) => refused
 Manual(Write(0)) => refused
@@ -372,6 +376,44 @@ fn every_outcome_has_one_press() {
         .collect();
     let got = rows.join("\n");
     assert_eq!(got.trim(), TABLE.trim(), "\n{got}\n");
+}
+
+/// Code review is approved only with nothing holding up its diff, as the
+/// client that presses has it read; marked done from its page or not.
+#[test]
+fn approving_code_review_goes_by_its_diff() {
+    use crate::features::Press;
+    use crate::flow::Act;
+    let mut web = View::default();
+    let at = stage_index(Stage::CodeReview);
+    let f = feature("b", vec![repo("api", true)], at);
+    web.features.all.insert("acme".into(), vec![f]);
+    let projects = crate::projects::Store::default();
+    let press = |outcome: &PanelOutcome, held: Option<&str>| {
+        let held = held.map(str::to_owned);
+        web.web_press_read(&projects, "acme", "b", outcome, "", held)
+    };
+    let approved = Press::Acts(vec![Act::ReadAndTick {
+        stage: Stage::CodeReview,
+    }]);
+    for outcome in [PanelOutcome::ApproveCode, PanelOutcome::Tick] {
+        let why = "1 file not viewed: api/a.rs";
+        assert_eq!(press(&outcome, Some(why)), Press::Refused(why.into()));
+        assert_eq!(press(&outcome, None), approved);
+        // Its diff not read, it never goes.
+        let unread = web.web_press(&projects, "acme", "b", &outcome, "");
+        assert!(matches!(unread, Press::Refused(_)), "{unread:?}");
+    }
+    // Its comments go to fix at once, asked nothing first.
+    for unplanned in [false, true] {
+        assert_eq!(
+            press(&PanelOutcome::CodeFixes { unplanned }, None),
+            Press::Acts(vec![Act::CodeReviewFixes {
+                unplanned,
+                fresh: None
+            }])
+        );
+    }
 }
 
 /// A finding decided while others are left to decide says so with Undo,

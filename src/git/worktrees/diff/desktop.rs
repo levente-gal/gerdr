@@ -1,6 +1,7 @@
 //! What a gerdr with a window adds to `diff`.
 
 use super::*;
+use crate::features::PanelOutcome;
 use crate::git::diff_read::{Arrived, Ticket};
 
 impl crate::Gerdr {
@@ -157,7 +158,8 @@ impl crate::Gerdr {
             return self.doc_save_review();
         }
         if self.wd().is_some_and(|wd| wd.feature().is_some()) {
-            return self.feature_save_review();
+            self.feature_save_review();
+            return;
         }
         // A commit's diff has no review.
         let Some(wd) = self
@@ -379,15 +381,15 @@ impl crate::Gerdr {
             }
             Done::Grouping(grouping) => Some(crate::git::repos::Outcome::Grouping(grouping)),
             Done::Approve if feature => {
-                self.feature_approve();
+                self.feature_press(&PanelOutcome::ApproveCode);
                 None
             }
             Done::SendBack(_) if feature => {
-                self.feature_send_back(false);
+                self.feature_press(&PanelOutcome::CodeFixes { unplanned: false });
                 None
             }
             Done::MakeCommentFixes => {
-                self.feature_send_back(true);
+                self.feature_press(&PanelOutcome::CodeFixes { unplanned: true });
                 None
             }
             Done::PlanFixes => {
