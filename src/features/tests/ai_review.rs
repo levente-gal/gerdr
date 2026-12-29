@@ -366,7 +366,7 @@ fn findings_show_as_cards_in_their_order_each_with_what_it_can_do() {
     assert_eq!(cards[0].state, "to decide");
     assert_eq!(cards[1].state, "to fix");
     assert_eq!(cards[4].state, "dismissed: by design");
-    assert!(cards[4].faded && !cards[0].faded);
+    assert!(cards[4].settled.is_some() && cards[0].settled.is_none());
     assert!(cards[0].place.contains("src/2.rs"));
     // Every decided card closes to a line, so what is left to decide
     // stands out; each says where it stands down its edge.
@@ -618,8 +618,8 @@ fn an_earlier_review_folds_and_shows_as_a_record() {
     let titles: Vec<&str> = cards.iter().map(|c| c.title.as_str()).collect();
     assert_eq!(titles, ["Title 0", "Old fixed", "Old raised"]);
     assert_eq!(cards[2].state, "raised again");
-    assert!(cards[1].faded && cards[1].buttons.is_empty());
-    assert!(cards[2].faded && cards[2].buttons.is_empty());
+    assert!(cards[1].settled.is_some() && cards[1].buttons.is_empty());
+    assert!(cards[2].settled.is_some() && cards[2].buttons.is_empty());
     // Nothing can select a record, so nothing closes it.
     assert!(!cards[1].collapsed && !cards[2].collapsed);
     let label = (view.page.buttons.iter()).find(|b| b.label == "Hide");
@@ -638,7 +638,7 @@ fn the_review_page_puts_its_open_round_on_top_and_pairs_the_history() {
             PageSection::Agent { .. } => Some("agent".into()),
             PageSection::Review(_) => Some("summary".into()),
             PageSection::Finding(c) => Some(c.title.clone()),
-            PageSection::Lines { label, .. } if label == "History" => Some(label.clone()),
+            PageSection::History => Some("History".into()),
             _ => None,
         })
         .collect();

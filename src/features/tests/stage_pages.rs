@@ -1513,9 +1513,9 @@ fn only_an_open_build_offers_the_milestone_choice() {
     let mode = |f: &Feature| {
         let page = stage_page(f, Stage::Build, &state, &[], 2_000);
         page.sections.into_iter().find_map(|s| match s {
-            PageSection::MilestoneMode {
+            PageSection::AgentChoice {
+                of: chrome::ChoiceOf::Milestones,
                 fresh,
-                fixes: false,
             } => Some(fresh),
             _ => None,
         })
@@ -1651,8 +1651,15 @@ fn the_fix_agent_choice_says_when_its_context_suggests_the_other() {
         };
         let actions = page_actions(f, Stage::AiReview, RowCtx::default());
         let page = stage_page(f, Stage::AiReview, &state, &actions, 2_000);
-        let at = (page.sections.iter())
-            .position(|s| matches!(s, PageSection::MilestoneMode { fixes: true, .. }))?;
+        let at = (page.sections.iter()).position(|s| {
+            matches!(
+                s,
+                PageSection::AgentChoice {
+                    of: chrome::ChoiceOf::Fixes,
+                    ..
+                }
+            )
+        })?;
         match page.sections.get(at + 1)? {
             PageSection::Lines { label, lines } if label.is_empty() => Some(lines.clone()),
             _ => None,
@@ -1706,7 +1713,10 @@ fn fix_pages_choose_the_open_build_agent_or_a_fresh_one() {
             _ => None,
         });
         let mode = page.sections.iter().find_map(|s| match s {
-            PageSection::MilestoneMode { fresh, fixes: true } => Some(*fresh),
+            PageSection::AgentChoice {
+                of: chrome::ChoiceOf::Fixes,
+                fresh,
+            } => Some(*fresh),
             _ => None,
         });
         (status, mode)
@@ -3482,6 +3492,39 @@ fn the_phones_page_and_card_come_from_the_flow_view() {
     assert_eq!(card.marks.len(), Stage::ALL.len());
     assert_eq!(card.big, Some(3));
     assert!(!card.line.is_empty(), "{card:?}");
+}
+
+/// Both agent choices show in a browser with the desktop's words, each
+/// option sending what the desktop's does.
+#[test]
+fn a_browser_s_agent_choices_are_the_desktop_s() {
+    use crate::features::page_state::ClientPage;
+    use chrome::ChoiceOf;
+    let mut f = feature("b", vec![repo("api", true)], 3);
+    f.runs.insert(Stage::Build, agent_run(Some("p1"), None));
+    let mut review = feature("r", vec![repo("api", true)], 5);
+    review
+        .runs
+        .insert(Stage::Build, agent_run(Some("p2"), None));
+    let mut web = crate::flow::view::View::default();
+    web.features
+        .all
+        .insert("acme".into(), vec![f.clone(), review.clone()]);
+    let projects = crate::projects::Store::default();
+    for (f, choice) in [(&f, ChoiceOf::Milestones), (&review, ChoiceOf::Fixes)] {
+        let page = (web.web_page(&projects, "acme", &f.slug, None, ClientPage::default())).unwrap();
+        let shown = (page.sections.iter())
+            .find(|s| matches!(s.section, PageSection::AgentChoice { of, .. } if of == choice))
+            .unwrap_or_else(|| panic!("{choice:?} on its page"));
+        let labels: Vec<&str> = shown.buttons.iter().map(|b| b.label.as_str()).collect();
+        assert_eq!(labels, choice.labels());
+        for (i, button) in shown.buttons.iter().enumerate() {
+            let hit = FeatureTabHit::AgentChoice(choice, i);
+            let mut panel = FeaturePanel::default();
+            let (outcome, _) = panel.click(hit, f, Default::default());
+            assert_eq!(outcome.map(|o| format!("{o:?}")), Some(button.id()));
+        }
+    }
 }
 
 /// A research agent at work has Stop on its card in a browser, which can't

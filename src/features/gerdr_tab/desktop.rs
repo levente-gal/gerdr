@@ -932,8 +932,8 @@ fn tip_spot(
         }
         FeatureTabHit::ReviewView(i) => *layout.review_switch.as_ref()?.segments.get(i)?,
         FeatureTabHit::ReviewButton(i) => (*layout.review_switch.as_ref()?.buttons.get(i)?)?,
-        FeatureTabHit::MilestoneMode(i) => {
-            let (_, segments) = layout.milestone_mode.as_ref()?;
+        FeatureTabHit::AgentChoice(_, i) => {
+            let (_, _, segments) = layout.agent_choice.as_ref()?;
             scrolled(*segments.get(i)?, page_scroll)
         }
         FeatureTabHit::ShipRoute(row, segment) => {

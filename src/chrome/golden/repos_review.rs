@@ -295,6 +295,7 @@ pub(super) fn tab_checks() -> crate::chrome::FeatureTabView {
             tag,
             title: title.into(),
             state: state.into(),
+            item: None,
             place: place.into(),
             body: String::new(),
             preview: preview.iter().map(|line| (*line).to_owned()).collect(),
@@ -304,7 +305,7 @@ pub(super) fn tab_checks() -> crate::chrome::FeatureTabView {
             comment_buttons: Vec::new(),
             head: 0,
             made: false,
-            faded: tag == FindingTag::Skipped,
+            settled: (tag == FindingTag::Skipped).then_some(crate::chrome::Settled::Skipped),
             collapsed: false,
             folds: false,
             stripe: None,
@@ -461,6 +462,7 @@ pub(super) fn tab_plan_review(writing: bool) -> crate::chrome::FeatureTabView {
         page.buttons.push(button(label, *style));
     }
     page.sections.push(PageSection::Agent {
+        research: None,
         stage: crate::feature::Stage::PlanReview,
         icon: if writing {
             AgentIcon::Claude

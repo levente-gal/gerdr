@@ -736,6 +736,73 @@ fn test_strip_spots(x: i32, y: i32, width: i32) -> TestStripSpots {
     TestStripSpots { bar, text }
 }
 
+/// What the choice of one agent or a fresh one each is for: Build's
+/// milestones, or the fix groups a fix page sends. Its words are every
+/// client's, option 0 the one agent, option 1 a fresh one each.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChoiceOf {
+    Milestones,
+    Fixes,
+}
+
+impl ChoiceOf {
+    /// What the choice is called, before its options.
+    pub fn name(self) -> &'static str {
+        match self {
+            ChoiceOf::Milestones => "Agents",
+            ChoiceOf::Fixes => "Fixes",
+        }
+    }
+
+    /// What its two options are called.
+    pub fn labels(self) -> [&'static str; 2] {
+        match self {
+            ChoiceOf::Milestones => ["One agent", "Agent per milestone"],
+            ChoiceOf::Fixes => ["One agent", "Agent per group"],
+        }
+    }
+
+    /// What picking an option does: a fresh agent each (`fresh`), or one.
+    pub fn says(self, fresh: bool) -> &'static str {
+        match (self, fresh) {
+            (ChoiceOf::Milestones, false) => "One agent keeps its chat through all milestones",
+            (ChoiceOf::Milestones, true) => {
+                "A fresh agent builds each milestone, reading the build log and plan"
+            }
+            (ChoiceOf::Fixes, false) => {
+                "One agent makes every fix group: the Build agent open, its chat kept; a fresh one if its tab is closed or another agent is picked"
+            }
+            (ChoiceOf::Fixes, true) => {
+                "A fresh Build agent makes each fix group; asked first when the one there is small enough to keep"
+            }
+        }
+    }
+}
+
+/// How a card came to ask for nothing more.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Settled {
+    /// A criterion that passed.
+    Passed,
+    /// The user's comment on Manual test, marked done.
+    Done,
+    /// A check that isn't run.
+    Skipped,
+    /// A review item fixed, dismissed or rejected, or one of an earlier review.
+    Decided,
+}
+
+impl Settled {
+    pub fn word(self) -> &'static str {
+        match self {
+            Settled::Passed => "Passed",
+            Settled::Done => "Done",
+            Settled::Skipped => "Skipped",
+            Settled::Decided => "Decided",
+        }
+    }
+}
+
 /// A part of a stage's page, under its title and what it says.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PageSection {
@@ -746,6 +813,8 @@ pub enum PageSection {
     /// A stage's agent: its logo and name, its dot, where it runs, and
     /// the last lines of its pane (empty until Inc 2 reads them).
     Agent {
+        /// Which research run it is, a research agent's.
+        research: Option<u32>,
         /// Whose agent: the page's own, or Build's for its fixes.
         stage: Stage,
         icon: AgentIcon,
@@ -801,10 +870,10 @@ pub enum PageSection {
         /// review's final plan, above the suggestions it came from.
         here: bool,
     },
-    /// Build's choice: one agent through all milestones, or a fresh one
-    /// per milestone (`fresh`). With `fixes`, a fix page's: the next fixes
-    /// go to the Build agent open, or to a fresh one.
-    MilestoneMode { fresh: bool, fixes: bool },
+    /// The caption over a stage's earlier fix rounds and reviews.
+    History,
+    /// Whether one agent does all `of` says, or a fresh one each (`fresh`).
+    AgentChoice { of: ChoiceOf, fresh: bool },
     /// Ship's choice and tick boxes for a repository, or what follows.
     ShipGroup(ShipGroup),
     /// What happened while the feature was made, on Ship's page.
@@ -1009,6 +1078,9 @@ pub struct FindingCard {
     /// How long a running check has run, "12s": before `state`, drawn
     /// apart from the card so its ticking doesn't draw the card again.
     pub clock: String,
+    /// The id of the review item it shows; none for a check, a criterion
+    /// or a comment of the diff.
+    pub item: Option<String>,
     /// Its id, and where in the code it is.
     pub place: String,
     pub body: String,
@@ -1027,8 +1099,8 @@ pub struct FindingCard {
     pub head: usize,
     /// A finding whose fix the Build agent made: a dot says so, as a check's.
     pub made: bool,
-    /// It no longer asks for anything: fixed or dismissed.
-    pub faded: bool,
+    /// It no longer asks for anything, and why: it is drawn faded.
+    pub settled: Option<Settled>,
     /// It shows as one line, until selected: what it says and its first button.
     pub collapsed: bool,
     /// It has a chevron at its left that folds it to its line and opens it
@@ -1312,7 +1384,7 @@ pub enum FeatureTabHit {
     AgentEffort(Stage),
     /// A segment of Build's milestone choice: 0 one agent, 1 one per
     /// milestone.
-    MilestoneMode(usize),
+    AgentChoice(ChoiceOf, usize),
     /// A segment of Code review's switch: 0 its code, 1 its fixes.
     ReviewView(usize),
     /// A button at the right of Code review's line, by its index in
@@ -1574,18 +1646,6 @@ const PICK_NAME_PAD: i32 = 8;
 const PICK_NAME_IN: i32 = 4;
 /// The widest the button picking an agent's model gets.
 const AGENT_MODEL_MAX: i32 = 220;
-/// Build's milestone choice: its segments' words.
-const MODE_SEGMENTS: [&str; 2] = ["One agent", "Agent per milestone"];
-/// The fix pages' agent choice: the Build agent open, or a fresh one.
-const FIX_MODE_SEGMENTS: [&str; 2] = ["One agent", "Agent per group"];
-
-/// The agent choice's segments: a fix page's (`fixes`), else Build's.
-fn mode_segments(fixes: bool) -> [&'static str; 2] {
-    match fixes {
-        true => FIX_MODE_SEGMENTS,
-        false => MODE_SEGMENTS,
-    }
-}
 /// The ways a repository can go on the Ship page, in `Route::ALL`'s order.
 pub const SHIP_ROUTES: [&str; 3] = ["Pull request", "Merge only", "Nothing"];
 /// How far a Ship page tick box sits in from its row's left edge.
@@ -2087,7 +2147,7 @@ fn slice_view(view: &FeatureTabView, slice: TabSlice) -> FeatureTabView {
                     | H::AgentPick(..)
                     | H::AgentModel(_)
                     | H::AgentEffort(_)
-                    | H::MilestoneMode(_)
+                    | H::AgentChoice(..)
                     | H::ShipRoute(..)
                     | H::ShipRow(_)
             )

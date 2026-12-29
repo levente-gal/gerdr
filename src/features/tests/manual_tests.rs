@@ -849,7 +849,11 @@ fn an_approved_manual_test_keeps_its_criteria_to_try_more() {
     assert_eq!(cards.len(), 2);
     // Readable, not faded as on the way, and still to try: Pass and Fail.
     assert!(cards.iter().all(|c| c.tag == FindingTag::Passed));
-    assert!(cards.iter().all(|c| !c.faded && c.buttons.len() == 2));
+    assert!(
+        cards
+            .iter()
+            .all(|c| c.settled.is_none() && c.buttons.len() == 2)
+    );
     assert!(matches!(
         (page.sections.iter()).find(|s| matches!(s, PageSection::Lines { .. })),
         Some(PageSection::Lines { label, lines, .. }) if label == "Criteria" && lines.is_empty()

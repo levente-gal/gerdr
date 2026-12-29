@@ -1440,7 +1440,7 @@ pub enum PanelOutcome {
     CycleAgent(Stage),
     /// Build with a fresh agent per milestone, or one through them all.
     FreshMilestones(bool),
-    /// Send fixes to a fresh Build agent each round, or to the one open.
+    /// Send each fix group to a fresh Build agent, or all to the one open.
     FreshFixes(bool),
     /// Make this repository one the feature changes.
     Touch(String),
@@ -1469,6 +1469,14 @@ pub enum PanelOutcome {
 }
 
 impl PanelOutcome {
+    /// Picking a fresh agent each, or one agent, in the choice `of`.
+    pub(crate) fn choosing(of: chrome::ChoiceOf, fresh: bool) -> Self {
+        match of {
+            chrome::ChoiceOf::Milestones => Self::FreshMilestones(fresh),
+            chrome::ChoiceOf::Fixes => Self::FreshFixes(fresh),
+        }
+    }
+
     /// Whether it acts on a feature's sandbox as it is: that goes on on the machine
     /// that started it, whichever writes the feature.
     pub fn acts_on_sandbox(&self) -> bool {

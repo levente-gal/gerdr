@@ -157,6 +157,7 @@ pub(in crate::chrome) fn feature_tab() -> crate::chrome::FeatureTabView {
             ],
             sections: vec![
                 PageSection::Agent {
+                    research: None,
                     stage: crate::feature::Stage::Build,
                     icon: AgentIcon::Claude,
                     name: "claude".into(),
@@ -278,6 +279,7 @@ pub(super) fn feature_tab_plan_ready() -> crate::chrome::FeatureTabView {
         ],
         sections: vec![
             PageSection::Agent {
+                research: None,
                 stage: crate::feature::Stage::Plan,
                 icon: AgentIcon::Codex,
                 name: "codex".into(),
@@ -419,6 +421,7 @@ pub(super) fn feature_tab_discover_brief() -> crate::chrome::FeatureTabView {
         ],
         sections: vec![
             PageSection::Agent {
+                research: None,
                 stage: crate::feature::Stage::Discover,
                 icon: AgentIcon::Claude,
                 name: "claude".into(),
@@ -487,6 +490,7 @@ pub(super) fn feature_tab_discover_research() -> crate::chrome::FeatureTabView {
         });
     }
     let card = |id: u32, icon, dot, status: &str, buttons: Vec<usize>, waits| PageSection::Agent {
+        research: Some(id),
         stage: Stage::Discover,
         icon,
         name: format!("Research R{id}"),
@@ -579,6 +583,7 @@ pub(super) fn feature_tab_resume() -> crate::chrome::FeatureTabView {
             },
         ],
         sections: vec![PageSection::Agent {
+            research: None,
             stage: crate::feature::Stage::Plan,
             icon: AgentIcon::Claude,
             name: "claude".into(),
@@ -1850,6 +1855,7 @@ pub(super) fn feature_tab_start_over() -> crate::chrome::FeatureTabView {
         ],
         sections: vec![
             PageSection::Agent {
+                research: None,
                 stage: crate::feature::Stage::Plan,
                 icon: crate::agents::icons::AgentIcon::Claude,
                 name: "claude".into(),
@@ -2089,6 +2095,7 @@ pub(super) fn feature_tab_review_fixes() -> crate::chrome::FeatureTabView {
             tag: FindingTag::Yours,
             title: title.into(),
             state: state.into(),
+            item: None,
             place: place.into(),
             body: String::new(),
             preview: Vec::new(),
@@ -2098,7 +2105,7 @@ pub(super) fn feature_tab_review_fixes() -> crate::chrome::FeatureTabView {
             comment_buttons: Vec::new(),
             head: 0,
             made,
-            faded: false,
+            settled: None,
             collapsed: false,
             folds: false,
             stripe,
@@ -2268,6 +2275,7 @@ pub(super) fn feature_tab_picks_later() -> crate::chrome::FeatureTabView {
         status: Some(tab_line("Comes after Verify", CheckTone::Note)),
         buttons: Vec::new(),
         sections: vec![PageSection::Agent {
+            research: None,
             stage: crate::feature::Stage::AiReview,
             icon: AgentIcon::Generic,
             name: String::new(),
@@ -2346,12 +2354,15 @@ pub(super) fn feature_tab_milestone_mode() -> crate::chrome::FeatureTabView {
         .map_or(0, |i| i + 1);
     view.page.sections.insert(
         after,
-        PageSection::MilestoneMode {
+        PageSection::AgentChoice {
+            of: crate::chrome::ChoiceOf::Milestones,
             fresh: true,
-            fixes: false,
         },
     );
-    view.hover = Some(crate::chrome::FeatureTabHit::MilestoneMode(0));
+    view.hover = Some(crate::chrome::FeatureTabHit::AgentChoice(
+        crate::chrome::ChoiceOf::Milestones,
+        0,
+    ));
     view
 }
 
@@ -2387,6 +2398,7 @@ pub(super) fn feature_tab_held() -> crate::chrome::FeatureTabView {
             button("Show agent", ButtonStyle::Plain),
         ],
         sections: vec![PageSection::Agent {
+            research: None,
             stage: crate::feature::Stage::Plan,
             icon: AgentIcon::from_agent("Claude Code"),
             name: "Claude Code".into(),
@@ -2417,12 +2429,13 @@ pub(super) fn feature_tab_review_rounds() -> crate::chrome::FeatureTabView {
         label: label.into(),
         style,
     };
-    let card = |tag, title: &str, state: &str, place: &str, fix: &str, faded, buttons| {
+    let card = |tag, title: &str, state: &str, place: &str, fix: &str, settled, buttons| {
         PageSection::Finding(FindingCard {
             sheet: None,
             tag,
             title: title.into(),
             state: state.into(),
+            item: None,
             place: place.into(),
             body: String::new(),
             preview: Vec::new(),
@@ -2432,7 +2445,7 @@ pub(super) fn feature_tab_review_rounds() -> crate::chrome::FeatureTabView {
             comment_buttons: Vec::new(),
             head: 0,
             made: state == "fix made",
-            faded,
+            settled,
             collapsed: false,
             folds: false,
             stripe: None,
@@ -2480,7 +2493,7 @@ pub(super) fn feature_tab_review_rounds() -> crate::chrome::FeatureTabView {
                 "being fixed",
                 "r2-1 \u{b7} login.py:6",
                 "Fix: Stop at n.",
-                false,
+                None,
                 vec![0],
             ),
             card(
@@ -2489,13 +2502,10 @@ pub(super) fn feature_tab_review_rounds() -> crate::chrome::FeatureTabView {
                 "fix made",
                 "r2-2 \u{b7} login.py:9",
                 "Fix: Refuse an empty name.",
-                false,
+                None,
                 Vec::new(),
             ),
-            PageSection::Lines {
-                label: "History".into(),
-                lines: Vec::new(),
-            },
+            PageSection::History,
             round("AI review run 2", "2 fixed", 1),
             round(
                 "AI review run 1",
@@ -2508,7 +2518,7 @@ pub(super) fn feature_tab_review_rounds() -> crate::chrome::FeatureTabView {
                 "raised again",
                 "r1-2 \u{b7} login.py:2",
                 "Your fix: Fall back to the plain title",
-                true,
+                Some(crate::chrome::Settled::Decided),
                 Vec::new(),
             ),
             card(
@@ -2517,7 +2527,7 @@ pub(super) fn feature_tab_review_rounds() -> crate::chrome::FeatureTabView {
                 "fixed",
                 "r1-1 \u{b7} login.py:1",
                 "",
-                true,
+                Some(crate::chrome::Settled::Decided),
                 Vec::new(),
             ),
         ],
@@ -2561,6 +2571,7 @@ pub(super) fn feature_tab_fixing() -> crate::chrome::FeatureTabView {
         }],
         sections: vec![
             PageSection::Agent {
+                research: None,
                 stage: crate::feature::Stage::Build,
                 icon: AgentIcon::Claude,
                 name: "claude".into(),
@@ -2573,9 +2584,9 @@ pub(super) fn feature_tab_fixing() -> crate::chrome::FeatureTabView {
                 effort: None,
                 waits: false,
             },
-            PageSection::MilestoneMode {
+            PageSection::AgentChoice {
+                of: crate::chrome::ChoiceOf::Fixes,
                 fresh: false,
-                fixes: true,
             },
             crate::chrome::PageSection::Lines {
                 label: "Findings".into(),
@@ -2607,6 +2618,7 @@ pub(in crate::chrome) fn feature_tab_fix_picks() -> crate::chrome::FeatureTabVie
         }],
         sections: vec![
             PageSection::Agent {
+                research: None,
                 stage: Stage::AiReview,
                 icon: AgentIcon::Cursor,
                 name: "Cursor".into(),
@@ -2620,6 +2632,7 @@ pub(in crate::chrome) fn feature_tab_fix_picks() -> crate::chrome::FeatureTabVie
                 waits: false,
             },
             PageSection::Agent {
+                research: None,
                 stage: Stage::Build,
                 icon: AgentIcon::Claude,
                 name: "Claude Code".into(),
@@ -2650,6 +2663,7 @@ pub(super) fn feature_tab_ship_picks() -> crate::chrome::FeatureTabView {
     view.page.sections.insert(
         0,
         PageSection::Agent {
+            research: None,
             stage: Stage::Ship,
             icon: AgentIcon::Generic,
             name: String::new(),
@@ -2740,6 +2754,7 @@ pub(super) fn feature_tab_retro_writing() -> crate::chrome::FeatureTabView {
     view.page.sections.insert(
         0,
         PageSection::Agent {
+            research: None,
             stage: Stage::Ship,
             icon: AgentIcon::Claude,
             name: "Retro \u{b7} claude".into(),
@@ -3004,6 +3019,7 @@ pub(super) fn feature_tab_manual_test(note: bool) -> crate::chrome::FeatureTabVi
             tag,
             title: title.into(),
             state: state.into(),
+            item: None,
             place: place.into(),
             body: String::new(),
             preview: Vec::new(),
@@ -3013,7 +3029,7 @@ pub(super) fn feature_tab_manual_test(note: bool) -> crate::chrome::FeatureTabVi
             comment_buttons: Vec::new(),
             head: 0,
             made: i == 1,
-            faded: tag == FindingTag::Passed,
+            settled: (tag == FindingTag::Passed).then_some(crate::chrome::Settled::Passed),
             collapsed: !open,
             folds: false,
             // Not sent yet: the next fixes send it.
@@ -3124,6 +3140,7 @@ pub(super) fn feature_tab_manual_comment() -> crate::chrome::FeatureTabView {
         tag: FindingTag::Failed,
         title: "Make the settings page look better\u{2026}".into(),
         state: "to fix".into(),
+        item: None,
         place: "C1".into(),
         // Written on an area selected on the app's page.
         body: "On /settings: SettingsTable and 2 more".into(),
@@ -3134,7 +3151,7 @@ pub(super) fn feature_tab_manual_comment() -> crate::chrome::FeatureTabView {
         comment_buttons: Vec::new(),
         head: 0,
         made: false,
-        faded: false,
+        settled: None,
         collapsed: false,
         folds: false,
         stripe: Some(crate::chrome::CardStripe::ToFix),
@@ -3526,10 +3543,7 @@ pub(super) fn feature_tab_manual_rounds() -> crate::chrome::FeatureTabView {
     view.page
         .sections
         .insert(0, cards.next().expect("the open round"));
-    view.page.sections.push(PageSection::Lines {
-        label: "History".into(),
-        lines: Vec::new(),
-    });
+    view.page.sections.push(PageSection::History);
     view.page.sections.extend(cards);
     view
 }

@@ -144,14 +144,14 @@ fn agent_picks_wait_while_the_keys_list_shows() {
 fn milestone_choice_is_builds_on_its_page_and_the_fixes_elsewhere() {
     let f = feature("f", vec![repo("api", true)], 6);
     let mut panel = panel_on(&f, Stage::Build);
-    let hit = FeatureTabHit::MilestoneMode(1);
+    let hit = FeatureTabHit::AgentChoice(chrome::ChoiceOf::Milestones, 1);
     let got = click(&mut panel, &f, hit, ClickFacts::default()).0;
     assert_eq!(got, Some(PanelOutcome::FreshMilestones(true)));
     let mut panel = panel_on(&f, Stage::CodeReview);
     let got = click(
         &mut panel,
         &f,
-        FeatureTabHit::MilestoneMode(0),
+        FeatureTabHit::AgentChoice(chrome::ChoiceOf::Fixes, 0),
         ClickFacts::default(),
     )
     .0;
@@ -310,9 +310,12 @@ fn tips_say_what_the_tab_does_and_its_key() {
     );
     assert_eq!(tip(FeatureTabHit::Search(chrome::SearchPart::Field)), None);
     assert_eq!(
-        tip(FeatureTabHit::MilestoneMode(0)).as_deref(),
+        tip(FeatureTabHit::AgentChoice(chrome::ChoiceOf::Milestones, 0)).as_deref(),
         Some("One agent keeps its chat through all milestones")
     );
+    // The fixes' choice says its own, whatever page the tab is on.
+    let fixes = tip(FeatureTabHit::AgentChoice(chrome::ChoiceOf::Fixes, 1)).unwrap();
+    assert!(fixes.contains("each fix group"), "{fixes}");
     let toggle = tip(FeatureTabHit::ToggleRepos).unwrap();
     assert_eq!(toggle.starts_with("Hide"), view.expanded);
     let model = tip(FeatureTabHit::AgentModel(Stage::Build)).unwrap();

@@ -76,9 +76,9 @@ pub(super) fn stage_page(
     // fixes go to follows the reviewer.
     // Under it, whether the next fixes go to it or to a fresh one.
     let mut fixes = rework_card(feature, stage, state, actions, now).map(|card| {
-        let switch = PageSection::MilestoneMode {
+        let switch = PageSection::AgentChoice {
+            of: chrome::ChoiceOf::Fixes,
             fresh: feature.fresh_fixes,
-            fixes: true,
         };
         let note = fix_agent_note(feature, state);
         [Some(card), Some(switch), note]
@@ -172,9 +172,9 @@ pub(super) fn stage_page(
                 }
                 sections.extend(card());
                 if milestone_switch(feature, stage) {
-                    sections.push(PageSection::MilestoneMode {
+                    sections.push(PageSection::AgentChoice {
+                        of: chrome::ChoiceOf::Milestones,
                         fresh: feature.fresh_milestones,
-                        fixes: false,
                     });
                 }
                 // The build log by name once read, else the counts of its
@@ -370,7 +370,7 @@ pub(super) fn stage_page(
         let theirs = |s: &PageSection| {
             matches!(
                 s,
-                PageSection::MilestoneMode { .. } | PageSection::Milestones { .. }
+                PageSection::AgentChoice { .. } | PageSection::Milestones { .. }
             )
         };
         let at = (sections.iter())
@@ -1123,8 +1123,15 @@ pub(super) fn tab_view(
             stage_page(feature, stage, state, &actions, now)
         }
     };
-    let fix_mode =
-        (page.sections.iter()).any(|s| matches!(s, PageSection::MilestoneMode { fixes: true, .. }));
+    let fix_mode = (page.sections.iter()).any(|s| {
+        matches!(
+            s,
+            PageSection::AgentChoice {
+                of: chrome::ChoiceOf::Fixes,
+                ..
+            }
+        )
+    });
     // Page search, open on a page it can search: what it looks for.
     let searchable =
         !panel.keys && !crate::features::stages::code_review::review_page(panel, feature);
@@ -1221,7 +1228,7 @@ pub(super) fn tab_view(
             // suggestion's only on Plan review's page, a finding's on AI
             // review's.
             CardNote::Item { of, id, .. } => {
-                let card = cards.find(|c| c.place.split(" \u{b7} ").next() == Some(id.as_str()));
+                let card = cards.find(|c| c.item.as_ref() == Some(id));
                 let here = (*of == ItemOf::Suggestion) == (stage == Stage::PlanReview);
                 if let Some(card) = card.filter(|_| here && can_decide(feature, stage)) {
                     card.collapsed = false;

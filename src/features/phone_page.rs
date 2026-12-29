@@ -401,7 +401,7 @@ impl PhonePage {
                 web.buttons = self.at(card);
             }
             S::Round(r) => web.buttons = self.at(&r.buttons),
-            S::MilestoneMode { .. } => web.buttons = self.added(i).cloned().collect(),
+            S::AgentChoice { .. } => web.buttons = self.added(i).cloned().collect(),
             _ => {}
         }
         Some(web)
@@ -1002,16 +1002,9 @@ impl crate::flow::view::View {
                 continue;
             }
             // Build's choice is two segments to press on the desktop.
-            if let chrome::PageSection::MilestoneMode { fresh, fixes } = section {
-                let picks = match fixes {
-                    true => [("One agent", false), ("Agent per group", true)],
-                    false => [("One agent", false), ("Fresh each milestone", true)],
-                };
-                for (label, to) in picks {
-                    let outcome = match fixes {
-                        true => PanelOutcome::FreshFixes(to),
-                        false => PanelOutcome::FreshMilestones(to),
-                    };
+            if let chrome::PageSection::AgentChoice { of, fresh } = section {
+                for (label, to) in of.labels().into_iter().zip([false, true]) {
+                    let outcome = PanelOutcome::choosing(*of, to);
                     let mut pick = PhoneButton::new(label, outcome, *fresh == to);
                     pick.off = *fresh == to;
                     pick.pick = true;
@@ -1020,6 +1013,7 @@ impl crate::flow::view::View {
                 continue;
             }
             let chrome::PageSection::Agent {
+                research,
                 stage,
                 picks,
                 model,
@@ -1032,8 +1026,7 @@ impl crate::flow::view::View {
                 continue;
             };
             // A browser can't close a research agent's tab: it stops it.
-            let research = (feature.research.iter())
-                .find(|r| *stage == Stage::Discover && *name == format!("Research R{}", r.id));
+            let research = (feature.research.iter()).find(|r| *research == Some(r.id));
             if let Some(r) = research {
                 if r.running() && r.pane.is_some() {
                     let stop = PanelOutcome::StopResearch(r.id);
@@ -1144,15 +1137,13 @@ impl crate::flow::view::View {
             .collect();
         for s in &mut sections {
             match &s.section {
-                // A review item's card starts its place with its id.
                 chrome::PageSection::Finding(c) => {
-                    let id = c.place.split(" \u{b7} ").next().unwrap_or_default();
-                    s.item = item_detail(feature, id).map(|detail| (id.to_owned(), detail));
+                    s.item = (c.item.clone())
+                        .and_then(|id| item_detail(feature, &id).map(|detail| (id, detail)));
                 }
                 // A research card's why, and its answer to read on its own page.
-                chrome::PageSection::Agent { name, .. } => {
-                    let run =
-                        (feature.research.iter()).find(|r| *name == format!("Research R{}", r.id));
+                chrome::PageSection::Agent { research, .. } => {
+                    let run = (feature.research.iter()).find(|r| *research == Some(r.id));
                     s.why = run.and_then(|r| r.why.clone());
                     s.answer = run.filter(|r| r.done.is_some()).map(|r| {
                         let path = crate::feature::artifacts::research_path("".as_ref(), r.id);

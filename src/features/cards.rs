@@ -35,6 +35,7 @@ fn agent_card_at(
     let buttons = agent_buttons(stage, actions);
     let Some(run) = feature.runs.get(&stage) else {
         return (!picks.is_empty()).then(|| PageSection::Agent {
+            research: None,
             stage,
             icon: AgentIcon::Generic,
             name: String::new(),
@@ -111,6 +112,7 @@ fn agent_card_at(
         false => Vec::new(),
     };
     Some(PageSection::Agent {
+        research: None,
         stage,
         icon: AgentIcon::from_agent(&run.agent),
         name: run.agent.clone(),
@@ -182,6 +184,7 @@ pub(super) fn own_cards(
             _ => status.map_or(Dot::Unknown, Dot::of_status),
         };
         PageSection::Agent {
+            research: None,
             stage,
             icon: AgentIcon::from_agent(&own.agent),
             name: own.name(),
@@ -243,6 +246,7 @@ pub(super) fn research_cards(
                 .map(|(i, _)| i)
                 .collect();
             PageSection::Agent {
+                research: Some(id),
                 stage,
                 icon: AgentIcon::from_agent(&run.agent),
                 name: format!("Research R{id}"),
@@ -308,6 +312,7 @@ pub(super) fn resolving_card(
         .map(|(i, _)| i)
         .collect();
     Some(PageSection::Agent {
+        research: None,
         stage: Stage::Ship,
         icon: AgentIcon::from_agent(&r.agent),
         name: r.agent.clone(),
@@ -375,6 +380,7 @@ pub(super) fn rework_card(
     let Some(run) = feature.runs.get(&Stage::Build) else {
         // None built it (a pull request's own): only where its fixes go.
         return (!at_work).then(|| PageSection::Agent {
+            research: None,
             stage: Stage::Build,
             icon: lit.map_or(AgentIcon::Generic, |c| c.icon),
             name: String::new(),
@@ -429,6 +435,7 @@ pub(super) fn rework_card(
         None => "next fixes: a fresh agent".to_owned(),
     };
     Some(PageSection::Agent {
+        research: None,
         stage: Stage::Build,
         icon: AgentIcon::from_agent(&run.agent),
         name: run.agent.clone(),
@@ -1355,7 +1362,7 @@ pub(super) fn round_sections(
         history.extend(review_page::archive(feature, review, state, actions));
     }
     if !history.is_empty() {
-        history.insert(0, lines("History", Vec::new()));
+        history.insert(0, PageSection::History);
     }
     (top, under, history)
 }

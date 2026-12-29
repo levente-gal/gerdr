@@ -83,11 +83,7 @@ impl FeaturePanel {
         let stage = self.page_stage(feature);
         let outcome = match hit {
             FeatureTabHit::Tab | FeatureTabHit::Column(_) | FeatureTabHit::AgentPickOff(..) => None,
-            // Build's page has the milestones' choice, a fix page the fixes'.
-            FeatureTabHit::MilestoneMode(i) => Some(match stage == Stage::Build {
-                true => PanelOutcome::FreshMilestones(i == 1),
-                false => PanelOutcome::FreshFixes(i == 1),
-            }),
+            FeatureTabHit::AgentChoice(of, i) => Some(PanelOutcome::choosing(of, i == 1)),
             FeatureTabHit::Shot(i, n) => Some(PanelOutcome::ShowShot(i, n)),
             FeatureTabHit::ShotDelete(i, n) => Some(PanelOutcome::DeleteShot(i, n)),
             FeatureTabHit::Fold(i) => match cards.get(i) {
@@ -336,9 +332,7 @@ impl FeaturePanel {
                     false => "its next start uses",
                 };
                 match model {
-                    true => format!(
-                        "The model {whose}; an agent already open keeps its own{key}"
-                    ),
+                    true => format!("The model {whose}; an agent already open keeps its own{key}"),
                     false => format!(
                         "The effort {whose}, for that session only; an agent already open keeps its own{key}"
                     ),
@@ -358,17 +352,7 @@ impl FeaturePanel {
                     (None, false) => format!("{} ({})", b.label, b.key),
                 }
             }
-            FeatureTabHit::MilestoneMode(i) => match (page == Stage::Build, i) {
-                (true, 0) => "One agent keeps its chat through all milestones",
-                (true, _) => "A fresh agent builds each milestone, reading the build log and plan",
-                (false, 0) => {
-                    "One agent makes every fix group: the Build agent open, its chat kept; a fresh one if its tab is closed or another agent is picked"
-                }
-                (false, _) => {
-                    "A fresh Build agent makes each fix group; asked first when the one there is small enough to keep"
-                }
-            }
-            .to_owned(),
+            FeatureTabHit::AgentChoice(of, i) => of.says(i == 1).to_owned(),
             FeatureTabHit::ShipRoute(_, segment) => match segment {
                 0 => "Through origin, for a review",
                 1 => "Into the base where it is checked out; nothing leaves it unless ticked",

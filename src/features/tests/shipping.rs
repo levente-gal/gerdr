@@ -1047,6 +1047,7 @@ fn a_running_build_shows_its_agent_then_its_milestones() {
         page.sections,
         [
             PageSection::Agent {
+                research: None,
                 stage: Stage::Build,
                 icon: AgentIcon::Claude,
                 name: "Claude Code".into(),
@@ -1059,9 +1060,9 @@ fn a_running_build_shows_its_agent_then_its_milestones() {
                 effort: None,
                 waits: false,
             },
-            PageSection::MilestoneMode {
-                fresh: false,
-                fixes: false
+            PageSection::AgentChoice {
+                of: chrome::ChoiceOf::Milestones,
+                fresh: false
             },
             // The sandbox it can try what it makes in.
             PageSection::Lines {
@@ -1728,7 +1729,10 @@ fn verifys_page_has_a_card_per_check_from_the_start() {
             ("slow", FindingTag::Skipped),
         ]
     );
-    assert!(cards[2].faded && cards[2].place.contains("skipped for this feature"));
+    assert!(
+        cards[2].settled == Some(chrome::Settled::Skipped)
+            && cards[2].place.contains("skipped for this feature")
+    );
     assert!(cards.iter().all(|c| c.preview.is_empty()));
     // Nothing to run says so, as ever; without cards nothing counts.
     let state = PanelState {

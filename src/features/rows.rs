@@ -1210,6 +1210,7 @@ pub(super) fn criterion_card(
         tag,
         title: row.title.clone(),
         state,
+        item: None,
         place: row.id.clone(),
         // Where on the app's page a comment was written, a line of its own.
         body: [criterion_earlier(row), row.place.clone()]
@@ -1244,7 +1245,10 @@ pub(super) fn criterion_card(
         comment_buttons: Vec::new(),
         head: 0,
         made: row.made,
-        faded: trying && tag == FindingTag::Passed,
+        settled: (trying && tag == FindingTag::Passed).then_some(match row.comment {
+            true => chrome::Settled::Done,
+            false => chrome::Settled::Passed,
+        }),
         collapsed: !row.open,
         folds: false,
         stripe: match (to_fix, row.sent && !row.made) {
@@ -1410,6 +1414,7 @@ pub(super) fn check_card(
         tag,
         title: entry.command.lines().next().unwrap_or_default().to_owned(),
         state: said.join(" \u{b7} "),
+        item: None,
         place: at.join(" \u{b7} "),
         body: String::new(),
         preview,
@@ -1419,7 +1424,7 @@ pub(super) fn check_card(
         comment_buttons: Vec::new(),
         head: 0,
         made: false,
-        faded: tag == FindingTag::Skipped,
+        settled: (tag == FindingTag::Skipped).then_some(chrome::Settled::Skipped),
         collapsed: false,
         folds: false,
         stripe: None,
@@ -1517,6 +1522,7 @@ pub(super) fn note_card(
         tag: FindingTag::Yours,
         title,
         state: "goes with the fixes".to_owned(),
+        item: None,
         place: note_place(c, multi),
         body,
         preview: Vec::new(),
@@ -1526,7 +1532,7 @@ pub(super) fn note_card(
         comment_buttons: Vec::new(),
         head: 0,
         made: false,
-        faded: false,
+        settled: None,
         collapsed: false,
         folds: false,
         stripe: None,
@@ -1588,7 +1594,7 @@ pub(super) fn round_count(round: &ReviewRound) -> String {
 /// A finding of an earlier review: a record, with nothing to do on it.
 pub(super) fn round_card(f: &ReviewFinding, multi: bool) -> FindingCard {
     let mut card = item_card(Item::Finding(f), multi, &[], false);
-    card.faded = true;
+    card.settled = Some(chrome::Settled::Decided);
     card.made = false;
     // Nothing can select it, so nothing could open it again.
     card.collapsed = false;

@@ -231,7 +231,7 @@ pub struct FeatureTabLayout {
     /// Each agent card's button picking its effort, by its stage.
     pub agent_effort: Vec<(Stage, Rect)>,
     /// Build's milestone choice: its outline and two segments, unscrolled.
-    pub milestone_mode: Option<(Rect, [Rect; 2])>,
+    pub agent_choice: Option<(ChoiceOf, Rect, [Rect; 2])>,
     /// The Ship page's rows.
     pub ship: ShipSpots,
     /// Each finding's card, in the page's order; the Ship page's rows too,
@@ -407,9 +407,9 @@ impl FeatureTabLayout {
                         Some(FeatureTabHit::AgentEffort(*stage))
                     })
                     .or_else(|| {
-                        let (_, segments) = self.milestone_mode.as_ref()?;
+                        let (of, _, segments) = self.agent_choice.as_ref()?;
                         let i = segments.iter().position(|r| r.contains(at))?;
-                        Some(FeatureTabHit::MilestoneMode(i))
+                        Some(FeatureTabHit::AgentChoice(*of, i))
                     })
                     .or_else(|| {
                         (self.ship.routes.iter()).find_map(|(row, _, segments)| {
@@ -551,9 +551,9 @@ impl FeatureTabLayout {
                             .map(|(_, r)| *r),
                     );
                     here.extend(
-                        self.milestone_mode
+                        self.agent_choice
                             .iter()
-                            .flat_map(|(_, segments)| *segments),
+                            .flat_map(|(_, _, segments)| *segments),
                     );
                     here.extend(
                         self.ship
@@ -948,7 +948,7 @@ pub(in crate::chrome) enum Piece {
     /// The agent card of `StagePage::sections[i]`.
     Agent(usize),
     /// Build's milestone choice or a fix page's, its label at the row's left.
-    MilestoneMode { fresh: bool, fixes: bool },
+    AgentChoice { of: ChoiceOf, fresh: bool },
     /// The choice of the Ship group of `StagePage::sections[i]`.
     ShipRoute(usize),
     /// Tick box `.1` of the Ship group of `StagePage::sections[.0]`.
@@ -1476,7 +1476,11 @@ impl Stack {
             self.pieces.insert(frame_at, (frame, Piece::FindingCard(k)));
             return frame;
         }
-        let body = if card.faded { Ink::Muted } else { Ink::Text };
+        let body = if card.settled.is_some() {
+            Ink::Muted
+        } else {
+            Ink::Text
+        };
         let (left, width) = (self.x, self.w);
         // A check's dot says how it stands; its text goes right of it.
         if let Some(dot) = card.tag.dot().or(card.made.then_some(Dot::Done)) {
@@ -1519,7 +1523,7 @@ impl Stack {
                 ),
                 Piece::TagPill {
                     tag: card.tag,
-                    faded: card.faded,
+                    faded: card.settled.is_some(),
                     text: word.to_owned(),
                     jump: false,
                 },
@@ -2100,7 +2104,11 @@ impl Stack {
     ) -> Rect {
         let (x, w, top) = (self.x, self.w, self.y);
         let frame_at = self.pieces.len();
-        let ink = if card.faded { Ink::Muted } else { Ink::Text };
+        let ink = if card.settled.is_some() {
+            Ink::Muted
+        } else {
+            Ink::Text
+        };
         self.y += SHEET_PAD;
         // Its buttons at the right of its first line, both always there.
         let held: Vec<usize> = (card.buttons.iter().copied())
@@ -2333,7 +2341,7 @@ impl Stack {
                 Rectangle::new((left, text_y).into(), (w, tail_line_px()).into()),
                 Piece::TagPill {
                     tag: card.tag,
-                    faded: card.faded,
+                    faded: card.settled.is_some(),
                     text: word.to_owned(),
                     jump: false,
                 },
@@ -2666,7 +2674,7 @@ fn page_stack(
     s: &mut Stack,
     buttons: &mut [Option<Rect>],
     choices: &mut AgentChoiceSpots,
-    milestone_mode: &mut Option<(Rect, [Rect; 2])>,
+    agent_choice: &mut Option<(ChoiceOf, Rect, [Rect; 2])>,
     ship: &mut ShipSpots,
     finding_cards: &mut Vec<Rect>,
     activity: bool,
@@ -2851,13 +2859,11 @@ fn page_stack(
                     (status, status_ink, *waits),
                 );
             }
-            PageSection::MilestoneMode { fresh, fixes } => {
-                let piece = Piece::MilestoneMode {
-                    fresh: *fresh,
-                    fixes: *fixes,
-                };
-                let row = s.put(pick_track(), piece);
-                *milestone_mode = Some(milestone_mode_rects(row, *fixes));
+            PageSection::AgentChoice { of, fresh } => {
+                let (of, fresh) = (*of, *fresh);
+                let row = s.put(pick_track(), Piece::AgentChoice { of, fresh });
+                let (track, segments) = agent_choice_rects(row, of);
+                *agent_choice = Some((of, track, segments));
             }
             PageSection::ShipGroup(group) if group.card.is_some() => {
                 s.ship_card(k, group, page, buttons, ship, finding_cards);
@@ -2952,6 +2958,9 @@ fn page_stack(
             PageSection::Review(summary) => s.review_summary(k, summary, page, buttons),
             PageSection::Heading(label) => {
                 s.put(caption_px(), Piece::Caption(label.to_uppercase()));
+            }
+            PageSection::History => {
+                s.put(caption_px(), Piece::Caption("HISTORY".to_owned()));
             }
             PageSection::Milestones {
                 label,
@@ -3498,7 +3507,7 @@ fn lay_out_tab(view: &FeatureTabView, frame: Rect) -> FeatureTabLayout {
     let mut content = [0; 3];
     let mut page_buttons = vec![None; view.page.buttons.len()];
     let mut choices = AgentChoiceSpots::default();
-    let mut milestone_mode = None;
+    let mut agent_choice = None;
     let mut ship = ShipSpots::default();
     let mut finding_cards = Vec::new();
     let (mut texts, mut matches) = (Vec::new(), Vec::new());
@@ -3526,7 +3535,7 @@ fn lay_out_tab(view: &FeatureTabView, frame: Rect) -> FeatureTabLayout {
                 &mut s,
                 &mut page_buttons,
                 &mut choices,
-                &mut milestone_mode,
+                &mut agent_choice,
                 &mut ship,
                 &mut finding_cards,
                 columns[TabColumn::Activity as usize].is_none(),
@@ -3577,7 +3586,7 @@ fn lay_out_tab(view: &FeatureTabView, frame: Rect) -> FeatureTabLayout {
         agent_picks: choices.picks,
         agent_model: choices.model,
         agent_effort: choices.effort,
-        milestone_mode,
+        agent_choice,
         ship,
         finding_cards,
         hints,
@@ -4090,8 +4099,8 @@ fn piece_buttons(view: &FeatureTabView, piece: &Piece) -> Vec<usize> {
 fn piece_spots(view: &FeatureTabView, l: &FeatureTabLayout, piece: &Piece) -> Vec<Rect> {
     let section = piece_section(piece).and_then(|k| view.page.sections.get(k));
     match (piece, section) {
-        (Piece::MilestoneMode { .. }, _) => (l.milestone_mode.iter())
-            .flat_map(|(track, segments)| [*track, segments[0], segments[1]])
+        (Piece::AgentChoice { .. }, _) => (l.agent_choice.iter())
+            .flat_map(|(_, track, segments)| [*track, segments[0], segments[1]])
             .collect(),
         (Piece::ShipRoute(_), Some(PageSection::ShipGroup(group))) => {
             let row = group.route.as_ref().map(|r| r.row);
@@ -4140,7 +4149,7 @@ fn piece_hovered(
     };
     match (piece, hit) {
         (_, H::PageButton(i)) => buttons.contains(&i),
-        (Piece::MilestoneMode { .. }, H::MilestoneMode(_))
+        (Piece::AgentChoice { .. }, H::AgentChoice(..))
         | (Piece::ShipRoute(_), H::ShipRoute(..))
         | (Piece::ShipStep(..), H::ShipRow(_)) => true,
         (
@@ -5938,8 +5947,8 @@ impl Painter {
                     }),
                 }
             }
-            Piece::MilestoneMode { fresh, fixes } => {
-                let Some((track, segments)) = l.milestone_mode.as_ref() else {
+            Piece::AgentChoice { of, fresh } => {
+                let Some((_, track, segments)) = l.agent_choice.as_ref() else {
                     return;
                 };
                 let track = at(*track);
@@ -5947,11 +5956,10 @@ impl Painter {
                     (rect.loc.x, track.loc.y).into(),
                     (PICK_LABEL, track.size.h).into(),
                 );
-                let name = if *fixes { "Fixes" } else { "Agents" };
-                line(c, name, label, small_font_size(), p.muted);
-                let [one, each] = mode_segments(*fixes);
+                line(c, of.name(), label, small_font_size(), p.muted);
+                let [one, each] = of.labels();
                 let hover = match view.hover {
-                    Some(FeatureTabHit::MilestoneMode(i)) => Some(i),
+                    Some(FeatureTabHit::AgentChoice(_, i)) => Some(i),
                     _ => None,
                 };
                 let labelled = [(one, at(segments[0])), (each, at(segments[1]))];
@@ -6054,6 +6062,7 @@ impl Painter {
             }
             Piece::Agent(k) => {
                 let Some(PageSection::Agent {
+                    research: _,
                     stage,
                     icon,
                     name,
@@ -6800,13 +6809,13 @@ fn split_pair(rect: Rect, effort: Option<&str>) -> (Rect, Option<Rect>) {
     )
 }
 
-/// The agent choice in `row` (a fix page's with `fixes`): after its label,
+/// The agent choice `of` in `row`: after its label,
 /// each segment as wide as its words, the two squeezed alike on a narrow
 /// column.
-fn milestone_mode_rects(row: Rect, fixes: bool) -> (Rect, [Rect; 2]) {
+fn agent_choice_rects(row: Rect, of: ChoiceOf) -> (Rect, [Rect; 2]) {
     let x = row.loc.x + PICK_LABEL;
     let room = (row.size.w - PICK_LABEL - 2 * PICK_TRACK_PAD).max(2);
-    let [one, each] = mode_segments(fixes).map(button_width);
+    let [one, each] = of.labels().map(button_width);
     let scaled = |w: i32| match one + each > room {
         true => w * room / (one + each),
         false => w,
@@ -8085,6 +8094,7 @@ mod tests {
             tag: FindingTag::Running,
             title: "cargo test".into(),
             state: "took 2m 3s last run".into(),
+            item: None,
             place: "here".into(),
             body: String::new(),
             preview: vec!["compiling".into()],
@@ -8094,7 +8104,7 @@ mod tests {
             comment_buttons: Vec::new(),
             head: 0,
             made: false,
-            faded: false,
+            settled: None,
             collapsed: false,
             folds: false,
             stripe: None,
@@ -8662,34 +8672,37 @@ mod tests {
     #[test]
     fn the_milestone_choice_is_hit_by_segment_and_scrolls_with_the_page() {
         let mut view = tab_with_picks(false);
-        view.page.sections = vec![PageSection::MilestoneMode {
+        view.page.sections = vec![PageSection::AgentChoice {
+            of: ChoiceOf::Milestones,
             fresh: false,
-            fixes: false,
         }];
         let l = tab_at(&view, 1180);
-        let (track, [one, each]) = l.milestone_mode.expect("placed");
+        let (_, track, [one, each]) = l.agent_choice.expect("placed");
         assert!(track.size.w >= one.size.w + each.size.w);
         assert_eq!(one.loc.x + one.size.w, each.loc.x);
         let mid = |r: Rect| Point::from((r.loc.x + r.size.w / 2, r.loc.y + r.size.h / 2));
         assert_eq!(
             l.hit(&view, mid(one)),
-            Some(FeatureTabHit::MilestoneMode(0))
+            Some(FeatureTabHit::AgentChoice(ChoiceOf::Milestones, 0))
         );
         assert_eq!(
             l.hit(&view, mid(each)),
-            Some(FeatureTabHit::MilestoneMode(1))
+            Some(FeatureTabHit::AgentChoice(ChoiceOf::Milestones, 1))
         );
         view.scroll[TabColumn::Page as usize] = 10.0;
         let mut lifted = mid(each);
         lifted.y -= 10;
-        assert_eq!(l.hit(&view, lifted), Some(FeatureTabHit::MilestoneMode(1)));
+        assert_eq!(
+            l.hit(&view, lifted),
+            Some(FeatureTabHit::AgentChoice(ChoiceOf::Milestones, 1))
+        );
     }
 
     #[test]
     fn the_milestone_choice_fits_a_narrow_column() {
         let row = Rectangle::new((0, 0).into(), (200, pick_track()).into());
-        for fixes in [false, true] {
-            let (track, [_, each]) = milestone_mode_rects(row, fixes);
+        for of in [ChoiceOf::Milestones, ChoiceOf::Fixes] {
+            let (track, [_, each]) = agent_choice_rects(row, of);
             assert!(track.loc.x + track.size.w <= 200);
             assert!(each.loc.x + each.size.w <= 200);
         }
@@ -9033,6 +9046,7 @@ mod tests {
                 tag: FindingTag::High,
                 title: format!("Finding {i}: {text}"),
                 state: String::new(),
+                item: None,
                 place: format!("r1-{i} \u{b7} src/a.rs:12"),
                 body: format!("{text}\n\n{text}"),
                 preview: Vec::new(),
@@ -9042,7 +9056,7 @@ mod tests {
                 comment_buttons: Vec::new(),
                 head: 0,
                 made: false,
-                faded: false,
+                settled: None,
                 collapsed: false,
                 folds: false,
                 stripe: None,
@@ -9225,6 +9239,7 @@ mod tests {
                     however wide the page it sits on happens to be today"
                 .repeat(3),
             state: "dismissed: why".into(),
+            item: None,
             place: "r1-1 \u{b7} a.rs:1".into(),
             body: "Body".into(),
             preview: Vec::new(),
@@ -9234,7 +9249,7 @@ mod tests {
             comment_buttons: Vec::new(),
             head: 0,
             made: false,
-            faded: true,
+            settled: Some(Settled::Decided),
             collapsed,
             folds: true,
             stripe: None,

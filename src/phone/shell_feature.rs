@@ -9,7 +9,7 @@ use serde_json::Value;
 use super::feature_tab::{DocPage, FeatureCard, FeatureTab, TabPage};
 use super::shell::{Look, Place, Tab};
 use super::{encode, parse_query};
-use crate::chrome::{CheckLine, Dot, PageSection as S};
+use crate::chrome::{CheckLine, Dot, PageSection as S, Settled};
 use crate::feature::Event;
 use crate::features::phone_page::{
     PhoneButton, WebDoc, WebPage, WebSection, dot_word, mark_word, review_words as words,
@@ -391,7 +391,7 @@ fn pick(b: &PhoneButton) -> Markup {
 }
 
 fn row(bs: &[PhoneButton]) -> Markup {
-    // A choice (Same or Fresh agent) is a row of picks, the taken one lit.
+    // A choice (One agent, or a fresh one each) is a row of picks, the taken one lit.
     let picks = bs.iter().any(|b| b.pick);
     html! {
         @if picks {
@@ -547,7 +547,7 @@ fn kind(x: &WebSection) -> &'static str {
         S::Agent { .. } => "agent",
         S::File { .. } => "file",
         S::Doc { .. } => "doc",
-        S::Lines { .. } | S::MilestoneMode { .. } => "lines",
+        S::Lines { .. } | S::History | S::AgentChoice { .. } => "lines",
         S::Heading(_) => "heading",
         S::Milestones { .. } => "milestones",
         S::Round(_) => "round",
@@ -556,16 +556,6 @@ fn kind(x: &WebSection) -> &'static str {
         S::ShipGroup(_) => "ship",
         S::Recap(_) => "recap",
         S::Toolbar { .. } | S::Folded(_) => "",
-    }
-}
-
-/// What Build's choice says: whose the milestones or fixes are.
-fn milestone_mode(fresh: bool, fixes: bool) -> (&'static str, &'static str) {
-    match (fixes, fresh) {
-        (false, true) => ("Agents", "a fresh agent for each milestone"),
-        (false, false) => ("Agents", "one agent through all milestones"),
-        (true, true) => ("Fixes", "a fresh Build agent each round"),
-        (true, false) => ("Fixes", "the Build agent open, its chat kept"),
     }
 }
 
@@ -631,14 +621,12 @@ fn section(x: &WebSection, links: &Links) -> Markup {
             ul.lines { @for l in lines { li { (toned(l)) } } }
             (row(&x.buttons))
         },
-        S::MilestoneMode { fresh, fixes } => {
-            let (label, says) = milestone_mode(*fresh, *fixes);
-            html! {
-                h3 { (label) }
-                ul.lines { li { span class="t-note" { (says) } } }
-                (row(&x.buttons))
-            }
-        }
+        S::AgentChoice { of, fresh } => html! {
+            h3 { (of.name()) }
+            ul.lines { li { span class="t-note" { (of.says(*fresh)) } } }
+            (row(&x.buttons))
+        },
+        S::History => html! { h3 { "History" } },
         S::Heading(text) => html! { h3 { (text) } },
         S::Milestones { label, state, done, total, items, running, .. } => {
             let (done, total) = (*done as u64, *total as u64);
@@ -816,7 +804,7 @@ fn finding(x: &WebSection, c: &crate::chrome::FindingCard) -> Markup {
         })
         .collect();
     let mut cls = "card finding".to_owned();
-    if c.faded {
+    if c.settled.is_some() {
         cls.push_str(" faded");
     }
     if let Some(stripe) = c.stripe {
@@ -888,18 +876,14 @@ fn ship(x: &WebSection, g: &crate::chrome::ShipGroup) -> Markup {
     }
 }
 
-/// What settled findings are, by their lit button: Passed, Done, else
-/// Decided.
+/// What the cards that settled are: "Passed or done".
 fn settled_word(xs: &[&WebSection]) -> String {
     let mut words: Vec<&str> = Vec::new();
     for x in xs {
-        let lit = x.buttons.iter().find(|b| b.tone == Some("passed"));
-        let word = match lit.map(|b| b.label.as_str()) {
-            Some("Pass") => "Passed",
-            Some("Done") => "Done",
-            _ => "Decided",
-        };
-        if !words.contains(&word) {
+        if let S::Finding(c) = &x.section
+            && let Some(word) = c.settled.map(Settled::word)
+            && !words.contains(&word)
+        {
             words.push(word);
         }
     }
@@ -952,9 +936,13 @@ fn stage_page(p: &TabPage, at: &dyn Fn(Option<usize>) -> String, links: &Links) 
     let own = web.is_some_and(|w| w.own);
     // A heading is a lines section with no lines: one over nothing is left out.
     let heading = |x: Option<&&WebSection>| {
-        x.is_some_and(|x| matches!(&x.section, S::Lines { lines, .. } if lines.is_empty()) && x.buttons.is_empty())
+        x.is_some_and(|x| match &x.section {
+            S::History => true,
+            S::Lines { lines, .. } => lines.is_empty() && x.buttons.is_empty(),
+            _ => false,
+        })
     };
-    let faded = |x: &WebSection| matches!(&x.section, S::Finding(c) if c.faded);
+    let faded = |x: &WebSection| matches!(&x.section, S::Finding(c) if c.settled.is_some());
     let bare = |i: usize| {
         heading(rest.get(i)) && rest.get(i + 1).is_none_or(|n| matches!(kind(n), "lines" | "heading"))
     };
@@ -964,7 +952,7 @@ fn stage_page(p: &TabPage, at: &dyn Fn(Option<usize>) -> String, links: &Links) 
         if bare(i) {
             continue;
         }
-        if heading(Some(x)) && label(x) == "History" && rest.get(i + 1).is_some_and(|n| kind(n) == "round") {
+        if matches!(x.section, S::History) && rest.get(i + 1).is_some_and(|n| kind(n) == "round") {
             body.push(html! { h3 { "Fix rounds" } });
         } else if kind(x) == "finding" && faded(x) {
             settled.push(x);
@@ -1158,7 +1146,7 @@ impl Does {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::chrome::{FindingCard, FindingTag};
+    use crate::chrome::{ChoiceOf, FindingCard, FindingTag};
     use crate::features::PanelOutcome;
     use crate::features::phone_page::{DocReview, LineComment};
 
@@ -1168,9 +1156,9 @@ mod tests {
 
     #[test]
     fn a_choice_shows_as_picks_the_taken_one_lit_not_primary() {
-        let mut same = pressed("Same agent", PanelOutcome::FreshFixes(false), true);
+        let mut same = pressed("One agent", PanelOutcome::FreshFixes(false), true);
         (same.off, same.pick) = (true, true);
-        let mut fresh = pressed("Fresh agent", PanelOutcome::FreshFixes(true), false);
+        let mut fresh = pressed("Agent per group", PanelOutcome::FreshFixes(true), false);
         fresh.pick = true;
         let html = row(&[same, fresh]).into_string();
         assert!(html.starts_with(r#"<div class="buttons picks">"#), "{html}");
@@ -1235,12 +1223,13 @@ mod tests {
         assert!(button(&held, "").into_string().contains(r#"title="2 left (Ctrl+Enter)""#));
     }
 
-    fn finding(title: &str, faded: bool) -> S {
+    fn finding(title: &str, settled: Option<Settled>) -> S {
         S::Finding(FindingCard {
             tag: FindingTag::Passed,
             title: title.into(),
             state: String::new(),
             clock: String::new(),
+            item: None,
             place: String::new(),
             body: String::new(),
             preview: Vec::new(),
@@ -1250,7 +1239,7 @@ mod tests {
             comment_buttons: Vec::new(),
             head: 0,
             made: false,
-            faded,
+            settled,
             collapsed: false,
             folds: false,
             stripe: None,
@@ -1299,19 +1288,30 @@ mod tests {
 
     #[test]
     fn settled_findings_fold_under_the_open_ones() {
-        let mut passed = WebSection::of(finding("Passed one", true));
-        let mut pass = pressed("Pass", PanelOutcome::Ship, false);
-        pass.tone = Some("passed");
-        passed.buttons = vec![pass];
-        let p = verify(vec![WebSection::of(finding("Open one", false)), passed]);
+        let passed = WebSection::of(finding("Passed one", Some(Settled::Passed)));
+        let p = verify(vec![WebSection::of(finding("Open one", None)), passed]);
         let html = stage_page(&p, &|_| String::new(), &links()).into_string();
         let open = html.find("Open one").unwrap();
         let fold = html.find("Passed <span class=\"count\">1</span>").expect(&html);
         assert!(open < fold && fold < html.find("Passed one").unwrap(), "{html}");
     }
 
+    #[test]
+    fn skipped_checks_fold_as_skipped() {
+        let skipped = finding("npm test", Some(Settled::Skipped));
+        let html = stage_page(&verify(vec![WebSection::of(skipped)]), &|_| String::new(), &links()).into_string();
+        assert!(html.contains("Skipped <span class=\"count\">1</span>"), "{html}");
+    }
+
+    #[test]
+    fn the_fixes_choice_says_an_agent_makes_each_group() {
+        let html = section(&WebSection::of(S::AgentChoice { of: ChoiceOf::Fixes, fresh: true }), &links()).into_string();
+        assert!(html.contains("makes each fix group") && !html.contains("each round"), "{html}");
+    }
+
     fn agent(name: &str, status: &str, dot: Dot, tail: &[&str]) -> WebSection {
         WebSection::of(S::Agent {
+            research: None,
             stage: crate::feature::Stage::Build,
             icon: crate::agents::icons::AgentIcon::Claude,
             name: name.into(),
@@ -1367,11 +1367,11 @@ mod tests {
 
     #[test]
     fn a_finding_folds_only_what_it_has_and_clear_shows_with_comments() {
-        let bare = WebSection::of(finding("Bare", false));
+        let bare = WebSection::of(finding("Bare", None));
         let html = section(&bare, &links()).into_string();
         assert!(!html.contains("<details") && !html.contains("Your comment"), "{html}");
         assert!(!html.contains("<p></p>") && !html.contains(r#"<p class="quiet"></p>"#), "{html}");
-        let mut said = finding("Said", false);
+        let mut said = finding("Said", None);
         if let S::Finding(c) = &mut said {
             c.comment = "Fix <it>".into();
         }

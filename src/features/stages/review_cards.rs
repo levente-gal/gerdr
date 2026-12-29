@@ -6,7 +6,7 @@
 //! (`feature_review`, `feature_plan_review`).
 
 use crate::{
-    chrome::{ButtonStyle, CardStripe, FindingCard, FindingTag, PageButton, StageMark},
+    chrome::{ButtonStyle, CardStripe, FindingCard, FindingTag, PageButton, Settled, StageMark},
     feature::{
         Feature, Stage, Status,
         plan_review::{Kind, Placed, Source, State, Suggestion},
@@ -719,6 +719,7 @@ fn finding_card(f: &ReviewFinding, multi: bool, w: &Words) -> FindingCard {
         tag: FindingTag::Medium,
         title: f.title.clone(),
         state,
+        item: Some(f.id.clone()),
         place: place.join(" \u{b7} "),
         body: f.body.clone(),
         preview: Vec::new(),
@@ -728,7 +729,8 @@ fn finding_card(f: &ReviewFinding, multi: bool, w: &Words) -> FindingCard {
         comment_buttons: Vec::new(),
         head: 0,
         made: f.fix_made(),
-        faded: matches!(f.state, FindingState::Fixed | FindingState::Dismissed),
+        settled: matches!(f.state, FindingState::Fixed | FindingState::Dismissed)
+            .then_some(Settled::Decided),
         // Decided, it folds to its line: what is left to decide stands out.
         collapsed: f.state != FindingState::Open,
         folds: false,
@@ -796,6 +798,7 @@ fn suggestion_card(s: &Suggestion) -> FindingCard {
         tag: FindingTag::Medium,
         title: s.title.clone(),
         state,
+        item: Some(s.id.clone()),
         place: place.join(" \u{b7} "),
         body: body.join("\n"),
         preview: Vec::new(),
@@ -805,7 +808,7 @@ fn suggestion_card(s: &Suggestion) -> FindingCard {
         comment_buttons: Vec::new(),
         head: 0,
         made: false,
-        faded: rejected,
+        settled: rejected.then_some(Settled::Decided),
         // Decided, it folds to its line: what is left to decide stands out.
         collapsed: decided,
         folds: false,
@@ -1252,7 +1255,7 @@ mod tests {
         let s = suggestion("r1-1", State::Rejected, Source::Reviewer);
         let card = item_card(Item::Suggestion(&s), false, &[], false);
         assert_eq!(card.state, "rejected: Not needed");
-        assert!(card.collapsed && card.faded);
+        assert!(card.collapsed && card.settled.is_some());
         assert_eq!(card.place, "r1-1 \u{b7} gap");
         let mut q = suggestion("r1-2", State::Open, Source::Reviewer);
         q.kind = Kind::Question;
@@ -1559,7 +1562,7 @@ mod tests {
         assert_eq!(card.field_hint, "Your comment");
         // Left to decide, it says so down its edge.
         assert_eq!(card.stripe, Some(CardStripe::ToDecide));
-        assert!(!card.collapsed && !card.faded);
+        assert!(!card.collapsed && card.settled.is_none());
         // A heading in place of its quote, left out by a later run.
         (s.placed, s.plan_quote, s.dropped) = (Some(Placed::Heading(3)), "x".into(), true);
         s.my_change = Some("Keep it in SQLite".into());
@@ -1596,7 +1599,7 @@ mod tests {
         let actions = item_buttons(Item::Suggestion(&s), page(true));
         let card = item_card(Item::Suggestion(&s), false, &actions, false);
         assert_eq!(card.state, "rejected: Not needed \u{b7} commented");
-        assert!(card.collapsed && card.faded);
+        assert!(card.collapsed && card.settled.is_some());
         assert_eq!(card.comment, "Later");
         let on = |held: &[usize]| -> Vec<&str> {
             held.iter().map(|i| actions[*i].0.label.as_str()).collect()
