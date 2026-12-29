@@ -1979,7 +1979,7 @@ impl Stack {
         if card.open {
             if !card.asked.is_empty() {
                 self.y += FINDING_GAP;
-                self.caption(card.asked_caption);
+                self.caption(card.of.asked());
                 for asked in &card.asked {
                     let head = match (asked.id.is_empty(), asked.title.is_empty()) {
                         (_, true) => asked.id.clone(),

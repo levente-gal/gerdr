@@ -925,12 +925,40 @@ pub struct ReviewSummary {
     pub buttons: Vec<usize>,
 }
 
+/// What a round card is a round of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RoundOf {
+    /// Fixes a stage asked for.
+    Fixes,
+    /// A draft of a stage's file.
+    Draft,
+}
+
+impl RoundOf {
+    /// The caption over what it was asked.
+    pub fn asked(self) -> &'static str {
+        match self {
+            RoundOf::Fixes => "Asked to fix",
+            RoundOf::Draft => "Comments sent back",
+        }
+    }
+
+    /// What those before the newest fold under.
+    pub fn earlier(self) -> &'static str {
+        match self {
+            RoundOf::Fixes => "Earlier fix rounds",
+            RoundOf::Draft => "Earlier drafts",
+        }
+    }
+}
+
 /// A fix round as the page of the stage that asked lists it: how it stands,
 /// who made its fixes and when, what it was asked, its fixes ticked as they
 /// are made, and what they changed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RoundCard {
-    /// What it is called: "Manual test 2".
+    pub of: RoundOf,
+    /// What it is called: "Fix round 2".
     pub label: String,
     /// How it stands, as a check's dot says it: blinking while its fixes are
     /// being made.
@@ -940,9 +968,8 @@ pub struct RoundCard {
     /// Who made the fixes and when, muted: "Claude Code · opus · sent 2h ago".
     pub meta: String,
     /// What it was asked to fix, each with how it stands now, under
-    /// `asked_caption`: "Asked to fix", a review run's "Suggestions".
+    /// `of`'s caption.
     pub asked: Vec<RoundAsked>,
-    pub asked_caption: &'static str,
     /// Its fixes as the build log ticks them (`true` = made).
     pub fixes: Vec<(bool, String)>,
     /// Those an agent is at work on: they blink.

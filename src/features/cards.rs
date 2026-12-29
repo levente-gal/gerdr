@@ -1558,12 +1558,12 @@ fn fix_card(
     buttons.sort_by_key(|&i| (rank(&actions[i].1), i));
     let label = round_label(round);
     chrome::RoundCard {
+        of: chrome::RoundOf::Fixes,
         label,
         dot,
         state: state_line,
         meta: meta.join(" \u{b7} "),
         asked,
-        asked_caption: "Asked to fix",
         fixes,
         running,
         changed,
@@ -2283,6 +2283,7 @@ pub(super) fn draft_cards(
             .map(|(i, _)| i)
             .collect();
         out.push(PageSection::Round(chrome::RoundCard {
+            of: chrome::RoundOf::Draft,
             label: format!("Draft {}", draft.k),
             dot,
             state: state_line,
@@ -2295,7 +2296,6 @@ pub(super) fn draft_cards(
                     now: None,
                 })
                 .collect(),
-            asked_caption: "Comments sent back",
             fixes: Vec::new(),
             running: Vec::new(),
             changed: Vec::new(),

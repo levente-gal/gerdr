@@ -2672,7 +2672,7 @@ fn discover_and_plan_list_their_drafts_as_cards() {
     assert_eq!(cards[1].state.text, "sent back with 1 comment");
     // Sent back is over, not done: no green dot.
     assert_eq!(cards[1].dot, Dot::Unknown);
-    assert_eq!(cards[1].asked_caption, "Comments sent back");
+    assert_eq!(cards[1].of.asked(), "Comments sent back");
     assert_eq!(cards[1].asked[0].note, "Why not cron?");
     assert_eq!(cards[0].meta, "Claude Code (opus) \u{b7} written 2m ago");
     let held = |card: &chrome::RoundCard| -> Vec<&str> {

@@ -9,7 +9,7 @@ use serde_json::Value;
 use super::feature_tab::{DocPage, FeatureCard, FeatureTab, TabPage};
 use super::shell::{Look, Place, Tab};
 use super::{encode, parse_query};
-use crate::chrome::{CheckLine, Dot, PageSection as S, Settled};
+use crate::chrome::{CheckLine, Dot, PageSection as S, RoundOf, Settled};
 use crate::feature::Event;
 use crate::features::phone_page::{
     PhoneButton, WebDoc, WebPage, WebSection, dot_word, mark_word, review_words as words,
@@ -656,7 +656,7 @@ fn section(x: &WebSection, links: &Links) -> Markup {
                         div.meta { (r.meta) }
                     }
                     @if !r.asked.is_empty() {
-                        h3 { (r.asked_caption) }
+                        h3 { (r.of.asked()) }
                         ul.lines {
                             @for a in &r.asked {
                                 li {
@@ -902,15 +902,6 @@ fn fold(label: &str, n: usize, inner: Markup) -> Markup {
     }
 }
 
-/// What a lines section or a fix round is called.
-fn label(x: &WebSection) -> &str {
-    match &x.section {
-        S::Lines { label, .. } => label,
-        S::Round(r) => &r.label,
-        _ => "",
-    }
-}
-
 /// Whether section `x` lists steps: a finding's sheet, Ship's.
 fn has_steps(x: &WebSection) -> bool {
     match &x.section {
@@ -947,7 +938,7 @@ fn stage_page(p: &TabPage, at: &dyn Fn(Option<usize>) -> String, links: &Links) 
         heading(rest.get(i)) && rest.get(i + 1).is_none_or(|n| matches!(kind(n), "lines" | "heading"))
     };
     let mut body = Vec::new();
-    let (mut settled, mut rounds, mut add_now): (Vec<&WebSection>, Vec<&WebSection>, bool) = (Vec::new(), Vec::new(), false);
+    let (mut settled, mut rounds, mut add_now): (Vec<&WebSection>, Vec<(&WebSection, RoundOf)>, bool) = (Vec::new(), Vec::new(), false);
     for (i, x) in rest.iter().enumerate() {
         if bare(i) {
             continue;
@@ -956,8 +947,11 @@ fn stage_page(p: &TabPage, at: &dyn Fn(Option<usize>) -> String, links: &Links) 
             body.push(html! { h3 { "Fix rounds" } });
         } else if kind(x) == "finding" && faded(x) {
             settled.push(x);
-        } else if kind(x) == "round" && i > 0 && kind(rest[i - 1]) == "round" {
-            rounds.push(x);
+        } else if let S::Round(r) = &x.section
+            && i > 0
+            && kind(rest[i - 1]) == "round"
+        {
+            rounds.push((x, r.of));
         } else {
             body.push(section(x, links));
         }
@@ -970,10 +964,8 @@ fn stage_page(p: &TabPage, at: &dyn Fn(Option<usize>) -> String, links: &Links) 
                 body.push(fold(&settled_word(&settled), settled.len(), inner));
             }
             if !rounds.is_empty() {
-                // Named for what they are: "Fix round 17" folds under Earlier fix rounds.
-                let label = label(rounds[0]).trim_end_matches(|c: char| c.is_ascii_digit()).trim_end().to_lowercase();
-                let inner = html! { @for r in &rounds { (section(r, links)) } };
-                body.push(fold(&format!("Earlier {label}s"), rounds.len(), inner));
+                let inner = html! { @for (r, _) in &rounds { (section(r, links)) } };
+                body.push(fold(rounds[0].1.earlier(), rounds.len(), inner));
             }
             if add_now {
                 body.push(row(&add_here));
@@ -1301,6 +1293,34 @@ mod tests {
         let skipped = finding("npm test", Some(Settled::Skipped));
         let html = stage_page(&verify(vec![WebSection::of(skipped)]), &|_| String::new(), &links()).into_string();
         assert!(html.contains("Skipped <span class=\"count\">1</span>"), "{html}");
+    }
+
+    #[test]
+    fn earlier_rounds_fold_under_what_they_are() {
+        let round = |of, label: &str| {
+            WebSection::of(S::Round(crate::chrome::RoundCard {
+                of,
+                label: label.into(),
+                dot: Dot::Done,
+                state: CheckLine { text: String::new(), tone: crate::chrome::CheckTone::Note },
+                meta: String::new(),
+                asked: Vec::new(),
+                fixes: Vec::new(),
+                running: Vec::new(),
+                changed: Vec::new(),
+                groups: Vec::new(),
+                open: false,
+                nested: false,
+                buttons: Vec::new(),
+            }))
+        };
+        for (of, word) in [(RoundOf::Fixes, "Earlier fix rounds"), (RoundOf::Draft, "Earlier drafts")] {
+            // Named by its kind, whatever its label says.
+            let p = verify(vec![round(of, "Newest"), round(of, "Older")]);
+            let html = stage_page(&p, &|_| String::new(), &links()).into_string();
+            let fold = html.find(&format!("{word} <span class=\"count\">1</span>")).expect(&html);
+            assert!(html.find("Newest").unwrap() < fold && fold < html.find("Older").unwrap(), "{html}");
+        }
     }
 
     #[test]
