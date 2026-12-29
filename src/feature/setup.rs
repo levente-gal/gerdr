@@ -875,6 +875,9 @@ fn copy(
     // What a setup cut off left.
     remove(&part);
     let env = item.environment;
+    // One of the many small files is over before it could be told.
+    let mut quiet = |_| {};
+    let began = if from.is_dir() { began } else { &mut quiet };
     let exit = copy_tree(&from, &part, env, &repo.worktree, slug, log, began)?;
     let checked = if !exit.passed() {
         Err(exit.describe())
