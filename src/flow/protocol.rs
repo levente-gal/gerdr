@@ -12,7 +12,7 @@ use crate::features::stages::fix::Go;
 
 /// What a desktop and the daemon must both speak; a daemon of another is
 /// told to quit.
-pub const PROTOCOL: u32 = 31;
+pub const PROTOCOL: u32 = 32;
 
 /// The command line option that runs the daemon.
 pub const COMMAND: &str = "--flow";

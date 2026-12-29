@@ -227,6 +227,8 @@ pub enum WaitKey {
     Left,
     Right,
     Enter,
+    /// Takes back a letter typed on its screen, as in a menu's search.
+    Backspace,
     /// Opens the question an agent asked while it works on (Codex's queued
     /// `request_user_input_async`: "shift+← to answer").
     ShiftLeft,
@@ -557,6 +559,7 @@ fn key_label(key: WaitKey) -> String {
         WaitKey::Left => "←".into(),
         WaitKey::Right => "→".into(),
         WaitKey::Enter => "Enter".into(),
+        WaitKey::Backspace => "⌫".into(),
         WaitKey::ShiftLeft => "Shift+←".into(),
         WaitKey::Digit(d) | WaitKey::Row(d) => d.to_string(),
     }

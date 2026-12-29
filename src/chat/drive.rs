@@ -800,6 +800,7 @@ pub(crate) fn key_named(name: &str) -> Option<WaitKey> {
         "Left" => WaitKey::Left,
         "Right" => WaitKey::Right,
         "Enter" => WaitKey::Enter,
+        "backspace" => WaitKey::Backspace,
         "shift+left" => WaitKey::ShiftLeft,
         _ => WaitKey::Digit(name.parse().ok().filter(|d| *d <= 9)?),
     })
@@ -814,6 +815,7 @@ fn wait_key_name(key: WaitKey) -> String {
         WaitKey::Left => "Left".into(),
         WaitKey::Right => "Right".into(),
         WaitKey::Enter => "Enter".into(),
+        WaitKey::Backspace => "backspace".into(),
         WaitKey::ShiftLeft => "shift+left".into(),
         WaitKey::Digit(d) | WaitKey::Row(d) => d.to_string(),
     }
@@ -1319,6 +1321,20 @@ mod tests {
         assert_eq!(choice_keys(None, 1), Some(vec![WaitKey::Digit(1)]));
         assert_eq!(wait_key_name(WaitKey::Esc), "esc");
         assert_eq!(wait_key_name(WaitKey::Digit(2)), "2");
+    }
+
+    #[test]
+    fn a_key_is_pressed_by_the_name_it_came_with() {
+        let names = ["esc", "Up", "Down", "Left", "Right", "Enter", "backspace", "shift+left", "3"];
+        for name in names {
+            let key = key_named(name).expect(name);
+            assert_eq!(wait_key_name(key), name);
+            let mut driver = Driver::new(Fake::new("blocked", &[""]));
+            let pressed = driver.act("p", Facts::default(), None, Act::Answer(key));
+            assert_eq!(pressed, Ok(Done::Sent), "{name}");
+            assert_eq!(driver.io.sent, [format!("keys {name}")]);
+        }
+        assert_eq!(key_named("rm"), None);
     }
 
     #[test]
