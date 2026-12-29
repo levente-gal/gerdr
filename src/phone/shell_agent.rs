@@ -1,42 +1,47 @@
 //! An agent tab of the wide shell: an agent's chat as gerdr's chat view
 //! draws it (its screen when it has no chat), the permission it asks for,
 //! and `<gerdr-composer>` to write to it (ADR 0027). The page is drawn
-//! from `AgentPage` (`super::pane`); what is sent goes to `super::agent`
-//! and `super::answer_ask`.
+//! from `AgentPage` (`agent_pane::pane`); what it sends comes back as a
+//! `Press`, done by `agent_pane::press`.
 
 use std::collections::HashMap;
 
 use maud::{Markup, PreEscaped, html};
-use serde_json::{Value, json};
+use serde::Deserialize;
+use serde_json::json;
 
 use crate::chat::{
     DiffSide,
     btw::{SideState, WebSide},
-    live::{Question, WebAsk},
+    drive,
+    live::{Answers, AskReply, Question, WebAsk},
     menu::Menu,
     view,
 };
+use crate::chrome::WaitKey;
 use super::{
-    AgentPage, Reply, encode,
+    Reply,
+    agent_pane::{self, AgentPage, Press},
+    encode,
     chat::{ChatRow, Out},
     icons,
-    shell::{DEPTHS, Look, Place, patch, said_html, text},
+    shell::{DEPTHS, Look, Place, patch, said_html},
     shell_console::output_html,
 };
 
-/// Keys for an agent's menus and prompts: herdr's name, the label, and
-/// the name a screen reader says.
-const KEYS: [(&str, &str, &str); 9] = [
-    ("esc", "Esc", "Escape"),
-    ("1", "1", "1"),
-    ("2", "2", "2"),
-    ("3", "3", "3"),
-    ("Up", "↑", "Up"),
-    ("Down", "↓", "Down"),
-    ("Enter", "⏎", "Enter"),
-    ("backspace", "⌫", "Backspace"),
+/// Keys for an agent's menus and prompts: the label, and the name a
+/// screen reader says.
+const KEYS: [(WaitKey, &str, &str); 9] = [
+    (WaitKey::Esc, "Esc", "Escape"),
+    (WaitKey::Digit(1), "1", "1"),
+    (WaitKey::Digit(2), "2", "2"),
+    (WaitKey::Digit(3), "3", "3"),
+    (WaitKey::Up, "↑", "Up"),
+    (WaitKey::Down, "↓", "Down"),
+    (WaitKey::Enter, "⏎", "Enter"),
+    (WaitKey::Backspace, "⌫", "Backspace"),
     // Opens a question Codex asked while it works on.
-    ("shift+left", "Shift+←", "Shift Left"),
+    (WaitKey::ShiftLeft, "Shift+←", "Shift Left"),
 ];
 
 /// A menu's search: rows not holding what is typed hide.
@@ -45,17 +50,17 @@ const FILTER: &str = "el.closest('.menu-list').querySelectorAll('[data-name]')\
 
 /// The agent tab of `place`, for `pane`.
 pub(super) fn tab(place: &Place, pane: &str) -> Markup {
-    match super::pane(&place.project, pane, DEPTHS[place.look.depth]) {
+    match agent_pane::pane(&place.project, pane, DEPTHS[place.look.depth]) {
         Ok(page) => body(place, pane, &page),
         Err(why) => html! { p.error { (why) } },
     }
 }
 
-/// The tab, from what `super::pane` read of `pane`.
+/// The tab, from what `agent_pane::pane` read of `pane`.
 fn body(place: &Place, pane: &str, page: &AgentPage) -> Markup {
     let project = place.project.as_str();
     let action = format!("/p/{}/agent?pane={}", encode(project), encode(pane));
-    let go = |what: &str, v: &str| format!("@post('{action}&do={}&v={}')", encode(what), encode(v));
+    let go = |press: Press| format!("@post('{action}&{}')", query(&press));
     let has_chat = page.chat.is_some();
     let as_chat = has_chat && !place.look.screen;
     let here = place.path();
@@ -93,7 +98,7 @@ fn body(place: &Place, pane: &str, page: &AgentPage) -> Markup {
             }
         }
         (sides(&page.sides))
-        @if let Some(a) = &page.ask { (ask(&action, a)) }
+        @if let Some(a) = &page.ask { (ask(&action, &go, a)) }
         @if let Some(m) = &page.picker { (picker(&go, m)) }
         @for told in &page.told { p.error role="alert" { (told) } }
         @if let Some(back) = page.given_back.as_deref().filter(|b| !b.is_empty()) {
@@ -147,7 +152,7 @@ fn body(place: &Place, pane: &str, page: &AgentPage) -> Markup {
 /// The row under the reply box, as on gerdr's chat: its modes, how full
 /// its context is, Compact and how Send sends, its model and effort,
 /// Auto-approve, and Keys for its screen's menus.
-fn controls(go: &dyn Fn(&str, &str) -> String, page: &AgentPage, held: bool) -> Markup {
+fn controls(go: &dyn Fn(Press) -> String, page: &AgentPage, held: bool) -> Markup {
     let modes = &page.modes;
     let models: Vec<(&str, &str)> = page.models.iter().map(|m| (m.id.as_str(), m.name.as_str())).collect();
     let efforts: Vec<(&str, &str)> = page.efforts.iter().map(|e| (*e, *e)).collect();
@@ -162,7 +167,7 @@ fn controls(go: &dyn Fn(&str, &str) -> String, page: &AgentPage, held: bool) -> 
                 div.modes role="group" aria-label="Agent mode" {
                     @for m in modes {
                         @let at = page.mode.as_ref() == Some(m);
-                        button type="button" aria-pressed=(at) data-on:click=[(!at).then(|| go("mode", m))] { (m) }
+                        button type="button" aria-pressed=(at) data-on:click=[(!at).then(|| go(Press::Mode(m.clone())))] { (m) }
                     }
                 }
             }
@@ -173,21 +178,21 @@ fn controls(go: &dyn Fn(&str, &str) -> String, page: &AgentPage, held: bool) -> 
             }
             @if compact {
                 button.quiet-chip type="button" data-chord=[compact_key] title=[compact_tip]
-                    data-on:click=(go("compact", "1")) { "Compact" }
+                    data-on:click=(go(Press::Compact)) { "Compact" }
             }
             @if !models.is_empty() {
-                (list(go, "model", page.model.as_deref().unwrap_or("Model"), &models, page.model_id.as_deref().unwrap_or_default()))
+                (list(go, Press::Model, page.model.as_deref().unwrap_or("Model"), &models, page.model_id.as_deref().unwrap_or_default()))
             } @else if page.menu {
                 button.quiet-chip type="button" data-chord=[model_key] title=[model_tip]
-                    data-on:click=(go("menu", "1")) { (page.model.as_deref().unwrap_or("Model")) " ▾" }
+                    data-on:click=(go(Press::Menu)) { (page.model.as_deref().unwrap_or("Model")) " ▾" }
             }
             @if !efforts.is_empty() {
-                (list(go, "effort", page.effort.as_deref().unwrap_or("Effort"), &efforts, page.effort.as_deref().unwrap_or_default()))
+                (list(go, Press::Effort, page.effort.as_deref().unwrap_or("Effort"), &efforts, page.effort.as_deref().unwrap_or_default()))
             }
             @if let Some(auto) = auto {
                 // A press turns it on from off, else off.
                 button.quiet-chip.over[auto == "on"] type="button" data-chord=[auto_key] title=[auto_tip]
-                    data-on:click=(go("auto_approve", if auto == "off" { "on" } else { "off" })) {
+                    data-on:click=(go(Press::AutoApprove(auto == "off"))) {
                     "Auto-approve " (if auto == "unknown" { "?" } else { auto })
                 }
             }
@@ -195,7 +200,7 @@ fn controls(go: &dyn Fn(&str, &str) -> String, page: &AgentPage, held: bool) -> 
             details.keys data-preserve-attr="open" {
                 summary.quiet-chip { "Keys" }
                 @for (key, label, name) in KEYS {
-                    button type="button" aria-label=(name) data-on:click=(go("key", key)) { (label) }
+                    button type="button" aria-label=(name) data-on:click=(go(Press::Key(key))) { (label) }
                 }
             }
         }
@@ -210,11 +215,15 @@ fn chord(table: &[crate::ui::key_table::Binding<(), ()>]) -> (Option<String>, Op
 
 /// gerdr's list of an agent's models or efforts, typed to it as its own
 /// `/model` or `/effort` when one is picked.
-fn list(go: &dyn Fn(&str, &str) -> String, what: &str, label: &str, rows: &[(&str, &str)], now: &str) -> Markup {
+fn list(go: &dyn Fn(Press) -> String, pick: fn(String) -> Press, label: &str, rows: &[(&str, &str)], now: &str) -> Markup {
+    let (what, name, keys) = match pick(String::new()) {
+        Press::Model(_) => ("model", "Model", view::MODEL_KEYS),
+        _ => ("effort", "Effort", view::EFFORT_KEYS),
+    };
     html! {
         details.menu data-list=(what) data-preserve-attr="open" {
-            @let (key, tip) = chord(if what == "model" { view::MODEL_KEYS } else { view::EFFORT_KEYS });
-            summary.quiet-chip aria-label=(if what == "model" { "Model" } else { "Effort" })
+            @let (key, tip) = chord(keys);
+            summary.quiet-chip aria-label=(name)
                 data-chord=[key] title=[tip] { (label) " ▾" }
             // shortcut: kept as first drawn so the search holds; a list
             // that changes meanwhile shows on the next page load.
@@ -223,7 +232,7 @@ fn list(go: &dyn Fn(&str, &str) -> String, what: &str, label: &str, rows: &[(&st
                 @for (id, name) in rows {
                     @let at = *id == now;
                     button type="button" data-name=(format!("{id} {name}").to_lowercase()) aria-current=[at.then_some("true")]
-                        data-on:click=(format!("el.closest('details').open = false; {}", go(what, id))) {
+                        data-on:click=(format!("el.closest('details').open = false; {}", go(pick((*id).to_owned())))) {
                         (name) @if at { " (current)" }
                     }
                 }
@@ -234,7 +243,7 @@ fn list(go: &dyn Fn(&str, &str) -> String, what: &str, label: &str, rows: &[(&st
 
 /// The agent's own menu, as gerdr reads it off its screen: its rows to
 /// press, and keys to move in it.
-fn picker(go: &dyn Fn(&str, &str) -> String, m: &Menu) -> Markup {
+fn picker(go: &dyn Fn(Press) -> String, m: &Menu) -> Markup {
     let mut said = m.ask.iter().map(|(text, _)| text.as_str());
     html! {
         div.picker.ask-card {
@@ -243,7 +252,7 @@ fn picker(go: &dyn Fn(&str, &str) -> String, m: &Menu) -> Markup {
             div.opts role="list" {
                 @for r in &m.choices {
                     button.opt.at[r.picked] type="button" aria-current=[r.picked.then_some("true")]
-                        data-on:click=(go("pick", &r.label)) {
+                        data-on:click=(go(Press::Pick(r.label.clone()))) {
                         b { (r.label) }
                         @if !r.detail.is_empty() { " " small.quiet { (r.detail) } }
                     }
@@ -251,10 +260,10 @@ fn picker(go: &dyn Fn(&str, &str) -> String, m: &Menu) -> Markup {
             }
             div.buttons {
                 @if m.sideways {
-                    button type="button" aria-label="Less effort" data-on:click=(go("key", "Left")) { "←" }
-                    button type="button" aria-label="More effort" data-on:click=(go("key", "Right")) { "→" }
+                    button type="button" aria-label="Less effort" data-on:click=(go(Press::Key(WaitKey::Left))) { "←" }
+                    button type="button" aria-label="More effort" data-on:click=(go(Press::Key(WaitKey::Right))) { "→" }
                 }
-                button type="button" data-on:click=(go("key", "esc")) { "Close" }
+                button type="button" data-on:click=(go(Press::Key(WaitKey::Esc))) { "Close" }
             }
         }
     }
@@ -309,26 +318,26 @@ fn took(secs: u64) -> String {
 
 /// The permission an agent asks for, with its answers; its questions on
 /// a card to answer (see `quiz`).
-fn ask(action: &str, ask: &WebAsk) -> Markup {
+fn ask(action: &str, go: &dyn Fn(Press) -> String, ask: &WebAsk) -> Markup {
     let id = ask.ask.as_str();
-    let go = |reply: &str| format!("@post('{action}&ask={}&{reply}')", encode(id));
+    let go = |reply| go(Press::Answer { ask: id.to_owned(), reply, answers: None });
     let choices = Some(&ask.choices).filter(|c| !c.is_empty());
     let answers = html! {
         div.buttons {
             @match choices {
                 Some(choices) => @for c in choices {
                     button type="button" class=[(c.kind == "allow_once").then_some("go")]
-                        data-on:click=(go(&format!("choice={}", c.n))) { (c.label) }
+                        data-on:click=(go(AskReply::Choice(c.n))) { (c.label) }
                 },
                 None => {
-                    button type="button" data-on:click=(go("reply=deny")) { "Deny" }
-                    button.go type="button" data-on:click=(go("reply=allow")) { "Allow" }
+                    button type="button" data-on:click=(go(AskReply::Deny)) { "Deny" }
+                    button.go type="button" data-on:click=(go(AskReply::Allow)) { "Allow" }
                 }
             }
         }
     };
     if !ask.questions.is_empty() {
-        return quiz(action, id, &ask.questions, &go("reply=pass"));
+        return quiz(action, id, &ask.questions, &go(AskReply::Pass));
     }
     html! {
         div.ask-card {
@@ -486,70 +495,124 @@ fn step_took(ms: u64) -> Option<String> {
     }
 }
 
-/// What a button may set on an agent, as `super::agent` takes it: `menu`
-/// opens the agent's own model menu, typing its `/model`.
-const SETS: [&str; 8] = ["mode", "model", "effort", "compact", "auto_approve", "pick", "key", "menu"];
+/// The query a button of the page names `press` by (`press_of` reads it).
+fn query(press: &Press) -> String {
+    let set = |what: &str, v: &str| format!("do={what}&v={}", encode(v));
+    match press {
+        Press::Mode(want) => set("mode", want),
+        Press::Model(id) => set("model", id),
+        Press::Effort(level) => set("effort", level),
+        Press::Compact => set("compact", "1"),
+        Press::AutoApprove(on) => set("auto_approve", if *on { "on" } else { "off" }),
+        Press::Menu => set("menu", "1"),
+        Press::Pick(row) => set("pick", row),
+        Press::Key(key) => set("key", &drive::wait_key_name(*key)),
+        Press::Answer { ask, reply, .. } => {
+            let reply = match reply {
+                AskReply::Allow => "reply=allow".to_owned(),
+                AskReply::Deny => "reply=deny".to_owned(),
+                AskReply::Pass => "reply=pass".to_owned(),
+                AskReply::Choice(n) => format!("choice={n}"),
+            };
+            format!("ask={}&{reply}", encode(ask))
+        }
+        // The composer's, sent as JSON (`Sent`): no button names them.
+        Press::Send(_) | Press::CompactSend(_) | Press::TakeBack => String::new(),
+    }
+}
 
-/// `POST /p/<project>/agent?pane=…`: with `ask`, an answer to it, and
-/// with `do`, a button's setting (both answered with `#said`); else what
-/// the composer sends as JSON (`text`, `compact_send`, `take_back`, or a
-/// quiz's `ask` and `answers`), answered as `super::agent` answers.
-pub(super) fn act(project: &str, query: &HashMap<String, String>, body: &[u8]) -> Reply {
+/// The press a button's query names, or why it names none.
+fn press_of(query: &HashMap<String, String>) -> Result<Press, &'static str> {
     let arg = |name: &str| query.get(name).map(String::as_str).unwrap_or_default();
-    let pane = arg("pane");
+    let Some(what) = query.get("do") else {
+        let reply = match (arg("reply"), arg("choice").parse()) {
+            (_, Ok(n)) => AskReply::Choice(n),
+            ("allow", _) => AskReply::Allow,
+            ("deny", _) => AskReply::Deny,
+            ("pass", _) => AskReply::Pass,
+            _ => return Err("No answer named"),
+        };
+        return Ok(Press::Answer { ask: arg("ask").to_owned(), reply, answers: None });
+    };
+    let v = arg("v");
+    let press = match what.as_str() {
+        "compact" => Some(Press::Compact),
+        "menu" => Some(Press::Menu),
+        "key" => drive::key_named(v).map(Press::Key),
+        "auto_approve" => match v {
+            "on" => Some(Press::AutoApprove(true)),
+            "off" => Some(Press::AutoApprove(false)),
+            _ => None,
+        },
+        _ if v.is_empty() => None,
+        "mode" => Some(Press::Mode(v.to_owned())),
+        "model" => Some(Press::Model(v.to_owned())),
+        "effort" => Some(Press::Effort(v.to_owned())),
+        "pick" => Some(Press::Pick(v.to_owned())),
+        _ => None,
+    };
+    press.ok_or("Nothing to set")
+}
+
+/// What composer.js sends: words, after a compact with `compact_send`; a
+/// quiz's `ask` and `answers`; or `take_back`. A flag is "1".
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Sent {
+    text: String,
+    compact_send: String,
+    take_back: String,
+    ask: Option<String>,
+    answers: Option<Answers>,
+}
+
+impl Sent {
+    /// The press it asks for, or why it asks for none.
+    fn press(self) -> Result<Press, &'static str> {
+        if let Some(ask) = self.ask {
+            // Allowed with no answers, the agent would go on without them.
+            let answers = Some(self.answers.ok_or("Bad request")?);
+            return Ok(Press::Answer { ask, reply: AskReply::Allow, answers });
+        }
+        if self.take_back == "1" {
+            return Ok(Press::TakeBack);
+        }
+        let text = self.text.trim().to_owned();
+        match (text.is_empty(), self.compact_send == "1") {
+            (true, _) => Err("Nothing to send"),
+            (_, true) => Ok(Press::CompactSend(text)),
+            (_, false) => Ok(Press::Send(text)),
+        }
+    }
+}
+
+/// `POST /p/<project>/agent?pane=…`: with `do` or `ask`, a button's press,
+/// answered with `#said`; else what the composer sends (`Sent`), answered
+/// as JSON: `{said, text}`, `text` the words taken back, or `{error}`.
+pub(super) fn act(project: &str, query: &HashMap<String, String>, body: &[u8]) -> Reply {
+    let pane = query.get("pane").map(String::as_str).unwrap_or_default();
     if pane.is_empty() {
         return Reply::error(400, "No agent named");
     }
-    // Its presses, with what the page sent: an answer to its ask, or else.
-    let to = |answer: bool, args: Value| {
-        let Value::Object(fields) = args else {
-            return Reply::error(400, "Bad request");
+    if query.contains_key("do") || query.contains_key("ask") {
+        let press = match press_of(query) {
+            Ok(press) => press,
+            Err(why) => return Reply::error(400, why),
         };
-        match answer {
-            true => super::answer_ask(project, pane, super::Args(fields)),
-            false => super::agent(project, pane, super::Args(fields)),
-        }
-    };
-    let why = |reply: Reply| Some(reply.why()).filter(|why| !why.is_empty());
-    if let Some(what) = query.get("do") {
-        let v = arg("v");
-        let args = match what.as_str() {
-            "menu" => json!({ "text": "/model" }),
-            what if SETS.contains(&what) => json!({ what: v }),
-            _ => return Reply::error(400, "Nothing to set"),
+        let done = press.done();
+        return match agent_pane::press(project, pane, press) {
+            Ok(_) => said(None, done),
+            Err(refused) => said(Some(&refused.why()), ""),
         };
-        let why = why(to(false, args));
-        let done = match (what.as_str(), v) {
-            ("compact", _) => "Compacting the agent's context",
-            ("auto_approve", "on") => "Auto-approve on: the agent runs every tool without asking",
-            ("auto_approve", _) => "Auto-approve off: the agent asks before tools",
-            _ => "",
-        };
-        return said(why.as_deref(), done);
     }
-    let Some(ask) = query.get("ask") else {
-        let Ok(sent) = serde_json::from_slice::<Value>(body) else {
-            return Reply::error(400, "Bad request");
-        };
-        if let Some(ask) = sent["ask"].as_str() {
-            let answer = json!({ "ask": ask, "reply": "allow", "answers": sent["answers"] });
-            return to(true, answer);
-        }
-        let mut args = json!({ "text": text(&sent["text"]) });
-        for flag in ["compact_send", "take_back"] {
-            if sent[flag] == "1" {
-                args[flag] = json!("1");
-            }
-        }
-        return to(false, args);
-    };
-    let reply = match (arg("reply"), arg("choice").parse::<u64>()) {
-        (_, Ok(n)) => json!({ "choice": n }),
-        (r @ ("allow" | "deny" | "pass"), _) => json!(r),
-        _ => return Reply::error(400, "No answer named"),
-    };
-    let why = why(to(true, json!({ "ask": ask, "reply": reply })));
-    said(why.as_deref(), "")
+    let sent = serde_json::from_slice::<Sent>(body).map_err(|_| "Bad request");
+    match sent.and_then(Sent::press) {
+        Ok(press) => match agent_pane::press(project, pane, press) {
+            Ok(text) => Reply::json(&json!({ "said": [], "text": text })),
+            Err(refused) => refused,
+        },
+        Err(why) => Reply::error(400, why),
+    }
 }
 
 /// `#said` patched over SSE: why something failed, or `done`.
@@ -760,5 +823,96 @@ mod tests {
         assert_eq!(act("p", &query(&[("pane", "x"), ("do", "rm")]), b"").status, 400);
         assert_eq!(took(5), "5s");
         assert_eq!(step_took(1500).as_deref(), Some("1.5 s"));
+    }
+
+    /// The presses the buttons of `html` name, each as `act` reads it.
+    fn pressed(html: &str) -> Vec<Press> {
+        let links = html.split("@post('").skip(1).filter_map(|rest| rest.split_once("')"));
+        links
+            .map(|(url, _)| {
+                let url = url.replace("&amp;", "&");
+                let (_, query) = url.split_once('?').expect("a query");
+                press_of(&super::super::parse_query(query)).unwrap_or_else(|why| panic!("{why}: {url}"))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn every_button_drawn_is_a_press_the_tab_takes() {
+        let offer = |id: &str| Offer { id: id.into(), name: id.into() };
+        let row = |label: &str| crate::chat::menu::Choice {
+            n: 1,
+            label: label.into(),
+            detail: String::new(),
+            picked: false,
+            checked: None,
+            kind: Default::default(),
+        };
+        let choice = WebChoice { n: 2, label: "Yes".into(), kind: "allow_once".into() };
+        let page = AgentPage {
+            modes: vec!["plan & go".into()],
+            models: vec![offer("opus[1m]")],
+            efforts: vec!["low"],
+            compact: true,
+            auto_approve: Some("off".into()),
+            picker: Some(Menu { choices: vec![row("GPT-6 100% + 'x'")], sideways: true, ..Menu::default() }),
+            ask: Some(WebAsk { choices: vec![choice], ..ask_of("a&1") }),
+            ..chatting()
+        };
+        let draw = |page: &AgentPage| pressed(&body(&at("p", "x", Look::default()), "x", page).into_string());
+        let answer = |reply| Press::Answer { ask: "a&1".into(), reply, answers: None };
+        let mut want = vec![
+            answer(AskReply::Choice(2)),
+            Press::Pick("GPT-6 100% + 'x'".into()),
+            Press::Key(WaitKey::Left),
+            Press::Key(WaitKey::Right),
+            Press::Key(WaitKey::Esc),
+            Press::Mode("plan & go".into()),
+            Press::Compact,
+            Press::Model("opus[1m]".into()),
+            Press::Effort("low".into()),
+            Press::AutoApprove(true),
+        ];
+        let keys = KEYS.map(|(key, ..)| Press::Key(key));
+        want.extend(keys.clone());
+        assert_eq!(draw(&page), want);
+        // Its own menu's button, Auto-approve off, and a plain ask.
+        let page = AgentPage {
+            menu: true,
+            auto_approve: Some("on".into()),
+            ask: Some(ask_of("a&1")),
+            ..chatting()
+        };
+        let mut want = vec![answer(AskReply::Deny), answer(AskReply::Allow), Press::Menu, Press::AutoApprove(false)];
+        want.extend(keys);
+        assert_eq!(draw(&page), want);
+    }
+
+    #[test]
+    fn a_press_not_offered_is_refused() {
+        let query = |q: &str| press_of(&super::super::parse_query(q));
+        for bad in ["do=rm&v=1", "do=key&v=rm", "do=auto_approve&v=maybe", "do=auto_approve", "do=mode", "do=pick&v="] {
+            assert_eq!(query(bad), Err("Nothing to set"), "{bad}");
+        }
+        assert_eq!(query("ask=a&reply=maybe"), Err("No answer named"));
+    }
+
+    #[test]
+    fn the_composer_sends_words_a_quiz_or_a_take_back() {
+        let sent = |body: &str| {
+            let sent = serde_json::from_str::<Sent>(body).map_err(|_| "Bad request");
+            sent.and_then(Sent::press)
+        };
+        assert_eq!(sent(r#"{"text":" a\nb "}"#), Ok(Press::Send("a\nb".into())));
+        assert_eq!(sent(r#"{"text":"a","compact_send":"1"}"#), Ok(Press::CompactSend("a".into())));
+        assert_eq!(sent(r#"{"take_back":"1"}"#), Ok(Press::TakeBack));
+        let answers = [("Which?".to_owned(), "A, B".to_owned())].into();
+        let quiz = Press::Answer { ask: "q".into(), reply: AskReply::Allow, answers: Some(answers) };
+        assert_eq!(sent(r#"{"ask":"q","answers":{"Which?":"A, B"}}"#), Ok(quiz));
+        // Never allowed with its answers dropped.
+        assert_eq!(sent(r#"{"ask":"q","answers":{"Which?":1}}"#), Err("Bad request"));
+        assert_eq!(sent(r#"{"ask":"q"}"#), Err("Bad request"));
+        assert_eq!(sent(r#"{"text":" ","compact_send":"1"}"#), Err("Nothing to send"));
+        assert_eq!(sent("[]"), Err("Nothing to send"));
     }
 }

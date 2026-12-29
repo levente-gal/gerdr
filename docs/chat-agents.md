@@ -91,7 +91,7 @@ reply box opens the model picker, as its button does, and the agent's bare
 effort line (`/effort`, `/variants`, `/thinking`) the effort picker. The
 Compact button sends the agent's own `/compact` or `/summarize`, whichever
 its built-in commands have. The phone shows the same rows through
-`src/phone/mod.rs`, gated by the same checks.
+`src/phone/agent_pane.rs`, gated by the same checks.
 
 ## Starting the agent
 

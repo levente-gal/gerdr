@@ -23,7 +23,7 @@ changing one.
   from the other methods, so an agent never writes it by hand.
 
 The chat's UI is `src/chat/view.rs`, `src/chrome/agent_chat.rs`,
-`src/phone/mod.rs`, `src/phone/control.rs` and `assets/web/`. It reads
+`src/phone/mod.rs`, `src/phone/agent_pane.rs`, `src/phone/control.rs` and `assets/web/`. It reads
 only these:
 
 - `Caps`

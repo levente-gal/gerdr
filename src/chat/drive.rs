@@ -807,7 +807,7 @@ pub(crate) fn key_named(name: &str) -> Option<WaitKey> {
 }
 
 /// herdr's name of `key`, for `pane.send_keys`.
-fn wait_key_name(key: WaitKey) -> String {
+pub(crate) fn wait_key_name(key: WaitKey) -> String {
     match key {
         WaitKey::Esc => "esc".into(),
         WaitKey::Up => "Up".into(),
