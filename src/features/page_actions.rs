@@ -768,8 +768,15 @@ fn writers_page_actions(
     }
     // The review's own, in one order on both review pages.
     out.extend(review_page_actions(feature, stage));
-    // Review fixes may be it already: one button per outcome.
-    if let Some(stage) = fresh_stage(feature, row)
+    // Review fixes may be it already: one button per outcome. On its way up
+    // there is nothing to restart: Ctrl+R says so.
+    let starting = |stage| {
+        feature
+            .runs
+            .get(&stage)
+            .is_some_and(|r| r.starting.is_some())
+    };
+    if let Some(stage) = fresh_stage(feature, row).filter(|s| !starting(*s))
         && !has(&out, &PanelOutcome::StartAgent(stage, true))
     {
         let fresh = PanelOutcome::StartAgent(stage, true);

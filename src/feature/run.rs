@@ -59,7 +59,8 @@ pub enum Agent {
     Here,
     /// Its pane is closed, or it never had one.
     Gone,
-    /// Sent to start on another machine, not answered yet.
+    /// On its way up: sent to start on another machine and not answered yet,
+    /// or waiting for the code graph.
     Starting,
     /// Its pane is on a machine that can't be reached now.
     Unreachable,
@@ -84,20 +85,41 @@ impl Default for NextIn {
 }
 
 /// How long a start on another machine is waited for before its run is
-/// told it didn't answer, in seconds.
+/// told it didn't answer, and the code graph before an agent starts without
+/// it, in seconds.
 pub const START_WAIT: u64 = 120;
 
-/// A start of a run's agent sent to another machine and not answered yet.
+/// A start of a run's agent under way: sent to another machine and not
+/// answered yet, or waiting for the feature's code graph (ADR 0044).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Starting {
-    /// The machine's name, as it was when the start was sent.
+    /// The machine's name, as it was when the start was sent. Empty while it
+    /// waits for the graph.
     pub on: String,
-    /// When it was sent, unix seconds.
+    /// When it was sent, or began to wait, unix seconds.
     pub since: u64,
     /// Its chat taken up again, not a new agent on its prompt.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub resumed: bool,
+    /// It waits for the code graph: nothing was sent anywhere yet.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub graph: bool,
 }
+
+impl Starting {
+    /// A start waiting for the code graph since `since`.
+    pub fn for_graph(since: u64) -> Self {
+        Self {
+            on: String::new(),
+            since,
+            resumed: false,
+            graph: true,
+        }
+    }
+}
+
+/// What a run whose agent waits for the code graph says of itself.
+pub const GRAPH_WAIT: &str = "starting \u{b7} updating the code graph";
 
 /// What a stage's button offers for its run, and what pressing it does:
 /// the page and the press both ask (ADR 0004).
@@ -117,7 +139,7 @@ pub enum Next {
     Resume,
     /// Start an agent: the held prompt's again, else a new one.
     Start,
-    /// Nothing: its agent is on its way up on another machine.
+    /// Nothing: its agent is on its way up.
     Starting,
     /// Nothing: its agent is on a machine that can't be reached now.
     Unreachable,
@@ -230,7 +252,19 @@ impl StageRun {
 
     /// Its agent was sent to start on machine `on` at `since`.
     pub fn start_sent(&mut self, on: String, since: u64, resumed: bool) {
-        self.starting = Some(Starting { on, since, resumed });
+        self.starting = Some(Starting {
+            on,
+            since,
+            resumed,
+            graph: false,
+        });
+    }
+
+    /// Since when its start waits for the code graph, if it does.
+    pub fn awaits_graph(&self) -> Option<u64> {
+        (self.starting.as_ref())
+            .filter(|s| s.graph)
+            .map(|s| s.since)
     }
 
     /// The machine answered its start; whether it was waited for.
@@ -254,7 +288,8 @@ impl StageRun {
     /// Whether its start on another machine went unanswered past
     /// `START_WAIT` at `now`.
     pub fn start_overdue(&self, now: u64) -> bool {
-        (self.starting.as_ref()).is_some_and(|s| now.saturating_sub(s.since) >= START_WAIT)
+        (self.starting.as_ref())
+            .is_some_and(|s| !s.graph && now.saturating_sub(s.since) >= START_WAIT)
     }
 
     /// Bring a run read from a version 3 record to its phase.
@@ -513,6 +548,16 @@ mod tests {
         lost.start_sent("m".into(), 10, false);
         assert!(!lost.start_overdue(10 + START_WAIT - 1));
         assert!(lost.start_overdue(10 + START_WAIT));
+        // One waiting for the code graph was sent nowhere.
+        let waits = StageRun {
+            starting: Some(Starting::for_graph(10)),
+            ..StageRun::default()
+        };
+        assert!(!waits.start_overdue(10 + START_WAIT));
+        assert_eq!(
+            (waits.awaits_graph(), lost.awaits_graph()),
+            (Some(10), None)
+        );
         lost.start_lost();
         assert_eq!(
             (lost.phase.clone(), lost.starting.clone()),

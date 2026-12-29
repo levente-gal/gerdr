@@ -113,7 +113,7 @@ impl crate::flow::engine::Engine {
                     named.join(", ")
                 ),
             });
-            self.rebuild_feature_graphs(project, slug);
+            self.ensure_feature_graphs(project, slug);
         }
         if let Some(key) = gone.first() {
             self.out.push(crate::flow::engine::Effect::SelectRepo {
@@ -147,16 +147,5 @@ impl crate::flow::engine::Engine {
                 title: new,
             });
         }
-    }
-
-    /// Build feature `slug`'s code graphs again, its repositories having
-    /// changed; a build running now read the old ones, so this one follows it.
-    pub(crate) fn rebuild_feature_graphs(&mut self, project: &str, slug: &str) {
-        if self.busy_with(project, slug, Job::Graph).is_some() {
-            let key = (project.to_owned(), slug.to_owned());
-            self.jobs.graphs_again.insert(key);
-            return;
-        }
-        self.refresh_feature_graphs(project, slug, false);
     }
 }

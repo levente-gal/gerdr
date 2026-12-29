@@ -36,6 +36,9 @@ _Avoid_: spec, PRD, requirements.
 **Decision log**: `decisions.md`, Discover's record of what was decided (`D1`…), why, and what the user said. The brief cites it as `(D1)`.
 _Avoid_: ADR (that is the project's own, in `docs/adr/`).
 
+**Code graph**: what graphify keeps of a feature folder's code (`graphify-out/graph.json`), for its agents to ask. Only in projects that keep one. gerdr brings it up to date before a new agent starts, when the code changed (its **stamp** says so, ADR 0044).
+_Avoid_: index, knowledge graph.
+
 **Stage pick**: the agent, model, effort or machine a stage runs with, picked on its page and saved on the feature. A model or effort is kept per agent (`PickKind`).
 _Avoid_: stage setting (settings are gerdr's own).
 

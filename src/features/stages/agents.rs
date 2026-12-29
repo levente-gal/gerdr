@@ -35,7 +35,7 @@ use crate::{
         agents::{StageRun, Stop, needs, run_needs, with_effort, with_model},
         artifacts, graph, layout, plan_review,
         review_import::FindingState,
-        run::{Next, Phase},
+        run::{GRAPH_WAIT, Next, Phase},
         store, verify,
         watch::{AgentWatch, Presence, REST, STABLE, Seen, Work},
     },
@@ -1342,10 +1342,6 @@ pub(crate) fn vars(
         ("repos", repos),
         ("projects", projects),
         ("graphs", graphs),
-        (
-            "changes_code",
-            if stage == Stage::Build { "yes" } else { "" }.to_owned(),
-        ),
         ("checks", String::new()),
         // Set where a sandbox runs the projects' commands (`sandbox_var`).
         ("sandbox.run", String::new()),
@@ -1447,7 +1443,10 @@ pub(crate) fn agent_line(
 ) -> String {
     let file = artifacts::name(stage).unwrap_or("its file");
     if let Some(start) = run.starting.as_ref().filter(|_| run.pane.is_none()) {
-        return format!("starting on {}", start.on);
+        return match start.graph {
+            true => GRAPH_WAIT.to_owned(),
+            false => format!("starting on {}", start.on),
+        };
     }
     if stage == Stage::Build {
         // Its gate says Build was marked done: never a review.
@@ -3294,7 +3293,7 @@ mod tests {
         let v = vars(&f, &names, Path::new("/data/a"), Stage::Plan);
         let text = prompts::render_builtin("plan", &v).unwrap();
         assert!(text.contains("The graph doesn't hold them"));
-        assert!(text.contains("still being built"));
+        assert!(text.contains("One can be behind the\ncode"));
         // Every repository in: nothing to say.
         let web_repo = feature::Repo {
             main: web,
@@ -3349,11 +3348,10 @@ mod tests {
         let text = prompts::render_builtin("plan", &with).unwrap();
         assert!(text.contains("graphify query"));
         assert!(text.contains(&format!("The graphs:\n\n{}\n", with["graphs"])));
-        // Only Build changes code, so only Build keeps the graph up to date.
-        assert!(!text.contains("graphify update"));
+        // gerdr runs it, for Build too.
         let build = vars(&f, &names, Path::new("/data/a"), Stage::Build);
         let text = prompts::render_builtin("build", &build).unwrap();
-        assert!(text.contains("Before each commit, run `graphify update .` once"));
+        assert!(text.contains("don't run `graphify update`"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

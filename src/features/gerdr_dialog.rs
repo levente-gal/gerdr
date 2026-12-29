@@ -174,7 +174,7 @@ impl crate::flow::engine::Engine {
         }
         self.show_success(linked_text(&title, names, &root, &ignores));
         self.probe_feature(project, slug);
-        self.rebuild_feature_graphs(project, slug);
+        self.ensure_feature_graphs(project, slug);
         self.start_setup_of(project, slug, Some(keys));
     }
 

@@ -16,6 +16,10 @@
 //! `--exclude`s graphify kept beside the project's graph are kept beside this
 //! one. So a feature's graph leaves out what the project's leaves out.
 //!
+//! graphify runs only where the code changed: the state a graph was built
+//! from is kept beside it (`STAMP`), and one still in that state is left as
+//! it is (ADR 0044).
+//!
 //! Runs processes: call `build` off the UI thread (checklist D3).
 
 use std::{
@@ -46,9 +50,15 @@ const IGNORE_FILE: &str = ".graphifyignore";
 /// `--exclude`s it was first built with, for each later build to apply.
 const BUILD_OPTIONS: &str = ".graphify_build.json";
 
-/// What builds or refreshes the graph of the folder it runs in. `--force`:
-/// a feature may delete code, and graphify otherwise keeps the larger graph.
-const COMMAND: &str = "nice -n 10 graphify update . --force";
+/// What the folder's graph was built from (`stamp`), in `OUT_DIR`.
+const STAMP: &str = ".gerdr_stamp";
+
+/// What builds or refreshes the graph of the folder it runs in.
+const COMMAND: &str = "nice -n 10 graphify update .";
+
+/// How often a folder's graph is built in one go at most: once more when its
+/// code changed meanwhile.
+const BUILDS: usize = 2;
 
 /// How long a folder's graph may take to build.
 const TIMEOUT: Duration = Duration::from_secs(10 * 60);
@@ -172,12 +182,16 @@ pub struct Built {
     pub missing: bool,
     /// Why a folder has no fresh graph.
     pub failed: Option<String>,
+    /// Stopped on purpose, its folder being taken down.
+    pub stopped: bool,
 }
 
-/// Build or refresh the graphs of `folders`, one after the other, with
-/// graphify's output in `log`.
+/// Bring the graphs of `folders` up to date, one after the other, with
+/// graphify's output in `log`. One whose code hasn't changed since it was
+/// built is left as it is.
 pub fn build(folders: &[Folder], slug: &str, log: &Path, run: &Run) -> Built {
-    let built = build_with(COMMAND, folders, slug, log, run);
+    let mut built = build_with(COMMAND, folders, slug, log, run);
+    built.stopped = run.stop.load(Ordering::Relaxed);
     run.ended.store(true, Ordering::Relaxed);
     built
 }
@@ -195,7 +209,7 @@ fn build_with(command: &str, folders: &[Folder], slug: &str, log: &Path, run: &R
             return built;
         }
     };
-    for folder in folders {
+    'folders: for folder in folders {
         if run.stop.load(Ordering::Relaxed) {
             break;
         }
@@ -208,47 +222,111 @@ fn build_with(command: &str, folders: &[Folder], slug: &str, log: &Path, run: &R
         }
         // Without them the graph would hold what the project leaves out, so
         // no graph is better than that one.
-        let settings =
-            link_ignore_files(folder, &mut built.linked).and_then(|()| write_build_options(folder));
-        if let Err(why) = settings {
-            built.failed = Some(why);
-            continue;
-        }
-        let (Ok(out), Ok(err)) = (file.try_clone(), file.try_clone()) else {
-            built.failed = Some(format!("couldn't write {}", shown(log)));
-            break;
+        let settings = link_ignore_files(folder, &mut built.linked).and_then(|ignores| {
+            write_build_options(folder)?;
+            Ok(ignores)
+        });
+        let ignores = match settings {
+            Ok(ignores) => ignores,
+            Err(why) => {
+                built.failed = Some(why);
+                continue;
+            }
         };
-        let start = file.metadata().map_or(0, |m| m.len());
-        let exit = shell_until(
-            command,
-            &folder.dir,
-            slug,
-            Stdio::from(out),
-            Stdio::from(err),
-            TIMEOUT,
-            &run.stop,
-        );
-        // Stopped on purpose: nobody is waiting for what it came to.
-        if run.stop.load(Ordering::Relaxed) {
-            break;
-        }
-        match exit {
-            Exit::Code(0) => {}
-            Exit::Code(NOT_FOUND) => {
-                built.missing = true;
+        let mut now = stamp(folder, &ignores);
+        for _ in 0..BUILDS {
+            if now.is_some() && now == stamped(&folder.dir) {
                 break;
             }
-            Exit::Code(1) if said(log, start, NO_CODE) => {}
-            other => {
-                built.failed = Some(format!(
-                    "graphify in {} {}",
-                    shown(&folder.dir),
-                    other.describe()
-                ));
+            let (Ok(out), Ok(err)) = (file.try_clone(), file.try_clone()) else {
+                built.failed = Some(format!("couldn't write {}", shown(log)));
+                break 'folders;
+            };
+            let start = file.metadata().map_or(0, |m| m.len());
+            let exit = shell_until(
+                command,
+                &folder.dir,
+                slug,
+                Stdio::from(out),
+                Stdio::from(err),
+                TIMEOUT,
+                &run.stop,
+            );
+            // Stopped on purpose: nobody is waiting for what it came to.
+            if run.stop.load(Ordering::Relaxed) {
+                break 'folders;
             }
+            match exit {
+                Exit::Code(0) => {}
+                Exit::Code(NOT_FOUND) => {
+                    built.missing = true;
+                    break 'folders;
+                }
+                Exit::Code(1) if said(log, start, NO_CODE) => break,
+                other => {
+                    built.failed = Some(format!(
+                        "graphify in {} {}",
+                        shown(&folder.dir),
+                        other.describe()
+                    ));
+                    break;
+                }
+            }
+            // Of before the build: code changed during it isn't in the graph
+            // for sure.
+            let Some(was) = now else {
+                break;
+            };
+            keep_stamp(&folder.dir, &was);
+            now = stamp(folder, &ignores);
         }
     }
     built
+}
+
+/// What `folder`'s graph is built from: its build options, the texts of its
+/// ignore files (`ignores`), and each repository's commit with the size and
+/// time of every file changed since or new. None when that can't be told:
+/// the graph is built then.
+fn stamp(folder: &Folder, ignores: &[PathBuf]) -> Option<String> {
+    let mut stamp = format!("{}\n", Value::Object(build_options(folder)));
+    for path in ignores {
+        let text = std::fs::read_to_string(path).unwrap_or_default();
+        stamp.push_str(&format!("{} {text:?}\n", path.display()));
+    }
+    for repo in &folder.repos {
+        let dir = &repo.worktree;
+        let git = |args: &[&str]| {
+            runner::run(dir, args, Reach::Read)
+                .inspect_err(|err| tracing::info!("no stamp of {}: {err}", dir.display()))
+                .ok()
+        };
+        let head = git(&["rev-parse", "HEAD"])?;
+        let changed = git(&["diff", "--name-only", "-z", "HEAD"])?;
+        let new = git(&["ls-files", "-z", "--others", "--exclude-standard"])?;
+        stamp.push_str(&format!("{} {}\n", dir.display(), head.trim()));
+        let paths = changed.split('\0').chain(new.split('\0'));
+        for path in paths.filter(|p| !p.is_empty()) {
+            let at = (dir.join(path).symlink_metadata().ok()).map(|m| (m.len(), m.modified().ok()));
+            stamp.push_str(&format!("{path:?} {at:?}\n"));
+        }
+    }
+    Some(stamp)
+}
+
+/// What the graph of `dir` was built from, while it is there.
+fn stamped(dir: &Path) -> Option<String> {
+    let kept = std::fs::read_to_string(dir.join(OUT_DIR).join(STAMP)).ok()?;
+    file(dir).exists().then_some(kept)
+}
+
+/// Keep `stamp` beside the graph of `dir`. Without it the graph is only built
+/// again.
+fn keep_stamp(dir: &Path, stamp: &str) {
+    let path = dir.join(OUT_DIR).join(STAMP);
+    if let Err(err) = crate::projects::write_atomic(&path, stamp.as_bytes()) {
+        tracing::warn!("writing {}: {err}", path.display());
+    }
 }
 
 /// Whether the repository at `dir` commits its graph.
@@ -286,8 +364,10 @@ fn keep_out_of_git(folder: &Folder, excludes: &mut Vec<PathBuf>) -> Result<(), S
 /// of its repositories that git doesn't bring, being uncommitted or newer
 /// than the feature's branch. One the branch has, or deleted, stays its own.
 /// The exclude file is shared with the main worktree: an untracked ignore
-/// file drops out of `git status` there too.
-fn link_ignore_files(folder: &Folder, linked: &mut Vec<PathBuf>) -> Result<(), String> {
+/// file drops out of `git status` there too. Where all the project's are in
+/// `folder`, there or not.
+fn link_ignore_files(folder: &Folder, linked: &mut Vec<PathBuf>) -> Result<Vec<PathBuf>, String> {
+    let mut all = vec![folder.dir.join(IGNORE_FILE)];
     let mut link = |from: &Path, to: &Path| {
         if !from.exists() || to.symlink_metadata().is_ok() {
             return Ok(());
@@ -310,6 +390,7 @@ fn link_ignore_files(folder: &Folder, linked: &mut Vec<PathBuf>) -> Result<(), S
         }
         for path in ignore_files(&repo.main)? {
             let (from, to) = (repo.main.join(&path), repo.worktree.join(&path));
+            all.push(to.clone());
             if !from.exists()
                 || to.symlink_metadata().is_ok()
                 // Only in a folder of the main worktree's own.
@@ -329,7 +410,7 @@ fn link_ignore_files(folder: &Folder, linked: &mut Vec<PathBuf>) -> Result<(), S
             link(&from, &to)?;
         }
     }
-    Ok(())
+    Ok(all)
 }
 
 /// The ignore files in the main worktree at `main`, committed or not, by
@@ -716,6 +797,83 @@ mod tests {
         }
         assert_eq!(built(&t, MAKES, &folders).failed, None);
         assert!(!written.exists());
+    }
+
+    /// `MAKES`, with a line in `runs` for each time it ran.
+    fn counting(t: &Temp) -> (String, impl Fn() -> usize) {
+        let runs = t.0.join("runs");
+        let command = format!("{MAKES} && echo x >> '{}'", runs.display());
+        let count = move || std::fs::read_to_string(&runs).map_or(0, |s| s.lines().count());
+        (command, count)
+    }
+
+    #[test]
+    fn a_graph_is_built_again_only_once_its_code_or_settings_changed() {
+        let t = Temp::new();
+        let repo = repo(&t, "app");
+        std::fs::write(repo.join("a.rs"), "a").unwrap();
+        commit(&repo);
+        let (command, count) = counting(&t);
+        let folders = single(&repo);
+        let mut runs = 0;
+        // Twice each time: it is built for the change, and then left alone.
+        let mut check = |what: &str, builds: bool| {
+            for again in [false, true] {
+                assert_eq!(built(&t, &command, &folders).failed, None, "{what}");
+                runs += usize::from(builds && !again);
+                assert_eq!(count(), runs, "{what}, again: {again}");
+            }
+        };
+        check("the first", true);
+        std::fs::write(repo.join("a.rs"), "ab").unwrap();
+        check("a file changed", true);
+        std::fs::write(repo.join("a.rs"), "abc").unwrap();
+        check("a file already changed, changed more", true);
+        std::fs::write(repo.join("b.rs"), "b").unwrap();
+        check("a new file", true);
+        std::fs::remove_file(repo.join("a.rs")).unwrap();
+        check("a file deleted", true);
+        commit(&repo);
+        check("a commit", true);
+        std::fs::write(repo.join(IGNORE_FILE), "x/\n").unwrap();
+        check("an ignore file", true);
+        std::fs::write(
+            repo.join(OUT_DIR).join(BUILD_OPTIONS),
+            r#"{"excludes":["y/"]}"#,
+        )
+        .unwrap();
+        check("an exclude", true);
+        std::fs::remove_file(file(&repo)).unwrap();
+        check("its graph deleted", true);
+        check("nothing", false);
+        assert_eq!(status(&repo), format!("?? {IGNORE_FILE}\n"));
+    }
+
+    #[test]
+    fn code_changed_during_a_build_is_built_once_more_at_most() {
+        let t = Temp::new();
+        let repo = repo(&t, "app");
+        commit(&repo);
+        let (command, count) = counting(&t);
+        let writes = format!("{command} && echo y >> new.rs");
+        assert_eq!(built(&t, &writes, &single(&repo)).failed, None);
+        assert_eq!(count(), 2);
+        // Still behind: the next one builds it.
+        built(&t, &command, &single(&repo));
+        assert_eq!(count(), 3);
+    }
+
+    #[test]
+    fn a_failed_build_is_tried_again() {
+        let t = Temp::new();
+        let repo = repo(&t, "app");
+        commit(&repo);
+        let (command, count) = counting(&t);
+        let fails = format!("{command} && exit 3");
+        assert!(built(&t, &fails, &single(&repo)).failed.is_some());
+        assert_eq!(count(), 1, "not twice in one go");
+        assert_eq!(built(&t, &command, &single(&repo)).failed, None);
+        assert_eq!(count(), 2);
     }
 
     #[test]

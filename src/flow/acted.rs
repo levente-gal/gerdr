@@ -417,7 +417,6 @@ impl Act {
             | Act::SandboxAfar { .. }
             | Act::ReadAndTick { .. }
             | Act::Tick { .. }
-            | Act::RefreshGraphs { .. }
             | Act::Reopen { .. }
             | Act::PickAgent { .. }
             | Act::StagePick { .. }

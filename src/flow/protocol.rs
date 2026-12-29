@@ -12,7 +12,7 @@ use crate::features::stages::fix::Go;
 
 /// What a desktop and the daemon must both speak; a daemon of another is
 /// told to quit.
-pub const PROTOCOL: u32 = 30;
+pub const PROTOCOL: u32 = 31;
 
 /// The command line option that runs the daemon.
 pub const COMMAND: &str = "--flow";
@@ -363,9 +363,6 @@ pub enum Act {
     Tick {
         patch: Option<String>,
         by: String,
-    },
-    RefreshGraphs {
-        only_missing: bool,
     },
     /// Reopen done `stage`, the next stage's agent stopped.
     Reopen {

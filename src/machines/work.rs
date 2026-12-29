@@ -1201,6 +1201,9 @@ impl crate::flow::view::View {
             });
         }
         let run = feature.runs.get(&stage)?;
+        if run.awaits_graph().is_some() {
+            return Some((format!("{}\u{2026}", feature::run::GRAPH_WAIT), true));
+        }
         let id = run.machine.as_deref()?;
         // Seen from elsewhere, what its writer says is all there is to ask.
         let name = self.machine_name(feature.writer.as_deref().unwrap_or(id));
@@ -1529,7 +1532,7 @@ impl crate::flow::engine::Engine {
             .flat_map(|(project, all)| all.iter().map(move |f| (project, f)))
             .flat_map(|(project, f)| {
                 (f.runs.iter())
-                    .filter(|(_, r)| r.starting.is_some())
+                    .filter(|(_, r)| r.starting.is_some() && r.awaits_graph().is_none())
                     .filter_map(move |(stage, r)| {
                         let key = (project.clone(), f.slug.clone(), *stage);
                         Some((key, r.machine.clone()?))
@@ -1930,7 +1933,7 @@ impl crate::flow::engine::Engine {
         }
     }
 
-    pub(crate) fn starting_on_machine(&self, project: &str, slug: &str, stage: Stage) -> bool {
+    pub(crate) fn agent_starting(&self, project: &str, slug: &str, stage: Stage) -> bool {
         (self.feature(project, slug).and_then(|f| f.runs.get(&stage)))
             .is_some_and(|r| r.starting.is_some())
     }

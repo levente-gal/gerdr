@@ -310,13 +310,6 @@ impl Gerdr {
                 title,
                 result: layout::link_docs(&dir, multi, &data),
             });
-            // A feature made before there were graphs, or before its
-            // project had one.
-            self.flow_do(
-                &project,
-                &slug,
-                crate::flow::Act::RefreshGraphs { only_missing: true },
-            );
         }
     }
 

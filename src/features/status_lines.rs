@@ -521,6 +521,7 @@ pub(super) fn current_line(feature: &Feature, stage: Stage, state: &LineState, n
             ) => standing.word().to_owned(),
             _ => running_for(now, run.started),
         },
+        Some(run) if run.starting.is_some() => "starting".to_owned(),
         Some(_) => "agent closed".to_owned(),
         None => String::new(),
     };

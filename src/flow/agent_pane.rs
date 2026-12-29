@@ -244,6 +244,7 @@ mod tests {
                 on: "m".into(),
                 since: 0,
                 resumed: false,
+                graph: false,
             }),
             ..Default::default()
         };

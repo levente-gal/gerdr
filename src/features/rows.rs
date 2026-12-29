@@ -350,6 +350,8 @@ pub(super) enum Rework {
     Waits,
     /// Its prompt still to send, and its tab closed.
     Closed,
+    /// On its way up: on another machine, or once the code graph is ready.
+    Starting,
     /// Running, with this dot.
     Runs(Dot),
 }
@@ -360,6 +362,7 @@ impl Rework {
         let (mark, line) = match self {
             Rework::Waits => (NodeMark::Waiting, "waiting to send"),
             Rework::Closed => (NodeMark::Waiting, "agent closed"),
+            Rework::Starting => (NodeMark::Fixing, "starting"),
             Rework::Runs(_) => (NodeMark::Fixing, "working again"),
         };
         (mark, line.to_owned())
@@ -368,7 +371,7 @@ impl Rework {
     /// How it colours the feature's sidebar card.
     pub(super) fn tone(self) -> chrome::CardTone {
         match self {
-            Rework::Runs(_) => chrome::CardTone::Working,
+            Rework::Runs(_) | Rework::Starting => chrome::CardTone::Working,
             Rework::Waits | Rework::Closed => chrome::CardTone::Waits,
         }
     }
@@ -378,6 +381,7 @@ impl Rework {
         match self {
             Rework::Waits => "your turn \u{b7} send the prompt",
             Rework::Closed => "its tab closed \u{b7} Start Build agent opens it again",
+            Rework::Starting => "starting",
             Rework::Runs(Dot::Blocked) => "your turn \u{b7} it asks you something",
             Rework::Runs(_) => "working again",
         }
@@ -398,6 +402,7 @@ pub(super) fn rework(feature: &Feature, ctx: RowCtx) -> Option<Rework> {
     let run = feature.runs.get(&Stage::Build)?;
     match run.phase() {
         Phase::Prompt if run.live() => Some(Rework::Waits),
+        Phase::Prompt if run.starting.is_some() => Some(Rework::Starting),
         Phase::Prompt => Some(Rework::Closed),
         _ => ctx.fixing.map(Rework::Runs),
     }

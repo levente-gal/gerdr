@@ -349,6 +349,10 @@ is a hand over every control that takes a press and nowhere else
   start there reads "starting on <machine>" with nothing to press; unanswered
   in 2 minutes, a toast says so and Start agent sends it again. A late answer
   is still taken.
+- A new agent waiting for its feature's code graph reads "starting · updating
+  the code graph", also with nothing to press (ADR 0044). After 2 minutes it
+  starts without it and a toast says so. An up-to-date graph takes too short to
+  notice, so the wait itself has no toast.
 - What a stage's button offers and what pressing it does come from one answer
   (`Next`, ADR 0004), so the press never does other than its button says. A
   blocked Build's button is "Read why": its build log, from its `Blocked:`

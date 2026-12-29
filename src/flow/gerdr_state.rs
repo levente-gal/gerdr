@@ -443,9 +443,10 @@ impl crate::flow::engine::Engine {
                 project,
                 slug,
                 title,
+                folders,
                 built,
             } => {
-                self.feature_graphs_built(&project, &slug, &title, built);
+                self.feature_graphs_built((&project, &slug), &title, &folders, built);
                 Ok(project)
             }
             Done::Waiting {

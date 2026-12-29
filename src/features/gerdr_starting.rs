@@ -509,7 +509,7 @@ impl crate::flow::engine::Engine {
             text,
         });
         self.start_setup_of(&project, &slug, None);
-        self.refresh_feature_graphs(&project, &slug, true);
+        self.ensure_feature_graphs(&project, &slug);
         match then {
             Then::Retro(from) => self.retro_created(from, project, title, slug),
             // The phone's: its Discover agent starts on what it gave.

@@ -532,6 +532,8 @@ impl crate::flow::engine::Engine {
             f.log(now, format!("Verify run {n} started"));
             self.save_feature(project, slug);
         }
+        // A head start: AI review's agent comes next.
+        self.ensure_feature_graphs(project, slug);
         self.jobs.build.scopes.insert(key.clone(), scope);
         let marked = (feature.marks.get(&Stage::Build)).and_then(|m| m.patch.clone());
         self.jobs.build.marked.insert(key.clone(), marked);

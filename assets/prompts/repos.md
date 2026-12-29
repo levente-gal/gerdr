@@ -36,11 +36,9 @@ know the file or symbol, read it directly. The graphs:
 
 {{graphs}}
 
-A file that isn't there yet is still being built: search the code meanwhile.
-{{#if changes_code}}
-Before each commit, run `graphify update .` once in the folder that holds that
-file's `graphify-out`, not in a repository under it.
-{{/if}}
+gerdr keeps them up to date: don't run `graphify update`. One can be behind the
+code, as changes since you started aren't in it, or not be there: then search
+the code.
 {{/if}}
 {{#if context_repos}}
 

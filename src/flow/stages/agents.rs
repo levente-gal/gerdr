@@ -13,7 +13,7 @@ use crate::{
             StageRun, Stop, command_line, needs, resume_line, run_needs, session_file, with_prompt,
         },
         artifacts,
-        run::{Next, Phase},
+        run::{Next, Phase, Starting},
         store, verify,
         watch::Seen,
     },
@@ -708,7 +708,15 @@ impl crate::flow::engine::Engine {
     /// its tab closed one opens behind what shows, its agent told the prompt
     /// as it starts. The run stays, so the prompt isn't lost, whatever it was
     /// rendered with. Its chat id is a new one: the last never got a message.
-    fn reopen_held_agent(&mut self, project: &str, slug: &str, stage: Stage) {
+    /// `waited` is set once it has waited for the code graph: before that it
+    /// does so first, as any new agent.
+    pub(crate) fn open_held_agent(
+        &mut self,
+        project: &str,
+        slug: &str,
+        stage: Stage,
+        waited: bool,
+    ) {
         let Some(feature) = self.feature(project, slug).cloned() else {
             return;
         };
@@ -735,10 +743,24 @@ impl crate::flow::engine::Engine {
         if let Some(why) = self.prompt_refusal(project, slug, stage) {
             return self.show_warning(why);
         }
+        if !waited && self.waits_for_graph(project, slug, run.machine.is_some()) {
+            if let Some(r) = (self.feature_mut(project, slug)).and_then(|f| f.runs.get_mut(&stage))
+            {
+                r.pane = None;
+                r.starting = Some(Starting::for_graph(feature::now()));
+            }
+            self.save_feature(project, slug);
+            return;
+        }
+        let mut dirs = feature.agent_dirs_for(&base, &store::dir(None, project, slug));
+        // Its prompt names skills to read there (`skills::stamp`).
+        if run.template.contains(" skills:") {
+            dirs.push(self.skills_home());
+        }
         let line = command_line(
             &with_picks(&feature, stage, &agent, &base),
             &run.prompt,
-            &feature.agent_dirs_for(&base, &store::dir(None, project, slug)),
+            &dirs,
         );
         let command = match self.start_line(&feature, project, slug, stage, &run.prompt) {
             Ok(text) => with_prompt(&line, &text),
@@ -792,7 +814,8 @@ impl crate::flow::engine::Engine {
         r.model.clone_from(&model);
         r.asked_model.clone_from(&model);
         r.asked_effort = effort;
-        let log = format!("{} agent's tab opened again: {agent}", stage.label());
+        let again = if waited { "" } else { " again" };
+        let log = format!("{} agent's tab opened{again}: {agent}", stage.label());
         let opened = AgentPane::Here(pane);
         if !self.pane_opened((project, slug, stage), opened, StartKind::Sent, log) {
             return;
@@ -953,6 +976,12 @@ impl crate::flow::engine::Engine {
     ) {
         let run = self.feature(project, slug).and_then(|f| f.runs.get(&stage));
         let pane = run.and_then(|r| r.pane.clone());
+        if next == Next::Starting && run.is_some_and(|r| r.awaits_graph().is_some()) {
+            return self.show_notice(format!(
+                "{}'s agent is still starting: the code graph is updated first",
+                stage.label()
+            ));
+        }
         let id = run.and_then(|r| r.machine.clone());
         let machine = match (id, next) {
             (Some(id), _) => self.machine_name(&id),
@@ -968,6 +997,14 @@ impl crate::flow::engine::Engine {
 }
 
 impl crate::flow::engine::Engine {
+    /// Whether a new agent of feature `slug` waits for its code graph, seen
+    /// to now (ADR 0044): `there` on another machine, or here while the
+    /// project's session runs. With none, its tab starts the session, and
+    /// nothing would tell that from a project stopped while it waited.
+    fn waits_for_graph(&mut self, project: &str, slug: &str, there: bool) -> bool {
+        self.ensure_feature_graphs(project, slug) && (there || self.session_runs(project))
+    }
+
     /// `start_stage_agent`, past asking.
     // Called from outside flow: features::gerdr_starting.
     pub(crate) fn start_stage_agent_now(
@@ -983,7 +1020,7 @@ impl crate::flow::engine::Engine {
         if needs(stage).is_none() {
             return self.show_warning(format!("No agent runs {} yet", stage.label()));
         }
-        if self.starting_on_machine(project, slug, stage) {
+        if self.agent_starting(project, slug, stage) {
             return self.say_next(project, slug, stage, Next::Starting);
         }
         // As its page asks now (ADR 0004). No agent, held prompt or fresh,
@@ -1002,7 +1039,7 @@ impl crate::flow::engine::Engine {
             if self.lacks_repository(project, slug, stage) {
                 return;
             }
-            return self.reopen_held_agent(project, slug, stage);
+            return self.open_held_agent(project, slug, stage, false);
         }
         if let Err(why) = startable(feature, stage) {
             return self.show_warning(why);
@@ -1125,7 +1162,9 @@ impl crate::flow::engine::Engine {
     /// all, not to a second tab: its new prompt names the one it never got.
     /// Whether it started. It starts on its prompt in a tab behind what
     /// shows, clicked or not; with checks running on the code its prompt
-    /// waits for the user (see `send_stage_prompt`).
+    /// waits for the user (see `send_stage_prompt`). A new agent waits for
+    /// the feature's code graph first, its run kept meanwhile
+    /// (`start_after_graph`).
     pub(in crate::flow) fn launch_stage_agent(
         &mut self,
         project: &str,
@@ -1149,7 +1188,6 @@ impl crate::flow::engine::Engine {
         let Some(need) = run_needs(&feature, stage) else {
             return false;
         };
-        self.refresh_feature_graphs(project, slug, false);
         let names = self.projects.names(&feature);
         let workflow = self.projects.project(project).map(|p| &p.workflow);
         let (agent, base) = match stage_pick(&feature, stage, workflow, &self.view.cli_agents) {
@@ -1237,7 +1275,10 @@ impl crate::flow::engine::Engine {
             .filter(|r| (r.pane.as_deref()).is_some_and(|p| self.pane_there(project, p)));
         let text = match prompts::render_builtin(need.template, &values) {
             Ok(text) => {
-                waiting.map_or_else(|| text.clone(), |r| with_earlier_prompt(&text, &r.prompt))
+                // One still waiting for the code graph never got its prompt either.
+                let unread = waiting
+                    .or_else(|| last.filter(|r| r.awaits_graph().is_some() && !extra.is_empty()));
+                unread.map_or_else(|| text.clone(), |r| with_earlier_prompt(&text, &r.prompt))
             }
             Err(err) => {
                 tracing::warn!("rendering the {} prompt: {err}", need.template);
@@ -1298,27 +1339,6 @@ impl crate::flow::engine::Engine {
         {
             tracing::warn!("keeping the chat id of {}: {err}", r.prompt.display());
         }
-        // The agent runs in a tab of the feature's own workspace.
-        let pane = match waiting {
-            Some(r) => r.pane.clone(),
-            // Once its run is kept: `machine_started` gives it its pane.
-            None if machine.is_some() => None,
-            None => {
-                let label = agent_tab_label(&agent, stage);
-                match self.open_feature_tab(&feature, &label, &feature.dir, &command) {
-                    Ok(pane) => Some(pane),
-                    Err(why) => {
-                        tracing::warn!("no tab for {agent} on {}: {why}", stage.label());
-                        self.show_error(format!("Couldn't open a tab for {agent}: {why}"));
-                        None
-                    }
-                }
-            }
-        };
-        // Nothing here could show the one before, or end it.
-        let replaced = (last.filter(|_| waiting.is_none()))
-            .filter(|r| r.machine.is_some())
-            .and_then(|r| r.pane.clone());
         let job = match (machine.as_deref(), waiting) {
             (Some(id), None) => {
                 let kind = if at_once {
@@ -1337,6 +1357,32 @@ impl crate::flow::engine::Engine {
             }
             _ => None,
         };
+        // Nothing refuses it any more, so graphify runs only for an agent that
+        // starts. One held for its prompt doesn't wait: its user does.
+        let graph =
+            waiting.is_none() && self.waits_for_graph(project, slug, machine.is_some()) && at_once;
+        let job = job.filter(|_| !graph);
+        // The agent runs in a tab of the feature's own workspace.
+        let pane = match waiting {
+            Some(r) => r.pane.clone(),
+            // Once its run is kept: `machine_started` gives it its pane.
+            None if machine.is_some() || graph => None,
+            None => {
+                let label = agent_tab_label(&agent, stage);
+                match self.open_feature_tab(&feature, &label, &feature.dir, &command) {
+                    Ok(pane) => Some(pane),
+                    Err(why) => {
+                        tracing::warn!("no tab for {agent} on {}: {why}", stage.label());
+                        self.show_error(format!("Couldn't open a tab for {agent}: {why}"));
+                        None
+                    }
+                }
+            }
+        };
+        // Nothing here could show the one before, or end it.
+        let replaced = (last.filter(|_| waiting.is_none()))
+            .filter(|r| r.machine.is_some())
+            .and_then(|r| r.pane.clone());
         let told = waiting.is_some();
         let now = feature::now();
         // With no tab it never got the prompt: Start agent opens it again.
@@ -1362,6 +1408,7 @@ impl crate::flow::engine::Engine {
                 Phase::Prompt
             },
             sent_back: last.map_or(0, |r| r.sent_back),
+            starting: graph.then(|| Starting::for_graph(now)),
             ..StageRun::default()
         };
         let opened = run.pane.clone();
@@ -1635,6 +1682,7 @@ impl crate::flow::engine::Engine {
     /// The flow's part of the tick at `now`: every watch of `project`, kind by
     /// kind, each kind's calls done before the next is looked at.
     pub(in crate::flow) fn flow_tick(&mut self, project: &str, now: Instant) {
+        self.graph_waits_tick(project);
         self.fix_rounds_tick(project, now);
         self.watching_tick(project, Watches::Conflicts, now);
         self.watching_tick(project, Watches::Own, now);

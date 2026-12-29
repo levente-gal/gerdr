@@ -364,9 +364,6 @@ pub struct FeatureJobs {
     pub(crate) ship_waits: BTreeSet<(String, String)>,
     /// The code graph builds running, by project and slug, to stop.
     pub(crate) graphs: BTreeMap<(String, String), Arc<graph::Run>>,
-    /// The features whose repositories changed under a code graph build:
-    /// another follows it.
-    pub(crate) graphs_again: BTreeSet<(String, String)>,
     /// Whether the user was told graphify is missing, this run.
     pub(crate) graphify_told: bool,
     /// Where the features' work off the thread sends what came of it.
@@ -587,7 +584,8 @@ pub(crate) enum Job {
     Setup,
     /// Running Verify's checks (see `feature::verify`).
     Verify,
-    /// Building its code graphs (see `feature::graph`): holds nothing up.
+    /// Bringing its code graphs up to date (see `feature::graph`): only a new
+    /// agent waits for it.
     Graph,
     /// Starting or stopping its sandbox (see `feature::sandbox_run`).
     Sandbox,

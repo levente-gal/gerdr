@@ -129,6 +129,7 @@ pub(crate) enum Done {
         project: String,
         slug: String,
         title: String,
+        folders: Vec<graph::Folder>,
         built: graph::Built,
     },
     /// Projects linked to open feature `slug`, or not.

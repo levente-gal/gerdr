@@ -215,7 +215,7 @@ impl crate::flow::engine::Engine {
             numbers.join(", ")
         ));
         self.probe_feature(project, slug);
-        self.rebuild_feature_graphs(project, slug);
+        self.ensure_feature_graphs(project, slug);
         // Someone else's code runs only when asked, as when it was made.
         let ours: Vec<String> = (all.iter())
             .filter(|d| d.pull.works_here())
@@ -268,6 +268,6 @@ impl crate::flow::engine::Engine {
                 self.start_setup_of(&project, &slug, None);
             }
         }
-        self.refresh_feature_graphs(&project, &slug, true);
+        self.ensure_feature_graphs(&project, &slug);
     }
 }

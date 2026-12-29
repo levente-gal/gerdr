@@ -336,6 +336,13 @@ fn work_sent_back_to_build_shows_on_the_page_of_the_stage_at_hand() {
     let (shown, node) = card(&f, at_rest);
     assert_eq!(shown.unwrap().2, ["Start Build agent"]);
     assert_eq!(node, (NodeMark::Waiting, "agent closed".to_owned()));
+    // On its way up there is nothing to press, and nobody waits.
+    let mut run = held_run(None);
+    run.starting = Some(crate::feature::run::Starting::for_graph(5));
+    f.runs.insert(Stage::Build, run);
+    let (shown, node) = card(&f, at_rest);
+    assert!(shown.is_none_or(|s| s.2.is_empty()));
+    assert_eq!(node, (NodeMark::Fixing, "starting".to_owned()));
     assert_ne!(
         page_enter(&f, stage, panes_there(&f, at_rest)),
         Some(PanelOutcome::StartAgent(Stage::Build, false))
@@ -1511,8 +1518,17 @@ fn a_start_on_another_machine_offers_nothing_until_it_answers() {
         None
     );
     assert_eq!(agent_button(&f, Stage::Plan, panes_there(&f, ctx)), None);
+    let restart = PanelOutcome::StartAgent(Stage::Plan, true);
+    assert!(!page_outcomes(&f, Stage::Plan).contains(&restart));
     let line = crate::features::stages::agents::agent_line(&run, Stage::Plan, None, None, 9);
     assert_eq!(line, "starting on desk");
+    let mut waits = run.clone();
+    waits.starting = Some(crate::feature::run::Starting::for_graph(5));
+    let line = crate::features::stages::agents::agent_line(&waits, Stage::Plan, None, None, 9);
+    assert_eq!(line, "starting \u{b7} updating the code graph");
+    // The rail doesn't call it closed.
+    let rail = current_line(&f, Stage::Plan, &LineState::from(&PanelState::default()), 9);
+    assert_eq!(rail, "starting");
     // Given up on, Start sends its prompt again.
     f.runs.get_mut(&Stage::Plan).unwrap().start_lost();
     assert_eq!(

@@ -125,7 +125,10 @@ runs on (Ctrl+Shift+W) and, for an agent whose model is picked there, its
 effort (Alt+Shift+E): the levels that model has. A
 pick holds from the agent's next start: one at work goes on. An agent
 starts on gerdr's prompt in a tab behind the page; one started while
-Verify's checks run waits for Send prompt. Without a pick a stage starts
+Verify's checks run waits for Send prompt. In a project that keeps a code
+graph (graphify), a new agent starts once the feature's graph is up to date:
+its page reads "starting · updating the code graph" meanwhile, for 2 minutes
+at most. graphify runs only when the code changed since the last time. Without a pick a stage starts
 the project's `workflow.agents` choice, else the first agent CLI
 installed. `[effort]` in `config.toml` sets the effort with none picked:
 high for Plan review, AI review and fix rounds, medium for the rest. Every

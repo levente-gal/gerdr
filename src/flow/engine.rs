@@ -1210,6 +1210,11 @@ impl Engine {
         Some(self.projects.project(project)?.session.clone())
     }
 
+    /// Whether `project`'s herdr session runs, asked now.
+    pub(crate) fn session_runs(&mut self, project: &str) -> bool {
+        (self.session(project)).is_some_and(|s| matches!(self.herdr.seen(&s), Ok(Some(_))))
+    }
+
     /// Whether feature `slug` of `project` is held in `state`, read from
     /// disk if its project wasn't yet: refused, why not.
     pub(in crate::flow) fn commanded(
@@ -1290,7 +1295,6 @@ impl Engine {
             Act::HandBack => self.hand_back(p, s),
             Act::SandboxAfar { what } => self.stop_from_afar(p, s, what),
             Act::Tick { patch, by } => self.tick_feature(p, s, patch.as_deref(), &by),
-            Act::RefreshGraphs { only_missing } => self.refresh_feature_graphs(p, s, only_missing),
             Act::PlanReview { change } => return self.change_plan_review(p, s, change),
             Act::Review { change } => return self.change_review(p, s, change),
             Act::Reopen { stage } => self.reopen_stage_now(p, s, stage),
@@ -1901,11 +1905,12 @@ impl crate::flow::view::View {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::feature::{Feature, Stage};
 
-    fn engine(root: &Path) -> (Engine, Fake) {
+    /// An engine with project `p`, over a herdr whose state the fake shares.
+    pub(crate) fn engine(root: &Path) -> (Engine, Fake) {
         let fake = Fake::default();
         let herdr = Fake {
             opened: fake.opened.clone(),
@@ -1931,7 +1936,7 @@ mod tests {
         (engine, fake)
     }
 
-    fn root(name: &str) -> std::path::PathBuf {
+    pub(crate) fn root(name: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!("gerdr-engine-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir
