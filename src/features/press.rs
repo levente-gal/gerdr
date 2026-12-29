@@ -632,8 +632,7 @@ fn decide(
             by_agent: false,
         }],
         PanelOutcome::StartSandbox => {
-            let stopping =
-                (view.mirror.sandbox_stops).contains(&(project.to_owned(), slug.to_owned()));
+            let stopping = view.sandbox_moves(project, slug);
             let runs = projects.workflows(feature, |w| w.run.clone());
             let has = crate::features::stages::gerdr_sandbox::has_commands(&runs);
             use crate::features::stages::sandbox_model::{StartRefusal, sandbox_start_refusal};
@@ -674,8 +673,7 @@ fn decide(
                 by_agent: false,
             };
             // What is still starting stops at once, as on the desktop.
-            let starting =
-                (view.mirror.sandbox_stops).contains(&(project.to_owned(), slug.to_owned()));
+            let starting = view.sandbox_moves(project, slug);
             if what == StopFor::Stop && starting {
                 return Press::Acts(vec![act]);
             }

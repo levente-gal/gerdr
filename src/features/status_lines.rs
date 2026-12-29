@@ -130,6 +130,20 @@ pub(super) fn inline(what: &str) -> String {
     }
 }
 
+/// What work that waits for the setup says of itself.
+pub(super) const SETUP_WAIT: &str = "waiting for the setup";
+
+/// The detail of Verify's row while its checks wait for a setup, or a failed
+/// one holds them (`setup`: one runs now).
+pub(super) fn checks_wait_line(feature: &Feature, setup: bool) -> Option<&'static str> {
+    let waits = &feature.setup_waits;
+    match (waits.checks_wait(), waits.checks_held()) {
+        (false, false) => None,
+        (false, true) if !setup => Some("not run: the setup failed"),
+        _ => Some(SETUP_WAIT),
+    }
+}
+
 /// The detail of Build's row, not marked done, beside `agent`, its
 /// agent's line when Build is current: setup first, while it runs (`setup`
 /// says what it does), or why it failed before an agent started. With an
@@ -145,11 +159,15 @@ pub(super) fn build_line(
         let rest = what
             .strip_prefix(&own)
             .map(|r| r.trim_start_matches(':').trim());
-        return Some(match rest {
+        let mut line = match rest {
             Some("") => "setting up".to_owned(),
             Some(rest) => format!("setting up: {rest}"),
             None => format!("setting up: {}", inline(what)),
-        });
+        };
+        if feature.setup_waits.build {
+            line.push_str(" \u{b7} the agent starts after it");
+        }
+        return Some(line);
     }
     let failed = feature.setup.as_ref().and_then(|s| s.failed.as_deref());
     match (agent, failed) {
@@ -253,7 +271,10 @@ pub(super) fn stage_line(feature: &Feature, stage: Stage, state: &PanelState) ->
     let agent = state.agent.as_deref().filter(|_| current);
     match stage {
         Stage::Build => build_line(feature, state.setup, agent),
-        Stage::Verify => verify_line(feature, state.ctx, state.verify),
+        Stage::Verify => match checks_wait_line(feature, state.setup.is_some()) {
+            Some(line) if current => Some(line.to_owned()),
+            _ => verify_line(feature, state.ctx, state.verify),
+        },
         Stage::AiReview if current => review_line(feature, agent),
         Stage::CodeReview if current => {
             Some((state.code_review.clone()).unwrap_or_else(|| "review every changed file".into()))
@@ -445,7 +466,7 @@ pub(super) fn card_tone(
 
 /// Whether `stage` of `feature`, the one it is at, failed or is blocked: its
 /// setup failed before an agent started, its Build agent said it is
-/// blocked, Verify's checks failed, a fix plan it asked for stalled, Ship
+/// blocked, Verify's checks failed or a failed setup holds them, a fix plan it asked for stalled, Ship
 /// is held up. The rail, the sidebar's card and the page all say so in the
 /// error colour (`Standing::Failed`).
 pub(super) fn stage_failed(feature: &Feature, stage: Stage, probe: Option<&Probe>) -> bool {
@@ -461,7 +482,10 @@ pub(super) fn stage_failed(feature: &Feature, stage: Stage, probe: Option<&Probe
                 let setup = (feature.setup.as_ref()).is_some_and(|s| s.failed.is_some());
                 (run.is_none() && setup) || run.is_some_and(|r| r.blocked().is_some())
             }
-            Stage::Verify => (feature.verify.as_ref()).is_some_and(|v| v.passed == Some(false)),
+            Stage::Verify => {
+                feature.setup_waits.checks_held()
+                    || (feature.verify.as_ref()).is_some_and(|v| v.passed == Some(false))
+            }
             Stage::Ship => ship_planned(feature, probe).is_some_and(|p| !p.blockers.is_empty()),
             _ => false,
         }
@@ -544,6 +568,11 @@ pub(super) fn current_line(feature: &Feature, stage: Stage, state: &LineState, n
             _ => agent(),
         },
         Stage::Verify if state.verify.is_some() => "running".into(),
+        Stage::Verify if feature.setup_waits.checks_wait() => "waits for setup".into(),
+        Stage::Verify if feature.setup_waits.checks_held() => match state.setup {
+            Some(_) => "waits for setup".into(),
+            None => "setup failed".into(),
+        },
         Stage::Verify => match &feature.verify {
             Some(v) if v.passed == Some(false) => "failed".into(),
             _ if !state.checks => "mark by hand".into(),

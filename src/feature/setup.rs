@@ -65,7 +65,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use super::{Feature, PerProject, Repo, layout::shown, now};
+use super::{Feature, PerProject, Repo, layout::shown, now, sandbox_run::Proc};
 use crate::git::runner::{self, Reach};
 use crate::{
     panes::prepare::{Tools, background_command},
@@ -75,6 +75,9 @@ use crate::{
 /// The name of an ignored folder copied whatever it holds; any folder with
 /// `VENV_MARK` is copied too.
 const NODE_MODULES: &str = "node_modules";
+
+/// What a copy's name ends in until it is whole.
+const PART: &str = ".gerdr-part";
 
 /// Ignored folders of agents' settings, skills and hooks, whose small files
 /// are copied as other ignored files are: an agent in the worktree works
@@ -115,9 +118,19 @@ pub struct SetupRun {
     /// when gerdr quit before it ended.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub finished: Option<u64>,
-    /// Why it failed: "services-api: `npm ci` exited with 1".
+    /// Why it failed: "services-api: `npm ci` exited with 1". While it runs,
+    /// why the one before it did, when this one sets up only repositories
+    /// that joined: theirs working says nothing of the others.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failed: Option<String>,
+    /// It set up only repositories that joined, and the others were never
+    /// set up: what needs a setup still does.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub rest_lacks: bool,
+    /// The command it runs on this machine, in a process group of its own,
+    /// which goes on when the flow daemon is killed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<Proc>,
     /// What this run copied, a line per repository: "api: .env, .venv".
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub copied: Vec<String>,
@@ -802,6 +815,7 @@ fn copy_tree(
     dir: &Path,
     slug: &str,
     log: &File,
+    began: &mut dyn FnMut(Proc),
 ) -> Result<Exit, String> {
     let (from_text, to_text) = (from.to_string_lossy(), to.to_string_lossy());
     // The last keeps links and modes, and no times or owners: a Python
@@ -823,13 +837,15 @@ fn copy_tree(
             crate::panes::desktop::shell_quote(&to_text),
         );
         let err = log.try_clone().map_err(|err| err.to_string())?;
-        exit = shell(
+        exit = shell_began(
             &command,
             dir,
             slug,
             Stdio::null(),
             Stdio::from(err),
             TIMEOUT,
+            &AtomicBool::new(false),
+            began,
         );
         // Another try wouldn't be any quicker than the one out of time.
         if exit.passed() || matches!(exit, Exit::TimedOut(_)) {
@@ -840,22 +856,39 @@ fn copy_tree(
 }
 
 /// Copy `item` into `repo`'s worktree; its errors to `log`. Why not, if it
-/// didn't.
-fn copy(repo: &Repo, item: &Item, slug: &str, log: &File) -> Result<(), String> {
+/// didn't. It gets its name once it is whole: one cut off halfway must not be
+/// taken for one that is there.
+fn copy(
+    repo: &Repo,
+    item: &Item,
+    slug: &str,
+    log: &File,
+    began: &mut dyn FnMut(Proc),
+) -> Result<(), String> {
     let (from, to) = (repo.main.join(&item.path), repo.worktree.join(&item.path));
     if let Some(parent) = to.parent() {
         std::fs::create_dir_all(parent).map_err(|err| err.to_string())?;
     }
-    let exit = copy_tree(&from, &to, item.environment, &repo.worktree, slug, log)?;
+    let mut part = to.clone().into_os_string();
+    part.push(PART);
+    let part = PathBuf::from(part);
+    // What a setup cut off left.
+    remove(&part);
+    let env = item.environment;
+    let exit = copy_tree(&from, &part, env, &repo.worktree, slug, log, began)?;
     let checked = if !exit.passed() {
         Err(exit.describe())
     } else if from.join(VENV_MARK).is_file() {
         // Half repointed it would run main's code in places.
-        repoint(&to, &repo.main, &repo.worktree)
+        repoint(&part, &repo.main, &repo.worktree)
             .map_err(|err| format!("couldn't repoint it: {err}"))
     } else {
         Ok(())
     };
+    let checked = checked.and_then(|()| std::fs::rename(&part, &to).map_err(|err| err.to_string()));
+    if checked.is_err() {
+        remove(&part);
+    }
     let shows = ["--literal-pathspecs", "status", "--porcelain", "--"];
     let checked = checked.and_then(|()| {
         let mut args = shows.to_vec();
@@ -876,7 +909,8 @@ fn copy(repo: &Repo, item: &Item, slug: &str, log: &File) -> Result<(), String> 
 /// the `extras` of the store file, then its `commands`, logging to `log`.
 /// With no `commands` (the shared file naming them doesn't read) only the
 /// copies: nothing runs on a guess.
-/// `progress` is told what runs, in words: "services-api: npm ci (2 of 3)".
+/// `progress` is told what runs, in words: "services-api: npm ci (2 of 3)";
+/// `began` each command's process, as it starts.
 pub fn run(
     feature: &Feature,
     commands: Option<&PerRepo>,
@@ -884,10 +918,20 @@ pub fn run(
     venv: &VenvSetting,
     log: &Path,
     progress: &mut dyn FnMut(String),
+    began: &mut dyn FnMut(Proc),
 ) -> Report {
     let mut report = Report::default();
     let started = Instant::now();
-    let result = run_into(&mut report, feature, commands, extras, venv, log, progress);
+    let result = run_into(
+        &mut report,
+        feature,
+        commands,
+        extras,
+        venv,
+        log,
+        progress,
+        began,
+    );
     let end = match &result {
         Ok(()) => format!("== Setup finished after {} s", started.elapsed().as_secs()),
         Err(why) => format!("{RUN_FAILED}: {why}"),
@@ -941,6 +985,7 @@ pub fn log_styles(text: &str) -> String {
 }
 
 /// `run`, telling `report` as it goes; the error is what stopped it.
+#[allow(clippy::too_many_arguments)] // `run`'s, and its report
 fn run_into(
     report: &mut Report,
     feature: &Feature,
@@ -949,6 +994,7 @@ fn run_into(
     venv: &VenvSetting,
     log: &Path,
     progress: &mut dyn FnMut(String),
+    began: &mut dyn FnMut(Proc),
 ) -> Result<(), String> {
     if let Some(parent) = log.parent() {
         std::fs::create_dir_all(parent)
@@ -982,7 +1028,7 @@ fn run_into(
             if item.environment {
                 progress(format!("{name}: copying {path}"));
             }
-            let note = match copy(repo, item, &feature.slug, &file) {
+            let note = match copy(repo, item, &feature.slug, &file, began) {
                 Ok(()) => {
                     copied.push(path.clone());
                     format!("copied {path} from {}", shown(&repo.main))
@@ -1043,7 +1089,7 @@ fn run_into(
         for (said, command) in steps {
             progress(said);
             let tools = tools.get_or_insert_with(Tools::detect);
-            let ran = run_command(&command, repo, feature, venv, tools, &mut file, log)?;
+            let ran = run_command(&command, repo, feature, venv, tools, &mut file, log, began)?;
             report.ran.push(format!("{name}: {ran}"));
         }
     }
@@ -1080,7 +1126,17 @@ pub fn cleanup(
     let mut failed = Vec::new();
     for repo in repos {
         for command in lines_of(commands, repo) {
-            if let Err(why) = run_command(command, repo, feature, venv, &tools, &mut file, log) {
+            let ran = run_command(
+                command,
+                repo,
+                feature,
+                venv,
+                &tools,
+                &mut file,
+                log,
+                &mut |_| {},
+            );
+            if let Err(why) = ran {
                 failed.push(why);
                 break;
             }
@@ -1092,6 +1148,7 @@ pub fn cleanup(
 /// Run setup command `command` in `repo`'s worktree, on the Node and venv a
 /// new terminal there gets, its output to `file`, the log at `log`. What ran,
 /// or why it failed: "api: `npm ci` exited with 1".
+#[allow(clippy::too_many_arguments)] // `run`'s
 fn run_command(
     command: &str,
     repo: &Repo,
@@ -1100,6 +1157,7 @@ fn run_command(
     tools: &Tools,
     file: &mut File,
     log: &Path,
+    began: &mut dyn FnMut(Proc),
 ) -> Result<String, String> {
     let name = repo.key();
     // As in `run_into`: a log line lost doesn't stop the setup.
@@ -1117,13 +1175,15 @@ fn run_command(
         .try_clone()
         .map_err(|err| format!("couldn't write to {}: {err}", shown(log)))?;
     let started = Instant::now();
-    let exit = shell(
+    let exit = shell_began(
         &activated,
         &repo.worktree,
         &feature.slug,
         Stdio::from(out),
         Stdio::from(err),
         TIMEOUT,
+        &AtomicBool::new(false),
+        began,
     );
     let secs = started.elapsed().as_secs();
     let _ = writeln!(file, "== {} after {secs} s\n", exit.describe());
@@ -1182,7 +1242,8 @@ pub(super) fn minutes(d: Duration) -> String {
 /// `timeout`. It runs in a process group of its own: past the timeout
 /// the whole group is killed, so what it started dies with it, and so
 /// does anything it left running in the background once it exits.
-pub(super) fn shell(
+#[cfg(test)]
+fn shell(
     command: &str,
     dir: &Path,
     slug: &str,
@@ -1212,6 +1273,30 @@ pub(super) fn shell_until(
     timeout: Duration,
     stop: &AtomicBool,
 ) -> Exit {
+    shell_began(
+        command,
+        dir,
+        slug,
+        stdout,
+        stderr,
+        timeout,
+        stop,
+        &mut |_| {},
+    )
+}
+
+/// `shell_until` telling `began` the process it started, which leads its group.
+#[allow(clippy::too_many_arguments)] // `shell_until`'s
+fn shell_began(
+    command: &str,
+    dir: &Path,
+    slug: &str,
+    stdout: Stdio,
+    stderr: Stdio,
+    timeout: Duration,
+    stop: &AtomicBool,
+    began: &mut dyn FnMut(Proc),
+) -> Exit {
     use crate::sys::process::{self, Pid, Signal};
     let mut cmd = crate::sys::shell::line(command);
     cmd.current_dir(dir)
@@ -1231,6 +1316,9 @@ pub(super) fn shell_until(
         Err(err) => return Exit::Failed(err.to_string()),
     };
     let group = Pid(child.id());
+    if let Some(proc) = i32::try_from(child.id()).ok().and_then(Proc::of) {
+        began(proc);
+    }
     let started = Instant::now();
     let status = loop {
         match child.try_wait() {
@@ -1420,6 +1508,7 @@ mod tests {
             &VenvSetting::Auto,
             &t.0.join("setup.log"),
             &mut |_| {},
+            &mut |_| {},
         )
     }
 
@@ -1444,6 +1533,7 @@ mod tests {
             &VenvSetting::Auto,
             &t.0.join("setup.log"),
             &mut |s| said.push(s),
+            &mut |_| {},
         );
         assert_eq!(report.failed, None);
         assert_eq!(
@@ -1516,6 +1606,7 @@ mod tests {
             &VenvSetting::Auto,
             &log,
             &mut |s| said.push(s),
+            &mut |_| {},
         );
         assert_eq!(
             report.failed.as_deref(),
@@ -1557,6 +1648,7 @@ mod tests {
             &none(),
             &VenvSetting::Auto,
             &log,
+            &mut |_| {},
             &mut |_| {},
         );
         let again = std::fs::read_to_string(&log).unwrap();
@@ -1616,6 +1708,7 @@ mod tests {
                 &VenvSetting::Auto,
                 log,
                 &mut |_| {},
+                &mut |_| {},
             );
             shown_log(&std::fs::read(log).unwrap())
         };
@@ -1640,7 +1733,15 @@ mod tests {
         ignore(&f.repos[0], ".env\n");
         track(&f.repos[0].worktree, "requirements.txt", "");
         let log = t.0.join("data/setup.log");
-        let report = run(&f, None, &none(), &VenvSetting::Auto, &log, &mut |_| {});
+        let report = run(
+            &f,
+            None,
+            &none(),
+            &VenvSetting::Auto,
+            &log,
+            &mut |_| {},
+            &mut |_| {},
+        );
         assert_eq!(report.copied, ["api: .env"]);
         assert!(report.ran.is_empty(), "{:?}", report.ran);
         assert!(f.repos[0].worktree.join(".env").is_file());
@@ -1880,6 +1981,7 @@ mod tests {
             &VenvSetting::Auto,
             &log,
             &mut |s| said.push(s),
+            &mut |_| {},
         );
         let build = "python3 -m venv .venv && .venv/bin/pip install -r requirements.txt";
         assert_eq!(
@@ -1902,6 +2004,7 @@ mod tests {
             &none(),
             &VenvSetting::Auto,
             &log,
+            &mut |_| {},
             &mut |_| {},
         );
         assert_eq!(again.ran, ["web: touch own"]);
@@ -1927,6 +2030,7 @@ mod tests {
             &VenvSetting::Auto,
             &log,
             &mut |s| said.push(s),
+            &mut |_| {},
         );
         assert_eq!(said, ["api: copying node_modules"]);
         let copied = api.worktree.join("node_modules/x/i.js");
@@ -1959,7 +2063,7 @@ mod tests {
         let log_path = t.0.join("copy.log");
         let log = File::create(&log_path).unwrap();
         let to = t.0.join("copied");
-        let exit = copy_tree(&from, &to, true, &t.0, "s", &log).unwrap();
+        let exit = copy_tree(&from, &to, true, &t.0, "s", &log, &mut |_| {}).unwrap();
         assert_eq!(exit, Exit::Code(0));
         let meta = std::fs::metadata(to.join("bin/pytest")).unwrap();
         assert_eq!(meta.permissions().mode() & 0o111, 0o111);
@@ -2242,6 +2346,46 @@ mod tests {
         }
         let state = std::fs::read_to_string(proc.join("stat")).unwrap_or_default();
         assert!(state.is_empty() || state.contains(") Z"), "{state}");
+    }
+
+    // Reads /proc.
+    #[cfg(unix)]
+    #[test]
+    fn a_command_left_running_ends_with_its_group_and_only_itself() {
+        let t = Temp::new();
+        let stop = AtomicBool::new(false);
+        let mut left = None;
+        let exit = std::thread::scope(|s| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let (dir, stop) = (&t.0, &stop);
+            let ran = s.spawn(move || {
+                let none = Stdio::null;
+                let mut tell = |proc| tx.send(proc).unwrap();
+                shell_began(
+                    "sleep 30",
+                    dir,
+                    "f",
+                    none(),
+                    none(),
+                    TIMEOUT,
+                    stop,
+                    &mut tell,
+                )
+            });
+            let proc: Proc = rx.recv().unwrap();
+            // Another process that got its number later isn't touched.
+            let later = Proc {
+                start: proc.start + 1,
+                ..proc.clone()
+            };
+            later.kill_group();
+            assert!(proc.alive());
+            proc.kill_group();
+            left = Some(proc);
+            ran.join().unwrap()
+        });
+        assert_eq!(exit, Exit::Code(137));
+        assert!(!left.unwrap().alive());
     }
 
     #[test]

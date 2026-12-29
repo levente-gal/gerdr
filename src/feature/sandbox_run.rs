@@ -835,7 +835,7 @@ pub struct Proc {
 }
 
 impl Proc {
-    fn of(pid: i32) -> Option<Self> {
+    pub(crate) fn of(pid: i32) -> Option<Self> {
         Some(Self {
             pid,
             start: start_of(pid)?,
@@ -845,6 +845,17 @@ impl Proc {
     /// Whether it still runs.
     pub fn alive(&self) -> bool {
         start_of(self.pid) == Some(self.start)
+    }
+
+    /// End it at once with the process group it leads.
+    pub fn kill_group(&self) {
+        if self.pid > 1
+            && self.alive()
+            && let Ok(pid) = u32::try_from(self.pid)
+            && let Err(err) = process::signal_group(Pid(pid), Signal::Kill)
+        {
+            tracing::warn!("ending the process group {pid}: {err}");
+        }
     }
 
     fn kill(&self) {

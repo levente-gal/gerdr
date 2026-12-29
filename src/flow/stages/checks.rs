@@ -13,7 +13,9 @@ use std::{
 };
 use crate::{
     feature::{
-        Feature, Status, store,
+        Feature, Status,
+        setup_waits::Work,
+        store,
         verify::{self, Begun, CheckRun, Outcome, Scope, Turn, Waited},
     },
     features::{Busy, Job, workspace::same_dir},
@@ -598,9 +600,15 @@ impl crate::flow::engine::Engine {
     /// Stop feature `slug`'s check `index`, or all of them, what they ran
     /// ended as Ctrl+C ends it. They can run again: nothing is lost.
     pub(in crate::flow) fn stop_checks(&mut self, project: &str, slug: &str, index: Option<usize>) {
-        if !self.halt_checks(project, slug, index) {
-            self.show_warning("No check runs now".into());
+        if self.halt_checks(project, slug, index) {
+            return;
         }
+        if index.is_none() && self.end_setup_wait(project, slug, &Work::Checks(Scope::All)) {
+            let title = (self.feature(project, slug)).map_or("", |f| f.title.as_str());
+            let text = format!("The checks of \u{201c}{title}\u{201d} no longer wait for its setup");
+            return self.show_notice(text);
+        }
+        self.show_warning("No check runs now".into());
     }
 
     /// `stop_checks` that says nothing: whether a run was under way. Its

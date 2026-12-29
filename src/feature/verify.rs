@@ -449,7 +449,7 @@ pub fn finish(feature: &Feature, begun: &Begun, at: u64, outcomes: Vec<Outcome>)
 }
 
 /// Which of a feature's checks to run.
-#[derive(Clone, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum Scope {
     /// Them all.
     #[default]

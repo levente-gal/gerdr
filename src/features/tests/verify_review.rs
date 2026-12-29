@@ -1636,6 +1636,75 @@ fn builds_row_says_setup_first_then_its_agent() {
 }
 
 #[test]
+fn pages_say_what_waits_for_the_setup() {
+    use feature::setup_waits::Work;
+    let ctx = RowCtx {
+        checks: true,
+        ..RowCtx::default()
+    };
+    let state = |setup| PanelState {
+        ctx,
+        setup,
+        ..PanelState::default()
+    };
+    let rail = |f: &Feature, stage, setup| {
+        let state = state(setup);
+        current_line(f, stage, &LineState::from(&state), 2_000)
+    };
+    let mut f = feature("b", vec![repo("api", true)], 3);
+    f.setup_waits.add(Work::Build);
+    assert_eq!(
+        stage_line(&f, Stage::Build, &state(Some("api: npm ci"))).as_deref(),
+        Some("setting up: api: npm ci \u{b7} the agent starts after it")
+    );
+    // Verify's checks: waiting, they can be stopped; held, Set up again is
+    // what goes on.
+    let mut f = feature("v", vec![repo("api", true)], 4);
+    f.setup_waits.add(Work::Checks(Default::default()));
+    assert_eq!(
+        stage_line(&f, Stage::Verify, &state(Some("api: npm ci"))).as_deref(),
+        Some("waiting for the setup")
+    );
+    assert_eq!(rail(&f, Stage::Verify, None), "waits for setup");
+    let busy = RowCtx {
+        checks_busy: true,
+        setting_up: true,
+        ..ctx
+    };
+    assert_eq!(
+        verify_title_buttons(&f, busy),
+        ["Stop all", "Set up", "Commands\u{2026}"]
+    );
+    f.setup_waits.checks.as_mut().unwrap().held = true;
+    f.setup = Some(feature::setup::SetupRun {
+        started: 1_000,
+        finished: Some(1_100),
+        failed: Some("api: `npm ci` exited with 1".into()),
+        ..Default::default()
+    });
+    assert_eq!(
+        stage_line(&f, Stage::Verify, &state(None)).as_deref(),
+        Some("not run: the setup failed")
+    );
+    assert_eq!(rail(&f, Stage::Verify, None), "setup failed");
+    assert!(stage_failed(&f, Stage::Verify, None));
+    assert_eq!(page_enter(&f, Stage::Verify, ctx), Some(PanelOutcome::SetUp));
+    let primary = (page_actions(&f, Stage::Verify, ctx).iter())
+        .filter(|(b, _)| b.style == ButtonStyle::Primary)
+        .count();
+    assert_eq!(primary, 1);
+    // The setup runs again: they wait for it.
+    assert_eq!(
+        stage_line(&f, Stage::Verify, &state(Some("api: npm ci"))).as_deref(),
+        Some("waiting for the setup")
+    );
+    // The sandbox's section, on Manual test's page.
+    f.setup_waits.add(Work::Sandbox);
+    let said = format!("{:?}", sandbox_sections(&f, &state(None)));
+    assert!(said.contains("waiting for the setup"), "{said}");
+}
+
+#[test]
 fn verifys_row_says_what_runs_failed_or_that_it_has_no_checks() {
     let mut f = feature("v", vec![repo("api", true)], 4);
     let checks = RowCtx {

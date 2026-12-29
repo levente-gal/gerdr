@@ -9,6 +9,7 @@ use crate::{
     feature::{
         self, Stage, Status,
         setup::{self, SetupRun},
+        setup_waits::Work,
         store,
         verify::{self, Evidence, Scope, VerifyRun},
     },
@@ -16,7 +17,7 @@ use crate::{
         Busy, Job,
         stages::agents::{self, Watch},
     },
-    flow::button::{Button, Target},
+    flow::button::Button,
     panes::herdr::AgentStatus,
     ui::toast::Level,
 };
@@ -63,56 +64,6 @@ impl crate::flow::engine::Engine {
 }
 
 impl crate::flow::engine::Engine {
-    /// Whether the Build agent of feature `slug` waits for its setup (run
-    /// now, or running): then it starts once the setup is done, and the
-    /// user is told.
-    pub(in crate::flow) fn setup_before_build(
-        &mut self,
-        project: &str,
-        slug: &str,
-        fresh: bool,
-    ) -> bool {
-        let Some(feature) = self.feature(project, slug) else {
-            return false;
-        };
-        // A machine that isn't up says so where the agent starts.
-        let place = match self.placed(feature, Stage::Build) {
-            Placed::Here => None,
-            Placed::There(id) => Some(id),
-            Placed::Away(_) => return false,
-        };
-        let key = (project.to_owned(), slug.to_owned());
-        let now = SetupNow {
-            has_commands: setup::has_work(feature),
-            run: setup::standing(feature, place.as_deref()),
-            running: self.jobs.build.setting_up.contains(&key),
-        };
-        let first = setup_first(now, fresh);
-        let title = feature.title.clone();
-        if first == SetupFirst::No {
-            return false;
-        }
-        self.jobs.build.pending.insert(key);
-        // A fresh agent takes over once the setup ends, carrying on from
-        // build.md: the old agent's milestone stop is over, so the row
-        // stops offering Continue meanwhile.
-        if let Some(run) = self
-            .feature_mut(project, slug)
-            .and_then(|f| f.runs.get_mut(&Stage::Build))
-            .filter(|r| r.stop().is_some())
-        {
-            run.go_on();
-            self.save_feature(project, slug);
-        }
-        if first == SetupFirst::Run {
-            self.start_setup_on(project, slug, None, place);
-        }
-        self.show_warning(format!(
-            "Setting up \u{201c}{title}\u{201d}; the Build agent starts once it is done"
-        ));
-        true
-    }
-
     /// The user asks to set feature `slug` up again: it copies what is
     /// missing and runs the commands. It says so when it can't start.
     pub(in crate::flow) fn set_up_again(&mut self, project: &str, slug: &str) {
@@ -160,8 +111,7 @@ impl crate::flow::engine::Engine {
     }
 
     /// `start_setup_of`, on machine `place` (`None`: this one).
-    // Called from outside flow: machines::remote_sandbox.
-    pub(crate) fn start_setup_on(
+    pub(in crate::flow) fn start_setup_on(
         &mut self,
         project: &str,
         slug: &str,
@@ -174,6 +124,14 @@ impl crate::flow::engine::Engine {
         let Some(mut feature) = self.feature(project, slug).cloned() else {
             return false;
         };
+        let key = (project.to_owned(), slug.to_owned());
+        if let Some(only) = &only {
+            // One already running doesn't have them: they are next.
+            if self.jobs.build.setting_up.contains(&key) {
+                self.set_up_later(project, slug, only);
+                return false;
+            }
+        }
         let remote = match &place {
             Some(id) => match self.machine_remote(id, &feature) {
                 Some(remote) => Some(remote),
@@ -197,7 +155,17 @@ impl crate::flow::engine::Engine {
                 f.setup = None;
             }
         }
-        if let Some(only) = only {
+        // Theirs working says nothing of the others: a failure of those
+        // stays, and so does that they were never set up.
+        let (mut earlier, mut rest_lacks) = (None, false);
+        if let Some(only) = &only {
+            let mut rest = feature.clone();
+            rest.repos.retain(|r| !only.contains(&r.key()));
+            if setup::has_work(&rest) {
+                let run = setup::standing(&rest, None);
+                earlier = run.and_then(|r| r.failed.clone());
+                rest_lacks = run.is_none_or(|r| r.finished.is_none() || r.rest_lacks);
+            }
             feature.repos.retain(|r| only.contains(&r.key()));
         }
         if !setup::has_work(&feature) {
@@ -208,17 +176,25 @@ impl crate::flow::engine::Engine {
         let extras = self.projects.workflows(&feature, |w| w.copy.clone());
         let broken = self.projects.shared_error(&feature);
         let venv = self.feature_venv(project, slug);
-        let key = (project.to_owned(), slug.to_owned());
         if !self.jobs.build.setting_up.insert(key) {
             return false;
         }
         self.publish();
         let now = feature::now();
         if let Some(f) = self.feature_mut(project, slug) {
+            // What a daemon killed in the middle of it left running would
+            // work in the same folders.
+            if let Some(left) = (f.setup_at(place.as_deref())).and_then(|s| s.command.as_ref()) {
+                left.kill_group();
+            }
+            // All of them are set up now.
+            if only.is_none() && place.is_none() {
+                f.setup_waits.joined.clear();
+            }
             // A failure an earlier setup put in the problems list goes: this
             // run fixes it or reports its own.
             if let Some(old) = f.setup_at(place.as_deref()) {
-                if let Some(why) = old.failed.as_deref() {
+                if let Some(why) = old.failed.as_deref().filter(|_| earlier.is_none()) {
                     crate::problems::forget("features", &setup_failed_text(&f.title, why));
                 }
                 if !old.not_copied.is_empty() {
@@ -229,6 +205,8 @@ impl crate::flow::engine::Engine {
             f.begin_setup(SetupRun {
                 machine: place,
                 started: now,
+                failed: earlier,
+                rest_lacks,
                 ..SetupRun::default()
             });
             f.log(now, "Setup started");
@@ -255,6 +233,14 @@ impl crate::flow::engine::Engine {
                     what: format!("Setting up \u{201c}{title}\u{201d}: {what}"),
                 });
             };
+            let mut began = |command| {
+                // As for the progress.
+                let _ = tx.send(Done::SetupCommand {
+                    project: project.clone(),
+                    slug: slug.clone(),
+                    command,
+                });
+            };
             let report = match &remote {
                 // Its commands are the shared file's: none run on a guess,
                 // but main's copies don't need it. Here only: shortcut, a
@@ -265,7 +251,15 @@ impl crate::flow::engine::Engine {
                         Some(_) => feature::setup::Report::default(),
                         None => {
                             let mut progress = progress;
-                            setup::run(&feature, None, &extras, &venv, &log, &mut progress)
+                            setup::run(
+                                &feature,
+                                None,
+                                &extras,
+                                &venv,
+                                &log,
+                                &mut progress,
+                                &mut began,
+                            )
                         }
                     };
                     report.failed = failed.or(report.failed);
@@ -299,6 +293,7 @@ impl crate::flow::engine::Engine {
                         &venv,
                         &log,
                         &mut progress,
+                        &mut began,
                     )
                 }
             };
@@ -491,24 +486,9 @@ impl crate::flow::engine::Engine {
         // copied anything hasn't had one, and a failed one runs again: checks
         // on a half-set-up worktree fail for it, and send fixers after it.
         // Each machine has its own worktrees.
-        let now = SetupNow {
-            has_commands: setup::has_work(&feature),
-            run: setup::standing(&feature, machine.as_deref()),
-            running: self.jobs.build.setting_up.contains(&key),
-        };
-        let first = setup_first(now, true);
-        let waits = match first {
-            SetupFirst::No => false,
-            SetupFirst::Wait => true,
-            SetupFirst::Run => self.start_setup_on(project, slug, None, machine.clone()),
-        };
-        if waits {
-            self.jobs.build.pending_verify.insert(key);
-            self.publish();
-            let title = &feature.title;
-            return self.show_warning(format!(
-                "Setting up \u{201c}{title}\u{201d}; its checks run once it is done"
-            ));
+        let work = Work::Checks(scope.clone());
+        if self.waits_for_setup(project, slug, work, machine.as_deref(), true) {
+            return;
         }
         let now = feature::now();
         let last = feature.verify.as_ref();
@@ -587,94 +567,6 @@ impl crate::flow::engine::Engine {
 }
 
 impl crate::flow::engine::Engine {
-    /// The setup of feature `slug` ended: kept, and a Build agent waiting
-    /// on it starts.
-    pub(in crate::flow) fn setup_done(&mut self, project: &str, slug: &str, report: setup::Report) {
-        let key = (project.to_owned(), slug.to_owned());
-        self.jobs.build.setting_up.remove(&key);
-        let pending = self.jobs.build.pending.remove(&key);
-        let mut checks = self.jobs.build.pending_verify.remove(&key);
-        // Checks a failed setup held back run once one works.
-        if report.failed.is_none() && self.jobs.build.blocked_verify.remove(&key) {
-            let at_verify = self.feature(project, slug).and_then(|f| f.current());
-            checks |= at_verify == Some(Stage::Verify);
-        }
-        let sandbox = self.jobs.build.pending_sandbox.remove(&key);
-        self.publish();
-        let now = feature::now();
-        let Some(feature) = self.feature_mut(project, slug) else {
-            return;
-        };
-        let title = feature.title.clone();
-        let run = feature.setup.get_or_insert_with(|| SetupRun {
-            started: now,
-            ..SetupRun::default()
-        });
-        run.finished = Some(now);
-        run.pane = None;
-        run.failed = report.failed.clone();
-        run.copied = report.copied.clone();
-        run.not_copied = report.not_copied.clone();
-        run.ran = report.ran.clone();
-        match &report.failed {
-            None => feature.log(now, "Setup done"),
-            Some(why) => feature.log(now, format!("Setup failed: {why}")),
-        }
-        self.save_feature(project, slug);
-        let log = || {
-            let target = Target::SetupLog {
-                project: project.to_owned(),
-                slug: slug.to_owned(),
-            };
-            Some(("Show log".to_owned(), Button::Open(target)))
-        };
-        if !report.not_copied.is_empty() {
-            let text = setup_copies_text(&title, &report.not_copied);
-            crate::problems::report("features", text.clone());
-            self.toast_with(text, Level::Warning, log());
-        }
-        match &report.failed {
-            None if report.not_copied.is_empty() => {
-                self.show_success(setup_done_text(&title, &report));
-            }
-            None => {}
-            Some(why) => {
-                let mut text = setup_failed_text(&title, why);
-                crate::problems::report("features", text.clone());
-                if pending {
-                    text.push_str("; starting the Build agent anyway");
-                }
-                if checks {
-                    text.push_str(
-                        "; its checks didn't run: fix it, then Set up again, and they run",
-                    );
-                }
-                self.toast_with(text, Level::Warning, log());
-            }
-        }
-        if checks && report.failed.is_some() {
-            self.jobs.build.blocked_verify.insert(key);
-            if let Some(f) = self.feature_mut(project, slug) {
-                f.log(feature::now(), "Verify didn't run: Setup failed");
-                self.save_feature(project, slug);
-            }
-        } else if checks {
-            self.run_verify(project, slug);
-        }
-        if sandbox {
-            self.start_sandbox(project, slug);
-        }
-        if !pending {
-            return;
-        }
-        let startable = self
-            .feature(project, slug)
-            .is_some_and(|f| f.status == Status::Open && f.current() == Some(Stage::Build));
-        if startable {
-            self.launch_stage_agent(project, slug, Stage::Build, &[]);
-        }
-    }
-
     /// Let `stage`'s agent of feature `slug` go on after a milestone stop.
     pub(in crate::flow) fn continue_stage_agent(
         &mut self,

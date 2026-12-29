@@ -161,7 +161,7 @@ pub struct RowCtx {
     /// The Build agent's dot while it runs again with Build done (see
     /// `Gerdr::build_agent_fixing`).
     pub fixing: Option<Dot>,
-    /// Its sandbox is being started or stopped.
+    /// Its sandbox is being started or stopped, or waits for its setup.
     pub sandbox_busy: bool,
     /// Verify has no checks to run because the feature skips them all.
     pub all_skipped: bool,
@@ -1314,11 +1314,13 @@ pub(super) fn manual_sends(feature: &Feature, ctx: RowCtx) -> bool {
     ctx.manual.failed > ctx.manual.sent && feature.fix_round.is_none() && !feature.posts_review()
 }
 
-/// Whether some check of `feature` runs that hasn't been told to stop.
+/// Whether some check of `feature` runs that hasn't been told to stop, or
+/// they wait for its setup.
 pub(super) fn can_stop_checks(feature: &Feature) -> bool {
-    checks_running(feature)
-        && (check_rows(feature, Stage::Verify).iter())
-            .any(|row| row.outcome.is_none() && !row.stopping)
+    feature.setup_waits.checks_wait()
+        || (checks_running(feature)
+            && (check_rows(feature, Stage::Verify).iter())
+                .any(|row| row.outcome.is_none() && !row.stopping))
 }
 
 /// The check an action on a card is about.

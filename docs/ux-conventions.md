@@ -353,6 +353,11 @@ is a hand over every control that takes a press and nowhere else
   the code graph", also with nothing to press (ADR 0044). After 2 minutes it
   starts without it and a toast says so. An up-to-date graph takes too short to
   notice, so the wait itself has no toast.
+- Work that waits for a feature's setup says so for as long as it waits (ADR
+  0045): Build reads "setting up: … · the agent starts after it", Verify and
+  the sandbox "waiting for the setup". Stop all and the sandbox's Stop end the
+  wait, not the setup. Checks a failed setup holds read "not run: the setup
+  failed", and Set up again is the page's main button.
 - What a stage's button offers and what pressing it does come from one answer
   (`Next`, ADR 0004), so the press never does other than its button says. A
   blocked Build's button is "Read why": its build log, from its `Blocked:`

@@ -14,6 +14,7 @@ mod research_change;
 mod review;
 mod shot_viewer;
 mod tell;
+mod after_setup;
 mod build;
 mod checks;
 mod agents;

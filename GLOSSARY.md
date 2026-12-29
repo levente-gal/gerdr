@@ -78,6 +78,9 @@ _Avoid_: agent tab (a tab here may hold other panes), remote pane.
 **Watching**: the one place that holds every watched agent and tab of a project: each stage run's Agent watch, each fix round's, each retro agent's, the conflicts agent's, each research agent's, and the tabs of own agents and of runs no agent watch looks at (gone only once they stay gone). Each tick it looks at them kind by kind, in a fixed order, and says what each calls for (`Call`); the flow does it. Owned by `flow::watching`. See ADR 0006.
 _Avoid_: watcher, monitor.
 
+**Setup wait**: work of a feature that starts once its setup ends: its Build agent, Verify's checks (those asked for), its sandbox, or the setup of a repository that joined meanwhile. Kept in the feature's record, so it goes on after the flow daemon restarts. A failed setup lets Build and the sandbox start and **holds** the checks until a setup works. Owned by `flow::stages::after_setup`. ADR 0045.
+_Avoid_: pending build, blocked verify.
+
 **Fix round**: one pass of fixes: an agent plans them (the fix plan, which the user approves; Make fixes skips it), the agent makes them and ticks each one, and the feature goes back through Verify. Verify's failures, AI review's findings, code review comments, Manual test's failures and Ship's all go through it. It keeps one state: its agent plans (or is stalled), its plan is ready, or its fixes are being made (its agent at work, the user asked who makes the next group, or stopped with fixes left). Owned by `feature::fix_round`. ADR 0042.
 _Avoid_: rework, iteration.
 

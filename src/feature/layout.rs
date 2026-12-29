@@ -2955,6 +2955,7 @@ mod tests {
             milestone_tokens: Vec::new(),
             fresh_fixes: false,
             setup: None,
+            setup_waits: Default::default(),
             checks: Default::default(),
             skip_checks: Default::default(),
             verify: None,

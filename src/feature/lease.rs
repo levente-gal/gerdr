@@ -352,6 +352,8 @@ pub fn taken(
     let setup = |run: &mut SetupRun| {
         moved(&mut run.machine);
         cut(&mut run.pane);
+        // A process of that machine's.
+        run.command = None;
     };
     out.setup.iter_mut().for_each(setup);
     out.setups_elsewhere.iter_mut().for_each(setup);
@@ -388,6 +390,10 @@ pub fn taken(
         }
         Some(run)
     });
+    // What waited for a setup waited for `from`'s: it is asked for again here.
+    if std::mem::take(&mut out.setup_waits).checks.is_some() {
+        log.push_str("; the checks that waited for its setup didn't run");
+    }
     // Picks name machines as `from` saw them: its "here" is `from` now.
     for machine in out.stage_machines.values_mut() {
         if machine == me {
@@ -849,6 +855,20 @@ mod tests {
         let verify = out.verify.as_ref().unwrap();
         assert_eq!(verify.machine.as_deref(), Some("ana"));
         assert_eq!(verify.checks[0].pane, None);
+    }
+
+    #[test]
+    fn work_waiting_for_the_old_machines_setup_stays_behind() {
+        let mut f = record();
+        f.setup_waits.checks = Some(Default::default());
+        f.setup_waits.sandbox = true;
+        let out = take(&f);
+        assert!(out.setup_waits.is_empty());
+        let said = &out.history.last().unwrap().what;
+        assert!(
+            said.ends_with("; the checks that waited for its setup didn't run"),
+            "{said}"
+        );
     }
 
     #[test]

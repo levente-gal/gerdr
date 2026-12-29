@@ -95,13 +95,24 @@ fn request(project: &str, slug: &str, run: SandboxAct) -> Request {
 fn wait(mut watch: Conn, project: &str, slug: &str, since: u64) -> i32 {
     println!("Starting the sandbox of {slug}\u{2026}");
     let end = Instant::now() + WAIT;
+    let mut setup = SetupWait::default();
     loop {
-        let left = end.saturating_duration_since(Instant::now());
+        let now = Instant::now();
+        if setup.left.is_some_and(|at| now >= at + SETTLE) {
+            eprintln!(
+                "sandbox-run: it waited for the setup of {slug} and was stopped, or couldn't start: its page in gerdr says more"
+            );
+            return 1;
+        }
+        let mut left = end.saturating_duration_since(now);
         if left.is_zero() {
             eprintln!(
                 "sandbox-run: still starting after 10 minutes: run sandbox-run start to wait on"
             );
             return 2;
+        }
+        if setup.left.is_some() {
+            left = left.min(SETTLE);
         }
         let held = match watch.next(left) {
             Ok(Reply::Changed { held }) => held,
@@ -130,6 +141,9 @@ fn wait(mut watch: Conn, project: &str, slug: &str, since: u64) -> i32 {
         if (f.project.as_str(), f.slug.as_str()) != (project, slug) {
             continue;
         }
+        if let Some(said) = setup.said(f, since, Instant::now()) {
+            println!("{said}");
+        }
         match ended(f, since) {
             None => continue,
             Some(Ok(said)) => {
@@ -140,6 +154,43 @@ fn wait(mut watch: Conn, project: &str, slug: &str, since: u64) -> i32 {
                 eprintln!("{said}");
                 return 1;
             }
+        }
+    }
+}
+
+/// How long a sandbox whose wait for the setup is over has to be starting.
+const SETTLE: Duration = Duration::from_secs(5);
+
+/// The wait of a sandbox for the feature's setup, as the agent hears of it.
+#[derive(Default)]
+struct SetupWait {
+    waits: bool,
+    /// When it no longer waited, while its start isn't seen yet.
+    left: Option<Instant>,
+}
+
+impl SetupWait {
+    /// What `feature`, as it is at `now`, adds for the agent to read, asked at
+    /// `since`.
+    fn said(&mut self, feature: &Feature, since: u64, now: Instant) -> Option<String> {
+        if (feature.sandbox.as_ref()).is_some_and(|run| run.started >= since) {
+            self.left = None;
+        }
+        let was = std::mem::replace(&mut self.waits, feature.setup_waits.sandbox);
+        let slug = &feature.slug;
+        match (was, self.waits) {
+            (false, true) => {
+                self.left = None;
+                Some(format!("Waiting for the setup of {slug} first\u{2026}"))
+            }
+            (true, false) => {
+                let started = (feature.sandbox.as_ref()).is_some_and(|run| run.started >= since);
+                self.left = (!started).then_some(now);
+                let why = feature.setup.as_ref().filter(|s| s.finished.is_some());
+                let why = why.and_then(|s| s.failed.as_deref())?;
+                Some(format!("The setup of {slug} failed: {why}"))
+            }
+            _ => None,
         }
     }
 }
@@ -193,6 +244,37 @@ mod tests {
             serde_json::to_string(&act).unwrap(),
             r#"{"sandbox_run":{"run":"start"}}"#
         );
+    }
+
+    #[test]
+    fn a_wait_for_the_setup_is_told_and_does_not_hang() {
+        let mut f = Feature {
+            slug: "f".into(),
+            ..Feature::default()
+        };
+        let now = Instant::now();
+        let mut setup = SetupWait::default();
+        assert_eq!(setup.said(&f, 10, now), None);
+        f.setup_waits.sandbox = true;
+        let said = setup.said(&f, 10, now).unwrap();
+        assert_eq!(said, "Waiting for the setup of f first\u{2026}");
+        assert_eq!(setup.said(&f, 10, now), None, "once");
+        // The setup failed; its start comes a moment later.
+        f.setup_waits.sandbox = false;
+        f.setup = Some(crate::feature::setup::SetupRun {
+            finished: Some(11),
+            failed: Some("api: x".into()),
+            ..Default::default()
+        });
+        let said = setup.said(&f, 10, now).unwrap();
+        assert_eq!(said, "The setup of f failed: api: x");
+        assert_eq!(setup.left, Some(now), "or it was stopped");
+        f.sandbox = Some(SandboxRun {
+            started: 12,
+            ..SandboxRun::default()
+        });
+        assert_eq!(setup.said(&f, 10, now), None);
+        assert_eq!(setup.left, None);
     }
 
     #[test]

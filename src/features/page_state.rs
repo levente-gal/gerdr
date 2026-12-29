@@ -96,7 +96,7 @@ impl crate::flow::view::View {
             written,
             next_in: Stage::ALL.map(|stage| self.next_in(feature, stage)),
             fixing: self.build_agent_fixing(feature),
-            sandbox_busy: (self.mirror.sandbox_stops).contains(&key)
+            sandbox_busy: self.sandbox_moves(&key.0, &key.1)
                 || (feature.writer.is_some()
                     && (feature.sandbox.as_ref()).is_some_and(|run| {
                         run.finished.is_none() && run.failed.is_none() && !run.stopped

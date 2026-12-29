@@ -321,6 +321,12 @@ pub(crate) enum Done {
         slug: String,
         report: feature::setup::Report,
     },
+    /// A setup on this machine runs this command now.
+    SetupCommand {
+        project: String,
+        slug: String,
+        command: feature::sandbox_run::Proc,
+    },
     /// A setup on another machine has this terminal there.
     SetupPane {
         project: String,

@@ -731,7 +731,6 @@ impl Engine {
         m.agents = run.agents;
         m.retros = run.retros;
         m.verifying = run.verifying;
-        m.pending_verify = run.pending_verify;
         m.setting_up = run.setting_up;
         m.sandbox_stops = run.sandbox_stops;
         m.starting = run.starting;
@@ -760,7 +759,6 @@ impl Engine {
             agents: self.watching.views(),
             retros: self.watching.retro_stands(),
             verifying: jobs.build.verifying.iter().cloned().collect(),
-            pending_verify: jobs.build.pending_verify.iter().cloned().collect(),
             setting_up: jobs.build.setting_up.iter().cloned().collect(),
             sandbox_stops: jobs.build.sandbox_stops.keys().cloned().collect(),
             starting: (jobs.starting.iter())
@@ -2609,62 +2607,6 @@ pub(crate) mod tests {
         assert_eq!(f.pulls().len(), 2);
         assert!(f.history.iter().any(|e| e.what == "added #14 at "));
         let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn a_sandbox_on_another_machine_waits_for_the_setup_there() {
-        let root = root("sandbox-setup");
-        let (mut engine, _) = engine(&root);
-        let worktree = root.join("wt");
-        std::fs::create_dir_all(&worktree).unwrap();
-        let f = Feature {
-            project: "p".into(),
-            slug: "a".into(),
-            repos: vec![crate::feature::Repo {
-                name: "r".into(),
-                main: root.join("main"),
-                base: "main".into(),
-                base_commit: "abc".into(),
-                worktree,
-                touched: true,
-                branch: None,
-                project: None,
-            }],
-            ..Default::default()
-        };
-        engine.view.features.all.insert("p".into(), vec![f]);
-        let key = ("p".to_owned(), "a".to_owned());
-        // No link to the machine: no setup, and nothing waits.
-        assert!(!engine.sandbox_set_up_on("p", "a", "box"));
-        assert!(engine.jobs.build.pending_sandbox.is_empty());
-        // A setup running: the sandbox starts once it is done.
-        engine.jobs.build.setting_up.insert(key.clone());
-        engine.publish();
-        assert!(engine.sandbox_set_up_on("p", "a", "box"));
-        assert!(engine.jobs.build.pending_sandbox.contains(&key));
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn checks_a_failed_setup_held_back_run_once_a_setup_works() {
-        let (mut engine, _) = engine(&root("setup-gate"));
-        engine.view.features.all.insert("p".into(), vec![at_stage(4)]);
-        let key = ("p".to_owned(), "a".to_owned());
-        let failed = crate::feature::setup::Report {
-            failed: Some("the shared file doesn't read: x".into()),
-            ..Default::default()
-        };
-        // Waiting on the setup, which fails: no checks, no fixers after them.
-        engine.jobs.build.pending_verify.insert(key.clone());
-        engine.setup_done("p", "a", failed.clone());
-        assert!(engine.jobs.build.blocked_verify.contains(&key));
-        assert!(engine.jobs.build.verifying.is_empty());
-        assert!(engine.feature("p", "a").unwrap().verify.is_none());
-        // Failing again keeps them held; working lets them go.
-        engine.setup_done("p", "a", failed);
-        assert!(engine.jobs.build.blocked_verify.contains(&key));
-        engine.setup_done("p", "a", crate::feature::setup::Report::default());
-        assert!(engine.jobs.build.blocked_verify.is_empty());
     }
 
     #[test]

@@ -2582,7 +2582,7 @@ mod tests {
             panic!("refused")
         };
         assert!(changed.is_empty(), "its record stays as it was");
-        assert!(daemon.engine.jobs.build.pending.is_empty());
+        assert!(daemon.engine.feature("p", slug).unwrap().setup_waits.is_empty());
         match &said[..] {
             [engine::Effect::Say { text, .. }] => text.clone(),
             other => panic!("{other:?}"),

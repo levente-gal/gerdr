@@ -347,8 +347,7 @@ impl crate::flow::engine::Engine {
     ) {
         // A fresh agent waits on the setup to take over from this one: its
         // stop is over (see `setup_before_build`).
-        let key = (project.to_owned(), slug.to_owned());
-        if self.jobs.build.pending.contains(&key) {
+        if (self.feature(project, slug)).is_some_and(|f| f.setup_waits.build) {
             return;
         }
         let at = feature::now();
@@ -1553,8 +1552,7 @@ impl crate::flow::engine::Engine {
     ) {
         // A fresh agent waits on the setup to take over from this one (see
         // `setup_before_build`).
-        let key = (project.to_owned(), slug.to_owned());
-        if self.jobs.build.pending.contains(&key) {
+        if (self.feature(project, slug)).is_some_and(|f| f.setup_waits.build) {
             return;
         }
         let at = feature::now();
@@ -1682,6 +1680,7 @@ impl crate::flow::engine::Engine {
     /// The flow's part of the tick at `now`: every watch of `project`, kind by
     /// kind, each kind's calls done before the next is looked at.
     pub(in crate::flow) fn flow_tick(&mut self, project: &str, now: Instant) {
+        self.setup_waits_tick(project);
         self.graph_waits_tick(project);
         self.fix_rounds_tick(project, now);
         self.watching_tick(project, Watches::Conflicts, now);

@@ -70,6 +70,7 @@ pub(crate) fn feature(slug: &str, repos: Vec<Repo>, done: usize) -> Feature {
         milestone_tokens: Vec::new(),
         fresh_fixes: false,
         setup: None,
+        setup_waits: Default::default(),
         checks: Default::default(),
         skip_checks: Default::default(),
         verify: None,

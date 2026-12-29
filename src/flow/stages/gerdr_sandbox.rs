@@ -16,6 +16,7 @@ use crate::{
     feature::{
         self, Feature, Stage, sandbox_pages,
         sandbox_run::{self, Host, SandboxRun},
+        setup_waits::Work,
         store,
     },
     features::{
@@ -102,9 +103,7 @@ impl crate::flow::engine::Engine {
         }
         let machine =
             (self.sandbox_place(&feature)).ok_or("the machine it goes on can't be reached")?;
-        if let Some(id) = &machine
-            && self.set_up_there_first(&feature, id)
-        {
+        if self.waits_for_setup(project, slug, Work::Sandbox, machine.as_deref(), false) {
             return Ok(());
         }
         if let Some(why) = self.projects.shared_error(&feature) {
@@ -344,6 +343,10 @@ impl crate::flow::engine::Engine {
             _ => return Err("an agent may only start or restart the sandbox".into()),
         };
         let since = feature::now();
+        // The user was told what it waits for.
+        if (self.feature(project, slug)).is_some_and(|f| f.setup_waits.sandbox) {
+            return Ok(Asked::Started { since });
+        }
         let who = feature.current().map_or("An", Stage::label);
         self.show_notice(format!(
             "{who} agent {did} the sandbox of \u{201c}{title}\u{201d}"
@@ -366,31 +369,33 @@ impl crate::flow::engine::Engine {
     }
 
     /// Where feature's sandbox starts: `None` for here, in the outer `None` when
-    /// it can't, which the user has heard. A sandbox that has a record stays on its
-    /// machine, for its data is there; removed, it goes where its page says.
+    /// it can't, which the user has heard.
     fn sandbox_place(&mut self, feature: &Feature) -> Option<Option<String>> {
-        if let Some(run) = &feature.sandbox {
-            let Some(id) = &run.machine else {
-                return Some(None);
-            };
-            if self.machines.work_of(id).is_some() {
-                return Some(Some(id.clone()));
-            }
-            let name = self.machines.machine_name(id);
-            self.show_warning(format!(
-                "Its sandbox's data is on {name}: connect it, or remove the sandbox to start one elsewhere"
-            ));
-            return None;
-        }
-        match self.place_shown(&feature.project, &feature.slug, Stage::ManualTest) {
+        match self.sandbox_placed(feature) {
             Placed::Here => Some(None),
             Placed::There(id) => Some(Some(id)),
             Placed::Away(name) => {
-                self.show_warning(format!(
-                    "{name} can't be reached: connect it, or pick another place for the sandbox"
-                ));
+                self.show_warning(match feature.sandbox {
+                    Some(_) => format!(
+                        "Its sandbox's data is on {name}: connect it, or remove the sandbox to start one elsewhere"
+                    ),
+                    None => format!(
+                        "{name} can't be reached: connect it, or pick another place for the sandbox"
+                    ),
+                });
                 None
             }
+        }
+    }
+
+    /// Where `feature`'s sandbox goes. One that has a record stays on its
+    /// machine, for its data is there; removed, it goes where its page says.
+    pub(in crate::flow) fn sandbox_placed(&self, feature: &Feature) -> Placed {
+        match feature.sandbox.as_ref().map(|run| &run.machine) {
+            Some(None) => Placed::Here,
+            Some(Some(id)) if self.machines.work_of(id).is_some() => Placed::There(id.clone()),
+            Some(Some(id)) => Placed::Away(self.machines.machine_name(id)),
+            None => self.place_shown(&feature.project, &feature.slug, Stage::ManualTest),
         }
     }
 
@@ -625,7 +630,14 @@ impl crate::flow::engine::Engine {
         };
         let title = feature.title.clone();
         let writer = feature.writer.clone();
+        let sandbox = feature.sandbox.clone();
         let key = (project.to_owned(), slug.to_owned());
+        // It waits no more, whatever is wanted of it: starting again asks anew.
+        if self.end_setup_wait(project, slug, &Work::Sandbox) && matches!(what, StopFor::Stop) {
+            return self.show_notice(format!(
+                "The sandbox of \u{201c}{title}\u{201d} no longer waits for its setup"
+            ));
+        }
         if let Some(stop) = self.jobs.build.sandbox_stops.get(&key) {
             // Stop ends at once what is still starting.
             if matches!(what, StopFor::Stop) {
@@ -636,7 +648,7 @@ impl crate::flow::engine::Engine {
                 "The sandbox of \u{201c}{title}\u{201d} is being started or stopped"
             ));
         }
-        let Some(run) = feature.sandbox.clone() else {
+        let Some(run) = sandbox else {
             return self.sandbox_stopped(project, slug, what, Ok(()));
         };
         if writer.is_some() {

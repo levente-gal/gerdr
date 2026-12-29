@@ -745,6 +745,9 @@ fn last_checks(feature: &Feature, state: &PanelState) -> Vec<CheckLine> {
 /// What the Manual test page says of `feature`'s sandbox, once it has one, and
 /// what running in it doesn't keep apart from main.
 pub(super) fn sandbox_sections(feature: &Feature, state: &PanelState) -> Vec<PageSection> {
+    if feature.setup_waits.sandbox {
+        return vec![lines("Sandbox", vec![line(SETUP_WAIT, CheckTone::Note)])];
+    }
     if let Some(what) = state.sandbox {
         return vec![lines("Sandbox", vec![line(inline(what), CheckTone::Note)])];
     }

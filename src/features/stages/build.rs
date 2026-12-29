@@ -2,8 +2,8 @@
 //!
 //! Setup: once a feature's worktrees are made, the store file's setup
 //! commands run off the thread (see `feature::setup`), shown in the tasks
-//! panel. Starting the Build agent while the setup failed or never ran
-//! runs it first, and starts the agent once it is done.
+//! panel. The Build agent, Verify's checks and the sandbox wait for it
+//! (see `feature::setup_waits`).
 //!
 //! Build: its agent (see `feature_agents`) builds the plan's milestones
 //! right through in the touched worktrees, commits each and ticks it in
@@ -58,15 +58,6 @@ pub(crate) const FRESH_BUILD_AGENT: &str = "a fresh Build agent";
 /// What Build and Verify keep while gerdr runs; not saved.
 #[derive(Debug, Default)]
 pub(crate) struct BuildState {
-    /// Features whose Build agent starts once their setup ends.
-    pub(crate) pending: BTreeSet<Key>,
-    /// Features whose Verify checks run once their setup ends.
-    pub(crate) pending_verify: BTreeSet<Key>,
-    /// Features whose Verify checks didn't run as their setup failed: they
-    /// run once a setup works.
-    pub(crate) blocked_verify: BTreeSet<Key>,
-    /// Features whose sandbox starts on another machine once its setup there ended.
-    pub(crate) pending_sandbox: BTreeSet<Key>,
     /// Features being set up now.
     pub(crate) setting_up: BTreeSet<Key>,
     /// Features whose Verify checks run now.
@@ -83,48 +74,47 @@ pub(crate) struct BuildState {
     pub(crate) sandbox_stops: BTreeMap<Key, Arc<AtomicBool>>,
 }
 
-/// Whether the Build agent's start waits for the feature's setup.
+/// Whether work waits for the feature's setup (see `setup_waits`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SetupFirst {
     /// Start it now.
     No,
-    /// The setup runs: the agent starts once it is done.
+    /// A setup runs: it starts once that is done.
     Wait,
     /// Run the setup, then start it.
     Run,
 }
 
-/// A feature's setup as a Build agent starting finds it.
+/// A feature's setup as work about to start on a machine finds it.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct SetupNow<'a> {
-    /// The project gives the feature setup commands.
-    pub(crate) has_commands: bool,
-    /// Where its last run stands.
+    /// It has a worktree to set up.
+    pub(crate) has_work: bool,
+    /// Where the last run on that machine stands.
     pub(crate) run: Option<&'a SetupRun>,
-    /// It runs now.
+    /// It runs now, on that machine.
     pub(crate) running: bool,
+    /// One runs now on another machine: one runs at a time.
+    pub(crate) elsewhere: bool,
 }
 
-/// Whether a Build agent starting (`fresh`: Ctrl+R, or the first) waits
-/// for the setup, as it is `now`. One never run, or cut short by gerdr
-/// quitting, runs first; a failed one runs again on a fresh start.
+/// Whether work starting waits for the setup, as it is `now`. One never run,
+/// or cut short by gerdr quitting, runs first; a failed one runs again for
+/// work that is `fresh`: just asked for, and wanting a setup that works.
 pub(crate) fn setup_first(now: SetupNow, fresh: bool) -> SetupFirst {
-    let SetupNow {
-        has_commands,
-        run: setup,
-        running,
-    } = now;
-    if !has_commands {
+    if !now.has_work {
         return SetupFirst::No;
     }
-    if running {
+    if now.running {
         return SetupFirst::Wait;
     }
-    match setup {
-        None => SetupFirst::Run,
-        Some(run) if run.finished.is_none() => SetupFirst::Run,
-        Some(run) if run.failed.is_some() && fresh => SetupFirst::Run,
-        Some(_) => SetupFirst::No,
+    let wanted = now.run.is_none_or(|run| {
+        run.finished.is_none() || run.rest_lacks || (run.failed.is_some() && fresh)
+    });
+    match (wanted, now.elsewhere) {
+        (false, _) => SetupFirst::No,
+        (true, true) => SetupFirst::Wait,
+        (true, false) => SetupFirst::Run,
     }
 }
 
@@ -390,8 +380,16 @@ impl crate::flow::view::View {
     /// Whether feature `slug`'s checks are being started or run, or wait for
     /// its setup to end.
     pub(crate) fn checks_busy(&self, project: &str, slug: &str) -> bool {
+        (self.feature(project, slug)).is_some_and(|f| f.setup_waits.checks_wait())
+            || self.checks_under_way(project, slug)
+    }
+
+    /// Whether feature `slug`'s sandbox is being started or stopped, or waits
+    /// for its setup to end.
+    pub(crate) fn sandbox_moves(&self, project: &str, slug: &str) -> bool {
         let key = (project.to_owned(), slug.to_owned());
-        self.mirror.pending_verify.contains(&key) || self.checks_under_way(project, slug)
+        self.mirror.sandbox_stops.contains(&key)
+            || (self.feature(project, slug)).is_some_and(|f| f.setup_waits.sandbox)
     }
 
     /// Why the code of feature `slug` can't be changed now: its checks run on
@@ -470,14 +468,15 @@ mod tests {
             failed: Some("api: `npm ci` exited with 1".into()),
             ..done.clone()
         };
-        // A project with setup commands, its setup run `run` and `running`.
+        // A feature with worktrees, its setup run `run` and `running`.
         let with = |run, running| SetupNow {
-            has_commands: true,
+            has_work: true,
             run,
             running,
+            elsewhere: false,
         };
         let without = SetupNow {
-            has_commands: false,
+            has_work: false,
             ..with(None, false)
         };
         assert_eq!(setup_first(without, false), SetupFirst::No);
@@ -490,6 +489,22 @@ mod tests {
         let failed = with(Some(&failed), false);
         assert_eq!(setup_first(failed, false), SetupFirst::No);
         assert_eq!(setup_first(failed, true), SetupFirst::Run);
+        // One on another machine is waited for only by what needs its own.
+        let there = |now| SetupNow {
+            elsewhere: true,
+            ..now
+        };
+        assert_eq!(setup_first(there(failed), true), SetupFirst::Wait);
+        assert_eq!(setup_first(there(failed), false), SetupFirst::No);
+        // Only a repository that joined was ever set up.
+        let part = SetupRun {
+            rest_lacks: true,
+            ..done.clone()
+        };
+        assert_eq!(
+            setup_first(with(Some(&part), false), false),
+            SetupFirst::Run
+        );
     }
 
     fn reading(dirty: &[&str], stray: &[&str], commits: &[(&str, usize)]) -> Reading {

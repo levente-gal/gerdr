@@ -556,6 +556,20 @@ impl crate::flow::engine::Engine {
                 self.checks_opened(&project, &slug, n, panes);
                 Ok(project)
             }
+            Done::SetupCommand {
+                project,
+                slug,
+                command,
+            } => {
+                let run = self
+                    .feature_mut(&project, &slug)
+                    .and_then(|f| f.setup.as_mut());
+                if let Some(run) = run {
+                    run.command = Some(command);
+                    self.save_feature(&project, &slug);
+                }
+                Ok(project)
+            }
             Done::SetupPane {
                 project,
                 slug,

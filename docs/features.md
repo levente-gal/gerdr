@@ -63,8 +63,11 @@ in the new worktrees (`workflow.setup`) and copies the ignored files they
 need (`.env` and the like, `workflow.copy`). The feature tab opens on
 Discover: pick its agent there and press Start agent. Verify runs a failed
 setup again before its checks; failing again, the checks don't run, and
-they run once **Set up again** works. While the checks or a setup run, Set
-up again shows greyed.
+they run once **Set up again** works. The Build agent and the sandbox wait
+for a running setup too, and start even if it fails. The page says what waits,
+and **Stop all** or the sandbox's **Stop** ends the wait. What waits goes on
+after a restart of gerdr's flow daemon. While the checks or a setup run, Set up
+again shows greyed.
 
 A feature still being made goes on when you quit gerdr: the flow daemon makes
 it. If that daemon is killed meanwhile, the start comes back as cut off the

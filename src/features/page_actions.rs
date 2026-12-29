@@ -794,11 +794,23 @@ fn writers_page_actions(
     if offers_setup(feature, stage) {
         let ran = (feature.setup.as_ref()).is_some_and(|run| run.finished.is_some());
         let label = if ran { "Set up again" } else { "Set up" };
+        // Checks a failed setup holds back run once it works: it comes first.
+        let held = stage == Stage::Verify
+            && mark == StageMark::Current
+            && feature.setup_waits.checks_held();
         // Greyed while it can't run, saying why (`mark_tip`): never gone.
         let style = match can_set_up(feature, ctx) {
+            true if held => ButtonStyle::Primary,
             true => ButtonStyle::Quiet,
             false => ButtonStyle::Off,
         };
+        if style == ButtonStyle::Primary {
+            for (other, _) in &mut out {
+                if other.style == ButtonStyle::Primary {
+                    other.style = ButtonStyle::Plain;
+                }
+            }
+        }
         out.push((button(label, style), PanelOutcome::SetUp));
         if offers_setup_log(feature, stage) {
             out.push((

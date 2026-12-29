@@ -274,6 +274,7 @@ impl crate::flow::engine::Engine {
             milestone_tokens: Vec::new(),
             fresh_fixes: true,
             setup: None,
+            setup_waits: Default::default(),
             checks: Default::default(),
             skip_checks: Default::default(),
             verify: None,

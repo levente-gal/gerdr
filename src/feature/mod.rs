@@ -52,6 +52,7 @@ pub mod sandbox;
 pub mod sandbox_pages;
 pub mod sandbox_run;
 pub mod setup;
+pub mod setup_waits;
 pub mod ship;
 pub mod skills;
 pub mod stage_facts;
@@ -988,6 +989,9 @@ pub struct Feature {
     /// Its worktrees' setup, once started (see `setup`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub setup: Option<setup::SetupRun>,
+    /// What starts once that setup ends (see `setup_waits`).
+    #[serde(default, skip_serializing_if = "setup_waits::SetupWaits::is_empty")]
+    pub setup_waits: setup_waits::SetupWaits,
     /// Checks only this feature runs, after the ones it borrows from its
     /// projects, by `Repo::key` or `verify::FEATURE_KEY` (see `verify`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -2469,6 +2473,7 @@ pub(crate) mod tests {
             fresh_milestones: false,
             milestone_tokens: Vec::new(),
             setup: None,
+            setup_waits: Default::default(),
             checks: Default::default(),
             skip_checks: Default::default(),
             verify: None,
@@ -2581,6 +2586,7 @@ pub(crate) mod tests {
             fresh_milestones: false,
             milestone_tokens: Vec::new(),
             setup: None,
+            setup_waits: Default::default(),
             checks: Default::default(),
             skip_checks: Default::default(),
             verify: None,

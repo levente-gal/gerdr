@@ -47,7 +47,7 @@ impl Gerdr {
     /// With no run commands the dialog for them opens: nothing would run.
     fn can_start_sandbox(&mut self, feature: &Feature) -> bool {
         let key = (feature.project.clone(), feature.slug.clone());
-        let stopping = self.view.mirror.sandbox_stops.contains(&key);
+        let stopping = self.view.sandbox_moves(&key.0, &key.1);
         let runs = self.projects.workflows(feature, |w| w.run.clone());
         match sandbox_start_refusal(feature, stopping, has_commands(&runs)) {
             None => return true,
