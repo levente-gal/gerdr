@@ -13,7 +13,7 @@ Presses went the same roundabout way. A tab's handler took the browser's body, r
 - A page's data is a Rust type made by its producer: `settings::SettingsPage`, the agent tab's `AgentPage`, and the review's `DiffPage`. Its tab draws HTML from that type's fields. No tab parses JSON that its own process made.
 - The flow daemon sends the review diff as that type (`Reply::Diff { diff: DiffPage }`). The daemon and the web are one binary, so the wire needs no versions.
 - What a press gives back is `Answer { said, asks, error }`, built from `SaidLine` and `Question`. It is serialized once, for the browser.
-- A tab's press goes straight to its handler. Each tab's `do=` is an enum, and a value it doesn't name gets 400. `/api` keeps only the routes the browser itself calls: `/api/repo`, `/api/image`, `/api/commands`, `/api/file`, `/api/push` and `/api/push-test`.
+- A tab's press goes straight to its handler. Each tab's `do=` is an enum, and a value it doesn't name gets 400. `/api` keeps only the routes the browser itself calls: `/api/repo`, `/api/image`, `/api/commands`, `/api/push` and `/api/push-test`.
 - JSON stays only at the browser's edge: what a script reads from the page (`#set-data`), what a press answers, and what the browser sends back as it got it (`Question::with`).
 - The web's "{machine} writes it: act there…" refusal is one function, `View::writer_refusal`.
 

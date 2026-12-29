@@ -238,7 +238,6 @@ document.addEventListener("click", async (e) => {
   }
   const suggest = e.target.closest(".suggest");
   if (suggest && c) c.fill(suggest.dataset.text);
-  if (e.target.closest("[data-take-back]") && c) c.takeBack();
   const submit = e.target.closest("[data-quiz-submit]");
   if (submit) {
     const card = submit.closest(".quiz");

@@ -94,8 +94,8 @@ const LOG_LINES: usize = 400;
 const HISTORY: usize = 300;
 /// The most a request's body may take.
 const BODY_LIMIT: u64 = 64 * 1024;
-/// The most a file sent for an agent's chat may take (`/api/file`): the
-/// page scales a photo down before it sends it.
+/// The most a file sent for an agent's chat may take (`/p/<project>/file`):
+/// the page scales a photo down before it sends it.
 const FILE_LIMIT: u64 = 20 * 1024 * 1024;
 
 const SW_JS: &str = include_str!("../../assets/phone/sw.js");
@@ -477,7 +477,7 @@ fn read_request(stream: impl Read) -> Option<Request> {
         }
     }
     let path = request.target.split('?').next().unwrap_or_default();
-    let most = if path == "/api/file" || (path.starts_with("/p/") && path.ends_with("/file")) {
+    let most = if path.starts_with("/p/") && path.ends_with("/file") {
         FILE_LIMIT
     } else {
         BODY_LIMIT
@@ -616,7 +616,7 @@ fn answer(target: &str, icons: &Icons) -> Reply {
         "/icon-512.png" => Reply::ok("image/png", icons.big.clone()),
         "/manifest.webmanifest" => Reply::ok("application/manifest+json", MANIFEST),
         "/api/image" => image(arg("p"), arg("s"), arg("f")),
-        "/api/commands" => commands(arg("p"), arg("s"), arg("pane")),
+        "/api/commands" => commands(arg("p"), arg("pane")),
         "/sw.js" => Reply::ok("text/javascript; charset=utf-8", SW_JS),
         _ => Reply::error(404, "Nothing here"),
     }
@@ -693,15 +693,10 @@ fn decode(text: &str) -> String {
 }
 
 /// What the page itself posts to `/api` (with `X-Gerdr: phone`): a
-/// notification subscription and its test, a file attached to a reply,
-/// and the git drawer's presses. A tab's presses go to its own `act`.
+/// notification subscription and its test, and the git drawer's presses. A tab's presses go to its own `act`.
 fn act(target: &str, body: &[u8], host: &str, from: &str) -> Reply {
     if target == "/api/push" {
         return push(body, host, from);
-    }
-    if let Some(query) = target.strip_prefix("/api/file?") {
-        let name = parse_query(query).remove("name").unwrap_or_default();
-        return file(&name, body);
     }
     if target == "/api/push-test" {
         return push_test();
@@ -822,7 +817,7 @@ fn ship_press(project: &str, slug: &str, mut args: Args) -> Reply {
 
 /// The agent in `pane` answered on its ask (`ask`): `reply`, and a quiz's
 /// `answers`.
-fn answer_ask(project: &str, slug: &str, pane: &str, mut args: Args) -> Reply {
+fn answer_ask(project: &str, pane: &str, mut args: Args) -> Reply {
     let Ok(reply) = serde_json::from_value(args.take("reply")) else {
         return Reply::error(400, "Bad request");
     };
@@ -832,45 +827,43 @@ fn answer_ask(project: &str, slug: &str, pane: &str, mut args: Args) -> Reply {
         reply,
         answers,
     };
-    agent_chat(project, slug, pane, op, "Couldn't answer")
+    agent_chat(project, pane, op, "Couldn't answer")
 }
 
 /// What the page sets on or sends to the agent in `pane`: its mode, model,
 /// effort, a compact, auto-approve, a pick in its own menu, or `text`.
-fn agent(project: &str, slug: &str, pane: &str, mut args: Args) -> Reply {
-    // How many letters of a model menu's search go before what is typed.
-    let erase = args.0.get("erase").and_then(Value::as_u64).unwrap_or(0);
+fn agent(project: &str, pane: &str, mut args: Args) -> Reply {
     let (line, key) = (args.text("text"), args.text("key"));
     let mode = args.text("mode");
     if !mode.is_empty() {
-        return agent_mode(project, slug, pane, &mode);
+        return agent_mode(project, pane, &mode);
     }
     let picked = args.text("model");
     if !picked.is_empty() {
-        return agent_model(project, slug, pane, &picked);
+        return agent_model(project, pane, &picked);
     }
     let effort = args.text("effort");
     if !effort.is_empty() {
-        return agent_effort(project, slug, pane, &effort);
+        return agent_effort(project, pane, &effort);
     }
     if !args.text("compact").is_empty() {
-        return agent_compact(project, slug, pane);
+        return agent_compact(project, pane);
     }
     let auto = args.text("auto_approve");
     if !auto.is_empty() {
-        return agent_auto_approve(project, slug, pane, auto == "on");
+        return agent_auto_approve(project, pane, auto == "on");
     }
     if !args.text("compact_send").is_empty() {
-        return agent_compact_send(project, slug, pane, &line);
+        return agent_compact_send(project, pane, &line);
     }
     if !args.text("take_back").is_empty() {
-        return agent_take_back(project, slug, pane);
+        return agent_take_back(project, pane);
     }
-    let (row, typed) = (args.text("pick"), args.text("type"));
-    if !row.is_empty() || !typed.is_empty() || erase > 0 {
-        return agent_menu(project, slug, pane, &row, &typed, erase);
+    let row = args.text("pick");
+    if !row.is_empty() {
+        return agent_menu(project, pane, &row);
     }
-    agent_input(project, slug, pane, &line, &key)
+    agent_input(project, pane, &line, &key)
 }
 
 /// What came of a press done here, as its page reads it: what the flow
@@ -1593,70 +1586,55 @@ fn pane_models(offers: Option<&Offers>) -> (Vec<Offer>, Option<String>, Option<S
     (offers.models.list.clone(), offers.models.on.clone(), offers.model_id())
 }
 
-/// Type `line` to an agent of feature `slug` (with no `slug`, of a
-/// workspace: see `agent_of`), Enter after it, or press `key`, or type a
-/// menu's number; `close` closes a feature agent's pane, as closing its
-/// tab on the desktop does: a research agent that answered nothing.
-fn agent_input(project: &str, slug: &str, pane: &str, line: &str, key: &str) -> Reply {
-    let found = match agent_of(project, slug, pane) {
-        Ok((found, _)) => found,
-        Err(reply) => return reply,
-    };
+/// Type `line` to the agent in `pane`, Enter after it, or press `key`, or
+/// type a menu's number.
+fn agent_input(project: &str, pane: &str, line: &str, key: &str) -> Reply {
     // A side question (`/btw …`) is followed for its answer by whoever
     // types it. Line breaks stay: pasted, they don't send it (see `chat_send`).
     if !line.trim().is_empty() {
         let act = Act::Line(line.trim().to_owned());
-        return agent_act(project, slug, pane, act, "Not sent");
-    }
-    if key == "close" && !slug.is_empty() {
-        let project = found;
-        let mut herdr = Herdr::on_socket(herdr::socket_path(&project.session));
-        return match herdr.pane_close(pane) {
-            Ok(()) => Reply::json(&json!({ "said": [] })),
-            Err(err) => Reply::error(502, &format!("Couldn't reach the agent: {err}")),
-        };
+        return agent_act(project, pane, act, "Not sent");
     }
     let Some(key) = crate::chat::drive::key_named(key) else {
         return Reply::error(400, "Nothing to send");
     };
     // The free-answer row picked: the reply box takes the answer once the
     // pane's read says so (`write`).
-    agent_act(project, slug, pane, Act::Answer(key), "Not sent")
+    agent_act(project, pane, Act::Answer(key), "Not sent")
 }
 
 /// Switch the agent in `pane` to mode `want`, as the desktop chat does
 /// (the agent driver). Answers once its screen shows it, or why not.
-fn agent_mode(project: &str, slug: &str, pane: &str, want: &str) -> Reply {
+fn agent_mode(project: &str, pane: &str, want: &str) -> Reply {
     let act = Act::Mode {
         want: want.to_owned(),
     };
     let failed = format!("Couldn't switch the agent to {want}");
-    agent_act(project, slug, pane, act, &failed)
+    agent_act(project, pane, act, &failed)
 }
 
 /// Switch the agent in `pane` to model `id`, as the desktop chat does: its
 /// own `/model` line typed.
-fn agent_model(project: &str, slug: &str, pane: &str, id: &str) -> Reply {
+fn agent_model(project: &str, pane: &str, id: &str) -> Reply {
     let failed = format!("Couldn't switch the agent to {id}");
-    agent_act(project, slug, pane, Act::Model(id.to_owned()), &failed)
+    agent_act(project, pane, Act::Model(id.to_owned()), &failed)
 }
 
 /// Do `act` on the agent in `pane` through the agent driver; a refusal
 /// said after `failed`. What it comes to later shows on the pane's next
 /// read (`told`).
-fn agent_act(project: &str, slug: &str, pane: &str, act: Act, failed: &str) -> Reply {
+fn agent_act(project: &str, pane: &str, act: Act, failed: &str) -> Reply {
     if let Err(refusal) = crate::chat::drive::given(&act) {
         return Reply::error(refusal.status(), &format!("{failed}: {refusal}"));
     }
-    agent_chat(project, slug, pane, ChatOp::Drive(act), failed)
+    agent_chat(project, pane, ChatOp::Drive(act), failed)
 }
 
-/// Have the agent in `pane` (of feature `slug`, else of a workspace) do
-/// `op`, as its chat would: a command the flow daemon does, or the desktop
+/// Have the agent in `pane` do `op`, as its chat would: a command the flow daemon does, or the desktop
 /// running the project's flow (`Act::Chat`). A refusal said after
 /// `failed`; what it answers is the reply's `text`.
-fn agent_chat(project: &str, slug: &str, pane: &str, op: ChatOp, failed: &str) -> Reply {
-    let project = match agent_of(project, slug, pane) {
+fn agent_chat(project: &str, pane: &str, op: ChatOp, failed: &str) -> Reply {
+    let project = match agent_of(project, pane) {
         Ok((project, _)) => project,
         Err(reply) => return reply,
     };
@@ -1676,23 +1654,22 @@ fn agent_chat(project: &str, slug: &str, pane: &str, op: ChatOp, failed: &str) -
 
 /// Set the effort of the agent in `pane` to `level`, as the desktop chat
 /// does: typed or picked in its own menu, `level` fitted to those it has.
-fn agent_effort(project: &str, slug: &str, pane: &str, level: &str) -> Reply {
+fn agent_effort(project: &str, pane: &str, level: &str) -> Reply {
     let act = Act::Effort(level.to_owned());
-    agent_act(project, slug, pane, act, "Couldn't set the effort")
+    agent_act(project, pane, act, "Couldn't set the effort")
 }
 
 /// Have the agent in `pane` compact its context, as the desktop chat's
 /// Compact does (`chat::commands::compact_now`).
-fn agent_compact(project: &str, slug: &str, pane: &str) -> Reply {
-    agent_act(project, slug, pane, Act::Compact, "Couldn't compact")
+fn agent_compact(project: &str, pane: &str) -> Reply {
+    agent_act(project, pane, Act::Compact, "Couldn't compact")
 }
 
 /// Have the agent in `pane` approve every tool itself (`on`), or ask again,
 /// as the desktop chat's Auto-approve does.
-fn agent_auto_approve(project: &str, slug: &str, pane: &str, on: bool) -> Reply {
+fn agent_auto_approve(project: &str, pane: &str, on: bool) -> Reply {
     agent_act(
         project,
-        slug,
         pane,
         Act::AutoApprove(on),
         "Couldn't switch auto-approve",
@@ -1701,23 +1678,22 @@ fn agent_auto_approve(project: &str, slug: &str, pane: &str, on: bool) -> Reply 
 
 /// Have the agent in `pane` compact its context, then send `line` ("Compact
 /// and send"): held till the compact is done.
-fn agent_compact_send(project: &str, slug: &str, pane: &str, line: &str) -> Reply {
+fn agent_compact_send(project: &str, pane: &str, line: &str) -> Reply {
     if line.trim().is_empty() {
         return Reply::error(400, "Nothing to send");
     }
     let op = ChatOp::CompactSend {
         text: line.trim().to_owned(),
     };
-    agent_chat(project, slug, pane, op, "Couldn't compact")
+    agent_chat(project, pane, op, "Couldn't compact")
 }
 
 /// Take back the reply held for the compact of the agent in `pane`: its
 /// words (`text`) when the flow daemon held it; a desktop holding it puts
 /// them back in its own chat.
-fn agent_take_back(project: &str, slug: &str, pane: &str) -> Reply {
+fn agent_take_back(project: &str, pane: &str) -> Reply {
     agent_chat(
         project,
-        slug,
         pane,
         ChatOp::TakeBack,
         "Couldn't take it back",
@@ -1726,22 +1702,10 @@ fn agent_take_back(project: &str, slug: &str, pane: &str) -> Reply {
 
 /// In the model menu of the agent in `pane` (`model_menu`): pick the row
 /// labelled `row`, its arrow moved onto it on the screen as it is now, then
-/// Enter; or take back `erase` letters of its search and type `typed`.
-fn agent_menu(project: &str, slug: &str, pane: &str, row: &str, typed: &str, erase: u64) -> Reply {
-    let Ok(erase) = u8::try_from(erase) else {
-        return Reply::error(400, "Not a search");
-    };
-    match row.is_empty() {
-        true => {
-            let typed = typed.to_owned();
-            let act = Act::Search { erase, typed };
-            agent_act(project, slug, pane, act, "Couldn't search")
-        }
-        false => {
-            let failed = format!("Couldn't pick {row}");
-            agent_act(project, slug, pane, Act::Pick(row.to_owned()), &failed)
-        }
-    }
+/// Enter.
+fn agent_menu(project: &str, pane: &str, row: &str) -> Reply {
+    let failed = format!("Couldn't pick {row}");
+    agent_act(project, pane, Act::Pick(row.to_owned()), &failed)
 }
 
 /// What a new feature can be started on: each project's repositories,
@@ -2021,16 +1985,9 @@ fn workspace_agent_label(agent: &AgentInfo, workspace: Option<&str>) -> String {
 }
 
 /// The agent in `pane` of `project` the phone may read and type to, and
-/// what to call it: one of feature `slug`'s agents; with no `slug`, any
-/// agent herdr runs in the project's session. Never a plain shell.
-fn agent_of(project: &str, slug: &str, pane: &str) -> Result<(Project, String), Reply> {
-    if !slug.is_empty() {
-        let (project, f) = find(project, slug)?;
-        let found = agent_panes(&f).find(|(_, p, _)| *p == pane);
-        let (label, _, _) =
-            found.ok_or_else(|| Reply::error(404, "Not one of this feature's agents"))?;
-        return Ok((project, label));
-    }
+/// what to call it: any agent herdr runs in the project's session. Never a
+/// plain shell.
+fn agent_of(project: &str, pane: &str) -> Result<(Project, String), Reply> {
     let project = project_of(project)?;
     let (agents, workspaces) = session_agents(&project.session)
         .map_err(|err| Reply::error(502, &format!("Couldn't ask herdr: {err}")))?;
@@ -2389,8 +2346,8 @@ fn doc_comment(project: &str, slug: &str, args: &Value) -> Reply {
 /// The slash commands the agent in `pane` takes (as `agent_of` finds it), for the
 /// reply box's `/` menu: `[{name, about, hint}]`, none when herdr finds no
 /// agent there.
-fn commands(project: &str, slug: &str, pane: &str) -> Reply {
-    let (project, _) = match agent_of(project, slug, pane) {
+fn commands(project: &str, pane: &str) -> Reply {
+    let (project, _) = match agent_of(project, pane) {
         Ok(found) => found,
         Err(reply) => return reply,
     };
@@ -2458,8 +2415,8 @@ struct AgentPage {
 /// the user's own shells. A Claude Code pane on the alternate screen keeps
 /// no scrollback: read deeper, it gives the end of its chat's transcript,
 /// then its screen.
-fn pane(project: &str, slug: &str, pane: &str, lines: &str) -> Result<AgentPage, String> {
-    let (project, label) = agent_of(project, slug, pane).map_err(|reply| reply.why())?;
+fn pane(project: &str, pane: &str, lines: &str) -> Result<AgentPage, String> {
+    let (project, label) = agent_of(project, pane).map_err(|reply| reply.why())?;
     let mut herdr = Herdr::on_socket(herdr::socket_path(&project.session));
     // Its title, for the page's head, and what it suggests saying next.
     let agent =
@@ -2701,7 +2658,7 @@ mod tests {
         assert_eq!(read_request(big.as_bytes()), None);
         // A file may be bigger, only on its own route.
         let image =
-            |n: u64| format!("POST /api/file?name=a HTTP/1.1\r\nContent-Length: {n}\r\n\r\n");
+            |n: u64| format!("POST /p/a/file?name=a HTTP/1.1\r\nContent-Length: {n}\r\n\r\n");
         let fits = format!(
             "{}{}",
             image(BODY_LIMIT + 1),
@@ -2712,25 +2669,18 @@ mod tests {
             BODY_LIMIT + 1
         );
         assert_eq!(read_request(image(FILE_LIMIT + 1).as_bytes()), None);
-        // And on the shell's, `/p/<project>/file`.
-        let shell = format!("POST /p/a/file?name=a HTTP/1.1\r\nContent-Length: {}\r\n\r\n", BODY_LIMIT + 1);
-        let fits = format!("{shell}{}", "x".repeat(BODY_LIMIT as usize + 1));
-        assert!(read_request(fits.as_bytes()).is_some());
     }
 
     #[test]
     fn a_press_needs_a_body_and_a_known_route() {
         assert_eq!(shell_feature::act("a", "do=press", b"nope").status, 400);
         // A tab's press goes to the tab, not to `/api`.
-        for gone in ["/api/press", "/api/settings", "/api/agent", "/api/nope"] {
+        for gone in ["/api/press", "/api/settings", "/api/agent", "/api/file?name=a", "/api/nope"] {
             assert_eq!(act(gone, b"{}", "localhost", "").status, 404, "{gone}");
         }
         // Ship takes back only what its sheet showed.
         let ship = br#"{"s":"b","asked":5,"message":"m"}"#;
         assert_eq!(shell_feature::act("a", "do=ship", ship).status, 400);
-        assert_eq!(agent("no-such", "x", "", args(b"{}")).status, 404);
-        // A workspace's agent: no feature named.
-        assert_eq!(agent("no-such", "", "", args(b"{}")).status, 404);
     }
 
     #[test]
@@ -2746,35 +2696,11 @@ mod tests {
     }
 
     #[test]
-    fn a_model_menus_search_is_letters_only() {
-        let typed = |body: &[u8]| agent("no-such", "", "w1:p1", args(body)).status;
-        assert_eq!(
-            typed(br#"{"type":"son\r"}"#),
-            400
-        );
-        assert_eq!(
-            typed(br#"{"type":"\u001b[A"}"#),
-            400
-        );
-        assert_eq!(
-            typed(br#"{"erase":1000}"#),
-            400
-        );
-        // Fine words, for an agent that isn't there.
-        assert_eq!(
-            typed(br#"{"type":"son"}"#),
-            404
-        );
-        assert_eq!(
-            typed(br#"{"pick":"GPT-6"}"#),
-            404
-        );
-    }
-
-    #[test]
     fn a_model_is_one_word() {
         let body = br#"{"model":"opus; rm"}"#;
-        assert_eq!(agent("no-such", "", "w1:p1", args(body)).status, 400);
+        assert_eq!(agent("no-such", "w1:p1", args(body)).status, 400);
+        // A fine one, for an agent that isn't there.
+        assert_eq!(agent("no-such", "w1:p1", args(br#"{"pick":"GPT-6"}"#)).status, 404);
         assert_eq!(pane_models(None), (Vec::new(), None, None));
     }
 
@@ -2873,7 +2799,7 @@ mod tests {
         assert!(!doc_name_ok(".hidden.md"));
         assert!(!doc_name_ok("feature.json"));
         assert!(feature_tab::doc("p", "s", "../../x.md").is_err());
-        assert_eq!(commands("no-such", "x", "p1").status, 404);
+        assert_eq!(commands("no-such", "p1").status, 404);
     }
 
     #[test]

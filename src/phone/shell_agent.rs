@@ -45,7 +45,7 @@ const FILTER: &str = "el.closest('.menu-list').querySelectorAll('[data-name]')\
 
 /// The agent tab of `place`, for `pane`.
 pub(super) fn tab(place: &Place, pane: &str) -> Markup {
-    match super::pane(&place.project, "", pane, DEPTHS[place.look.depth]) {
+    match super::pane(&place.project, pane, DEPTHS[place.look.depth]) {
         Ok(page) => body(place, pane, &page),
         Err(why) => html! { p.error { (why) } },
     }
@@ -111,7 +111,7 @@ fn body(place: &Place, pane: &str, page: &AgentPage) -> Markup {
         gerdr-composer data-ignore-morph data-action=(action)
             data-draft=(format!("gerdr.draft.{}/{}", encode(project), encode(pane)))
             data-files=(format!("/p/{}/file", encode(project)))
-            data-commands=(format!("/api/commands?p={}&s=&pane={}", encode(project), encode(pane))) {
+            data-commands=(format!("/api/commands?p={}&pane={}", encode(project), encode(pane))) {
             div.files hidden {}
             ul.slash hidden {}
             form.say {
@@ -506,8 +506,8 @@ pub(super) fn act(project: &str, query: &HashMap<String, String>, body: &[u8]) -
             return Reply::error(400, "Bad request");
         };
         match answer {
-            true => super::answer_ask(project, "", pane, super::Args(fields)),
-            false => super::agent(project, "", pane, super::Args(fields)),
+            true => super::answer_ask(project, pane, super::Args(fields)),
+            false => super::agent(project, pane, super::Args(fields)),
         }
     };
     let why = |reply: Reply| Some(reply.why()).filter(|why| !why.is_empty());
